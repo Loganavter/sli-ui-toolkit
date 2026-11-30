@@ -261,6 +261,16 @@ def test_rich_body_font_follows_a_scale_change(qtbot, scale):
     )
 
 
+def test_rich_body_takes_the_variant_weight(qtbot):
+    """The rich body follows the same variant channel as the painted surface."""
+    handle = _handle(
+        qtbot,
+        TextOptions(content="<p>heading</p>", format="html", variant="group-title"),
+        surface="rich",
+    )
+    assert handle.canvas()._rich.font().bold() is True
+
+
 def test_set_rich_font_on_text_forwards_to_the_engine(qtbot):
     handle = _handle(qtbot, TextOptions(content="<p>body</p>", format="html"))
     handle.set_rich_font(ui_font(pixel_size=20))

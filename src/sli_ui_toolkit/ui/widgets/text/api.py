@@ -275,13 +275,17 @@ class _RichTypography(QObject):
         """The resolved body face (a point size goes through ``ui_font`` as-is)."""
         spec = get_text_variant(self._variant)
         if self._size is not None and self._size.unit == "pt":
-            return ui_font(point_size=float(self._size.value), family=self._family)
+            return ui_font(
+                point_size=float(self._size.value),
+                family=self._family,
+                bold=spec.bold,
+            )
         pixel_size = (
             _design_pixels(self._size)
             if self._size is not None
             else spec.pixel_size
         )
-        return ui_font(pixel_size=pixel_size, family=self._family)
+        return ui_font(pixel_size=pixel_size, family=self._family, bold=spec.bold)
 
 
 def _plain_to_html(text: str) -> str:
