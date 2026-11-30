@@ -80,7 +80,13 @@ from sli_ui_toolkit.ui.dialogs import (
     auto_size_dialog,
     setup_dialog_scaffold,
 )
-from sli_ui_toolkit.ui.widgets.text import Text, TextConfig
+from sli_ui_toolkit.ui.widgets.text import (
+    Text,
+    TextConfig,
+    TextFacade,
+    TextOptions,
+    TextSize,
+)
 from sli_ui_toolkit.ui.widgets.composite import (
     python_line_spans,
     python_span_colors,
@@ -299,6 +305,9 @@ __all__ = [
     "Switch",
     "Text",
     "TextConfig",
+    "TextFacade",
+    "TextOptions",
+    "TextSize",
     "TextScrollArea",
     "MeasuredHeights",
     "RowPool",

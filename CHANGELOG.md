@@ -4,6 +4,18 @@
 
 ### Added
 
+- **`TextFacade` / `TextOptions`: one options contract for text surfaces.** `TextSize(value, unit)` states a size in
+  design space (`pt` keeps its DPI meaning at every scale, `px` is already design pixels) and is resolved exactly once
+  by `ui_font`; `TextOptions` declares content format (`plain|markdown|html|blocks|code`), variant, family,
+  `selectable`, `context_menu`, `fit` and a translation `text_key`. `TextFacade.create/set_content/set_typography/
+  selected/copy` is a thin adapter over the existing `Text` engines — no second painter and no rendering path. A
+  conversion the chosen surface cannot perform raises `ValueError` instead of silently reinterpreting content;
+  `surface="rich"` renders a `QTextDocument` body and rejects markdown/blocks/code. `Text` gains `copy()`,
+  `selected(as_source=...)` and `set_rich_font()` so every surface speaks one selection/size protocol.
+  Exported from `sli_ui_toolkit.widgets` and `sli_ui_toolkit.ui.widgets.text`. Tests: `tests/test_text_facade.py`
+  (32 tests across size, format, selection/copy, fit, typography and menu). Investigation:
+  `inv-toolkit-text-contract-2026-12-01`.
+
 - **`ConsoleView` answers a right-click, and toolkit widgets now have one shared place to get a menu.**
   `ConsoleView` shows the themed `ContextMenu` composite (Copy — enabled only with a selection, Select all, Clear;
   action ids `console.copy` / `console.select_all` / `console.clear`) at the event's `globalPos()`, calling the

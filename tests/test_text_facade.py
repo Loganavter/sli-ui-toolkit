@@ -424,3 +424,17 @@ def test_context_menu_can_be_turned_off(qtbot, monkeypatch):
     )
     QApplication.sendEvent(off, _event())
     assert opened == [on]
+
+
+def test_the_facade_is_exported_from_the_public_packages():
+    """Hosts import the contract from the public packages, not a private module path."""
+    from sli_ui_toolkit.ui.widgets.text import TextFacade as ModuleFacade
+    from sli_ui_toolkit.widgets import (
+        TextFacade as PublicFacade,
+        TextOptions as PublicOptions,
+        TextSize as PublicSize,
+    )
+
+    assert PublicFacade is ModuleFacade
+    assert PublicOptions.__module__ == "sli_ui_toolkit.ui.widgets.text.api"
+    assert PublicSize.__module__ == "sli_ui_toolkit.ui.widgets.text.api"
