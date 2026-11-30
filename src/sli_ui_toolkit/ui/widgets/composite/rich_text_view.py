@@ -23,7 +23,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QGuiApplication
 from PySide6.QtCore import QSize, QTimer
 from PySide6.QtGui import QFont, QTextDocument
 from PySide6.QtWidgets import QSizePolicy, QVBoxLayout, QWidget
@@ -32,14 +32,58 @@ from sli_ui_toolkit.ui.managers.ui_font import ui_font
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_FONT, AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.widgets.atomic.minimalist_scrollbar import OverlayScrollArea
 from sli_ui_toolkit.ui.widgets.atomic.surface_panel import SurfacePanel
+from sli_ui_toolkit.ui.widgets.helpers.context_menu import ContextMenuMixin
 from sli_ui_toolkit.ui.widgets.text.text import Text
 from sli_ui_toolkit.ui.widgets.text.variants import get_text_variant
 
+COPY_ACTION_ID = "rich_text.copy"
+SELECT_ALL_ACTION_ID = "rich_text.select_all"
+COPY_ALL_ACTION_ID = "rich_text.copy_all"
+
+
+def _build_rich_menu(
+    view: "RichTextView",
+) -> tuple[tuple[ContextMenuEntry, ...], TriggeredCallback]:
+    """Copy / Select all / Copy all for a read-only rich pane.
+
+    The body is a painted `Text`, whose own menu only opens when `_selectable`
+    was set (false for a document pane), so without this the right-click fell
+    through to a plate with no menu at all - reported on both home panes,
+    2026-12-01.
+    """
+    # Imported here: the menu package pulls the flyout stack, which a text
+    # pane must not load just for being constructed.
+    from sli_ui_toolkit.ui.widgets.composite.context_menu.models import (
+        ContextMenuAction,
+    )
+
+    def on_triggered(action_id: str, _data: object) -> None:
+        if action_id == COPY_ACTION_ID:
+            view.label.copy_selection()
+        elif action_id == SELECT_ALL_ACTION_ID:
+            view.label.selectAll()
+        elif action_id == COPY_ALL_ACTION_ID:
+            QGuiApplication.clipboard().setText(view.toPlainText())
+
+    has_text = bool(view.toPlainText())
+    entries: tuple[ContextMenuEntry, ...] = (
+        ContextMenuAction(
+            COPY_ACTION_ID,
+            "Copy",
+            enabled=bool(view.label.selectedText()),
+        ),
+        ContextMenuAction(SELECT_ALL_ACTION_ID, "Select all", enabled=has_text),
+        ContextMenuAction(COPY_ALL_ACTION_ID, "Copy all", enabled=has_text),
+    )
+    return entries, on_triggered
+
 if TYPE_CHECKING:
+    from sli_ui_toolkit.ui.widgets.composite.context_menu.models import ContextMenuEntry
+    from sli_ui_toolkit.ui.widgets.helpers.context_menu import TriggeredCallback
     from sli_ui_toolkit.ui.widget_descriptor import WidgetDescriptor
 
 
-class RichTextView(SurfacePanel):
+class RichTextView(ContextMenuMixin, SurfacePanel):
     """Word-wrapped rich text in a scrolling viewport, on a token-painted plate.
 
     The plate is the pane's own look (a `surface.list` fill with a 10 px radius is what a read-only editor carried in a
@@ -84,6 +128,10 @@ class RichTextView(SurfacePanel):
         #: the markup the engine renders; `text()`/`toPlainText()` read the
         #: painted plain text, never this source
         self._markup = ""
+        #: Set only for `setMarkdown`: the source is re-converted when the UI
+        #: metrics change, because `QTextDocument.toHtml()` bakes the temp
+        #: document's font size into the body style (see `_markdown_html`).
+        self._markdown_source: str | None = None
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 
         self._scroll = OverlayScrollArea(self, reserve_scrollbar_space=True)
@@ -143,10 +191,25 @@ class RichTextView(SurfacePanel):
         self._set_markup(str(html))
 
     def setMarkdown(self, markdown: str) -> None:  # noqa: N802
-        """Render markdown through `QTextDocument` and show the resulting HTML."""
+        """Render markdown with THIS pane's body font, not Qt's default font.
+
+        `QTextDocument.toHtml()` writes the conversion document's font size as
+        an absolute `font-size` in the body style, which then overrides the
+        destination document's default - so a conversion made with Qt's stock
+        9 pt font pinned a 12 px body even when the pane asked for 16 px
+        (owner, 2026-12-01: the changelog pane did not match the system pane
+        beside it). Converting with the pane's own body font makes the two
+        panes state the same face and size through the same channel.
+        """
+        source = str(markdown)
+        self._set_markup(self._markdown_html(source), markdown_source=source)
+
+    def _markdown_html(self, source: str) -> str:
+        """Convert ``source`` with the pane's body font, never Qt's 9 pt default."""
         document = QTextDocument()
-        document.setMarkdown(str(markdown))
-        self.setHtml(document.toHtml())
+        document.setDefaultFont(self._body_font())
+        document.setMarkdown(source)
+        return document.toHtml()
 
     def setReadOnly(self, read_only: bool) -> None:  # noqa: N802
         """No-op: the pane is a read-only view. Present so a migrated `QTextEdit` keeps the Designer's call."""
@@ -188,11 +251,15 @@ class RichTextView(SurfacePanel):
         if colour is not None and colour.isValid():
             self.label.set_rich_link_color(QColor(colour))
 
-    def _set_markup(self, markup: str) -> None:
+    def _set_markup(self, markup: str, *, markdown_source: str | None = None) -> None:
         self._markup = markup
+        self._markdown_source = markdown_source
         self.label.set_html(markup)
         self._apply_link_color()
         self._sync_height()
+
+    def build_context_menu(self) -> tuple[tuple["ContextMenuEntry", ...], "TriggeredCallback"]:
+        return _build_rich_menu(self)
 
     def toPlainText(self) -> str:  # noqa: N802
         """The visible TEXT, not the stored markup.
@@ -260,8 +327,14 @@ class RichTextView(SurfacePanel):
 
         Resolved even when a host pinned a point/pixel size: the family and
         the scale factor still come from the bus, only the size is pinned.
+        A markdown pane must ALSO re-convert: its HTML carries the conversion
+        document's absolute font size, so changing only the destination font
+        would leave every block at the old size.
         """
         self._apply_body_font()
+        if self._markdown_source is not None:
+            source = self._markdown_source
+            self._set_markup(self._markdown_html(source), markdown_source=source)
 
     # -- geometry -------------------------------------------------------
 

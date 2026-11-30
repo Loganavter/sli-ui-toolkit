@@ -9,7 +9,7 @@ follows the engine's painted content at the viewport width (so a short body neve
 from __future__ import annotations
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
-from PySide6.QtGui import QFontInfo, QMouseEvent
+from PySide6.QtGui import QContextMenuEvent, QFontInfo, QMouseEvent
 
 
 def _view(qapp, size=(400, 120)):
@@ -276,3 +276,104 @@ def test_no_stylesheet(qapp):
         pass
     else:  # pragma: no cover - the refusal is the contract
         raise AssertionError("a pane stylesheet must be refused")
+
+
+# -- the pane's own face and right-click menu (owner, 2026-12-01) ----------
+
+
+def test_markdown_converts_with_the_pane_font_not_qts_default(qapp):
+    """`setMarkdown` bakes the conversion document's font into the HTML body style.
+
+    With Qt's stock 9 pt the changelog body landed at 12 px while the system
+    pane beside it was 16 px, so the two home panes disagreed even after both
+    set the same body size through the right channel.
+    """
+    view = _view(qapp)
+    view.setTextPixelSize(16)
+    view.setMarkdown("# Heading\n\nbody text")
+    html = _canvas(view)._rich.document().toHtml()
+    assert "font-size:16px" in html, "the markdown body must be baked at the pane's 16 px"
+    assert "font-size:12px" not in html, "a conversion at Qt's 9 pt default overrode the pane's own size"
+    assert QFontInfo(_canvas(view)._rich.document().defaultFont()).pixelSize() == 16
+
+
+def test_a_scale_change_reconverts_markdown(qapp):
+    """A font/scale change must move the markdown body, not just the destination default."""
+    from sli_ui_toolkit.managers import UiScale
+
+    view = _view(qapp)
+    view.setTextPixelSize(16)
+    view.setMarkdown("body text")
+    scale = UiScale.get_instance()
+    before = scale.factor()
+    try:
+        scale.set_factor(1.5)
+        qapp.processEvents()
+        html = _canvas(view)._rich.document().toHtml()
+        assert "font-size:24px" in html, "the baked markdown size did not follow the scale"
+    finally:
+        scale.set_factor(before)
+
+
+def test_right_click_opens_the_pane_menu(qapp, monkeypatch):
+    """Both home panes are `RichTextView`: a right-click on either body gets a themed menu."""
+    from sli_ui_toolkit.ui.widgets.composite.context_menu import menu as menu_module
+
+    seen: list[object] = []
+    monkeypatch.setattr(menu_module.ContextMenu, "popup_at", lambda self, pos: seen.append(pos))
+    view = _view(qapp)
+    view.setText("selectable body")
+
+    event = QContextMenuEvent(
+        QContextMenuEvent.Reason.Mouse,
+        QPoint(10, 10),
+        QPoint(210, 210),
+        Qt.KeyboardModifier.NoModifier,
+    )
+    view.contextMenuEvent(event)
+
+    assert len(seen) == 1, "the pane's own menu must open on a right-click"
+    assert event.isAccepted()
+    ids = [getattr(entry, "action_id", None) for entry in view.build_context_menu()[0]]
+    assert ids == ["rich_text.copy", "rich_text.select_all", "rich_text.copy_all"]
+
+
+def test_the_old_conversion_path_reproduces_the_report(qapp):
+    """Control case: converting at Qt's 9 pt default pins the body at 12 px.
+
+    This is the red side of the fix above - feeding `setHtml` the output of a
+    default-font `setMarkdown` gives 12 px even when the pane asked for 16.
+    """
+    from PySide6.QtGui import QTextDocument
+
+    view = _view(qapp)
+    view.setTextPixelSize(16)
+    temp = QTextDocument()
+    temp.setMarkdown("# Heading\n\nbody text")
+    view.setHtml(temp.toHtml())
+    html = _canvas(view)._rich.document().toHtml()
+    # The old path pins EACH body block at 9 pt = 12 px, overriding the pane's
+    # own 16 px default - exactly the mismatch the owner saw between panes.
+    assert '<span style=" font-size:9pt;">body text</span>' in html
+    assert QFontInfo(_canvas(view)._rich.document().defaultFont()).pixelSize() == 16, (
+        "the pane's own default is right - the inline block size is what overrides it"
+    )
+
+
+def test_the_pane_menu_entries_perform_the_copy_actions(qapp):
+    """Select all + Copy, and Copy all, write the visible text to the clipboard."""
+    from PySide6.QtGui import QGuiApplication
+
+    view = _view(qapp)
+    view.setText("first line\nsecond line")
+    entries, on_triggered = view.build_context_menu()
+    ids = [getattr(entry, "action_id", None) for entry in entries]
+
+    on_triggered(ids[1], None)
+    assert view.label.selectedText() == view.toPlainText()
+    on_triggered(ids[0], None)
+    assert QGuiApplication.clipboard().text() == view.toPlainText()
+    assert view.label.selectedText() == "", "copy ends the selection gesture"
+
+    on_triggered(ids[2], None)
+    assert QGuiApplication.clipboard().text() == view.toPlainText()
