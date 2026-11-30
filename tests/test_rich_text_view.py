@@ -297,8 +297,8 @@ def test_markdown_converts_with_the_pane_font_not_qts_default(qapp):
     assert QFontInfo(_canvas(view)._rich.document().defaultFont()).pixelSize() == 16
 
 
-def test_a_scale_change_reconverts_markdown(qapp):
-    """A font/scale change must move the markdown body, not just the destination default."""
+def test_a_scale_change_moves_the_markdown_body(qapp):
+    """Markdown is parsed in place, so changing the document font moves every body block."""
     from sli_ui_toolkit.managers import UiScale
 
     view = _view(qapp)

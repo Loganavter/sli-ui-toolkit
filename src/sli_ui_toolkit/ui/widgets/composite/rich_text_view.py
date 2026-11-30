@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING
 
 from PySide6.QtGui import QColor, QGuiApplication
 from PySide6.QtCore import QSize, QTimer
-from PySide6.QtGui import QFont, QTextDocument
+from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QSizePolicy, QVBoxLayout, QWidget
 
 from sli_ui_toolkit.ui.managers.ui_font import ui_font
@@ -128,10 +128,9 @@ class RichTextView(ContextMenuMixin, SurfacePanel):
         #: the markup the engine renders; `text()`/`toPlainText()` read the
         #: painted plain text, never this source
         self._markup = ""
-        #: Set only for `setMarkdown`: the source is re-converted when the UI
-        #: metrics change, because `QTextDocument.toHtml()` bakes the temp
-        #: document's font size into the body style (see `_markdown_html`).
-        self._markdown_source: str | None = None
+        #: Markdown is parsed straight into the engine's document; `append`
+        #: must add a markdown paragraph there, not an HTML `<br>` fragment.
+        self._is_markdown = False
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 
         self._scroll = OverlayScrollArea(self, reserve_scrollbar_space=True)
@@ -191,25 +190,23 @@ class RichTextView(ContextMenuMixin, SurfacePanel):
         self._set_markup(str(html))
 
     def setMarkdown(self, markdown: str) -> None:  # noqa: N802
-        """Render markdown with THIS pane's body font, not Qt's default font.
+        """Parse markdown straight into THIS pane's document.
 
-        `QTextDocument.toHtml()` writes the conversion document's font size as
-        an absolute `font-size` in the body style, which then overrides the
-        destination document's default - so a conversion made with Qt's stock
-        9 pt font pinned a 12 px body even when the pane asked for 16 px
-        (owner, 2026-12-01: the changelog pane did not match the system pane
-        beside it). Converting with the pane's own body font makes the two
-        panes state the same face and size through the same channel.
+        A temporary document plus `toHtml()` is not a safe conversion: Qt
+        bakes that document's font size into every block, and loading the HTML
+        pins the body at 12 px even when the pane asked for 16 (owner,
+        2026-12-01: the changelog pane did not match the system pane beside
+        it). Parsing into the destination document keeps the size relative to
+        its own font, so a later font/scale change moves it too - no source
+        caching or re-conversion needed.
         """
-        source = str(markdown)
-        self._set_markup(self._markdown_html(source), markdown_source=source)
-
-    def _markdown_html(self, source: str) -> str:
-        """Convert ``source`` with the pane's body font, never Qt's 9 pt default."""
-        document = QTextDocument()
-        document.setDefaultFont(self._body_font())
-        document.setMarkdown(source)
-        return document.toHtml()
+        engine = self.label.canvas()
+        assert engine is not None  # mode="document" always hosts the engine
+        self._markup = str(markdown)
+        self._is_markdown = True
+        engine.set_rich_markdown(self._markup)
+        self._apply_link_color()
+        self._sync_height()
 
     def setReadOnly(self, read_only: bool) -> None:  # noqa: N802
         """No-op: the pane is a read-only view. Present so a migrated `QTextEdit` keeps the Designer's call."""
@@ -242,6 +239,9 @@ class RichTextView(ContextMenuMixin, SurfacePanel):
 
     def append(self, text: str) -> None:
         """Append one line, the way a log/notes pane is fed."""
+        if self._is_markdown:
+            self.setMarkdown(f"{self._markup}\n\n{text}")
+            return
         self._set_markup(self._markup + "<br>" + str(text))
 
     def _apply_link_color(self) -> None:
@@ -251,9 +251,9 @@ class RichTextView(ContextMenuMixin, SurfacePanel):
         if colour is not None and colour.isValid():
             self.label.set_rich_link_color(QColor(colour))
 
-    def _set_markup(self, markup: str, *, markdown_source: str | None = None) -> None:
+    def _set_markup(self, markup: str) -> None:
         self._markup = markup
-        self._markdown_source = markdown_source
+        self._is_markdown = False
         self.label.set_html(markup)
         self._apply_link_color()
         self._sync_height()
@@ -327,14 +327,10 @@ class RichTextView(ContextMenuMixin, SurfacePanel):
 
         Resolved even when a host pinned a point/pixel size: the family and
         the scale factor still come from the bus, only the size is pinned.
-        A markdown pane must ALSO re-convert: its HTML carries the conversion
-        document's absolute font size, so changing only the destination font
-        would leave every block at the old size.
+        Markdown needs no re-conversion here: it was parsed into the live
+        document with relative sizes, so `set_rich_font` moves it too.
         """
         self._apply_body_font()
-        if self._markdown_source is not None:
-            source = self._markdown_source
-            self._set_markup(self._markdown_html(source), markdown_source=source)
 
     # -- geometry -------------------------------------------------------
 

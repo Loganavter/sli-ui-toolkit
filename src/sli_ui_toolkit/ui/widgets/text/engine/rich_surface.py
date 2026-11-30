@@ -68,6 +68,19 @@ class RichDocumentSurface:
         self._caret_placed = True
         self._apply_width()
 
+    def set_markdown(self, markdown: str) -> None:
+        """Parse markdown into THIS document, at its own default font.
+
+        No HTML round-trip: converting through a temporary document would
+        bake that document's font size into every block, then override this
+        pane's font (owner report 2026-12-01). Headings stay relative to the
+        document font here, so a later `set_font` scales them too.
+        """
+        self._document.setMarkdown(str(markdown))
+        self._cursor = QTextCursor(self._document)
+        self._caret_placed = True
+        self._apply_width()
+
     def set_font(self, font: QFont) -> None:
         """Body font for text the HTML does not style itself."""
         self._font = QFont(font)

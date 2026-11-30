@@ -419,6 +419,14 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
         self.relayout_rich()
         self._notify_selection()
 
+    def set_rich_markdown(self, markdown: str) -> None:
+        """Document mode: parse markdown straight into the rich document."""
+        if self._rich is None:
+            self.set_rich_html("")  # creates the surface with font, inset and link colour
+        self._rich.set_markdown(markdown)
+        self.relayout_rich()
+        self._notify_selection()
+
     def set_rich_link_color(self, color) -> None:
         """Link colour for the rich surface; `None` keeps Qt's palette link colour."""
         self._rich_link_color = color
