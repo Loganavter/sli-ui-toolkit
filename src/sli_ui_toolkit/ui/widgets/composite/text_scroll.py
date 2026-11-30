@@ -140,15 +140,37 @@ class TextScrollArea(QScrollArea):
         """Content y of a heading anchor (``None`` when absent/not a document)."""
         return self.text_widget.anchor_y(anchor)
 
-    def scroll_to_anchor(self, anchor: str) -> bool:
-        """Scroll so ``anchor``'s heading sits at the top (``False`` when the
-        anchor is unknown)."""
+    def scroll_to_anchor(self, anchor: str) -> int | None:
+        """Scroll so ``anchor``'s heading sits at the top.
+
+        Returns the anchor's content y (the same value
+        :meth:`Text.scroll_to_anchor` reports; ``None`` when the anchor is
+        unknown) and performs the scroll itself - ``Text`` never scrolls, this
+        host does, clamped to its own range.
+        """
         y = self.text_widget.anchor_y(anchor)
         if y is None:
-            return False
+            return None
         bar = self.verticalScrollBar()
         bar.setValue(min(max(0, y), bar.maximum()))
-        return True
+        return y
+
+    def copy(self) -> bool:
+        """Copy the hosted selection and end the gesture (``Text.copy_selection``)."""
+        return self.text_widget.copy_selection()
+
+    def selected(self, *, as_source: bool = False) -> str:
+        """Selected text through the hosted surface.
+
+        ``as_source=True`` is the document's source-markdown slice (document
+        mode only, per the one selection protocol); every other case is the
+        visible plain text.
+        """
+        if as_source and self.is_document():
+            source = self.text_widget.source_markdown()
+            if source:
+                return self.text_widget.selected_markdown(source)
+        return self.text_widget.selectedText()
 
     def canvas(self):
         """The painted surface (line math, gutter map, folds, hit-testing)."""

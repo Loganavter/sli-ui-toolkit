@@ -46,6 +46,11 @@ class ContextMenuMixin:
     ) -> tuple[tuple[ContextMenuEntry, ...], TriggeredCallback]:
         """Entries plus their trigger handler for this widget's right-click menu.
 
+        Copy / Select all rows a widget offers must call that widget's own
+        selection API (``copy()`` / ``copy_selection()`` / ``selectAll()``),
+        never write the clipboard or the selection state from the builder - one
+        copy rule for every surface (clipboard + the selection gesture ends).
+
         Return an empty entry tuple when the widget has nothing to offer for
         this click: the mixin then falls through to Qt's default behaviour
         instead of showing an empty popup.

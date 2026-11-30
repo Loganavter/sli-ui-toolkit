@@ -564,10 +564,30 @@ class ConsoleView(ContextMenuMixin, QWidget):
             parts.append(source[start:end])
         return "\n".join(parts)
 
-    def copy(self) -> None:
+    def copy(self) -> bool:
+        """Copy the selection to the clipboard and end the selection gesture.
+
+        Same rule as ``Text.copy_selection``: the copy action drops the wash,
+        so a console does not keep a stale selection painted after the menu (or
+        Ctrl+C) has done its job. Returns ``False`` when nothing is selected -
+        no clipboard write happens in that case.
+        """
         selected = self.selected_text()
-        if selected:
-            QGuiApplication.clipboard().setText(selected)
+        if not selected:
+            return False
+        QGuiApplication.clipboard().setText(selected)
+        self._clear_selection()
+        self.update()
+        return True
+
+    def selected(self, *, as_source: bool = False) -> str:
+        """Selected visible plain text (the shared surface read).
+
+        ``as_source`` is part of the one selection protocol every text surface
+        exposes; a console log has no source form (its lines ARE plain text), so
+        both spellings return the same visible selection.
+        """
+        return self.selected_text()
 
     # -- event overrides ----------------------------------------------------
 
