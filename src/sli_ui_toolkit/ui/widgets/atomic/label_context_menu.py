@@ -34,10 +34,44 @@ COPY_ACTION_ID = "label.copy"
 SELECT_ALL_ACTION_ID = "label.select_all"
 
 
+def _surface_copy(surface) -> bool:
+    """Copy through the surface's own copy API.
+
+    ``Text`` (and every engine surface) exposes ``copy_selection()``: calling it
+    is the ONE copy rule (clipboard write + the selection gesture ends), so this
+    module must never set the clipboard itself for such a surface. A bare
+    ``QLabel`` has no such method - the label branch below IS its canonical
+    implementation.
+    """
+    copy_selection = getattr(surface, "copy_selection", None)
+    if callable(copy_selection):
+        return bool(copy_selection())
+    selected = surface.selectedText()
+    if not selected:
+        return False
+    QGuiApplication.clipboard().setText(selected)
+    # Copy ends the selection gesture (one rule for every selectable text surface).
+    surface.setSelection(0, 0)
+    return True
+
+
+def _surface_select_all(surface) -> None:
+    """Select everything through the surface's own API (``Text.selectAll``)."""
+    select_all = getattr(surface, "selectAll", None)
+    if callable(select_all):
+        select_all()
+        return
+    surface.setSelection(0, len(surface.text()))
+
+
 def build_label_menu(
     label: QLabel,
 ) -> tuple[tuple[ContextMenuEntry, ...], TriggeredCallback]:
     """Build the default Copy / Select-all entries for ``label``.
+
+    ``label`` is duck-typed: ``Text`` passes itself too (it mirrors the label
+    selection API), and the entries route through that surface's own
+    ``copy_selection`` / ``selectAll`` instead of re-implementing copy here.
 
     Returns the entry tuple plus the matching ``on_triggered`` callback.
     Plain English defaults only -- the toolkit ships no app translations.
@@ -50,14 +84,9 @@ def build_label_menu(
 
     def on_triggered(action_id: str, _data: object) -> None:
         if action_id == COPY_ACTION_ID:
-            selected = label.selectedText()
-            if selected:
-                QGuiApplication.clipboard().setText(selected)
-                # Copy ends the selection gesture (one rule for every
-                # selectable text surface — see Text.copy_selection).
-                label.setSelection(0, 0)
+            _surface_copy(label)
         elif action_id == SELECT_ALL_ACTION_ID:
-            label.setSelection(0, len(label.text()))
+            _surface_select_all(label)
 
     entries: tuple[ContextMenuEntry, ...] = (
         ContextMenuAction(

@@ -20,6 +20,7 @@ from sli_ui_toolkit.ui.widgets.atomic.label_context_menu import (
     build_label_menu,
 )
 from sli_ui_toolkit.ui.widgets.atomic.text_labels import Label
+from sli_ui_toolkit.ui.widgets.composite.console_view import ConsoleView
 from sli_ui_toolkit.widgets import Text
 
 MD = "# Title\n\n- **one** — first.\n- **two** — second.\n"
@@ -148,3 +149,23 @@ def test_plain_text_menu_copy_clears_the_selection(qapp, qtbot):
     on_triggered(COPY_ACTION_ID, None)
     assert QGuiApplication.clipboard().text() == "this"
     assert widget.hasSelectedText() is False
+
+
+def test_console_copy_clears_the_selection(qapp, qtbot):
+    """The console is the fourth selectable surface: its ``copy`` ends the
+    gesture too and reports whether anything was copied."""
+    view = ConsoleView()
+    qtbot.addWidget(view)
+    view.append("copy this fragment")
+    view.select_all()
+    assert view.selected_text() == "copy this fragment"
+
+    QGuiApplication.clipboard().setText("<stale clipboard>")
+    assert view.copy() is True
+    assert QGuiApplication.clipboard().text() == "copy this fragment"
+    assert view.selected_text() == ""
+
+    # Nothing selected: no clipboard write, honest ``False``.
+    QGuiApplication.clipboard().setText("<stale clipboard>")
+    assert view.copy() is False
+    assert QGuiApplication.clipboard().text() == "<stale clipboard>"
