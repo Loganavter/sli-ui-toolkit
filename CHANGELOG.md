@@ -20,6 +20,17 @@
 
 ### Changed
 
+- **One selection contract on the composite surfaces.** `ConsoleView.copy()` now returns `bool` and ends the selection
+  gesture (it used to return nothing and leave the wash painted after Copy / Ctrl+C); `ConsoleView.selected()`,
+  `TextScrollArea.copy()` and `TextScrollArea.selected()` expose the same surface read used everywhere else,
+  including `as_source=True` for a source-markdown slice in document mode. `TextScrollArea.scroll_to_anchor()` now
+  returns `int | None` exactly like `Text.scroll_to_anchor` (the anchor's content y, `None` when absent) while still
+  performing the clamped scroll. `build_label_menu` routes Copy / Select all through the surface's own
+  `copy_selection()` / `selectAll()` rather than writing the clipboard itself; the bare `QLabel` branch remains that
+  surface's canonical implementation. Tests: `tests/test_text_scroll_contract.py` (new, anchor parity + scroll,
+  copy/selected), plus new assertions in the console, label-menu and copy-gesture suites. Investigation:
+  `inv-toolkit-text-contract-2026-12-01`.
+
 - **`ConsoleView` paints through the shared text engine — the fourth text painter is gone.** The console kept its
   own word wrapper (per-character `QFontMetrics.horizontalAdvance`), its own visual-row table, its own selection
   rects and `painter.drawText` per row, with a fresh `QFont` per bold line: a second text painter beside
