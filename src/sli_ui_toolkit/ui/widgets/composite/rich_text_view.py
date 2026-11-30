@@ -309,12 +309,19 @@ class RichTextView(ContextMenuMixin, SurfacePanel):
         self._sync_height()
 
     def _body_font(self) -> QFont:
-        """The pane's body face: the ``body`` variant size, or a host-pinned one."""
-        spec = get_text_variant("body")
-        font = ui_font(pixel_size=self._pixel_size or spec.pixel_size)
+        """The pane's body face: one design-space size, resolved through `ui_font`.
+
+        Both host pins are design values. A point size used to be applied with
+        a raw `setPointSizeF` AFTER `ui_font` had resolved the pixel size, so
+        it bypassed `UiScale` entirely - one pane could grow on a scale change
+        while a point-pinned pane stayed put (investigation
+        `inv-toolkit-text-contract-2026-12-01`). Resolve either unit through
+        the same entry point so there is still exactly one size channel.
+        """
         if self._font_point_size is not None:
-            font.setPointSizeF(self._font_point_size)
-        return font
+            return ui_font(point_size=self._font_point_size)
+        spec = get_text_variant("body")
+        return ui_font(pixel_size=self._pixel_size or spec.pixel_size)
 
     def _apply_body_font(self) -> None:
         engine = self.label.canvas()

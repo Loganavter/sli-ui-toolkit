@@ -377,3 +377,23 @@ def test_the_pane_menu_entries_perform_the_copy_actions(qapp):
 
     on_triggered(ids[2], None)
     assert QGuiApplication.clipboard().text() == view.toPlainText()
+
+
+def test_a_host_point_pin_follows_the_scale(qapp):
+    """`setFontPointSize` states a DESIGN size; it is not a raw QFont override."""
+    from sli_ui_toolkit.managers import UiScale
+
+    view = _view(qapp)
+    view.setFontPointSize(12.0)  # 12 pt = 16 px at 1.0
+    view.setText("body")  # creates the rich surface
+    before = QFontInfo(_canvas(view)._rich.document().defaultFont()).pixelSize()
+    scale = UiScale.get_instance()
+    old = scale.factor()
+    try:
+        scale.set_factor(1.5)
+        qapp.processEvents()
+        after = QFontInfo(_canvas(view)._rich.document().defaultFont()).pixelSize()
+        assert before == 16
+        assert after == 24, f"the point pin bypassed UiScale: {before} -> {after}"
+    finally:
+        scale.set_factor(old)
