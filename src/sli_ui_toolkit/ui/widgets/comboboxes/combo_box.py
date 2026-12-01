@@ -163,15 +163,29 @@ class ComboBox(Button):
         # factor forwarded below is a no-op.
         super().on_scale_changed(1.0)
         self.updateGeometry()
-        # Row height is font-metrics + scale, so an open list must re-derive
-        # its card height/rows or the text grows under a stale popup.
+        # Row height follows the trigger's live field height (and its font
+        # floor), so an open list must re-derive its card height/rows instead
+        # of leaving a stale popup behind a resized button.
         self._refresh_open_overlay()
         self._sync_field_tooltip()
         self.update()
 
     def _item_height(self) -> int:
+        """The dropdown row's pitch: the TRIGGER's live drawn field height.
+
+        The button is the single source of height. Its own row box
+        (``field_row_rect``) and every pooled dropdown row
+        (``RowPool.rebind(row_height=...)``) read this one number, so a row
+        continues the button instead of sitting on top of it like a separate
+        surface (owner report 2026-12-01: a 26 px hover band under a 31 px
+        trigger, 2 px missing above and 3 px below).
+
+        A font that does not fit the trigger still raises the row. There is
+        deliberately no standalone fixed floor that could disagree with the
+        button the row is supposed to continue.
+        """
         return max(
-            scaled_px(28),
+            self.field_rect().height(),
             QFontMetrics(paint_font(self)).height()
             + scaled_px(self.ITEM_VERTICAL_PADDING),
         )
