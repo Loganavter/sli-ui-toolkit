@@ -42,12 +42,10 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QPoint, QRect, QSize, Qt
-from PySide6.QtGui import QFontMetrics
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
 from sli_ui_toolkit.managers import UiScale, scaled_px
-from sli_ui_toolkit.ui.managers.ui_font import paint_font
 from sli_ui_toolkit.ui.widgets.composite.base_flyout import BaseFlyout
 from sli_ui_toolkit.ui.widgets.helpers import (
     calculate_anchored_dropdown_geometry,
@@ -112,11 +110,12 @@ def test_popup_height_is_visible_rows_times_the_one_row_height(qtbot):
     overlay = combo._overlay
 
     item_h = combo._item_height()
-    assert item_h == max(
-        scaled_px(28),
-        QFontMetrics(paint_font(combo)).height() + scaled_px(combo.ITEM_VERTICAL_PADDING),
-    ), "the row height must be the font-driven formula, not a literal"
-    assert item_h > scaled_px(28), "fixture must exercise the font-driven branch, not the 28 px floor"
+    # The dropdown row CONTINUES the trigger button (owner, 2026-12-01): one height source, no separate
+    # scaled-28 formula. The old assertion pinned that obsolete floor and was retired with it.
+    assert item_h == combo.field_rect().height(), (
+        "the row height must be the trigger's live drawn height, not a second formula"
+    )
+    assert item_h > scaled_px(28), "fixture must still exercise a trigger taller than the old floor"
     assert combo.maxVisibleItems() == VISIBLE, "fixture must leave the default 12"
 
     list_h = VISIBLE * item_h
@@ -137,7 +136,7 @@ def test_popup_height_is_visible_rows_times_the_one_row_height(qtbot):
     assert [idx for idx, _ in rows] == [0, 1, 2]
     for visible_pos, (_, rect) in enumerate(rows):
         assert rect.y() == visible_pos * item_h, "row pitch must be the row height"
-        assert rect.height() == item_h, "a row must fill one pitch, not the 33 px field height"
+        assert rect.height() == item_h, "a row must fill one pitch, continuing the trigger button"
     assert rows[-1][1].bottom() + 1 == list_h, "the last row must end at the list's bottom edge"
 
     host.close()

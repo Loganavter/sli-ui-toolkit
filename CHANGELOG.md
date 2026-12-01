@@ -32,6 +32,15 @@
 
 ### Changed
 
+- **A combo dropdown row now continues its trigger button.** `ComboBox._item_height()` derives the row pitch from the
+  trigger's live drawn field height instead of a separate `scaled_px(28)` floor; font metrics remain only a floor for
+  unusually large text. `_SlotBgLayer` paints the hover/pressed/focus-row wash over the full cell, removing the
+  asymmetric 1 px inset that made the highlight read as a surface floating above the button. All consumers (anchored
+  popup row, card height, scrollbar, `RowPool`) read the one height. Tests: `tests/test_combo_row_seamless.py` (new,
+  geometry at 1.0/1.5/2.0 and a host-resized trigger, painted hover band in both themes, current-index ring) and the
+  updated `tests/test_combo_popup_geometry.py` (the old `scaled_px(28)` assertion retired). Owner report 2026-12-01:
+  the button is 31 px while the hover zone was 26 px, so the list looked like an interface laid over the button.
+
 - **One selection contract on the composite surfaces.** `ConsoleView.copy()` now returns `bool` and ends the selection
   gesture (it used to return nothing and leave the wash painted after Copy / Ctrl+C); `ConsoleView.selected()`,
   `TextScrollArea.copy()` and `TextScrollArea.selected()` expose the same surface read used everywhere else,
