@@ -207,6 +207,26 @@ def resolve_button_background(
         ]
         return theme_layers, border
 
+    # A custom resolve_bg (e.g. top_tab) already composes CHECKED/HOVERED
+    # itself: its full-state result IS the checked plate. The generic path
+    # below would append a HOVERED-only overlay on top and paint the
+    # unchecked-hover colour over it (owner 2026-12-01: the active tab
+    # darkened on hover). Keep the resolver's checked/checked-hover fidelity
+    # for that plate even when a hover_color or ambient group stack is
+    # present. Token-prefix variants, custom backgrounds and PRESSED keep
+    # their existing compose layers.
+    if (
+        use_variant_checked
+        and variant.resolve_bg is not None
+        and ButtonState.PRESSED not in states
+    ):
+        theme_layers = [
+            c
+            for c in resolve_background_layers(variant, states, tm)
+            if c.alpha() > 0
+        ]
+        return theme_layers, border
+
     # CHECKED with custom hover_color or stack: checked overlay on base, then
     # the same compose hover rules as unchecked regions.
     if use_variant_checked:

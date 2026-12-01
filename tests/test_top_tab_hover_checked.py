@@ -1,0 +1,130 @@
+"""Real-palette gate: a CHECKED top tab must not borrow the unchecked-hover plate.
+
+Owner 2026-12-01: the active folder tab was mid-grey, but pointing at it made it
+dark "like an inactive button under the cursor". The dark colour came from the
+generic HOVERED-only overlay being stacked on a resolver-owned checked plate.
+These tests exercise the shipped light/dark palettes, never hardcoded hex values.
+"""
+
+from __future__ import annotations
+
+import pytest
+from PySide6.QtGui import QColor
+
+from sli_ui_toolkit import FLUENT_DARK, FLUENT_LIGHT, ThemeManager
+from sli_ui_toolkit.ui.widgets.buttons.layers.background import (
+    BgResolveParams,
+    resolve_button_background,
+)
+from sli_ui_toolkit.ui.widgets.buttons.state import ButtonState
+from sli_ui_toolkit.ui.widgets.buttons.variants import get_variant
+from sli_ui_toolkit.ui.widgets.composite.top_tab_bar.variant import (
+    register_top_tab_variant,
+)
+
+register_top_tab_variant()
+
+_CHECKED = frozenset({ButtonState.CHECKED})
+_CHECKED_HOVERED = frozenset({ButtonState.CHECKED, ButtonState.HOVERED})
+_HOVERED = frozenset({ButtonState.HOVERED})
+
+_THEMES = ("light", "dark")
+
+
+def _palette(qapp, theme: str) -> ThemeManager:
+    """Register the SHIPPED palettes; the harness has no default registration."""
+    tm = ThemeManager.get_instance()
+    tm.register_palettes(FLUENT_LIGHT, FLUENT_DARK)
+    tm.set_theme(theme, qapp, await_ripples=False)
+    return tm
+
+
+def _plate(states, variant, tm: ThemeManager, **kwargs) -> list[QColor]:
+    layers, _border = resolve_button_background(
+        BgResolveParams(states=states, variant=variant, **kwargs), tm
+    )
+    return layers
+
+
+# stack+group is the compose path where the HOVERED-only overlay used to be
+# appended over the checked plate (no override/custom bg, no hover_color).
+_STACK = dict(
+    hover_compose="stack",
+    group="tabs",
+    region_id="tab",
+    hovered_region_id="tab",
+)
+
+
+@pytest.mark.parametrize("theme", _THEMES)
+def test_active_hovered_tab_uses_checked_hover_not_unchecked_hover(qapp, theme):
+    tm = _palette(qapp, theme)
+    variant = get_variant("top_tab")
+    assert variant.resolve_bg is not None, "top_tab must own its state composition"
+
+    hover = QColor(tm.get_color("button.toggle.background.hover")).name()
+    checked = QColor(tm.get_color("button.toggle.background.checked")).name()
+    checked_hover = QColor(tm.get_color("button.toggle.background.checked.hover")).name()
+    assert hover not in (checked, checked_hover), "state colours must differ for this gate"
+
+    layers = _plate(_CHECKED_HOVERED, variant, tm, **_STACK)
+    assert layers, "a selected tab must paint a plate"
+    assert layers[-1].name() != hover, (
+        f"active+hovered tab painted the unchecked-hover plate {layers[-1].name()}"
+    )
+    assert layers[-1].name() in (checked, checked_hover), (
+        f"active+hovered tab {layers[-1].name()} is neither checked {checked} "
+        f"nor checked-hover {checked_hover}"
+    )
+
+
+@pytest.mark.parametrize("theme", _THEMES)
+def test_active_hovered_tab_plain_compose_uses_checked_hover(qapp, theme):
+    tm = _palette(qapp, theme)
+    variant = get_variant("top_tab")
+    checked = QColor(tm.get_color("button.toggle.background.checked")).name()
+    checked_hover = QColor(tm.get_color("button.toggle.background.checked.hover")).name()
+
+    layers = _plate(_CHECKED_HOVERED, variant, tm)
+    assert layers and layers[-1].name() in (checked, checked_hover), (
+        "the resolver's CHECKED+HOVERED result must be a checked-state colour"
+    )
+
+
+@pytest.mark.parametrize("theme", _THEMES)
+def test_active_hovered_tab_ignores_app_hover_color(qapp, theme):
+    tm = _palette(qapp, theme)
+    variant = get_variant("top_tab")
+    hover = QColor(tm.get_color("button.toggle.background.hover"))
+    checked = QColor(tm.get_color("button.toggle.background.checked")).name()
+    checked_hover = QColor(tm.get_color("button.toggle.background.checked.hover")).name()
+
+    layers = _plate(_CHECKED_HOVERED, variant, tm, hover_color=hover)
+    assert layers and layers[-1].name() != hover.name(), (
+        "an app-provided hover colour must not repaint a checked plate dark"
+    )
+    assert layers[-1].name() in (checked, checked_hover)
+
+
+@pytest.mark.parametrize("theme", _THEMES)
+def test_inactive_hovered_tab_keeps_unchecked_hover(qapp, theme):
+    tm = _palette(qapp, theme)
+    variant = get_variant("top_tab")
+    hover = QColor(tm.get_color("button.toggle.background.hover")).name()
+
+    layers = _plate(_HOVERED, variant, tm, **_STACK)
+    assert layers and layers[-1].name() == hover, (
+        "the inactive hover affordance must not regress"
+    )
+
+
+@pytest.mark.parametrize("theme", _THEMES)
+def test_active_idle_tab_keeps_surface_plate(qapp, theme):
+    tm = _palette(qapp, theme)
+    variant = get_variant("top_tab")
+    surface = QColor(tm.get_color("surface.background")).name()
+
+    layers = _plate(_CHECKED, variant, tm)
+    assert layers and layers[-1].name() == surface, (
+        "the (correct) idle selected plate must stay unchanged"
+    )
