@@ -89,7 +89,13 @@ class _SlotBgLayer(Layer):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QBrush(tm.get_color("list_item.background.hover")))
-        p.drawRoundedRect(ctx.rect.toRect().adjusted(0, 1, 0, -1), 6, 6)
+        # The wash IS the row's cell: no fixed vertical inset. The old
+        # ``adjusted(0, 1, 0, -1)`` shrank only the highlight (2 px above, 3 px
+        # below in the owner's build) while the row itself kept its full pitch,
+        # so the band read as a surface laid over the trigger rather than its
+        # continuation (owner report 2026-12-01). The rounded corners stay;
+        # the current-index ring paints its own crisp inset inside this rect.
+        p.drawRoundedRect(ctx.rect.toRect(), 6, 6)
 
 
 class _CurrentIndexRingLayer(Layer):
