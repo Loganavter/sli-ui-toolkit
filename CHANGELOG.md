@@ -192,6 +192,15 @@
 
 ### Fixed
 
+- **Hovering the ACTIVE top tab no longer turns it into a dark, disabled-looking button.** Owner screenshots
+  (2026-12-01): the selected tab's mid-grey plate went dark under the pointer. The plate was correct —
+  `top_tab`'s resolver returns `surface.background` for CHECKED — but `compose_background` then stacked a
+  HOVERED-only layer (`button.toggle.background.hover`, dark #4a4a4a) over it. A custom resolver that already
+  composes CHECKED/HOVERED now keeps its own full-state plate; `top_tab` uses the shipped
+  `button.toggle.background.checked.hover` token when checked and hovered, with fail-open preserved. Token-prefix
+  variants, custom backgrounds, PRESSED layers, ghost close buttons and multi-region buttons keep their paths.
+  Tests: `tests/test_top_tab_hover_checked.py` (new, real light/dark palettes; red-before 6 failed / 4 passed on base).
+
 - **A log pane that was laid out while hidden no longer keeps that layout until the next line arrives.** Owner report
   (2026-11-28, the Logs tab): on the first show the restored console came up with a wrap and a scroll range built for a
   viewport it did not have — the scrollbar thumb implied far more text than existed, the wrapped rows were chopped
