@@ -69,7 +69,12 @@ def test_a_widget_without_the_hook_keeps_its_own_tooltip(qapp):
         widget.deleteLater()
 
 
-def test_an_empty_per_point_answer_falls_back_to_the_widget_line(qapp):
+def test_an_empty_per_point_answer_means_NO_tooltip_here(qapp):
+    """`""` is an answer, not a hole: a region that states nothing must not inherit the widget's line.
+
+    Owner, 2026-12-02: the "..." and the progress badge carry no fact worth a tooltip, and the row's own line (the job
+    state) repeating there is noise. `None` is the fallback answer; an empty string suppresses the tooltip.
+    """
     from sli_ui_toolkit.ui.widgets.atomic.tooltips import _resolve_tooltip_text
 
     class _Silent(_Plain):
@@ -77,6 +82,20 @@ def test_an_empty_per_point_answer_falls_back_to_the_widget_line(qapp):
             return ""
 
     widget = _Silent()
+    try:
+        assert _resolve_tooltip_text(widget, _tooltip_event(widget, 5, 5)) == ""
+    finally:
+        widget.deleteLater()
+
+
+def test_a_none_answer_falls_back_to_the_widget_line(qapp):
+    from sli_ui_toolkit.ui.widgets.atomic.tooltips import _resolve_tooltip_text
+
+    class _Defer(_Plain):
+        def tooltip_at(self, point):
+            return None
+
+    widget = _Defer()
     try:
         assert _resolve_tooltip_text(widget, _tooltip_event(widget, 5, 5)) == "plain line"
     finally:

@@ -70,30 +70,36 @@ def _point_in(watched, event):
     return raw.toPoint() if hasattr(raw, "toPoint") else raw
 
 
-def _per_point_tooltip(watched, point) -> str:
-    """A widget that states facts PER POINT answers for itself (`tooltip_at(point)`), else "".
+def _per_point_tooltip(watched, point):
+    """A widget that states facts PER POINT answers for itself (`tooltip_at(point)`).
 
     One widget can carry several facts: a queue row is ONE Button whose thumbnail, title, resolution line, path, folder
     glyph and "..." are its REGIONS, and the owner asked for each of them to state its own fact (2026-12-02: the path
-    button must show the full path, the resolution button the resolution). Qt's tooltip is per WIDGET, and this
-    application-wide interceptor used to answer `widget.toolTip()` for every point of such a control - so a row written
-    to state one fact per region showed the SAME line everywhere. The convention is one method: a widget that defines
-    `tooltip_at(point)` is asked first, and its empty answer falls back to the widget's own tooltip.
+    button must show the full path, the resolution button the resolution - and the "..." and the progress badge state
+    NOTHING, a tooltip there only repeats what is on screen). Qt's tooltip is per WIDGET, and this application-wide
+    interceptor used to answer `widget.toolTip()` for every point of such a control - so a row written to state one
+    fact per region showed the SAME line everywhere. The convention is one method and two answers:
+
+    * `None` - this widget/hook has nothing to say, fall back to `widget.toolTip()`;
+    * a string (EMPTY INCLUDED) - this is the answer for this point, and an empty string means "no tooltip here", which
+      the interceptor must honour instead of falling back.
     """
     hook = getattr(watched, "tooltip_at", None)
     if not callable(hook) or point is None:
-        return ""
+        return None
     try:
         text = hook(point)
     except Exception:
-        return ""
-    return str(text or "")
+        return None
+    if text is None:
+        return None
+    return str(text)
 
 
 def _resolve_tooltip_text(watched, event) -> str:
     if event.type() == QEvent.Type.ToolTip:
         per_point = _per_point_tooltip(watched, _point_in(watched, event))
-        if per_point:
+        if per_point is not None:
             return per_point
     if _is_tab_bar_like(watched) and event.type() == QEvent.Type.ToolTip:
         raw = event.pos() if hasattr(event, "pos") else None
@@ -175,12 +181,13 @@ class _ApplicationTooltipInterceptor(QObject):
         if t == QEvent.Type.Enter:
             if _should_handle_tooltip_widget(watched):
                 # The hand-over while a session is live: the fact under the cursor, not only the widget's own line.
-                per_point = ""
+                per_point = None
                 try:
                     per_point = _per_point_tooltip(watched, watched.mapFromGlobal(QCursor.pos()))
                 except Exception:
-                    per_point = ""
-                text = per_point or (watched.toolTip() if hasattr(watched, "toolTip") else "")
+                    per_point = None
+                text = per_point if per_point is not None else (
+                    watched.toolTip() if hasattr(watched, "toolTip") else "")
                 if text and PathTooltip.get_instance().session_active():
                     PathTooltip.get_instance().show_tooltip(
                         QCursor.pos(), text, delay_ms=0
