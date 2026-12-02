@@ -336,6 +336,11 @@ class ButtonRow:
     # painted text on every language change; the key wins over ``text`` on each
     # retranslate and a miss paints the key itself (never silent English).
     text_key: str | None = None
+    #: The face this ROW is painted in, or ``None`` for the UI face (``ui_font()``). A palette needs a mono column for
+    #: numbers that must not jitter, and a row is the only place that can say so: the button paints its rows itself.
+    #: Resolved through `ui_font(family=...)`, so it takes a family name this host actually has - a typo falls back
+    #: silently, which is why a host should pass a face it registered (RVE registers Fira Mono from its own files).
+    family: str | None = None
 
 
 @dataclass
@@ -512,7 +517,7 @@ class RowsContent(Content):
         if self.compact or self.has_wrap:
             heights = []
             for row in self.rows:
-                f = ui_font(pixel_size=row.size, bold=(row.weight == "bold"))
+                f = ui_font(pixel_size=row.size, bold=(row.weight == "bold"), family=row.family)
                 fm = QFontMetrics(f)
                 if getattr(row, "wrap", False):
                     lines = wrapped_line_count(f, row.text or "", padded.width())
@@ -547,7 +552,7 @@ class RowsContent(Content):
         """
         total = 0
         for row in self.rows:
-            f = ui_font(pixel_size=row.size, bold=(row.weight == "bold"))
+            f = ui_font(pixel_size=row.size, bold=(row.weight == "bold"), family=row.family)
             fm = QFontMetrics(f)
             if getattr(row, "wrap", False):
                 lines = wrapped_line_count(f, row.text or "", width)
@@ -571,7 +576,7 @@ class RowsContent(Content):
         y: int,
         height: int,
     ) -> _ResolvedRow:
-        f = ui_font(pixel_size=row.size, bold=(row.weight == "bold"))
+        f = ui_font(pixel_size=row.size, bold=(row.weight == "bold"), family=row.family)
         if row.color:
             color = row.color
         else:

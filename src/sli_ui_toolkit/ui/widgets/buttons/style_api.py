@@ -433,6 +433,7 @@ class _ButtonStyleApi:
                     ui_font(
                         pixel_size=getattr(row, "size", None),
                         bold=(getattr(row, "weight", "normal") == "bold"),
+                        family=getattr(row, "family", None),
                     )
                 )
                 widths.append(measure_text_width(fm, getattr(row, "text", "") or ""))

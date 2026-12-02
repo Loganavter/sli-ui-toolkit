@@ -43,9 +43,17 @@ btn.clicked.connect(
 rows = [
     ButtonRow(text='Title', size=14, weight='bold'),
     ButtonRow(text='Subtitle', size=11),
+    ButtonRow(text='1 234 frames', size=11, family='mono'),   # a fixed-pitch column for numbers
 ]
 btn = Button(rows=rows, toggle=True, size=(60, 50))
 ```
+
+`ButtonRow.family` names the face that row is painted in, or `None` for the UI face. It takes a registered ROLE
+(`UiFont.register_role("mono", <a face this host has>)`) or a literal family name; a role is the durable form, because
+a literal that this machine does not have resolves to the proportional UI face with identical metrics - silently.
+Registration warns once when the face does not resolve exactly, and `require_fixed_pitch=True` warns when it resolves
+but is proportional. The field is the LAST field of the dataclass, so positional callers (`ButtonRow("Title", 14,
+"bold")`) keep their meaning.
 
 ### Button Regions
 

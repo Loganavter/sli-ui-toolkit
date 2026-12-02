@@ -4,6 +4,13 @@
 
 ### Added
 
+- **Font roles on `UiFont`, and `ButtonRow.family`.** `UiFont.register_role(name, family)` names a face once per
+  process and validates it at registration (`QFontInfo.exactMatch`, optional `fixedPitch`), so a missing face is
+  loud in the one place it is named instead of resolving silently to the proportional UI face; `ui_font(family=)`
+  resolves a registered role first and a literal family second, so nothing existing changes. `ButtonRow` gains
+  `family` (last field, positional callers unaffected) and all four row-font resolve sites - `_row_layout`,
+  `measure_height`, `_resolve_row`, `style_api._content_text_width` - go through it, so a mono column inside a
+  button measures and paints in the same face.
 - **`TextFacade` / `TextOptions`: one options contract for text surfaces.** `TextSize(value, unit)` states a size in
   design space (`pt` keeps its DPI meaning at every scale, `px` is already design pixels) and is resolved exactly once
   by `ui_font`; `TextOptions` declares content format (`plain|markdown|html|blocks|code`), variant, family,

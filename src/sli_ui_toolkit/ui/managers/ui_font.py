@@ -30,6 +30,7 @@ Host wiring (Improve-ImgSLI ``FontManager``)::
 
 from __future__ import annotations
 
+import logging
 import weakref
 from typing import Any, Optional
 
@@ -39,6 +40,8 @@ from PySide6.QtWidgets import QApplication, QWidget
 
 from sli_ui_toolkit.ui.managers.ui_metrics import UiMetrics
 from sli_ui_toolkit.ui.managers.ui_scale import UiScale
+
+_LOG = logging.getLogger(__name__)
 
 
 def _application_families() -> list[str]:
@@ -81,6 +84,8 @@ class UiFont(QObject):
         super().__init__()
         self._family_override: str | None = None
         self._event_filter_installed = False
+        #: name -> family, see `register_role`.
+        self._roles: dict[str, str] = {}
         # Live apply() wirings, keyed weakly by widget: re-applying to the
         # same widget first disconnects the previous resync instead of
         # stacking a duplicate (one font change then re-ran setFont N
@@ -150,6 +155,42 @@ class UiFont(QObject):
         # the ancestor chain, which may still hold the pre-apply face).
         return pin_font_size(font)
 
+    # -- font ROLES -----------------------------------------------------------------------------------------------
+    #
+    # A role is a NAME for a face ("mono") that a host registers once, so no call site has to carry a family string
+    # that may not exist on the machine: `ui_font(family="monospace")` resolves to the proportional UI face with
+    # byte-identical metrics on a host without that alias (measured 2026-12-02), i.e. a typo is silent. The registry
+    # validates at registration (`QFontInfo.exactMatch` / `fixedPitch`) and warns once, so the one place a face is
+    # named is also the one place a missing face is loud.
+
+    def register_role(self, name: str, family: str, *, require_fixed_pitch: bool = False) -> str:
+        """Register ``family`` under ``name`` and answer the family actually registered.
+
+        A family that does not resolve exactly is still registered (a host may know better than this process's font
+        database) but the mismatch is WARNED once, because the alternative is a silent proportional fallback painted
+        under a role whose whole purpose is a fixed-pitch column.
+        """
+        from PySide6.QtGui import QFontInfo
+
+        info = QFontInfo(QFont(family))
+        if not info.exactMatch():
+            _LOG.warning("font role %r: %r does not resolve exactly on this host (got %r) - it will paint as that",
+                         name, family, info.family())
+        elif require_fixed_pitch and not info.fixedPitch():
+            _LOG.warning("font role %r: %r resolves but is not fixed-pitch", name, family)
+        self._roles[str(name)] = str(family)
+        return str(family)
+
+    def role_family(self, name: str | None) -> str | None:
+        """The family registered under ``name``, or ``None`` when it is not a registered role."""
+        if not name:
+            return None
+        return self._roles.get(str(name))
+
+    def roles(self) -> dict[str, str]:
+        """A copy of the registry - for a host that wants to report what it registered."""
+        return dict(self._roles)
+
     def resolve(
         self,
         *,
@@ -174,7 +215,8 @@ class UiFont(QObject):
         scale = UiScale.get_instance()
         font = self.base_font()
         if family:
-            _set_ui_family(font, family, source=font)
+            # A registered ROLE resolves to its face here; anything else is a literal family and keeps working.
+            _set_ui_family(font, self._roles.get(str(family), family), source=font)
         if pixel_size is not None:
             font.setPixelSize(scale.scaled_px(pixel_size))
         elif point_size is not None:
