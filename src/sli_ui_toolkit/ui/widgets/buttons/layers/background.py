@@ -315,6 +315,13 @@ class BackgroundLayer(Layer):
             and region_rect is not None
             and (
                 region_rect != ctx.rect
+                # A region that declares its OWN SHAPE is a subregion even when its rect is the whole widget: its
+                # `path_fn` path is what it must be painted with. Leaving the path out painted such a region as a plain
+                # rounded rect while the ripple (which now clips to the same path) stayed inside the shape - the two
+                # layers disagreed about the same region. `tests/test_button_regions.py` asserted a local copy of this
+                # predicate that DID include the path (its own copy, never the layer's behaviour), which is how the
+                # divergence survived: the copy said True and the layer painted a rectangle.
+                or ctx.region_path is not None
                 or ctx.region_corner_radii is not None
             )
         )

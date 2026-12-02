@@ -621,10 +621,14 @@ def test_grouped_checked_does_not_leak_across_groups(qtbot):
     assert ButtonState.CHECKED not in button.region_states("run")
 
 
-def test_subregion_clip_applied_with_path_fn_without_rect_fn_hack(qtbot):
-    """Path clip in BackgroundLayer must be applied when path_fn is present even if rect_fn is omitted."""
-    from sli_ui_toolkit.ui.widgets.buttons.layers.background import BackgroundLayer
+def test_a_region_with_its_own_path_is_painted_with_it(qtbot):
+    """A `path_fn` region whose rect is the WHOLE widget must be painted with its path - measured in pixels.
 
+    The old test asserted a LOCAL COPY of the `is_subregion` predicate that included `region_path`; the layer's own
+    copy did not, so the copy said True while `BackgroundLayer` painted a plain rounded rect over the whole button (the
+    ripple layer, which clips to the path, then disagreed with the background). A predicate copied into a test cannot
+    fail when the layer diverges - this one paints and reads the corners.
+    """
     path = QPainterPath()
     path.addEllipse(10, 10, 20, 20)
 
@@ -640,24 +644,9 @@ def test_subregion_clip_applied_with_path_fn_without_rect_fn_hack(qtbot):
     )
     _show(button, qtbot)
 
-    layer = BackgroundLayer()
-    img = QImage(button.size(), QImage.Format.Format_ARGB32)
-    painter = QPainter(img)
-    ctx = button._make_context(painter)
-    scoped_list = list(button.iter_regions(ctx))
-
-    # is_subregion must evaluate to True because path_fn is present
-    backgrounds, border_color = layer._resolve(scoped_list[0], button.theme_manager)
-    region_rect = scoped_list[0].effective_rect
-    is_subregion = (
-        scoped_list[0].region_id is not None
-        and region_rect is not None
-        and (
-            region_rect != scoped_list[0].rect
-            or scoped_list[0].region_path is not None
-            or scoped_list[0].region_corner_radii is not None
-        )
-    )
-    painter.end()
-
-    assert is_subregion is True
+    image = button.grab().toImage()
+    centre = image.pixelColor(20, 20)
+    corner = image.pixelColor(2, 2)
+    assert centre.red() > 200 and centre.green() < 60, f"the path's centre is not painted: {centre.getRgb()}"
+    assert not (corner.red() > 200 and corner.green() < 60), (
+        f"the widget's corner is painted red: the region's own path was ignored ({corner.getRgb()})")
