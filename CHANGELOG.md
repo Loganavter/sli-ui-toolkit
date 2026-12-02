@@ -199,6 +199,17 @@
 
 ### Fixed
 
+- **The ripple is clipped to the shape the background fills, not to the region's rect.** Owner report (2026-12-02):
+  on the row's "..." region — a rounded plate with its own `corner_radii` — the wave painted the region's square
+  corners, so the ripple was not "equal to the button's actual area". `RippleLayer` clipped to the widget's uniform
+  `corner_radius` plus the region's plain fill rect, which ignores both per-corner widget radii larger than
+  `corner_radius` and a region's own `corner_radii`. It now builds one path with the same decision order as
+  `BackgroundLayer.draw`: the widget capsule (per-corner `corner_radii`, footer-aware, inset past the border stroke),
+  then the region's rounded rect when it has `corner_radii`, else its `path_fn` path, else the fill-only path, and a
+  plain rect only when the region has no shape of its own. Group ripples keep the united group rect (layout gaps
+  included) but now respect the widget capsule's rounding. Wave geometry (centre, radius growth, alpha) is unchanged.
+  Tests: `tests/test_button_ripple_geometry.py` (new, 5 painted-pixel tests; red-before 3 failed / 2 passed on base).
+
 - **Hovering the ACTIVE top tab no longer turns it into a dark, disabled-looking button.** Owner screenshots
   (2026-12-01): the selected tab's mid-grey plate went dark under the pointer. The plate was correct —
   `top_tab`'s resolver returns `surface.background` for CHECKED — but `compose_background` then stacked a
