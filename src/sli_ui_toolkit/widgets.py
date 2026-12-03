@@ -87,6 +87,7 @@ from sli_ui_toolkit.ui.widgets.text import (
     TextOptions,
     TextSize,
 )
+from sli_ui_toolkit.ui.widgets.composite.deck import DeckTile, TileDeck
 from sli_ui_toolkit.ui.widgets.composite import (
     python_line_spans,
     python_span_colors,
@@ -362,6 +363,8 @@ __all__ = [
     "MINIMAL_SCROLLBAR_WIDTH",
     "overlay_scrollbar_max_inset",
     "ScrollableComboBox",
+    "DeckTile",
+    "TileDeck",
     "ScrollableDialogPage",
     "SimpleOptionsFlyout",
     "Splitter",
