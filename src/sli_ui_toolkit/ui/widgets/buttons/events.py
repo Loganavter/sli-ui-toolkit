@@ -216,7 +216,10 @@ class _ButtonEvents:
     def mousePressEvent(self, event: QMouseEvent):
         if event.button() in (Qt.MouseButton.LeftButton, Qt.MouseButton.RightButton):
             region_id = self._region_at(event.position())
-            if self.isEnabled() and region_id is not None:
+            region = self._region_by_id(region_id)
+            # `ripple=False` is a region's own "no press wash" (a list row selects on the press; a wave over its
+            # contents only repaints them). Default True keeps every existing control animating.
+            if self.isEnabled() and region_id is not None and getattr(region, "ripple", True):
                 color_from, color_to = self._resolve_ripple_colors()
                 ripple = self.region_ripple(region_id) or self._ripple
                 ripple.trigger(

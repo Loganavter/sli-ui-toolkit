@@ -53,6 +53,10 @@ class ButtonRegion:
     hover_compose: str = "replace"
     # When True, paint base only (no hover/pressed/hover_color overlays).
     bg_locked: bool = False
+    # Press feedback: the ripple wave from the click. False keeps the press silent on THIS region (and on its group,
+    # whose ripple is shared) - a LIST row wants the selection immediately, not a 300 ms wash over its own contents,
+    # and the wash repaints whatever sits under it (an owner-reported flicker of a chip inside the row).
+    ripple: bool = True
     show_underline: bool | None = None
     underline_color: Any = None
     underline_thickness: float | None = None
