@@ -31,7 +31,7 @@ from __future__ import annotations
 from PySide6.QtCore import (QEasingCurve, QEvent, QObject, QParallelAnimationGroup, QPoint, QPropertyAnimation,
                             QRect, QSize, Qt, Signal)
 from PySide6.QtGui import QColor, QFontMetrics, QIcon, QPainter, QPen
-from PySide6.QtWidgets import QGraphicsOpacityEffect, QWidget
+from PySide6.QtWidgets import QApplication, QStyle, QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.ui_font import ui_font
@@ -333,10 +333,12 @@ class TileDeck(QWidget):
         self._columns = 5
         self._open: str | None = None
         self._animated = True
-        self._anims = QParallelAnimationGroup(self)
-        self._fade: QPropertyAnimation | None = None
-        self._fade_effect: QGraphicsOpacityEffect | None = None
-        #: Re-entrancy guard: `setGeometry` on a child asks the deck's layout to re-run while it already IS running.
+        #: ONE animation per tile, created once and RETARGETED. A parallel group that is `clear()`ed and refilled was
+        #: the first version and it is what produced `QAnimationGroup::animationAt: index is out of bounds`: a
+        #: `setFixedHeight` inside the relayout fired `resizeEvent`, which re-entered the layout and cleared the group
+        #: while it was starting. Nothing here is ever deleted mid-flight, so that class of warning cannot happen.
+        self._tile_anims: dict[str, QPropertyAnimation] = {}
+        #: Re-entrancy guard: a geometry change asks the deck's layout to re-run while it already IS running.
         self._place_guard = False
         connect_ui_metrics(self, lambda _axes=None: self._relayout(animate=False))
 
@@ -471,88 +473,97 @@ class TileDeck(QWidget):
         return QSize(0, self.sizeHint().height())
 
     def _relayout(self, *, animate: bool) -> None:
-        """Place every tile at its target - through geometry animations, or in one pass.
+        """Place every tile at its target - through its own geometry animation, or in one pass.
 
-        A tile that has NEVER been placed (a fresh `add_tile`) is set directly even while the others animate: an
-        animation from an unplaced widget's default rect would fly in from the top-left corner of the deck.
+        The guard covers the HEIGHT change too: `setFixedHeight` resizes this widget, `resizeEvent` asks for a layout,
+        and a layout started from inside a layout used to clear a running animation group (the `animationAt` warning,
+        measured 2026-12-03). One pass, one owner.
         """
-        targets = self.target_rects()
-        self._stop_animations()
-        for tile in self._tiles:
-            if tile.tile_id() == self._open:
-                tile._set_state("open")
-            elif self._open is not None:
-                tile._set_state("mini")
-            else:
-                tile._set_state("grid")
-        moving = bool(self._animated and animate and self.isVisible() and not self._place_guard)
+        if self._place_guard:
+            return
         self._place_guard = True
         try:
-            if moving:
-                for tile in self._tiles:
-                    target = targets.get(tile.tile_id())
-                    if target is None:
-                        continue
-                    start = tile.geometry()
-                    if start == target or start.isEmpty():
+            targets = self.target_rects()
+            for tile in self._tiles:
+                if tile.tile_id() == self._open:
+                    tile._set_state("open")
+                elif self._open is not None:
+                    tile._set_state("mini")
+                else:
+                    tile._set_state("grid")
+            moving = bool(self._animated and animate and self.isVisible() and self._duration_ms() > 0)
+            for tile in self._tiles:
+                target = targets.get(tile.tile_id())
+                if target is None:
+                    continue
+                anim = self._tile_anims.get(tile.tile_id())
+                if not moving or tile.geometry().isEmpty() or tile.geometry() == target:
+                    if anim is not None:
+                        anim.stop()
                         tile.setGeometry(target)
-                        continue
-                    self._anims.addAnimation(self._geometry_animation(tile, start, target))
-                if self._anims.animationCount():
-                    self._anims.start()
-            else:
-                for tile in self._tiles:
-                    target = targets.get(tile.tile_id())
-                    if target is not None:
+                    else:
                         tile.setGeometry(target)
+                    continue
+                anim = anim or self._tile_animation(tile)
+                if anim.state() == QPropertyAnimation.State.Running and anim.endValue() == target:
+                    # ALREADY HEADING THERE (`QWidgetAnimator`'s own dedupe): restarting a running animation to the
+                    # same end value is what makes a second click flash the frame.
+                    continue
+                # RETARGET: a resize or a second click mid-flight continues from where the tile IS. `start()` on a
+                # running animation is a NO-OP in Qt - the clock keeps its fraction and the tile jumps - so the stop
+                # is not politeness, it is the correctness (verified against Qt 6.12 and lxqt-panel/flameshot, which
+                # both retarget exactly this way).
+                anim.stop()
+                anim.setStartValue(tile.geometry())
+                anim.setEndValue(target)
+                anim.start()
+            tile = self.tile(self._open) if self._open is not None else None
+            if tile is not None:
+                self._fade_panel(tile, animate=moving)
+            self._sync_height()
         finally:
             self._place_guard = False
-        tile = self.tile(self._open) if self._open is not None else None
-        if tile is not None:
-            self._fade_panel(tile, animate=moving)
-        self._sync_height()
 
-    def _geometry_animation(self, tile: DeckTile, start: QRect, target: QRect) -> QPropertyAnimation:
-        anim = QPropertyAnimation(tile, b"geometry", self)
-        anim.setDuration(ANIM_MS)
-        anim.setStartValue(start)
-        anim.setEndValue(target)
-        anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+    def _tile_animation(self, tile: DeckTile) -> QPropertyAnimation:
+        """The tile's ONE geometry animation: parented to the deck, created on first use, retargeted for ever after."""
+        anim = self._tile_anims.get(tile.tile_id())
+        if anim is None:
+            anim = QPropertyAnimation(tile, b"geometry", self)
+            anim.setDuration(self._duration_ms())
+            anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+            self._tile_anims[tile.tile_id()] = anim
         return anim
 
-    def _stop_animations(self) -> None:
-        if self._anims.state() == QParallelAnimationGroup.State.Running:
-            self._anims.stop()
-        self._anims.clear()
-        if self._fade is not None:
-            self._fade.stop()
-            self._fade = None
+    @staticmethod
+    def _duration_ms() -> int:
+        """The style's own widget-animation budget (`SH_Widget_Animation_Duration`, 200 ms in Qt's styles).
+
+        A style hint of 0 means "animations disabled" (a reduced-motion desktop, or a platform that wants none): the
+        deck then places in one pass, exactly as `set_animated(False)` does.
+        """
+        try:
+            hint = QApplication.style().styleHint(QStyle.StyleHint.SH_Widget_Animation_Duration)
+        except Exception:  # pragma: no cover - a style that cannot answer
+            hint = 0
+        return int(hint) if hint and hint > 0 else ANIM_MS
 
     def isAnimating(self) -> bool:  # noqa: N802 - the toolkit's camelCase for a query
-        return self._anims.state() == QParallelAnimationGroup.State.Running
+        return any(anim.state() == QPropertyAnimation.State.Running for anim in self._tile_anims.values())
 
     def _fade_panel(self, tile: DeckTile, *, animate: bool) -> None:
+        """Reveal the stage's content - by CLIPPING, not by fading it.
+
+        The first version wrapped the panel in a `QGraphicsOpacityEffect`. That effect renders the whole subtree to an
+        offscreen pixmap on every tick, is documented as unsupported for OpenGL-backed children, and disables the
+        widget's opaque optimisations - Qt Creator skips its fades on whole platforms for exactly this. The panel sits
+        inside a frame that is already growing, so it is clipped by the tile while the animation runs: the content is
+        REVEALED, which is the same read as a fade without a second render pass.
+        """
         panel = tile.panel()
         if panel is None:
             return
         panel.setVisible(True)
-        if not animate:
-            panel.setGraphicsEffect(None)
-            panel.setWindowOpacity(1.0)
-            self._fade_effect = None
-            return
-        effect = QGraphicsOpacityEffect(panel)
-        effect.setOpacity(0.0)
-        panel.setGraphicsEffect(effect)
-        fade = QPropertyAnimation(effect, b"opacity", self)
-        fade.setDuration(ANIM_MS)
-        fade.setStartValue(0.0)
-        fade.setEndValue(1.0)
-        fade.setEasingCurve(QEasingCurve.Type.OutCubic)
-        fade.finished.connect(lambda: panel.setGraphicsEffect(None))
-        self._fade_effect = effect
-        self._fade = fade
-        fade.start()
+        panel.raise_()
 
     def _sync_height(self) -> None:
         """The deck's own height follows the mode: a grid is rows of tiles, an open deck is its stage."""
@@ -562,7 +573,11 @@ class TileDeck(QWidget):
 
     def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API
         super().resizeEvent(event)
-        # A resize is not a transition: place everything at its target, no frames.
+        # A resize is not a transition: place everything at its target, no frames. The guard is what breaks the
+        # `setFixedHeight -> resizeEvent -> relayout` cycle; a resize that arrives from the outside (the user dragging
+        # the splitter) retargets the tiles that are still moving, from where they are.
+        if self._place_guard:
+            return
         self._relayout(animate=False)
 
     def keyPressEvent(self, event) -> None:  # noqa: N802 - Qt API
