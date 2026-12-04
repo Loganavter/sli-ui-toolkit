@@ -4,6 +4,19 @@
 
 ### Added
 
+- **Text lists and context menus answer the keys a Qt user expects.** `TextListWidget` gains Home/End and
+  PageUp/PageDown (a page is the rows that actually fit the viewport, measured at two heights) with the current row
+  scrolled into view; `ContextMenu` gains Home/End, PageUp/PageDown and first-letter type-ahead (two identical
+  letters within 600 ms search a two-letter prefix, Qt's own rule), skipping disabled rows and separators. A move
+  that has nowhere to go is `ignore()`d so a host section can route it. Tests: `tests/test_text_list_widget.py`,
+  `tests/test_context_menu_keyboard.py`.
+- **Container widgets are keyboard reachable with focus rings and accessible names.** The top tab bar focuses its
+  tabs (Left/Right move a cursor without activating, Home/End, Return/Enter/Space activate, Delete/Backspace request
+  close); calendar day cells take arrows by day, PageUp/Down by month and Home/End to the week's edge, and a month
+  crossing is handed to the host view while focus follows the walked date; `ListPanel` walks its host rows and
+  activates through the same signal a click emits; the title bar's min/max/close buttons enter its focus order; and
+  `DropZoneLabel` gains an `activated` signal on Enter/Space. Every one of them paints the toolkit focus ring on
+  keyboard focus only and sets an accessible name. Tests: `tests/test_keyboard_containers.py`.
 - **`TileDeck` tiles are keyboard-navigable.** Left/Right walk a visual row, Up/Down land on the x-nearest tile of
   the row above/below (`group_visual_rows`), Home/End reach the first/last tile, and a move with no target inside
   the deck is explicitly `ignore()`d so `NavigationManager` can route it to a neighbouring section. With a stage
