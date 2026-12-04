@@ -482,8 +482,27 @@ class ToolbarRowsSection:
             return pos >= end
         return False
 
-    def _focus_first_in(self, row: QWidget, reason: Qt.FocusReason) -> bool:
+    def _row_focusables(self, row: QWidget) -> list[QWidget]:
+        """The row's focusables MINUS the ones a nested island owns.
+
+        A nested sub-section's owner lives inside its row's widget, so `_focusable(row)` sees the island's controls as
+        members of the row too. The row then offers an island member as its own landing target and the way back from the
+        island resolves into the row instead of the island (measured on RVE's queue card, 2026-12-04: the table's pin is
+        the table's own header, so it belonged to the parent's row scan AND to the island - Down and Up from the table
+        both landed on the pin, and the pin's arrows left the card).
+        """
         items = self._focusable(row)
+        if not self._sub_sections:
+            return items
+        owners = [getattr(section, "_owner", None) for section in self._sub_sections.values()]
+        owners = [owner for owner in owners if owner is not None]
+        if not owners:
+            return items
+        return [widget for widget in items
+                if not any(owner is widget or owner.isAncestorOf(widget) for owner in owners)]
+
+    def _focus_first_in(self, row: QWidget, reason: Qt.FocusReason) -> bool:
+        items = self._row_focusables(row)
         if not items:
             return False
         items[0].setFocus(reason)
@@ -586,7 +605,7 @@ class ToolbarRowsSection:
                 # forever ("[nav] consumed (no movement)", gallery filter edit).
                 if not self._caret_at_boundary(key, widget):
                     return True
-            items = self._focusable(row)
+            items = self._row_focusables(row)
             if widget not in items:
                 return False
             cur = items.index(widget)
@@ -652,7 +671,7 @@ class ToolbarRowsSection:
         return self._focus_first_in(row, reason)
 
     def _focus_near_x(self, row: QWidget, ref_x: float, reason: Qt.FocusReason) -> bool:
-        items = self._focusable(row)
+        items = self._row_focusables(row)
         if not items:
             return False
         target = min(
