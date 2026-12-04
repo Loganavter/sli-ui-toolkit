@@ -38,7 +38,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import (Property, QEasingCurve, QLineF, QPointF, QPropertyAnimation, QRect, QRectF,
                             QSize, Qt, QTimer, Signal)
-from PySide6.QtGui import QColor, QFontMetrics, QIcon, QLinearGradient, QPainter, QPen
+from PySide6.QtGui import QColor, QFontMetrics, QIcon, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QApplication, QStyle, QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
@@ -82,7 +82,7 @@ HEADER_GAP = 14
 HEADER_PICTURE_W = 128
 HEADER_PICTURE_H = 80
 HEADER_TITLE_PX = 22
-CLOSE_SIZE = 40
+CLOSE_SIZE = 36
 #: Stage body padding; cards inside it own a 16 px radius and their own plate (see BODY_CARD_RADIUS).
 BODY_PAD = 20
 #: Accent wash over the surface: 10 % on a resting face (the mockup's gradient, which mostly shows in the name
@@ -169,8 +169,14 @@ class DeckTile(QWidget):
         #: The stage header's close control: a real Button, so the stage can always be left without hunting for a key.
         from sli_ui_toolkit.ui.widgets.buttons import Button as _Button
 
-        self._close = _Button(text="\u00d7", parent=self, variant="ghost",
-                              size=(CLOSE_SIZE, CLOSE_SIZE), corner_radius=CLOSE_SIZE // 2)
+        # The app's OWN control, not a painted disc: a square, rounded, bordered button (owner, 2026-12-04: "make an
+        # ordinary square rounded button with a border instead of this unclear thing"). `surface` paints the plate
+        # and the 1 px border from the dialog tokens; the radius is the theme's control radius.
+        self._close = _Button(text="\u00d7", parent=self, variant="surface",
+                              size=(CLOSE_SIZE, CLOSE_SIZE))
+        # Square, not "as tall as the text": the button's own hint came out 34x32 and a close control that is 2 px
+        # off square reads as a mistake at this size.
+        self._close.setFixedSize(scaled_px(CLOSE_SIZE), scaled_px(CLOSE_SIZE))
         self._close.setObjectName(f"deckClose_{tile_id}")
         self._close.setToolTip("Close")
         self._close.clicked.connect(lambda _checked=False: self.closed.emit(self._id))
@@ -553,17 +559,28 @@ class DeckTile(QWidget):
             p.setBrush(_tint(surface, accent, FACE_HOVER_ACCENT))
             p.drawRoundedRect(shell, radius, radius)
         else:
-            # The mockup's face wash: the accent at 10 % in the top-left corner, gone by 70 %. The picture covers
-            # the slot, so what a reader actually sees is the name strip and the 8 px margin taking the tile's
-            # colour - the one thing that told five stages apart before the artwork loaded (owner, 2026-12-04).
-            wash = QColor(accent)
-            wash.setAlphaF(FACE_ACCENT)
-            gradient = QLinearGradient(QPointF(shell.left(), shell.top()),
-                                       QPointF(shell.right(), shell.top() + shell.height() * 0.7))
-            gradient.setColorAt(0.0, wash)
-            gradient.setColorAt(0.7, QColor(0, 0, 0, 0))
-            p.setBrush(gradient)
-            p.drawRoundedRect(shell, radius, radius)
+            # The accent lives in the NAME STRIP, not behind the picture. The mockup washes the whole face, but
+            # behind the rounded canvas that wash fills the corner wedge outside the picture's 16 px corner - with a
+            # blue/purple asset and its matching accent the picture then reads as having square corners (owner,
+            # 2026-12-04, circling exactly the Denoise tile). The strip keeps the colour identity; the slot keeps a
+            # neutral plate, so the picture's own corner is visible.
+            slot, name_rect, detail_rect = self._face_parts(self.rect())
+            if not name_rect.isEmpty():
+                top = max(shell.top(), name_rect.top() - scaled_px(FACE_GAP))
+                wash_rect = QRectF(shell.left(), top, shell.width(), shell.bottom() - top + 1)
+                wash = QColor(accent)
+                wash.setAlphaF(FACE_ACCENT)
+                gradient = QLinearGradient(QPointF(wash_rect.left(), wash_rect.top()),
+                                           QPointF(wash_rect.right(), wash_rect.bottom()))
+                gradient.setColorAt(0.0, wash)
+                gradient.setColorAt(1.0, QColor(0, 0, 0, 0))
+                p.save()
+                clip = QPainterPath()
+                clip.addRoundedRect(shell, radius, radius)
+                p.setClipPath(clip)
+                p.setBrush(gradient)
+                p.drawRect(wash_rect)
+                p.restore()
 
         if self._state == "open":
             self._paint_header(p, self.rect(), accent)
@@ -638,12 +655,6 @@ class DeckTile(QWidget):
             p.drawRoundedRect(QRectF(slot), radius, radius)
             self._draw_picture_placeholder(p, slot, accent, 26,
                                            has_picture=self._header_picture is not None)
-
-            # The close control sits on a circular surface plate at the band's right edge.
-            close_centre = self._close.geometry().center()
-            close_radius = (self._close.width() or scaled_px(CLOSE_SIZE)) // 2
-            p.setBrush(self._colour("surface.background", "#2c313c"))
-            p.drawEllipse(close_centre, close_radius, close_radius)
 
             gap = scaled_px(HEADER_GAP)
             text_x = slot.right() + gap
