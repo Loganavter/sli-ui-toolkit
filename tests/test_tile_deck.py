@@ -10,11 +10,15 @@ import pytest
 
 pytest.importorskip("PySide6")
 
-from PySide6.QtCore import QEasingCurve, QPointF, QRect, Qt
+from PySide6.QtCore import QEasingCurve, QEvent, QPointF, QRect, Qt
+from PySide6.QtGui import QFocusEvent, QKeyEvent
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
 from sli_ui_toolkit import FLUENT_DARK, FLUENT_LIGHT, ThemeManager
+from sli_ui_toolkit.ui.managers.navigation_manager import resolve_keyboard_focus
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
+from tests._nav_contract import assert_yields_arrows_when_idle
 from sli_ui_toolkit.ui.widgets.composite.deck import (BODY_PAD, GAP, MINI_HEIGHT, MINI_SIZE, RAIL_WIDTH, TILE_HEIGHT,
                                                        TileDeck)
 
@@ -279,3 +283,152 @@ def test_the_rail_is_a_sibling_column_not_an_overlay(qtbot):
 
     assert all(rect.right() <= RAIL_WIDTH for rect in rail), "every rail tile stays in the rail's own column"
     assert stage.left() >= RAIL_WIDTH, "the stage is a sibling column, not painted over the rail"
+
+
+# -- keyboard navigation: focus is the cursor, arrows never activate -----------------------------------
+
+
+def _focus(deck: TileDeck, tile_id: str):
+    tile = deck.tile(tile_id)
+    tile.setFocus()
+    assert QApplication.focusWidget() is tile
+    return tile
+
+
+def _row_ids(deck: TileDeck, top: int) -> list[str]:
+    rects = deck.target_rects()
+    return sorted((key for key, rect in rects.items() if rect.top() == top),
+                  key=lambda key: rects[key].left())
+
+
+def test_right_and_left_walk_inside_a_visual_row(qtbot):
+    deck = _deck(qtbot, 6, 460)                     # three columns, two rows
+    row = _row_ids(deck, min(rect.top() for rect in deck.target_rects().values()))
+    assert len(row) >= 2
+
+    _focus(deck, row[0])
+    QTest.keyClick(deck.tile(row[0]), Qt.Key.Key_Right)
+    assert QApplication.focusWidget() is deck.tile(row[1]), "Right steps to the next tile in the row"
+    QTest.keyClick(deck.tile(row[1]), Qt.Key.Key_Left)
+    assert QApplication.focusWidget() is deck.tile(row[0]), "Left steps back"
+    assert deck.current() is None, "moving focus never opens a stage"
+
+
+def test_down_lands_on_the_tile_nearest_the_departing_x(qtbot):
+    """RED-BEFORE: at the base commit the arrow does nothing at all, so focus stays on the departing tile."""
+    deck = _deck(qtbot, 6, 460)
+    rects = deck.target_rects()
+    top = min(rect.top() for rect in rects.values())
+    bottom = max(rect.top() for rect in rects.values())
+    assert bottom > top, "the grid must have a second row for the x-nearest rule to mean anything"
+    upper, lower = _row_ids(deck, top), _row_ids(deck, bottom)
+    assert len(upper) >= 2 and len(lower) >= 2
+
+    # Depart from the tile above the RIGHT end of the lower row, so the nearest-x candidate is not lower[0].
+    depart = min(upper, key=lambda key: abs(rects[key].center().x() - rects[lower[-1]].center().x()))
+    expected = min(lower, key=lambda key: abs(rects[key].center().x() - rects[depart].center().x()))
+    assert expected == lower[-1], "the stand must actually discriminate x-nearest from first-in-row"
+
+    _focus(deck, depart)
+    QTest.keyClick(deck.tile(depart), Qt.Key.Key_Down)
+    assert QApplication.focusWidget() is deck.tile(expected)
+    QTest.keyClick(deck.tile(expected), Qt.Key.Key_Up)
+    assert QApplication.focusWidget() is deck.tile(depart), "Up is the mirror of Down"
+
+
+def test_home_and_end_go_to_the_first_and_last_grid_tiles(qtbot):
+    deck = _deck(qtbot, 6, 460)
+    _focus(deck, "t2")
+    QTest.keyClick(deck.tile("t2"), Qt.Key.Key_End)
+    assert QApplication.focusWidget() is deck.tile("t5")
+    QTest.keyClick(deck.tile("t5"), Qt.Key.Key_Home)
+    assert QApplication.focusWidget() is deck.tile("t0")
+
+
+def test_an_arrow_at_the_decks_edge_is_ignored(qtbot, monkeypatch):
+    """RED-BEFORE: at the base commit the tile delegates the key to a base that can accept it."""
+    deck = _deck(qtbot, 6, 460)
+    rects = deck.target_rects()
+    top = min(rect.top() for rect in rects.values())
+    bottom = max(rect.top() for rect in rects.values())
+    rightmost = _row_ids(deck, top)[-1]
+    tile = deck.tile(rightmost)
+
+    # QWidget's own default ignores, so a plain isAccepted() probe would also pass for a tile that just calls
+    # super().keyPressEvent(). Make the base a CANARY that accepts: reaching it must fail, because a base that
+    # accepts would swallow the key NavigationManager needs at the deck's edge.
+    monkeypatch.setattr(QWidget, "keyPressEvent", lambda self, event: event.accept())
+    event = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Right, Qt.KeyboardModifier.NoModifier)
+    tile.keyPressEvent(event)
+    assert not event.isAccepted(), "Right off the last column yields to NavigationManager"
+    last_row_tile = deck.tile(_row_ids(deck, bottom)[-1])
+    event = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Down, Qt.KeyboardModifier.NoModifier)
+    last_row_tile.keyPressEvent(event)
+    assert not event.isAccepted(), "Down off the last row yields too"
+
+    # The shared idle probe: a deck with no neighbour to move to keeps all arrows unaccepted.
+    assert_yields_arrows_when_idle(lambda: _deck(qtbot, 1, 600).tile("t0"))
+
+
+def test_the_rail_walks_vertically_and_the_stage_is_reached_from_it(qtbot):
+    deck = _deck(qtbot, 4, 900)
+    deck.open("t2")
+    rail = [tile.tile_id() for tile in deck.tiles() if tile.tile_id() != "t2"]
+    assert rail == ["t0", "t1", "t3"]
+
+    _focus(deck, "t0")
+    QTest.keyClick(deck.tile("t0"), Qt.Key.Key_Down)
+    assert QApplication.focusWidget() is deck.tile("t1")
+    QTest.keyClick(deck.tile("t1"), Qt.Key.Key_Down)
+    assert QApplication.focusWidget() is deck.tile("t3")
+    QTest.keyClick(deck.tile("t3"), Qt.Key.Key_Left)
+    assert QApplication.focusWidget() is deck.tile("t2"), "Left from a mini enters the open stage"
+    QTest.keyClick(deck.tile("t2"), Qt.Key.Key_Right)
+    assert QApplication.focusWidget() is deck.tile("t3"), "Right from the stage returns to the rail's mini"
+    QTest.keyClick(deck.tile("t3"), Qt.Key.Key_Up)
+    assert QApplication.focusWidget() is deck.tile("t1")
+    assert deck.current() == "t2", "none of these moves opens or closes a stage"
+
+
+def test_escape_closes_the_stage_and_returns_focus_to_its_opener(qtbot):
+    deck = _deck(qtbot, 3, 900)
+    deck.open("t1")
+    opener = deck.tile("t1")
+    _focus(deck, "t1")
+    deck.setFocus()
+    QTest.keyClick(deck, Qt.Key.Key_Escape)
+
+    assert deck.current() is None
+    assert QApplication.focusWidget() is opener
+
+
+def test_escape_from_a_rail_mini_also_returns_focus_to_the_opener(qtbot):
+    deck = _deck(qtbot, 3, 900)
+    deck.open("t1")
+    opener = deck.tile("t1")
+    mini = _focus(deck, "t0")
+    QTest.keyClick(mini, Qt.Key.Key_Escape)
+
+    assert deck.current() is None
+    assert QApplication.focusWidget() is opener, "the mini's ignored Escape must reach the deck"
+
+
+def test_every_tile_states_its_key_map_to_accessibility(qtbot):
+    deck = _deck(qtbot, 1, 600)
+    tile = deck.tile("t0")
+    assert tile.accessibleName() == "Tile 0"
+    assert tile.accessibleDescription() == "Enter opens the stage; arrows move between stages"
+
+
+def test_keyboard_focus_uses_the_toolkit_resolver(qtbot):
+    deck = _deck(qtbot, 1, 600)
+    tile = deck.tile("t0")
+    assert tile.focusPolicy() == Qt.FocusPolicy.StrongFocus
+    assert tile._keyboard_focus is False
+
+    reason = Qt.FocusReason.TabFocusReason
+    tile.focusInEvent(QFocusEvent(QEvent.Type.FocusIn, reason))
+    assert tile._keyboard_focus == bool(resolve_keyboard_focus(reason)), (
+        "focus modality is resolved centrally, not by a literal in the tile")
+    tile.focusOutEvent(QFocusEvent(QEvent.Type.FocusOut))
+    assert tile._keyboard_focus is False

@@ -36,15 +36,19 @@ the stage cap scrolls inside a frame-less `OverlayScrollArea` instead of being c
 
 from __future__ import annotations
 
+from typing import cast
+
 from PySide6.QtCore import (Property, QEasingCurve, QLineF, QPointF, QPropertyAnimation, QRect, QRectF,
                             QSize, Qt, QTimer, Signal)
 from PySide6.QtGui import QColor, QFontMetrics, QIcon, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QApplication, QStyle, QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
+from sli_ui_toolkit.ui.managers.nav_rows import group_visual_rows
 from sli_ui_toolkit.ui.managers.ui_font import ui_font
 from sli_ui_toolkit.ui.managers.ui_metrics import connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
+from sli_ui_toolkit.ui.widgets.atomic.focus_ring import paint_focus_ring
 from sli_ui_toolkit.ui.widgets.atomic.minimalist_scrollbar import OverlayScrollArea
 from sli_ui_toolkit.ui.widgets.helpers.icon_pixmap import normalized_icon_pixmap
 from sli_ui_toolkit.ui.widgets.helpers.paint_device import painter_dpr
@@ -169,6 +173,10 @@ class DeckTile(QWidget):
         #: Painted content progress (0 = hidden, 1 = fully shown), animated alongside `geometry`.
         self._morph = 1.0
         self._hover = False
+        #: Ring modality: set by focusInEvent through the shared resolver, never by a literal (mouse focus must not
+        #: light a ring on a card). The tile paints its own ring with `paint_focus_ring`, the same helper Slider and
+        #: Switch use — there is no second ring implementation here.
+        self._keyboard_focus = False
         #: The stage header's close control: a real Button, so the stage can always be left without hunting for a key.
         from sli_ui_toolkit.ui.widgets.buttons import Button as _Button
 
@@ -189,6 +197,8 @@ class DeckTile(QWidget):
         self._header_font = ui_font(pixel_size=HEADER_TITLE_PX, weight=600)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        # The keymap is a fact about the control, not about its current title (timeline_widget does the same).
+        self.setAccessibleDescription("Enter opens the stage; arrows move between stages")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         try:
@@ -506,15 +516,54 @@ class DeckTile(QWidget):
         self.hovered_changed.emit(False)
         super().leaveEvent(event)
 
+    def focusInEvent(self, event) -> None:  # noqa: N802 - Qt API
+        # Same modality path as Slider/Switch/Button: the input device is the source of truth, the reason only a
+        # hint. A keyboard arrow into a mini tile must remember that mini as the rail's cursor for Right from the
+        # stage; a pointer click must not paint a ring.
+        reason = cast(Qt.FocusReason, getattr(event, "reason", lambda: None)())
+        try:
+            from sli_ui_toolkit.ui.managers.navigation_manager import resolve_keyboard_focus
+
+            self._keyboard_focus = resolve_keyboard_focus(reason)
+        except Exception:  # pragma: no cover - degraded, no manager
+            self._keyboard_focus = reason not in (
+                Qt.FocusReason.MouseFocusReason,
+                Qt.FocusReason.MenuBarFocusReason,
+                Qt.FocusReason.PopupFocusReason,
+            )
+        if self._state == "mini":
+            deck = self.parentWidget()
+            if isinstance(deck, TileDeck):
+                deck._rail_focus = self._id
+        self.update()
+        super().focusInEvent(event)
+
+    def focusOutEvent(self, event) -> None:  # noqa: N802 - Qt API
+        self._keyboard_focus = False
+        self.update()
+        super().focusOutEvent(event)
+
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802 - Qt API
         if event.button() == Qt.MouseButton.LeftButton and self._state != "open" and self.rect().contains(event.position().toPoint()):
             self.activated.emit(self._id)
         super().mouseReleaseEvent(event)
 
     def keyPressEvent(self, event) -> None:  # noqa: N802 - Qt API
-        if event.key() in (Qt.Key.Key_Space, Qt.Key.Key_Return, Qt.Key.Key_Enter) and self._state != "open":
+        key = event.key()
+        if key in (Qt.Key.Key_Space, Qt.Key.Key_Return, Qt.Key.Key_Enter) and self._state != "open":
             self.activated.emit(self._id)
             event.accept()
+            return
+        if key in (Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Up, Qt.Key.Key_Down,
+                   Qt.Key.Key_Home, Qt.Key.Key_End):
+            # Arrows move focus only; they never activate a tile. A move with no target INSIDE the deck must be an
+            # explicit ignore — never left to super(), which may accept it — so NavigationManager can route the key
+            # out to a neighbouring section (docs/dev/NAVIGATION.md §1).
+            deck = self.parentWidget()
+            if isinstance(deck, TileDeck) and deck._move_focus(self, key):
+                event.accept()
+            else:
+                event.ignore()
             return
         super().keyPressEvent(event)
 
@@ -598,6 +647,9 @@ class DeckTile(QWidget):
         else:
             self._paint_face(p, self.rect(), accent)
         p.restore()
+        if self._keyboard_focus and self.hasFocus():
+            # Outside the clipped inner plate: the ring wraps the card's own corner radius, matching FocusLayer.
+            paint_focus_ring(self, p, corner_radius=float(radius))
         p.end()
 
     def _draw_picture_placeholder(self, p: QPainter, slot: QRect, accent: QColor, base_px: int,
@@ -707,6 +759,9 @@ class TileDeck(QWidget):
         self._tiles: list[DeckTile] = []
         self._columns = 5
         self._open: str | None = None
+        #: Which mini holds the rail's cursor while a stage is open. Left from a mini enters the stage; Right from
+        #: the stage comes back to THIS mini, not an arbitrary first one.
+        self._rail_focus: str | None = None
         self._animated = True
         #: Optional host override of the stage cap, in WIDGET px (no design scaling - it is an override).
         self._stage_max: int | None = None
@@ -780,6 +835,8 @@ class TileDeck(QWidget):
         if self.tile(tile_id) is None or self._open == str(tile_id):
             return
         self._open = str(tile_id)
+        rail = [tile for tile in self._tiles if tile.tile_id() != self._open]
+        self._rail_focus = rail[0].tile_id() if rail else None
         self._relayout(animate=True)
         self.opened.emit(self._open)
         # ONE deferred re-measure. A host fills its panel in `opened` (a card's rows, a preview's picture) and that
@@ -1038,9 +1095,92 @@ class TileDeck(QWidget):
             return
         self._relayout(animate=False)
 
+    # -- keyboard navigation --------------------------------------------------------------------------
+
+    def _rail_tiles(self) -> list[DeckTile]:
+        """The mini column beside an open stage, in the deck's construction (== visual) order."""
+        return [tile for tile in self._tiles if tile.tile_id() != self._open]
+
+    @staticmethod
+    def _center_x(tile: DeckTile) -> float:
+        """Screen x of a tile's centre — the same reference `ToolbarRowsSection._focus_near_x` uses."""
+        return float(tile.mapToGlobal(tile.rect().center()).x())
+
+    def _focus_target(self, tile: DeckTile, key: int) -> DeckTile | None:
+        """The tile an arrow/Home/End from *tile* lands on, or None to yield the key to navigation.
+
+        The grid is the shared centre-y rows with an x sort inside each row (`group_visual_rows`), so Up/Down use
+        the 2-D rule: land on the tile in the neighbouring row whose x is closest to the departing tile's. A stage
+        swaps the grid for one mini column: Up/Down walk that column, Left enters the stage, Right leaves it back
+        to the mini the rail was on.
+        """
+        if self._open is not None:
+            rail = self._rail_tiles()
+            if tile.tile_id() == self._open:
+                if key == Qt.Key.Key_Right:
+                    if self._rail_focus is not None:
+                        target = self.tile(self._rail_focus)
+                        if target is not None and target in rail:
+                            return target
+                    return rail[0] if rail else None
+                # The stage is not part of the rail walk; Left/Up/Down here are the deck's edges.
+                return None
+            if tile not in rail:
+                return None
+            if key in (Qt.Key.Key_Up, Qt.Key.Key_Down):
+                index = rail.index(tile)
+                step = 1 if key == Qt.Key.Key_Down else -1
+                target_index = index + step
+                return rail[target_index] if 0 <= target_index < len(rail) else None
+            if key == Qt.Key.Key_Left:
+                return self.tile(self._open)
+            if key in (Qt.Key.Key_Home, Qt.Key.Key_End):
+                return rail[0] if key == Qt.Key.Key_Home else rail[-1]
+            return None
+
+        rows = cast(list[list[DeckTile]], group_visual_rows(self._tiles))
+        if not rows:
+            return None
+        if key in (Qt.Key.Key_Home, Qt.Key.Key_End):
+            row = rows[0] if key == Qt.Key.Key_Home else rows[-1]
+            return row[0] if key == Qt.Key.Key_Home else row[-1]
+        row_index = next((index for index, row in enumerate(rows) if tile in row), None)
+        if row_index is None:
+            return None
+        row = rows[row_index]
+        if key in (Qt.Key.Key_Left, Qt.Key.Key_Right):
+            index = row.index(tile)
+            target_index = index + (1 if key == Qt.Key.Key_Right else -1)
+            return row[target_index] if 0 <= target_index < len(row) else None
+        if key in (Qt.Key.Key_Up, Qt.Key.Key_Down):
+            target_row = row_index + (1 if key == Qt.Key.Key_Down else -1)
+            if not 0 <= target_row < len(rows):
+                return None
+            ref_x = self._center_x(tile)
+            return min(rows[target_row], key=lambda candidate: abs(self._center_x(candidate) - ref_x))
+        return None
+
+    def _move_focus(self, tile: DeckTile, key: int) -> bool:
+        """Move the keyboard cursor to the target; False means the key must be yielded at the deck's edge."""
+        target = self._focus_target(tile, key)
+        if target is None or target is tile:
+            return False
+        from sli_ui_toolkit.ui.managers.nav_graph import focus_reason
+
+        target.setFocus(focus_reason())
+        if self._open is not None and target.state() == "mini":
+            self._rail_focus = target.tile_id()
+        return True
+
     def keyPressEvent(self, event) -> None:  # noqa: N802 - Qt API
         if event.key() == Qt.Key.Key_Escape and self._open is not None:
+            previous = self._open
             self.close()
+            opener = self.tile(previous)
+            if opener is not None and not opener.hasFocus():
+                from sli_ui_toolkit.ui.managers.nav_graph import focus_reason
+
+                opener.setFocus(focus_reason())
             event.accept()
             return
         super().keyPressEvent(event)
