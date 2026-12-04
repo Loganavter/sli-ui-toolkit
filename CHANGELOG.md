@@ -72,6 +72,15 @@
 
 ### Changed
 
+- **A deck card is one design box; only the interface scale resizes it.** `TileDeck` derived every card's width (and
+  from it the height) from its own width, so the cards grew and shrank with the settings column (owner, 2026-12-04:
+  "нужно убрать скейлинг по ширине и высоте у этих карточек за исключением изменения размера всего интерфейса UI").
+  The card is now the mockup's fixed 190x200 slot (`TILE_WIDTH`/`TILE_HEIGHT`) resolved through `scaled_px` at the
+  live `UiScale` factor: the deck's width only picks how many cards fit a row (`_grid_columns`) and leaves the excess
+  as margin, `_tile_size` reads that one box for every tile, and `minimumSizeHint` declares the card width (or, with
+  a stage open, the rail plus the stage's own `STAGE_MIN_WIDTH`) so a layout cannot squeeze a card into a clip.
+  `TILE_ASPECT` and `TILE_MIN_HEIGHT` are gone with the width-derived height. Tests: `tests/test_deck_card_fit.py`
+  (new), `tests/test_tile_deck.py` and `tests/test_tile_deck_shell.py` (the width-scaled-height row is replaced).
 - **The keyboard focus ring has its own colour token, so a host's `accent` cannot whiten it.** `focus.ring` joins both
   palettes (`#0078D4` light, `#0096FF` dark - each theme's blue) and `paint_focus_ring` reads it before `accent`. REAL
   Video Enhancer pins `accent` to pure white in its dark theme, which turned every keyboard ring into a white outline
@@ -263,6 +272,16 @@
   check that no dialog token moves a single pixel of these painters).
 
 ### Fixed
+
+- **A hosted preview is clipped to its rounded picture slot from the first paint.** The face and stage-header slots
+  are 16/12 px rounded plates, but the host's preview is a CHILD widget that paints itself after the tile's
+  `paintEvent` returns, and nothing clipped it - so the first frame showed square top-left corners over the plate and
+  only the playing artwork looked correctly rounded (owner, 2026-12-04: "первый кадр как-то криво обрезан - слева и
+  сверху там углы прямоугольные получаются"). `DeckTile` now masks `_face_picture`/`_header_picture` to a `QRegion`
+  built from the slot's rounded rect (`_clip_picture`), with the radius read from `face_picture_radius()`/
+  `header_picture_radius()` - the same numbers `_paint_face`/`_paint_header` fill, and the same hook that re-places
+  the slots on a `UiScale` change rebuilds the mask. Tests: `tests/test_deck_card_fit.py` (mask shape, slot bounds,
+  a real `grab()` where the child does not paint the corner, and the mask following a factor change).
 
 - **Keyboard navigation accepts every focus policy that carries `TabFocus`, not just `StrongFocus`.** Recon
   2026-12-04: the row sections, click-realign and the flyout leaf filters all compared `focusPolicy() ==

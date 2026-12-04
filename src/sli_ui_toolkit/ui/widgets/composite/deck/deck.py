@@ -28,8 +28,11 @@ API (a host builds tiles, then listens):
     deck.opened.connect(on_opened)                    # tile id
     deck.open("upscale") / deck.close() / deck.toggle("upscale")
 
-The mockup (`tiles(1).html`) supplies the geometry: 200 px grid tiles, 96x88 mini tiles, 24/16 px radii, a
-picture slot above a bottom-centred name block, a 128x80 stage-header slot, and 20 px of body padding. The deck
+The mockup (`tiles(1).html`) supplies the geometry: a 190x200 grid card at 24 px radius, 96x88 mini tiles, a
+picture slot above a bottom-centred name block, a 128x80 stage-header slot, and 20 px of body padding. The card is
+ONE design box resolved at the live `UiScale` factor: the deck's own width picks how many cards fit a row (and
+leaves the rest as margin), it never stretches or squashes one. Both picture slots are rounded 16/12 px plates, and
+a hosted preview is masked to its slot so a child widget cannot paint square corners over the plate. The deck
 strokes ONE 1 px border last, after every fill, so all four edges read the same width; and a panel taller than
 the stage cap scrolls inside a frame-less `OverlayScrollArea` instead of being clipped at the bottom.
 """
@@ -40,7 +43,7 @@ from typing import cast
 
 from PySide6.QtCore import (Property, QEasingCurve, QLineF, QPointF, QPropertyAnimation, QRect, QRectF,
                             QSize, Qt, QTimer, Signal)
-from PySide6.QtGui import QColor, QFontMetrics, QIcon, QLinearGradient, QPainter, QPainterPath, QPen
+from PySide6.QtGui import (QColor, QFontMetrics, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QRegion)
 from PySide6.QtWidgets import QApplication, QStyle, QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
@@ -54,12 +57,13 @@ from sli_ui_toolkit.ui.widgets.helpers.icon_pixmap import normalized_icon_pixmap
 from sli_ui_toolkit.ui.widgets.helpers.paint_device import painter_dpr
 
 # -- design geometry (design px, multiplied through `scaled_px`, never cached at import) -----------------
-#: The mockup's grid tile: 200 high at its 190 px column, 24 radius - its HEIGHT follows its width, so five narrow
-#: columns give short cards instead of five tall ones (owner, 2026-12-04: "the cards are extremely tall"). The cap
-#: is the mockup's own 200; the floor keeps the name block legible in a very narrow column.
+#: The mockup's grid slot (`tiles(1).html`): 190 wide by 200 tall at its own column, 24 radius. ONE card box for
+#: every tile of the deck, resolved through `scaled_px` at the live `UiScale` factor and NEVER from the deck's own
+#: width or height: a wider settings column changes how many cards stand in a row and leaves the excess as margin,
+#: while the card itself changes only when the UI factor does (owner, 2026-12-04: "нужно убрать скейлинг по ширине и
+#: высоте у этих карточек за исключением изменения размера всего интерфейса UI").
+TILE_WIDTH = 190
 TILE_HEIGHT = 200
-TILE_ASPECT = 200 / 190
-TILE_MIN_HEIGHT = 132
 #: The rail's width while one tile is open: a mini tile plus the deck's own padding.
 RAIL_WIDTH = 112
 #: A mini tile in the rail - 96x88, not square: the picture slot keeps the mockup's aspect.
@@ -98,6 +102,8 @@ FACE_HOVER_ACCENT = 0.08
 HEADER_ACCENT = 0.12
 #: The stage never renders shorter than this even when a panel's hint is tiny (a form with one row would collapse).
 STAGE_MIN_HEIGHT = 176
+#: ... and never narrower than this: with the rail, it is the deck's narrowest open box (`minimumSizeHint`).
+STAGE_MIN_WIDTH = 180
 #: ... and never longer than this: a taller panel scrolls inside itself (the deck does that now, in an
 #: internal overlay scroll area), the deck does not grow without bound and push the page off screen.
 STAGE_MAX_HEIGHT = 420
@@ -311,7 +317,14 @@ class DeckTile(QWidget):
     # -- picture slots -------------------------------------------------------------------------------
 
     def set_face_picture(self, widget: QWidget | None) -> None:
-        """Host-owned preview for the face slot; the deck parents and positions it, never paints it."""
+        """Host-owned preview for the face slot; the deck parents, positions and CUTS it, never paints it.
+
+        The slot is the mockup's rounded plate, so the deck owns its SHAPE too: the hosted widget is masked to the
+        slot's rounded rect (`_clip_picture`). A painter clip would not do - the picture is a child widget and
+        paints itself after this tile's `paintEvent` returns, so an unmasked child covers the plate's corners with
+        its own square ones (owner, 2026-12-04: the first frame reads square and only the playing artwork looks
+        clipped).
+        """
         if widget is self._face_picture:
             return
         if self._face_picture is not None:
@@ -347,6 +360,38 @@ class DeckTile(QWidget):
 
     def header_picture(self) -> QWidget | None:
         return self._header_picture
+
+    # -- picture slot clipping -----------------------------------------------------------------------
+
+    def face_picture_radius(self) -> int:
+        """The face slot's corner radius: the ONE number `_paint_face` fills and the child's mask cuts."""
+        return scaled_px(FACE_PICTURE_RADIUS)
+
+    def header_picture_radius(self) -> int:
+        """The stage-header slot's corner radius - the mockup's smaller 12 px preview."""
+        return scaled_px(HEADER_PICTURE_RADIUS)
+
+    @staticmethod
+    def _rounded_region(rect: QRect, radius: int) -> QRegion:
+        """*rect* as a rounded `QRegion`, for `QWidget.setMask` on a host-owned child.
+
+        Qt has no rounded-rect `QRegion` constructor, so the path is rasterized to its fill polygon: the region is
+        pixel-exact to the arc and its bounding rect stays the slot, which is what a mask needs (it clips the
+        child's own paint; a parent painter clip cannot).
+        """
+        if rect.isEmpty():
+            return QRegion()
+        if radius <= 0:
+            return QRegion(rect)
+        path = QPainterPath()
+        path.addRoundedRect(QRectF(rect), float(radius), float(radius))
+        return QRegion(path.toFillPolygon().toPolygon())
+
+    def _clip_picture(self, widget: QWidget, radius: int) -> None:
+        """Cut *widget* to its own rounded slot; called wherever the slot is re-placed or the scale changes."""
+        region = self._rounded_region(widget.rect(), radius)
+        if widget.mask() != region:
+            widget.setMask(region)
 
     def _sync_picture_visibility(self) -> None:
         opened = self._state == "open"
@@ -479,10 +524,12 @@ class DeckTile(QWidget):
     def _place_face_picture(self) -> None:
         if self._face_picture is not None:
             self._face_picture.setGeometry(self.face_picture_rect())
+            self._clip_picture(self._face_picture, self.face_picture_radius())
 
     def _place_header_picture(self) -> None:
         if self._header_picture is not None:
             self._header_picture.setGeometry(self.header_picture_rect())
+            self._clip_picture(self._header_picture, self.header_picture_radius())
             self._header_picture.raise_()
 
     def _place_panel(self) -> None:
@@ -684,8 +731,9 @@ class DeckTile(QWidget):
             # this a single pass - a QGraphicsOpacityEffect would render the subtree offscreen on every tick.
             p.setOpacity(self._morph)
             # The mockup's plate: a rounded slot that fills the face above the name block. The host's preview is
-            # a CHILD placed here by `_place_face_picture`; the deck owns only this painted back plate.
-            radius = scaled_px(FACE_PICTURE_RADIUS)
+            # a CHILD placed here by `_place_face_picture` and masked to this same radius, so the plate's corner is
+            # what shows through the picture's cut corner.
+            radius = self.face_picture_radius()
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(self._colour("label.image.background", "#161922"))
             p.drawRoundedRect(QRectF(slot), radius, radius)
@@ -715,7 +763,7 @@ class DeckTile(QWidget):
             # `paintEvent` before this, so neither the plate nor the title can ever sit on top of the border.
             p.setOpacity(self._morph)
             slot = self.header_picture_rect()
-            radius = scaled_px(HEADER_PICTURE_RADIUS)
+            radius = self.header_picture_radius()
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(self._colour("label.image.background", "#161922"))
             p.drawRoundedRect(QRectF(slot), radius, radius)
@@ -951,25 +999,29 @@ class TileDeck(QWidget):
     # -- geometry ------------------------------------------------------------------------------------
 
     def _grid_columns(self) -> int:
-        """The grid's column count: the host's wish, reduced until every tile fits the deck's width.
+        """The grid's column count: the host's wish, reduced until a whole card fits the deck's width.
 
-        A fixed five-across row was the first version and clipped the last tile in RVE's ~500 px settings column
-        (measured live 2026-12-03): the grid is a function of the width, not of the tile count.
+        A card is a FIXED design box (`TILE_WIDTH` at the live UI scale), so the deck's width may only change HOW
+        MANY cards stand in a row - never how wide one is. A fixed five-across row was the first version and clipped
+        the last tile in RVE's ~500 px settings column (measured live 2026-12-03); shrinking the card to fill the
+        width was the second and made every card grow with the window (owner, 2026-12-04).
         """
         wanted = max(1, min(self._columns, len(self._tiles) or 1))
         if not self.width() or wanted == 1:
             return wanted
         gap = scaled_px(GAP)
-        narrowest = scaled_px(120)
-        fits = (self.width() + gap) // (narrowest + gap)
+        card = scaled_px(TILE_WIDTH)
+        fits = (self.width() + gap) // (card + gap)
         return max(1, min(wanted, int(fits)))
 
     def _tile_size(self) -> tuple[int, int]:
-        columns = self._grid_columns()
-        gap = scaled_px(GAP)
-        width = max(scaled_px(120), (self.width() - gap * (columns - 1)) // columns)
-        height = max(scaled_px(TILE_MIN_HEIGHT), min(scaled_px(TILE_HEIGHT), round(width * TILE_ASPECT)))
-        return width, height
+        """The card box: the mockup's design numbers at the live `UiScale` factor, nothing else.
+
+        `target_rects` reads this same box for every tile, so a window resize re-flows the columns and the margin
+        around them, not the card. `UiScale` (through `scaled_px`) is the ONE allowed scaler - a deck that grew its
+        cards with its own width is exactly the defect the owner reported (2026-12-04).
+        """
+        return scaled_px(TILE_WIDTH), scaled_px(TILE_HEIGHT)
 
     def _stage_height(self) -> int:
         """Header + the panel's content hint + the body's 20 px padding on both sides, clamped to the cap.
@@ -1007,7 +1059,7 @@ class TileDeck(QWidget):
         mini = scaled_px(MINI_SIZE)
         mini_height = scaled_px(MINI_HEIGHT)
         stage_left = rail + gap
-        stage_width = max(scaled_px(180), self.width() - stage_left)
+        stage_width = max(scaled_px(STAGE_MIN_WIDTH), self.width() - stage_left)
         height = self._stage_height()
         rects = {}
         rail_index = 0
@@ -1024,7 +1076,8 @@ class TileDeck(QWidget):
 
         A hint that named the grid's own width fed the page's scroll content (measured 2026-12-03: content 648 px in a
         470 px viewport, and every row inside the opened stage clipped). A deck fills the column it is given and
-        reduces its columns to fit; it must not ask for a width.
+        reduces its columns to fit; it must not ask for a width. The one width it does declare is the card floor in
+        `minimumSizeHint`.
         """
         rects = self.target_rects().values()
         if not rects:
@@ -1033,7 +1086,18 @@ class TileDeck(QWidget):
         return QSize(0, bottom + 1)
 
     def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt API
-        return QSize(0, self.sizeHint().height())
+        """The narrowest box the deck can draw in the CURRENT mode, so a layout never squeezes the cards.
+
+        A card's box is fixed (`_tile_size`), so a column narrower than one card has nowhere to put it: the deck
+        asks for the card's own design width at the live UI scale instead of squashing the card, which is exactly
+        the window scaling the owner asked to remove (2026-12-04). With a stage open the same rule is the rail plus
+        the stage's own floor. The height stays the drawn hint's - it follows the mode's rows, not the cards.
+        """
+        if self._open is not None:
+            width = scaled_px(RAIL_WIDTH) + scaled_px(GAP) + scaled_px(STAGE_MIN_WIDTH)
+        else:
+            width = scaled_px(TILE_WIDTH)
+        return QSize(width, self.sizeHint().height())
 
     def _relayout(self, *, animate: bool) -> None:
         """Place every tile at its target - through its own geometry animation, or in one pass.

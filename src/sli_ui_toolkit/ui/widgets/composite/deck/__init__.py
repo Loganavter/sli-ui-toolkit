@@ -28,8 +28,10 @@ from sli_ui_toolkit.ui.widgets.composite.deck.deck import (
     RAIL_WIDTH,
     STAGE_MAX_HEIGHT,
     STAGE_MIN_HEIGHT,
+    STAGE_MIN_WIDTH,
     TILE_HEIGHT,
     TILE_RADIUS,
+    TILE_WIDTH,
     DeckTile,
     TileDeck,
 )
@@ -58,8 +60,10 @@ __all__ = [
     "RAIL_WIDTH",
     "STAGE_MAX_HEIGHT",
     "STAGE_MIN_HEIGHT",
+    "STAGE_MIN_WIDTH",
     "TILE_HEIGHT",
     "TILE_RADIUS",
+    "TILE_WIDTH",
     "DeckTile",
     "TileDeck",
 ]
