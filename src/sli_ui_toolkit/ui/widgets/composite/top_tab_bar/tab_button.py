@@ -158,7 +158,9 @@ class TopTabButton(Button):
         super().__init__(*args, **kwargs)
         self._close_zone = max(0, int(close_zone))
         self._close_button: QWidget | None = None
-        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        # One tab stop per tab: the bar handles the movement keys and Button
+        # handles Enter/Space; its FocusLayer paints the keyboard-only ring.
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self._show_indicator = True
 
     def isChecked(self) -> bool:

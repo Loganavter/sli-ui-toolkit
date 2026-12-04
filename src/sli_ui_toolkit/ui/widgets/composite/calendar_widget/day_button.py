@@ -32,7 +32,13 @@ class CalendarDayButton(Button):
         )
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setMinimumSize(scaled_px(_DESIGN_MIN_SIZE[0]), scaled_px(_DESIGN_MIN_SIZE[1]))
-        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        # Day cells are the calendar's tab stops; the grid owns the movement
+        # keys, while Button's own keyPressEvent activates on Enter/Space.
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setAccessibleDescription(
+            "Arrows move by day, Page Up and Page Down by month, Home and End "
+            "by week edge. Enter or Space selects this day."
+        )
         self.setAttribute(Qt.WidgetAttribute.WA_MacShowFocusRect, False)
         self._is_weekend = False
         self._weekend_color: QColor | None = None
@@ -66,6 +72,7 @@ class CalendarDayButton(Button):
 
     def set_date(self, date: QDate) -> None:
         self.date = date
+        self.setAccessibleName(date.toString("MMMM d, yyyy"))
 
     def set_weekend(self, is_weekend: bool, color: QColor | None = None) -> None:
         self._is_weekend = is_weekend

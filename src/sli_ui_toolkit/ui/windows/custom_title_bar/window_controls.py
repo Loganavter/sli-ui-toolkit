@@ -122,7 +122,14 @@ class WindowControlsCluster(QWidget):
         )
         btn.setObjectName("CustomTitleBarButton")
         btn.setProperty("titlebarRole", role)
-        btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        # Window chrome is keyboard reachable: StrongFocus makes the button a
+        # real tab stop and puts it in CustomTitleBar._focusable_buttons()
+        # (focus_first_button/focus_last_button). Button's own keyPressEvent
+        # already activates on Space/Enter, so no second key handler exists.
+        btn.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        names = {"min": "Minimize", "max": "Maximize or restore", "close": "Close window"}
+        btn.setAccessibleName(names.get(role, role))
+        btn.setAccessibleDescription("Press Enter or Space to activate this window control.")
         btn.setCursor(Qt.CursorShape.ArrowCursor)
         return btn
 
