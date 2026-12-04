@@ -851,6 +851,11 @@ class TileDeck(QWidget):
         if self._open is not None:
             tile = self.tile(self._open)
             panel = tile.panel() if tile is not None else None
+            # The open TILE is the surface, not just the panel: the stage's close button and the panel widget itself sit
+            # beside the panel inside the tile, and declaring only the panel left them outside the rows - an arrow from
+            # the close button reached the neighbouring stage (measured 2026-12-04: two leaks at the right edge).
+            if tile is not None and tile.isVisible():
+                return [tile]
             if panel is not None and panel.isVisible():
                 return [panel]
         return list(self._tiles)
