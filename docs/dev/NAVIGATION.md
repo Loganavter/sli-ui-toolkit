@@ -145,6 +145,15 @@ empty plates. `findChildren()` saw nothing in the first, `_focus_slot` failed on
 manager handed the key to the NEXT SECTION — Down skipped seventeen rows and trapped in the footer. A per-hop test
 cannot see that; assert the ordered walk (`tests/test_toolbar_rows_section.py` has both red-before cases).
 
+#### (A.2) A read-only document yields Up/Down
+
+A read-only text surface (`QTextEdit`/`QPlainTextEdit` with `setReadOnly(True)`) is **not** a vertical arrow sink: its
+`keyPressEvent` accepts Down to move the caret, so a focused log or document would keep every Up/Down and the pane
+could only be left with Tab — while its own accessible description promises "Up/Down leave the pane". The section
+refuses to hand such a widget Up/Down (`_widget_handles`), so they walk the rows; PageUp/PageDown/Home/End still belong
+to the document, and Left/Right keep the caret (they are useful inside a field).
+`tests/test_toolbar_rows_section.py::test_a_read_only_document_does_not_swallow_up_and_down` is the red-before case.
+
 ### (B) "What is the app shell's fixed section registration order?"
 
 Not a per-page pattern — a single, one-time, ordered manifest for the

@@ -439,6 +439,14 @@ class ToolbarRowsSection:
         # otherwise a focused Slider would eat the navigation keys.
         if not arrow_gate_open(widget):
             return False
+        # A READ-ONLY DOCUMENT is not a vertical arrow sink (app, 2026-12-04): the log console is a read-only
+        # QTextEdit, its keyPressEvent accepts Down to move the caret, and the pane could not be left by arrows at all
+        # while its own description promised "Up/Down leave the pane". Up/Down are ring navigation there; PageUp/
+        # PageDown/Home/End still belong to the document, and Left/Right keep the caret (they are useful in a field).
+        if key in (Qt.Key.Key_Up, Qt.Key.Key_Down):
+            is_read_only = getattr(widget, "isReadOnly", None)
+            if callable(is_read_only) and is_read_only():
+                return False
         event = QKeyEvent(QEvent.Type.KeyPress, key, Qt.KeyboardModifier.NoModifier)
         widget.keyPressEvent(event)
         return event.isAccepted()

@@ -183,3 +183,31 @@ def test_an_empty_row_is_stepped_over_not_a_section_exit(window):
     assert QApplication.focusWidget() is btn_row2
     assert section.navigate(Qt.Key.Key_Up, btn_row2) is True
     assert QApplication.focusWidget() is btn_row0
+
+
+def test_a_read_only_document_does_not_swallow_up_and_down(window):
+    """A read-only text surface is not a vertical arrow sink.
+
+    Regression (app, 2026-12-04): the log console is a `QTextEdit` in read-only mode. `arrow_gate_open` only asked
+    for `is_editing`, so the console got its arrows first refusal, moved the caret, and Down never left the pane -
+    Tab was the only way out while the pane's own accessible description promised "Up/Down leave the pane".
+    """
+    from PySide6.QtWidgets import QTextEdit
+
+    row0 = _make_row(window, y=0)
+    btn_row0 = _make_focusable(row0, x=10, y=5)
+    console = QTextEdit(window)
+    console.setReadOnly(True)
+    console.setGeometry(0, 40, 300, 60)
+    console.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+    console.show()
+    row2 = _make_row(window, y=120)
+    btn_row2 = _make_focusable(row2, x=10, y=5)
+
+    section = ToolbarRowsSection(rows_provider=lambda: [row0, console, row2])
+
+    console.setFocus(Qt.FocusReason.OtherFocusReason)
+    assert section.navigate(Qt.Key.Key_Down, console) is True
+    assert QApplication.focusWidget() is btn_row2, "Down stayed in the read-only document"
+    assert section.navigate(Qt.Key.Key_Up, btn_row2) is True
+    assert QApplication.focusWidget() is console
