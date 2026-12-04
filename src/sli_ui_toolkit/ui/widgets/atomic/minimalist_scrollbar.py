@@ -760,6 +760,24 @@ class OverlayScrollArea(QScrollArea):
         self._edge_fade = _EdgeFade(self)
         self._sync_edge_fade(force=True)
 
+    def scrub_report(self) -> dict:
+        """The AREA's overlay bars, for the control channel's `state:` verb on the area itself.
+
+        Both bars carry the same object name in every area, so a probe that asks for `overlayVScrollBar` gets whichever
+        area was built first (measured 2026-12-04: the preview's bar answered for `scrollArea_4`, with `available:
+        False`, and a hover check on it proved nothing). Asking the AREA removes the ambiguity.
+        """
+        vertical = self.custom_v_scrollbar
+        horizontal = self.custom_h_scrollbar
+        return {
+            "v_bar": vertical.scrub_report(),
+            "v_rect": [vertical.x(), vertical.y(), vertical.width(), vertical.height()],
+            "v_visible": bool(vertical.isVisible()),
+            "h_bar": horizontal.scrub_report(),
+            "h_rect": [horizontal.x(), horizontal.y(), horizontal.width(), horizontal.height()],
+            "h_visible": bool(horizontal.isVisible()),
+        }
+
     def edge_fade_enabled(self) -> bool:
         return bool(self._edge_fade_enabled)
 
