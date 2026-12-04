@@ -833,6 +833,20 @@ class TileDeck(QWidget):
 
     # -- state ---------------------------------------------------------------------------------------
 
+    def nav_rows(self):
+        """The deck's walkable rows RIGHT NOW: the open stage's panel, or the tiles.
+
+        While a stage is open it is the surface. Without this the island scanned every focusable inside the deck - the
+        panel and the tiles behind it - and an arrow from the panel landed on another tile or on the page behind it
+        (measured 2026-12-04: 30 leaks over the five stages). Leaving the panel is the deck's own edge decision.
+        """
+        if self._open is not None:
+            tile = self.tile(self._open)
+            panel = tile.panel() if tile is not None else None
+            if panel is not None and panel.isVisible():
+                return [panel]
+        return list(self._tiles)
+
     def open(self, tile_id: str) -> None:
         if self.tile(tile_id) is None or self._open == str(tile_id):
             return
@@ -849,7 +863,14 @@ class TileDeck(QWidget):
         QTimer.singleShot(0, self._settle_open_stage)
 
     def _settle_open_stage(self) -> None:
-        """Re-measure the open stage once the host's `opened` work has landed; retarget, never re-schedule."""
+        """Re-measure the open stage once the host's `opened` work has landed; retarget, never re-schedule.
+
+        Also re-installs the Escape filter: the host builds the panel's controls in its `opened` handler, i.e. AFTER
+        `open()` ran, so a filter installed there covered a panel with no children yet (measured 2026-12-04: five
+        `no_escape` findings offscreen while the running app closed the stage).
+        """
+        if self._open is not None:
+            self._watch_panel(self._open)
         if self._open is None or self._place_guard:
             return
         tile = self.tile(self._open)

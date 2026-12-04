@@ -492,9 +492,14 @@ class ToolbarRowsSection:
         both landed on the pin, and the pin's arrows left the card).
         """
         items = self._focusable(row)
-        if not self._sub_sections:
-            return items
-        owners = [getattr(section, "_owner", None) for section in self._sub_sections.values()]
+        # The islands come from the WALK, not from an attribute: `_sub_sections` is the page subclass's bookkeeping, and
+        # a plain `ToolbarRowsSection` (what the app shell registers) does not keep one - reading it there filtered
+        # nothing at all (measured 2026-12-04, the queue card's pin stayed in its row).
+        try:
+            subs = [sub for _row, sub in self._walk() if sub is not None]
+        except Exception:  # a host provider that raises mid-walk must not break navigation
+            subs = []
+        owners = [getattr(section, "_owner", None) for section in subs]
         owners = [owner for owner in owners if owner is not None]
         if not owners:
             return items
@@ -893,9 +898,35 @@ class AutoNavigationSection:
     # ------------------------------------------------------------------
 
     def _visual_rows(self) -> list[list[QWidget]]:
-        """Rescan the owner's focusable leaves into VISUAL rows (never cached).
+        """Rows from the owner's own declaration when it has one, else a rescan of its focusable leaves.
 
-        Always a fresh scan: dialogs and help hubs rebuild their content
+        `owner.nav_rows()` is the host's statement of WHICH rows exist right now - a dock whose open panel replaces the
+        tiles, a list that swaps its rows while a filter changes. Without it the scan sees every focusable inside the
+        owner, so an open panel shared its walk with the tiles behind it (measured on RVE's deck, 2026-12-04: arrows from
+        the Upscale panel landed on other tiles and on the page behind).
+        """
+        provider = getattr(self._owner, "nav_rows", None)
+        if callable(provider):
+            try:
+                declared = list(provider() or [])
+            except Exception:
+                declared = []
+            rows = []
+            for widget in declared:
+                if widget is None or not widget.isVisible():
+                    continue
+                members = [w for w in widget.findChildren(QWidget) if accepts_keyboard_focus(w) and w.isVisible()]
+                if widget not in members:
+                    members.insert(0, widget) if accepts_keyboard_focus(widget) else members
+                if members:
+                    rows.append(members)
+            if rows:
+                return rows
+
+        return self._scan_rows()
+
+    def _scan_rows(self) -> list[list[QWidget]]:
+        """Always a fresh scan: dialogs and help hubs rebuild their content
         between key presses, so a cached row could hold a deleted widget or
         miss new ones. ``group_visual_rows`` drops dead widgets, orders rows by
         y and x-sorts inside a row.
