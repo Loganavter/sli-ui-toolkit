@@ -129,6 +129,22 @@ register_navigation(page)
 place every nav-participating widget in the app answers "do you have
 navigation?" the same way.
 
+#### (A.1) What counts as a row, and what happens to an empty one
+
+A row is anything the walk can land in: a container **or the control itself**. Both are legal, and the section treats
+them the same:
+
+- a row that IS a control (`inputFileText`, a checkbox plate) is a focusable member of its own row —
+  `ToolbarRowsSection._focusable()` includes the row when `accepts_keyboard_focus(row)` is true. Declaring a bare
+  `QLineEdit` as a row needs no wrapper;
+- a row with **no** focusable member (a label plate, a stage whose controls are all hidden) is never the end of the
+  section: Down/Up step over it to the next row that has something, and only then yield at the section's edge.
+
+Why this is written down: a page declared its regions visually, seven of them were the control itself and two were
+empty plates. `findChildren()` saw nothing in the first, `_focus_slot` failed on the second, and in both cases the
+manager handed the key to the NEXT SECTION — Down skipped seventeen rows and trapped in the footer. A per-hop test
+cannot see that; assert the ordered walk (`tests/test_toolbar_rows_section.py` has both red-before cases).
+
 ### (B) "What is the app shell's fixed section registration order?"
 
 Not a per-page pattern — a single, one-time, ordered manifest for the

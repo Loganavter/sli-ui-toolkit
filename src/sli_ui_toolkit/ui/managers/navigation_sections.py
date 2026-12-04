@@ -340,6 +340,30 @@ class ToolbarRowsSection:
                 return idx
         return None
 
+    def _focus_next_slot(
+        self,
+        walk: list[tuple[QWidget | None, NavigationSection | None]],
+        start: int,
+        step: int,
+        reference: QWidget,
+        key: int,
+        reason: Qt.FocusReason,
+    ) -> bool:
+        """Land on the next slot that HAS a focusable member, skipping the empty ones.
+
+        A host declares its rows visually, and a visual row can be a plate, a label container or a stage whose
+        controls are all hidden — nothing to focus. Regression (app, 2026-12-04): ``outputFileContainer`` was such a
+        row, ``_focus_slot`` returned False, the whole SECTION declined, and ``NavigationManager`` jumped to the next
+        section — Down from the output field landed on the footer and trapped there. Empty rows are stepped over,
+        not treated as the end of the section.
+        """
+        index = start
+        while 0 <= index < len(walk):
+            if self._focus_slot(walk[index], reference, key, reason):
+                return True
+            index += step
+        return False
+
     def _focus_slot(
         self,
         item: tuple[QWidget | None, NavigationSection | None],
@@ -380,9 +404,9 @@ class ToolbarRowsSection:
         if sub.navigate(key, widget):
             return True
         if key == Qt.Key.Key_Down and slot < len(walk) - 1:
-            return self._focus_slot(walk[slot + 1], widget, key, reason)
+            return self._focus_next_slot(walk, slot + 1, 1, widget, key, reason)
         if key == Qt.Key.Key_Up and slot > 0:
-            return self._focus_slot(walk[slot - 1], widget, key, reason)
+            return self._focus_next_slot(walk, slot - 1, -1, widget, key, reason)
         if key in (Qt.Key.Key_Left, Qt.Key.Key_Right):
             # Declined at the nested section's own horizontal edge: consume,
             # never fall through to the parent's x-walk. That walk sorts a
@@ -400,6 +424,12 @@ class ToolbarRowsSection:
         # actually renders, which would make Left/Right jump to a screen
         # position that doesn't match the arrow direction.
         items = [c for c in row.findChildren(QWidget) if accepts_keyboard_focus(c)]
+        # A ROW MAY BE THE CONTROL ITSELF (app, 2026-12-04). Hosts declare rows as containers, but a text field's
+        # row IS the field (``inputFileText``): ``findChildren()`` sees nothing inside it, ``_focus_in_row`` fails,
+        # the section declines, and the manager jumps to the NEXT SECTION - Down from "Select file" skipped a whole
+        # page and landed in the footer. When the row accepts keyboard focus it is a focusable member of its own row.
+        if accepts_keyboard_focus(row) and row not in items:
+            items.append(row)
         return sorted(items, key=lambda w: w.mapToGlobal(w.rect().center()).x())
 
     @staticmethod
@@ -506,7 +536,7 @@ class ToolbarRowsSection:
                 if extension.focus_first_child():
                     return True
             if idx < len(walk) - 1:
-                return self._focus_slot(walk[idx + 1], widget, key, reason)
+                return self._focus_next_slot(walk, idx + 1, 1, widget, key, reason)
             if nav_debug_enabled():
                 nav_debug('[nav-%s] at bottom idx=%d/%d key=Down — nowhere to scroll down', self._tag, idx, len(walk))
             # Last row — yield (e.g. canvas/no further row below).
@@ -521,7 +551,7 @@ class ToolbarRowsSection:
                 if _ext_up.focus_first_child():
                     return True
             if idx > 0:
-                return self._focus_slot(walk[idx - 1], widget, key, reason)
+                return self._focus_next_slot(walk, idx - 1, -1, widget, key, reason)
             if nav_debug_enabled():
                 nav_debug('[nav-%s] at top idx=%d/%d key=Up — nowhere to scroll up', self._tag, idx, len(walk))
             # First row — yield so NavigationManager can hand off upward
