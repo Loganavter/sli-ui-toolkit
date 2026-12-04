@@ -526,9 +526,6 @@ class DeckTile(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         width, height = self.width(), self.height()
-        # Half-pixel inset: a 1 px stroke centred on this rect covers exactly the outer pixel row/column. Drawing
-        # the stroke on the widget edge would clip it to half width and read as a 0 px edge on two sides.
-        shell = QRectF(0.5, 0.5, max(0, width - 1), max(0, height - 1))
         radius = scaled_px(self.MINI_RADIUS if self._state == "mini" else self.RADIUS)
         # The OPEN stage keeps the same surface token as a grid tile. Using `surface.page` here made the card
         # blend into the page (owner, 2026-12-04: "no contrast at all"); the hierarchy comes from the tinted
@@ -537,27 +534,41 @@ class DeckTile(QWidget):
         accent = self._accent or self._colour("accent", "#4aa3ff")
         border = self._colour("dialog.border", "#3a4150")
 
-        # FILLS FIRST. The old version stroked the border here and then painted the header band over it, so the
-        # top edge read 0 px while the sides read 1 px. Every fill below is inset from - and drawn before - the
-        # one stroke at the end.
+        # THE BORDER IS A FILLED RING, not a stroked path - BlinkTable's `SourceInsetFrame` idiom
+        # (tabs/image_gallery/ui/quick_look/overlay_build/inset_frame.py: an outer path, an inner path inset by half
+        # the pen, and the border painted as the difference). A 1 px STROKE on a 24 px arc spreads its coverage over
+        # the curve and reads thinner at the corners than along the straight edges (owner, 2026-12-04: "the corners
+        # look like a narrower outline"); a ring is exactly one pixel wide everywhere, by construction.
+        outer = QRectF(0.0, 0.0, max(0, width), max(0, height))
+        inner = outer.adjusted(1.0, 1.0, -1.0, -1.0)
+        inner_radius = max(0, radius - 1)
+        inner_path = QPainterPath()
+        inner_path.addRoundedRect(inner, inner_radius, inner_radius)
         p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(border)
+        p.drawRoundedRect(outer, radius, radius)
+
+        p.save()
+        p.setClipPath(inner_path)
         p.setBrush(surface)
-        p.drawRoundedRect(shell, radius, radius)
+        p.drawRoundedRect(inner, inner_radius, inner_radius)
+
         if self._state == "open":
-            band = QRectF(shell.left() + 1, shell.top() + 1,
-                          max(0, shell.width() - 2), max(0, self.header_height() - 1))
+            # The band is the card's own tinted strip, clipped to the inner plate so the ring stays clean.
+            band = QRectF(inner.left(), inner.top(), inner.width(), max(0, self.header_height() - 1))
             p.save()
             p.setClipRect(band)
             p.setBrush(_tint(surface, accent, HEADER_ACCENT))
-            p.drawRoundedRect(shell, radius, radius)
+            p.drawRoundedRect(inner, inner_radius, inner_radius)
             p.restore()
             # One pixel separator under the band - the contrast edge between the stage head and its body.
             separator_y = self.header_height() - 0.5
             p.setPen(QPen(self._colour("separator.color", "#c0c0c0"), 1))
-            p.drawLine(QLineF(1.0, separator_y, max(1.0, width - 1.0), separator_y))
+            p.drawLine(QLineF(inner.left(), separator_y, max(inner.left(), inner.right()), separator_y))
+            p.setPen(Qt.PenStyle.NoPen)
         elif self._hover:
             p.setBrush(_tint(surface, accent, FACE_HOVER_ACCENT))
-            p.drawRoundedRect(shell, radius, radius)
+            p.drawRoundedRect(inner, inner_radius, inner_radius)
         else:
             # The accent lives in the NAME STRIP, not behind the picture. The mockup washes the whole face, but
             # behind the rounded canvas that wash fills the corner wedge outside the picture's 16 px corner - with a
@@ -566,31 +577,22 @@ class DeckTile(QWidget):
             # neutral plate, so the picture's own corner is visible.
             slot, name_rect, detail_rect = self._face_parts(self.rect())
             if not name_rect.isEmpty():
-                top = max(shell.top(), name_rect.top() - scaled_px(FACE_GAP))
-                wash_rect = QRectF(shell.left(), top, shell.width(), shell.bottom() - top + 1)
+                top = max(inner.top(), name_rect.top() - scaled_px(FACE_GAP))
+                wash_rect = QRectF(inner.left(), top, inner.width(), inner.bottom() - top + 1)
                 wash = QColor(accent)
                 wash.setAlphaF(FACE_ACCENT)
                 gradient = QLinearGradient(QPointF(wash_rect.left(), wash_rect.top()),
                                            QPointF(wash_rect.right(), wash_rect.bottom()))
                 gradient.setColorAt(0.0, wash)
                 gradient.setColorAt(1.0, QColor(0, 0, 0, 0))
-                p.save()
-                clip = QPainterPath()
-                clip.addRoundedRect(shell, radius, radius)
-                p.setClipPath(clip)
                 p.setBrush(gradient)
                 p.drawRect(wash_rect)
-                p.restore()
 
         if self._state == "open":
             self._paint_header(p, self.rect(), accent)
         else:
             self._paint_face(p, self.rect(), accent)
-
-        # STROKE LAST. No fill, tint, plate or text can cover any of the four edges now.
-        p.setPen(QPen(border, 1))
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.drawRoundedRect(shell, radius, radius)
+        p.restore()
         p.end()
 
     def _draw_picture_placeholder(self, p: QPainter, slot: QRect, accent: QColor, base_px: int,
