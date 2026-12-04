@@ -14,7 +14,9 @@ from PySide6.QtCore import QEasingCurve, QPointF, QRect, Qt
 from PySide6.QtWidgets import QApplication, QWidget
 
 from sli_ui_toolkit import FLUENT_DARK, FLUENT_LIGHT, ThemeManager
-from sli_ui_toolkit.ui.widgets.composite.deck import GAP, MINI_SIZE, RAIL_WIDTH, TILE_HEIGHT, TileDeck
+from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
+from sli_ui_toolkit.ui.widgets.composite.deck import (BODY_PAD, GAP, MINI_HEIGHT, MINI_SIZE, RAIL_WIDTH, TILE_HEIGHT,
+                                                       TileDeck)
 
 
 def _theme() -> None:
@@ -58,7 +60,7 @@ def test_opening_one_tile_leaves_a_rail_and_a_stage(qtbot):
     assert stage.left() >= RAIL_WIDTH, "the stage starts to the right of the rail"
     assert stage.width() > rail[0].width() * 4, "the stage is the wide half"
     assert all(rect.width() == rail[0].width() for rect in rail), "the rail is one square size"
-    assert all(rect.height() <= MINI_SIZE + 1 for rect in rail), "a rail tile is a mini tile, not a squashed tile"
+    assert all(rect.height() <= scaled_px(MINI_HEIGHT) + 1 for rect in rail), "a rail tile keeps the mini height"
     assert len({rect.top() for rect in rail}) == len(rail), "rail tiles stack, never overlap"
     assert deck.current() == "t2"
 
@@ -130,9 +132,11 @@ def test_a_panel_follows_its_tile_while_it_grows(qtbot):
     qtbot.wait(10)
 
     tile = deck.tile("t0")
-    assert panel.parent() is tile
-    assert panel.geometry().top() >= tile.header_height(), "the panel sits under the header"
-    assert tile.rect().contains(panel.geometry())
+    assert tile.panel() is panel, "the host keeps its widget's identity through the scroll area"
+    assert tile.scroll_area() is not None and tile.scroll_area().parent() is tile
+    assert panel.parent() is tile.scroll_area().viewport(), "the host panel is reparented into the body scroller"
+    assert tile.scroll_area().geometry().top() >= tile.header_height(), "the scroller sits under the header"
+    assert tile.rect().contains(tile.scroll_area().geometry())
 
 
 def test_a_tile_opens_a_close_control_in_its_header(qtbot):
@@ -256,12 +260,14 @@ def test_the_panel_keeps_its_final_box_while_the_frame_grows(qtbot):
     deck.open("t0")
     tile = deck.tile("t0")
     final_panel = QRect(panel.geometry())
+    final_scroll = QRect(tile.scroll_area().geometry())
     final_tile = QRect(tile.geometry())
 
     tile.resize(final_tile.width() // 2, final_tile.height())   # an intermediate animation frame
 
     assert panel.geometry() == final_panel, "the panel is laid out once; the frame clips it"
-    assert panel.width() == final_tile.width() - GAP
+    assert tile.scroll_area().geometry() == final_scroll, "the scroller keeps its final box through the frames"
+    assert panel.width() == final_tile.width() - 2 * scaled_px(BODY_PAD)
 
 
 def test_the_rail_is_a_sibling_column_not_an_overlay(qtbot):
