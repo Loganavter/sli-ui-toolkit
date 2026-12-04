@@ -37,7 +37,7 @@ the stage cap scrolls inside a frame-less `OverlayScrollArea` instead of being c
 from __future__ import annotations
 
 from PySide6.QtCore import (Property, QEasingCurve, QLineF, QPointF, QPropertyAnimation, QRect, QRectF,
-                            QSize, Qt, Signal)
+                            QSize, Qt, QTimer, Signal)
 from PySide6.QtGui import QColor, QFontMetrics, QIcon, QPainter, QPen
 from PySide6.QtWidgets import QApplication, QStyle, QWidget
 
@@ -244,6 +244,24 @@ class DeckTile(QWidget):
         """The EXACT widget the host passed in - reparenting into the scroll area does not wrap its identity."""
         return self._panel
 
+    def prepare_stage_measure(self) -> None:
+        """Force the panel's layout CHAIN to answer its real size hint before the deck measures the stage.
+
+        A `QWidget` that has never been laid out answers from widgets whose own layouts never ran; the panel a host
+        hands over at build time is exactly that. Measured on the live window (2026-12-04): the same panel answered
+        106 px on the first measure and 232 px one event-loop turn later, so the stage opened with every card row
+        compressed to zero until something else resized it. Activating the chain is cheap - the open tile only, and
+        only while measuring - and makes the first answer the true one.
+        """
+        panel = self._panel
+        if panel is None:
+            return
+        panel.ensurePolished()
+        for widget in (panel, *panel.findChildren(QWidget)):
+            layout = widget.layout()
+            if layout is not None:
+                layout.activate()
+
     def scroll_area(self) -> OverlayScrollArea | None:
         """The internal body scroller (exposed so a host/test can inspect the overflow without guessing)."""
         return self._scroll
@@ -373,8 +391,16 @@ class DeckTile(QWidget):
                      max(0, box.height() - top - 2 * pad))
 
     def _box(self) -> QRect:
-        """The final box when animating, else the live one - all slots are sized once against this."""
-        return QRect(self._final_geometry) if self._final_geometry is not None else QRect(self.geometry())
+        """The final SIZE in TILE coordinates, for slots sized once against the target box.
+
+        NOT the deck-space `_final_geometry`: the slots it produces are handed to `setGeometry` on CHILD widgets,
+        whose coordinates are local to this tile. Returning the deck-space box put every tile's preview at its
+        deck X inside itself - the first tile (x = 0) looked right and every other one was clipped away (measured
+        live 2026-12-04: tile at x = 289 px, its preview asked for x = 168 px inside it).
+        """
+        if self._final_geometry is not None:
+            return QRect(0, 0, self._final_geometry.width(), self._final_geometry.height())
+        return QRect(self.rect())
 
     def _face_parts(self, box: QRect) -> tuple[QRect, QRect, QRect]:
         """(picture slot, name strip, detail strip) for the face at *box*."""
@@ -720,6 +746,22 @@ class TileDeck(QWidget):
         self._open = str(tile_id)
         self._relayout(animate=True)
         self.opened.emit(self._open)
+        # ONE deferred re-measure. A host fills its panel in `opened` (a card's rows, a preview's picture) and that
+        # work lands AFTER the measure above, so the stage can be a face too short until something else resizes it.
+        # One turn later the panel answers its real hint; the retarget continues the running frame instead of
+        # snapping, and this never re-schedules itself.
+        QTimer.singleShot(0, self._settle_open_stage)
+
+    def _settle_open_stage(self) -> None:
+        """Re-measure the open stage once the host's `opened` work has landed; retarget, never re-schedule."""
+        if self._open is None or self._place_guard:
+            return
+        tile = self.tile(self._open)
+        if tile is None:
+            return
+        target = self.target_rects().get(self._open)
+        if target is not None and tile.geometry() != target:
+            self._relayout(animate=bool(self._animated and self.isVisible()))
 
     def close(self) -> None:
         if self._open is None:
@@ -762,6 +804,12 @@ class TileDeck(QWidget):
         """
         tile = self.tile(self._open) if self._open is not None else None
         panel = tile.panel() if tile is not None else None
+        if tile is not None:
+            # A panel that has never been laid out answers the height of widgets whose own layouts never ran -
+            # measured live 2026-12-04: 106 px at the first measure and 232 px one event-loop turn later, so the
+            # stage opened too short and the cards' rows were compressed to zero. Activation makes the first
+            # measure the real one instead of opening short and fixing it a frame later.
+            tile.prepare_stage_measure()
         hint = 0
         if panel is not None:
             hint = (panel.sizeHint().height() + tile.header_height() + 2 * scaled_px(BODY_PAD))

@@ -12,7 +12,7 @@ import pytest
 pytest.importorskip("PySide6")
 
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QVBoxLayout, QWidget
 
 from sli_ui_toolkit import FLUENT_DARK, FLUENT_LIGHT, ThemeManager
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
@@ -184,3 +184,63 @@ def test_the_stage_cap_can_be_overridden_by_the_host(qtbot):
 
     deck.set_stage_max_height(None)
     assert deck.tile("t0").height() <= scaled_px(420), "None restores the design cap"
+
+
+def test_a_picture_slot_is_local_to_its_tile_not_the_deck(qapp):
+    """The slot is handed to `setGeometry` on the tile's CHILD, so it must be in tile coordinates.
+
+    Red-before (2026-12-04, live): the slot was built from `_final_geometry`, which is in DECK coordinates, so
+    every tile except the first placed its preview at its own deck X inside itself and the preview was clipped
+    away - four of five faces painted only the back plate while their movies played on.
+    """
+    _theme()
+    deck = TileDeck()
+    deck.resize(700, 240)
+    deck.set_columns(5)
+    first = deck.add_tile("first")
+    second = deck.add_tile("second")
+    second_picture = QWidget(second)
+    first_picture = QWidget(first)
+    first.set_face_picture(first_picture)
+    second.set_face_picture(second_picture)
+    deck._relayout(animate=False)
+
+    assert second.geometry().left() > 0, "the second tile must not sit at the deck's origin, or the bug hides"
+    for tile, picture in ((first, first_picture), (second, second_picture)):
+        slot = tile.face_picture_rect()
+        assert slot.left() >= 0 and slot.top() >= 0
+        assert slot.right() < tile.width() and slot.bottom() < tile.height(), (
+            f"{tile.tile_id()}: the slot {slot} is outside the {tile.width()}x{tile.height()} tile")
+        assert picture.geometry() == slot, "the child must be placed at the slot, in its own coordinates"
+
+
+def test_a_host_that_fills_its_panel_on_opened_gets_a_tall_enough_stage(qapp):
+    """`opened` is where a host adds the rows it kept back; the stage must re-measure after that work.
+
+    Red-before (2026-12-04, live): the stage height was measured before the host's `opened` handler ran, so the
+    cards' rows were compressed to zero and the card looked empty. The deck re-measures ONE turn later.
+    """
+    _theme()
+    deck = TileDeck()
+    deck.set_animated(False)
+    deck.resize(600, 400)
+    tile = deck.add_tile("stage")
+    panel = QWidget()
+    outer = QVBoxLayout(panel)
+    first = QWidget()
+    first.setFixedHeight(40)
+    outer.addWidget(first)
+    tile.set_panel(panel)
+
+    def fill(_tile_id: str) -> None:
+        extra = QWidget()
+        extra.setFixedHeight(140)
+        outer.addWidget(extra)
+
+    deck.opened.connect(fill)
+    deck.open("stage")
+    for _ in range(3):
+        qapp.processEvents()
+
+    assert tile.height() >= tile.header_height() + panel.sizeHint().height(), (
+        "the stage must cover the panel the host filled on `opened`")
