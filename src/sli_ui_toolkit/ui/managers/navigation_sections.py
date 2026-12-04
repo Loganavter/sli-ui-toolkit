@@ -915,9 +915,13 @@ class AutoNavigationSection:
             for widget in declared:
                 if widget is None or not widget.isVisible():
                     continue
+                # A declared row that is ITSELF focusable is a row of one: expanding it into its children merged the
+                # whole stage panel back into a single row, and Down then left the card after the first control inside it
+                # (measured 2026-12-04). Only a container that cannot take focus is expanded.
+                if accepts_keyboard_focus(widget):
+                    rows.append([widget])
+                    continue
                 members = [w for w in widget.findChildren(QWidget) if accepts_keyboard_focus(w) and w.isVisible()]
-                if widget not in members:
-                    members.insert(0, widget) if accepts_keyboard_focus(widget) else members
                 if members:
                     rows.append(members)
             if rows:

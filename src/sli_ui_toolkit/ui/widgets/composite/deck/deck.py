@@ -855,6 +855,25 @@ class TileDeck(QWidget):
             # beside the panel inside the tile, and declaring only the panel left them outside the rows - an arrow from
             # the close button reached the neighbouring stage (measured 2026-12-04: two leaks at the right edge).
             if tile is not None and tile.isVisible():
+                # The card's ROWS are its direct containers in visual order, not the tile as one lump: declared as one
+                # row, Down from the close button left the card on the first press (measured 2026-12-04, the walk
+                # "top to bottom through the open Upscale card" never entered it). Each direct child becomes a row and
+                # its own leaves are ordered inside it.
+                from PySide6.QtCore import QPoint
+
+                from sli_ui_toolkit.ui.managers.nav_rows import accepts_keyboard_focus
+
+                # The card's rows are its focusable LEAVES in visual order: the panel holds six controls stacked
+                # vertically, and declaring the panel as one row let Down leave the card after the first control inside
+                # it (measured 2026-12-04). A leaf per row walks the card top to bottom.
+                leaves = [child for child in tile.findChildren(QWidget)
+                          if accepts_keyboard_focus(child) and child.isVisible()
+                          # A scroll pane is not a keyboard stop: its arrows scroll it, and as a row it swallowed Down
+                          # and the card could not be walked past it (measured 2026-12-04).
+                          and not callable(getattr(child, "verticalScrollBar", None))]
+                leaves.sort(key=lambda w: (w.mapToGlobal(QPoint(0, 0)).y(), w.mapToGlobal(QPoint(0, 0)).x()))
+                if leaves:
+                    return leaves
                 return [tile]
             if panel is not None and panel.isVisible():
                 return [panel]
