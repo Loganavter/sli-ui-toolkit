@@ -88,6 +88,14 @@ _SCROLL_MIN_NOTCH_PX = 40
 # event ScrollBegin — re-basing each one makes the viewport crawl).
 _SCROLL_GESTURE_GAP_S = 0.12
 
+# The smallest overflow treated as real hidden content (px). 1-2 px is the
+# layout rounding a panel hits when its content measures a hair taller than
+# the viewport (owner, 2026-11-24: a 190 px panel needing 192); 3 px is still
+# close enough to that rounding that a ramp over it is clutter. Above this
+# floor the honest ramp is only a few pixels tall, so a low gate costs no
+# false promise: a 4 px ramp says "4 px are hidden", not "24 px are hidden".
+_EDGE_FADE_MIN_OVERFLOW = 4
+
 class MinimalistScrollBar(QScrollBar):
     def __init__(self, orientation=Qt.Orientation.Vertical, parent=None) -> None:
         super().__init__(orientation, parent)
@@ -460,9 +468,10 @@ def overlay_scrollbar_max_inset(
 class _EdgeFade(QWidget):
     """Gradient strip at the clipped edge of a scroll viewport.
 
-    Painted as a child of the AREA over the viewport, 24 px per side. The colour is the surface the content sits on (see
-    `OverlayScrollArea.edge_fade_colour`), so the ramp reads as the content fading out; it is a plain fillRect, i.e. a
-    fixed cost per paint.
+    Painted as a child of the AREA over the viewport, up to 24 px per side - but never taller than the content actually
+    hidden on that side (see `set_overflow`). The colour is the surface the content sits on (see
+    `OverlayScrollArea.edge_fade_colour`), so the ramp reads as the content fading out; it is a plain fillRect per visible
+    edge, i.e. a fixed cost per paint.
 
     Why not a `QGraphicsEffect` on the viewport: that renders the widget into an offscreen pixmap on every paint, and the
     pixmap is the WHOLE widget - for a render log with thousands of lines that is seconds per frame, which froze the GUI
@@ -470,7 +479,8 @@ class _EdgeFade(QWidget):
     affordable on a small, static widget.
     """
 
-    #: Height of each ramp. 24 px is enough for the eye to read it as a fade and short enough not to hide a text line.
+    #: Maximum height of a ramp. 24 px is enough for the eye to read it as a fade and short enough not to hide a text
+    #: line; a smaller overflow paints a correspondingly shorter ramp instead of covering reachable content.
     HEIGHT = 24
 
     def __init__(self, area: QWidget) -> None:
@@ -482,6 +492,8 @@ class _EdgeFade(QWidget):
         self._colour = QColor(0, 0, 0)
         self._top = False
         self._bottom = False
+        self._top_px = 0
+        self._bottom_px = 0
         self.hide()
 
     def set_colour(self, colour) -> None:
@@ -491,16 +503,41 @@ class _EdgeFade(QWidget):
             self.update()
 
     def set_edges(self, top: bool, bottom: bool) -> None:
-        top, bottom = bool(top), bool(bottom)
-        if (top, bottom) == (self._top, self._bottom) and self.isVisible() == (top or bottom):
+        """Bool entry point, kept for callers that only know which side continues.
+
+        It states a full-ramp overflow per visible side; use `set_overflow`
+        when the real pixel counts are known.
+        """
+        self.set_overflow(self.HEIGHT if top else 0, self.HEIGHT if bottom else 0)
+
+    def set_overflow(self, top_px: int, bottom_px: int) -> None:
+        """State the real hidden pixels per edge; each ramp is `min(HEIGHT, hidden)`.
+
+        The two sides are independent: scrolling to the end makes the top ramp
+        follow the scroll position while the bottom one disappears. A side
+        below `_EDGE_FADE_MIN_OVERFLOW` is layout rounding, not content.
+        """
+        top_px, bottom_px = max(0, int(top_px)), max(0, int(bottom_px))
+        top = top_px >= _EDGE_FADE_MIN_OVERFLOW
+        bottom = bottom_px >= _EDGE_FADE_MIN_OVERFLOW
+        if ((top, bottom) == (self._top, self._bottom)
+                and (top_px, bottom_px) == (self._top_px, self._bottom_px)
+                and self.isVisible() == (top or bottom)):
             return
         self._top, self._bottom = top, bottom
+        self._top_px, self._bottom_px = top_px, bottom_px
         if not (top or bottom):
             self.hide()
             return
-        self.show()
+        if not self.isVisible():
+            self.show()
         self.raise_()
         self.update()
+
+    def ramp_heights(self) -> tuple[int, int]:
+        """The (top, bottom) ramp heights actually painted, 0 for a quiet edge."""
+        return (min(self.HEIGHT, self._top_px) if self._top else 0,
+                min(self.HEIGHT, self._bottom_px) if self._bottom else 0)
 
     def paintEvent(self, event) -> None:  # noqa: N802 - Qt API
         painter = QPainter(self)
@@ -508,13 +545,15 @@ class _EdgeFade(QWidget):
         solid.setAlpha(255)
         clear = QColor(self._colour)
         clear.setAlpha(0)
-        height = min(self.HEIGHT, max(1, self.height() // 2))
-        if self._top:
+        top_height, bottom_height = self.ramp_heights()
+        if top_height:
+            height = min(top_height, self.height())
             gradient = QLinearGradient(0, 0, 0, height)
             gradient.setColorAt(0.0, solid)
             gradient.setColorAt(1.0, clear)
             painter.fillRect(QRect(0, 0, self.width(), height), gradient)
-        if self._bottom:
+        if bottom_height:
+            height = min(bottom_height, self.height())
             gradient = QLinearGradient(0, self.height() - height, 0, self.height())
             gradient.setColorAt(0.0, clear)
             gradient.setColorAt(1.0, solid)
@@ -744,20 +783,23 @@ class OverlayScrollArea(QScrollArea):
                 pass
         return QColor(self.palette().color(QPalette.ColorRole.Window))
 
+    def edge_fade_hidden_amounts(self) -> tuple[int, int]:
+        """(top, bottom) - real pixels of content hidden past each viewport edge."""
+        bar = self.verticalScrollBar()
+        return (bar.value() - bar.minimum(), bar.maximum() - bar.value())
+
     def edge_fade_sides(self) -> tuple[bool, bool]:
         """(top, bottom) - the edges where content continues past the viewport.
 
-        "Continues" means at least as much as the ramp is tall: a scroll range of one or two pixels is the layout rounding
-        a row, not text the reader cannot reach, and the 24 px ramp painted over it says "there is more" about two pixels
-        nobody can see. A host hit exactly that (owner, 2026-11-24: "the text fits but there is a fade at the bottom" - a
-        190 px info panel whose content needed 192), and the honest fix belongs here rather than in a panel that would have
-        to guess its own overflow. The floor is clamped to at least 2 px so a genuinely tiny scroller still shows its
-        edges instead of nothing.
+        An edge counts once `_EDGE_FADE_MIN_OVERFLOW` px are hidden: 1-2 px is layout rounding (owner, 2026-11-24: a
+        190 px info panel whose content needed 192, with a 24 px ramp promising hidden text that was not there). The old
+        gate demanded `HEIGHT - 1` = 23 px, so 10-20 px of genuinely clipped text showed no cue at all (owner,
+        2026-12-04). The gate can be this low because the ramp no longer lies: it paints `min(HEIGHT, hidden)` px, so at
+        the floor the strip is 4 px of invisible clutter rather than a 24 px claim about content the reader can reach.
         """
-        bar = self.verticalScrollBar()
-        threshold = max(2, _EdgeFade.HEIGHT - 1)
-        return (bar.value() - bar.minimum() >= threshold,
-                bar.maximum() - bar.value() >= threshold)
+        top_px, bottom_px = self.edge_fade_hidden_amounts()
+        return (top_px >= _EDGE_FADE_MIN_OVERFLOW,
+                bottom_px >= _EDGE_FADE_MIN_OVERFLOW)
 
     def _sync_edge_fade(self, *args, force: bool = False) -> None:
         fade = getattr(self, "_edge_fade", None)
@@ -768,7 +810,7 @@ class OverlayScrollArea(QScrollArea):
         if force or geometry != fade.geometry():
             fade.setGeometry(geometry)
         fade.set_colour(self.edge_fade_colour())
-        fade.set_edges(*self.edge_fade_sides())
+        fade.set_overflow(*self.edge_fade_hidden_amounts())
         # The bars own the right/bottom edge; keep them above the ramp.
         self.custom_v_scrollbar.raise_()
         self.custom_h_scrollbar.raise_()

@@ -52,6 +52,16 @@
 
 ### Changed
 
+- **Scroll edge fades start at the first clipped pixel, and the ramp cannot overstate what is hidden.**
+  `OverlayScrollArea.edge_fade_sides()` used to require `HEIGHT - 1` = 23 px of hidden content, so 10-20 px of clipped
+  text showed no cue at all (owner, 2026-12-04). The gate is now `_EDGE_FADE_MIN_OVERFLOW` = 4 px: 1-2 px is panel
+  layout rounding (the 190 px panel needing 192 px from 2026-11-24), and a low gate is safe because `_EdgeFade` paints
+  `min(HEIGHT, hidden)` px per side instead of a fixed 24 px strip. The two ramps are independent - at the bottom only
+  the top one draws - and a 4-6 px overflow paints a 4-6 px ramp that is invisible clutter rather than a false promise.
+  New API: `OverlayScrollArea.edge_fade_hidden_amounts()` and `_EdgeFade.set_overflow()` / `ramp_heights()`;
+  `set_edges()` remains as a full-ramp bool shim. Tests: `tests/test_scroll_edge_fade.py` gains the 6 px, zero,
+  per-side and capped-ramp rows (the 2 px rounding row stays green).
+
 - **A combo dropdown row now continues its trigger button.** `ComboBox._item_height()` derives the row pitch from the
   trigger's live drawn field height instead of a separate `scaled_px(28)` floor; font metrics remain only a floor for
   unusually large text. `_SlotBgLayer` paints the hover/pressed/focus-row wash over the full cell, removing the

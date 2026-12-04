@@ -18,7 +18,16 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
-from sli_ui_toolkit.ui.widgets.atomic.minimalist_scrollbar import OverlayScrollArea
+from sli_ui_toolkit.ui.widgets.atomic.minimalist_scrollbar import _EdgeFade, OverlayScrollArea
+
+
+def _set_overflow(area, app, px: int) -> None:
+    """Force an exact vertical overflow so the gate and the ramp height are measurable."""
+    area.widget().setMinimumHeight(area.viewport().height() + px)
+    for _ in range(6):
+        app.processEvents()
+    assert area.verticalScrollBar().maximum() == px, (
+        f"the fixture must produce a {px} px range, got {area.verticalScrollBar().maximum()}")
 
 
 def _area(app, rows: int = 40, row_height: int = 20):
@@ -154,3 +163,50 @@ def test_a_real_remainder_still_fades_the_continuing_side(qapp):
         qapp.processEvents()
     assert area.verticalScrollBar().maximum() >= 24
     assert area.edge_fade_sides()[1] is True, "a viewport with real content below must fade its bottom"
+
+
+def test_six_hidden_pixels_show_a_six_pixel_ramp(qapp):
+    """Owner 2026-12-04: text was clipped by 10-20 px with no cue. The cue starts at the first real pixel."""
+    _host, area = _area(qapp, rows=3)
+    _set_overflow(area, qapp, 6)
+    assert area.edge_fade_sides() == (False, True), "6 px of hidden content must not be silent"
+    area.set_edge_fade_enabled(True)
+    for _ in range(6):
+        qapp.processEvents()
+    assert area._edge_fade.ramp_heights() == (0, 6), "a 6 px overflow paints a 6 px ramp, not a 24 px one"
+
+
+def test_no_hidden_pixels_have_no_ramp(qapp):
+    _host, area = _area(qapp, rows=2)
+    assert area.edge_fade_sides() == (False, False)
+    area.set_edge_fade_enabled(True)
+    for _ in range(6):
+        qapp.processEvents()
+    assert area._edge_fade.isVisible() is False
+    assert area._edge_fade.ramp_heights() == (0, 0)
+
+
+def test_ramp_sides_follow_the_scroll_position_independently(qapp):
+    _host, area = _area(qapp, rows=3)
+    _set_overflow(area, qapp, 6)
+    area.set_edge_fade_enabled(True)
+    for _ in range(6):
+        qapp.processEvents()
+    assert area._edge_fade.ramp_heights() == (0, 6), "at the top only the bottom ramp"
+
+    bar = area.verticalScrollBar()
+    bar.setValue(bar.maximum())
+    for _ in range(6):
+        qapp.processEvents()
+    assert area.edge_fade_sides() == (True, False)
+    assert area._edge_fade.ramp_heights() == (6, 0), "at the bottom only the top ramp"
+
+
+def test_a_large_overflow_caps_the_ramp_at_height(qapp):
+    _host, area = _area(qapp, rows=3)
+    _set_overflow(area, qapp, 120)
+    assert area.edge_fade_hidden_amounts() == (0, 120)
+    area.set_edge_fade_enabled(True)
+    for _ in range(6):
+        qapp.processEvents()
+    assert area._edge_fade.ramp_heights() == (0, _EdgeFade.HEIGHT)
