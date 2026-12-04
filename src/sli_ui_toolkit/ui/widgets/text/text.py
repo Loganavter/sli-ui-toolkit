@@ -1061,6 +1061,15 @@ class Text(QWidget):
     def _resolve_color(self, spec: TextVariantSpec) -> QColor | None:
         if self._color_override is not None:
             return QColor(self._color_override)
+        if self._color_token_override is None and not self.isEnabled():
+            # A card disabled as a WHOLE must read disabled. The label painter had no state check at all, so RVE's
+            # upscale card dimmed its buttons and kept its titles bright (measured 2026-12-04: "ноль полный, нет
+            # никакого цветового различия"). The disabled ink pairs with the ACTIVE token (`<token>.disabled`), so a
+            # body label and a muted caption each dim within their own family.
+            active = spec.color_token
+            disabled = self.theme_manager.try_get_color(f"{active}.disabled") if active else None
+            if disabled is not None:
+                return disabled
 
         token = self._color_token_override or spec.color_token
         color = self.theme_manager.try_get_color(token)

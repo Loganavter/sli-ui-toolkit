@@ -217,9 +217,24 @@ def _widget_paint_font(widget):
 
 
 def _text_color(ctx: DrawContext, tm: ThemeManager) -> QColor:
-    """Цвет текста: style/theme; solid overrides can still set foregroundColor."""
+    """Цвет текста: style/theme; solid overrides can still set foregroundColor.
+
+    A DISABLED control reads `dialog.text.disabled`. Until this, the painter consulted no state at all and a disabled
+    card painted exactly like a live one - RVE's upscale card disables its whole Quality/reuse block while the stage is
+    off, and nothing on screen said so (measured 2026-12-04 by the owner: "ноль полный, нет никакого цветового
+    различия").
+    """
     style = read_widget_style(ctx.widget)
-    return style.foreground_color or QColor(tm.get_color("dialog.text"))
+    if style.foreground_color is not None:
+        return style.foreground_color
+    try:
+        if not ctx.widget.isEnabled():
+            disabled = tm.try_get_color("dialog.text.disabled")
+            if disabled is not None and disabled.isValid():
+                return QColor(disabled)
+    except RuntimeError:
+        pass
+    return QColor(tm.get_color("dialog.text"))
 
 
 def resolve_content_insets(
