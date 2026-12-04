@@ -19,7 +19,8 @@ from sli_ui_toolkit import FLUENT_DARK, FLUENT_LIGHT, ThemeManager
 from sli_ui_toolkit.ui.managers.navigation_manager import resolve_keyboard_focus
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from tests._nav_contract import assert_yields_arrows_when_idle
-from sli_ui_toolkit.ui.widgets.composite.deck import (BODY_PAD, GAP, MINI_HEIGHT, MINI_SIZE, RAIL_WIDTH, TILE_HEIGHT,
+from sli_ui_toolkit.ui.widgets.composite.deck import (BODY_PAD, CLOSE_SIZE, GAP, MINI_HEIGHT, MINI_SIZE, RAIL_WIDTH,
+                                                      TILE_HEIGHT,
                                                        TileDeck)
 
 
@@ -155,6 +156,26 @@ def test_a_tile_opens_a_close_control_in_its_header(qtbot):
     assert tile._close.geometry().right() <= tile.rect().right()
     tile._close.click()
     assert deck.current() is None, "the header's close control must leave the stage"
+
+
+def test_the_close_control_is_a_circular_icon_no_tooltip(qtbot):
+    """Owner, 2026-12-04: no tooltip, a round plate, and the bundled `close` SVG instead of the "x" character.
+
+    The `x` was text: it rendered at the body face's weight and sat in a rounded-square plate, while the tooltip bubble
+    ("Close") hung over the card header it belonged to.
+    """
+    from sli_ui_toolkit.icons import resolve_icon
+
+    deck = _deck(qtbot, 3, 900)
+    tile = deck.tile("t1")
+    deck.open("t1")
+    qtbot.wait(10)
+
+    assert tile._close.toolTip() == "", "a cross in a bordered circle is its own label"
+    assert tile._close.accessibleName() == "Close", "screen readers still get the word"
+    assert tile._close._icon_unchecked == "close", "the glyph is the bundled SVG, not a text character"
+    assert not resolve_icon("close").isNull(), "the bundled icon resolves in the active theme"
+    assert tile._close.field_corner_radius() == CLOSE_SIZE // 2, "the plate is a circle, not a rounded square"
 
 
 def test_the_grid_reduces_its_columns_to_fit_the_width(qtbot):

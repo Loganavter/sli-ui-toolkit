@@ -87,6 +87,8 @@ HEADER_PICTURE_W = 128
 HEADER_PICTURE_H = 80
 HEADER_TITLE_PX = 22
 CLOSE_SIZE = 36
+#: The close control's glyph: a 24 px viewBox drawn at 18 px inside a 36 px circular plate.
+CLOSE_ICON = 18
 #: Stage body padding; cards inside it own a 16 px radius and their own plate (see BODY_CARD_RADIUS).
 BODY_PAD = 20
 #: Accent wash over the surface: 10 % on a resting face (the mockup's gradient, which mostly shows in the name
@@ -180,16 +182,21 @@ class DeckTile(QWidget):
         #: The stage header's close control: a real Button, so the stage can always be left without hunting for a key.
         from sli_ui_toolkit.ui.widgets.buttons import Button as _Button
 
-        # The app's OWN control, not a painted disc: a square, rounded, bordered button (owner, 2026-12-04: "make an
-        # ordinary square rounded button with a border instead of this unclear thing"). `surface` paints the plate
-        # and the 1 px border from the dialog tokens; the radius is the theme's control radius.
-        self._close = _Button(text="\u00d7", parent=self, variant="surface",
-                              size=(CLOSE_SIZE, CLOSE_SIZE))
+        # The app's OWN control, not a painted disc: a round, bordered button (owner, 2026-12-04: "make an ordinary
+        # square rounded button with a border instead of this unclear thing", then "сделай её скругленной и вместо
+        # текста, используй иконку svg крестика"). `surface` paints the plate and the 1 px border from the dialog
+        # tokens; the radius is half the control, so the plate is a circle, and the glyph is the bundled `close` icon -
+        # a real SVG stroke, not the "×" character, which rendered at the text face's weight instead of the icon set.
+        self._close = _Button(icon="close", parent=self, variant="surface",
+                              size=(CLOSE_SIZE, CLOSE_SIZE), icon_size=CLOSE_ICON,
+                              corner_radius=CLOSE_SIZE // 2)
         # Square, not "as tall as the text": the button's own hint came out 34x32 and a close control that is 2 px
         # off square reads as a mistake at this size.
         self._close.setFixedSize(scaled_px(CLOSE_SIZE), scaled_px(CLOSE_SIZE))
         self._close.setObjectName(f"deckClose_{tile_id}")
-        self._close.setToolTip("Close")
+        # No tooltip (owner, 2026-12-04): a cross in a bordered circle is the label, and the bubble hung over the card
+        # header it was attached to. The accessible name carries "Close" for screen readers instead.
+        self._close.setAccessibleName("Close")
         self._close.clicked.connect(lambda _checked=False: self.closed.emit(self._id))
         self._close.hide()
         self._name_font = ui_font(pixel_size=15, weight=600)

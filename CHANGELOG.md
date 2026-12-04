@@ -72,6 +72,14 @@
 
 ### Changed
 
+- **The deck's close control is a circular icon button with no tooltip.** `DeckTile`'s close control now draws the
+  bundled `close` SVG (added to `resources/assets/icons/{light,dark}/close.svg`) at 18 px inside a 36 px plate whose
+  radius is half its size, and it carries no tooltip - a cross in a bordered circle is its own label, while the "Close"
+  bubble hung over the card header it belonged to (owner, 2026-12-04: "убери тултип у кнопки, сделай её скругленной и
+  вместо текста, используй иконку svg крестика"). The word survives as the accessible name. Test:
+  `tests/test_tile_deck.py::test_the_close_control_is_a_circular_icon_no_tooltip`; `tests/test_icons.py` pins `close`
+  as a resolvable bundled icon.
+
 - **A disabled ComboBox field reads disabled through its own plate and hairline.** `input.background.disabled` and
   `input.border.thin.disabled` join both palettes (light `#f2f2f2` / `#1A000000`, dark `#262626` / `#24FFFFFF`) and
   `_ComboFieldBgLayer` answers them under `ButtonState.DISABLED`; the chevron now paints the same ink as the value
