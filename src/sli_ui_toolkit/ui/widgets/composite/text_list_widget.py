@@ -270,7 +270,34 @@ class TextListWidget(SurfacePanel):
         self._select_only(index) if index >= 0 else self.clearSelection()
         self._anchor = index if index >= 0 else None
         self._rows.update()
+        # A programmatic move must not leave the cursor on an off-screen row: the host may call this from a button or
+        # a shortcut without the pointer ever touching the list.
+        self._scroll_row_into_view(index)
         self.currentRowChanged.emit(index)
+
+    def _scroll_row_into_view(self, index: int) -> None:
+        """Scroll just enough for row *index* to be fully inside the viewport."""
+        if index < 0 or index >= len(self._items):
+            return
+        bar = self._scroll.verticalScrollBar()
+        top = self._padding[1] + index * self._row_height
+        bottom = top + self._row_height
+        viewport_height = self._scroll.viewport().height()
+        if top < bar.value():
+            bar.setValue(top)
+        elif bottom > bar.value() + viewport_height:
+            bar.setValue(bottom - viewport_height)
+
+    def _move_current(self, target: int, extend: bool) -> None:
+        """Move the cursor; a bare move selects one row, Shift extends from the anchor."""
+        if extend and self._anchor is not None:
+            self._current = target
+            self._select_range(self._anchor, target)
+            self._rows.update()
+            self._scroll_row_into_view(target)
+            self.currentRowChanged.emit(target)
+        else:
+            self.setCurrentRow(target)
 
     # -- selection ------------------------------------------------------
     #
@@ -477,6 +504,21 @@ class TextListWidget(SurfacePanel):
         index = int((y - top) // self._row_height)
         return index if 0 <= index < len(self._items) else None
 
+    def visible_row_count(self) -> int:
+        """How many rows fit the scroll viewport at the live row height (never a guessed constant).
+
+        Read at key time, not cached: the host resizes the list, and the UI scale changes the row height, so a page
+        step from construction would be wrong for every other viewport size.
+        """
+        viewport = getattr(getattr(self, "_scroll", None), "viewport", None)
+        height = self.height()
+        if viewport is not None:
+            try:
+                height = int(viewport().height())
+            except Exception:
+                pass
+        return max(1, height // max(1, self._row_height))
+
     def rows_height(self) -> int:
         import os as _rows_env
 
@@ -602,7 +644,8 @@ class TextListWidget(SurfacePanel):
 
     def keyPressEvent(self, event) -> None:  # noqa: N802 - Qt API
         key = event.key()
-        if (event.modifiers() & Qt.KeyboardModifier.ControlModifier) and key == Qt.Key.Key_A:
+        modifiers = event.modifiers()
+        if (modifiers & Qt.KeyboardModifier.ControlModifier) and key == Qt.Key.Key_A:
             if self._selection_mode != "single":
                 self.selectAll()
                 event.accept()
@@ -612,20 +655,40 @@ class TextListWidget(SurfacePanel):
             self._rows.update()
             event.accept()
             return
-        if key in (Qt.Key.Key_Down, Qt.Key.Key_Up) and self._items:
+        if not self._items:
+            super().keyPressEvent(event)
+            return
+        extend = bool(modifiers & Qt.KeyboardModifier.ShiftModifier)
+        last = len(self._items) - 1
+        if key in (Qt.Key.Key_Down, Qt.Key.Key_Up):
             if self._current < 0:
                 # First arrow from "nothing selected" lands on the first row, whichever direction (QListWidget's own
                 # behaviour): starting from 0 and then stepping made the first Down select the second row.
                 self.setCurrentRow(0)
+                event.accept()
                 return
-            step = 1 if key == Qt.Key.Key_Down else -1
-            target = max(0, min(len(self._items) - 1, self._current + step))
-            if (event.modifiers() & Qt.KeyboardModifier.ShiftModifier) and self._anchor is not None:
-                self._current = target
-                self._select_range(self._anchor, target)
-                self._rows.update()
-                self.currentRowChanged.emit(target)
+            target = self._current + (1 if key == Qt.Key.Key_Down else -1)
+            if not 0 <= target <= last:
+                # Nothing to move to. Up/Down belong to the caller's navigation section at the ends (NAVIGATION.md §1);
+                # swallowing them here makes the deck and pages unreachable from a list's first/last row.
+                event.ignore()
                 return
-            self.setCurrentRow(target)
+            self._move_current(target, extend)
+            event.accept()
+            return
+        if key == Qt.Key.Key_Home:
+            self._move_current(0, extend)
+            event.accept()
+            return
+        if key == Qt.Key.Key_End:
+            self._move_current(last, extend)
+            event.accept()
+            return
+        if key in (Qt.Key.Key_PageDown, Qt.Key.Key_PageUp):
+            page = self.visible_row_count()
+            base = self._current if self._current >= 0 else -1
+            step = page if key == Qt.Key.Key_PageDown else -page
+            self._move_current(max(0, min(last, base + step)), extend)
+            event.accept()
             return
         super().keyPressEvent(event)

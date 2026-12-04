@@ -10,6 +10,7 @@ from __future__ import annotations
 from PySide6.QtCore import QPoint, QRect, Qt
 from PySide6.QtGui import QColor, QImage
 from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QWidget
 
 import pytest
 
@@ -245,3 +246,100 @@ def test_a_right_press_selects_but_does_not_announce_an_activation(qapp):
     QTest.mouseClick(rows._rows, Qt.MouseButton.LeftButton, pos=QPoint(10, rows.row_height() * 2 + 5))
     assert rows.currentRow() == 2
     assert seen == [2], "a left press still announces the row"
+
+
+# -- Qt's list keys: Home/End, a real visible page, and edge yields -----------
+
+
+class _KeySink(QWidget):
+    """A parent that records keys the list declined (Qt propagates ignored keys to it)."""
+
+    def __init__(self):
+        super().__init__()
+        self.keys: list[int] = []
+
+    def keyPressEvent(self, event):  # noqa: N802 - Qt API
+        self.keys.append(event.key())
+        event.accept()
+
+
+def _paged_list(qapp, *, rows: int = 60, height: int = 120, parent=None) -> TextListWidget:
+    widget = TextListWidget(parent, row_height=20)
+    widget.resize(200, height)
+    for index in range(rows):
+        widget.addItem(f"file-{index:02d}.mkv")
+    widget.show()
+    qapp.processEvents()
+    return widget
+
+
+def test_home_end_go_to_the_first_and_last_row(qapp):
+    rows = _paged_list(qapp, rows=12)
+    rows.setCurrentRow(5)
+    QTest.keyClick(rows, Qt.Key.Key_Home)
+    assert rows.currentRow() == 0
+    assert rows.selectedRows() == [0]
+    QTest.keyClick(rows, Qt.Key.Key_End)
+    assert rows.currentRow() == 11
+    assert rows.selectedRows() == [11]
+
+
+def test_page_keys_move_by_one_visible_page_at_two_viewport_heights(qapp):
+    """A page is the count of rows that actually fit, not a hardcoded ten."""
+    rows = _paged_list(qapp, height=120)
+    short_page = rows._scroll.viewport().height() // rows.row_height()
+    assert short_page >= 2
+    rows.setCurrentRow(0)
+    QTest.keyClick(rows, Qt.Key.Key_PageDown)
+    assert rows.currentRow() == short_page
+
+    rows.resize(200, 240)
+    qapp.processEvents()
+    tall_page = rows._scroll.viewport().height() // rows.row_height()
+    assert tall_page > short_page
+    rows.setCurrentRow(0)
+    QTest.keyClick(rows, Qt.Key.Key_PageDown)
+    assert rows.currentRow() == tall_page
+    QTest.keyClick(rows, Qt.Key.Key_PageUp)
+    assert rows.currentRow() == 0
+
+
+def test_shift_home_end_extend_the_selected_range(qapp):
+    rows = _paged_list(qapp, rows=30)
+    rows.setSelectionMode("extended")
+    rows.setCurrentRow(10)
+    QTest.keyClick(rows, Qt.Key.Key_Home, modifier=Qt.KeyboardModifier.ShiftModifier)
+    assert rows.selectedRows() == list(range(11))
+    QTest.keyClick(rows, Qt.Key.Key_End, modifier=Qt.KeyboardModifier.ShiftModifier)
+    assert rows.selectedRows() == list(range(10, 30)), "the anchor stays where the Shift range began"
+    assert rows.currentRow() == 29
+
+
+def test_a_programmatic_move_scrolls_the_current_row_into_view(qapp):
+    rows = _paged_list(qapp)
+    rows.setCurrentRow(40)
+    qapp.processEvents()
+    bar = rows._scroll.verticalScrollBar()
+    top = rows._padding[1] + 40 * rows.row_height()
+    assert top >= bar.value()
+    assert top + rows.row_height() <= bar.value() + rows._scroll.viewport().height()
+
+
+def test_up_at_the_first_row_and_down_at_the_last_row_are_yielded(qapp):
+    """Edge arrows are not the list's to keep: a caller's section routes them."""
+    sink = _KeySink()
+    sink.resize(220, 140)
+    sink.show()
+    rows = _paged_list(qapp, rows=6, parent=sink)
+    qapp.processEvents()
+
+    rows.setCurrentRow(3)
+    QTest.keyClick(rows, Qt.Key.Key_Up)
+    assert sink.keys == [], "a move that lands on another row is consumed"
+    rows.setCurrentRow(0)
+    QTest.keyClick(rows, Qt.Key.Key_Up)
+    assert sink.keys == [Qt.Key.Key_Up], "Up at the first row must reach the parent"
+    rows.setCurrentRow(5)
+    QTest.keyClick(rows, Qt.Key.Key_Down)
+    assert sink.keys == [Qt.Key.Key_Up, Qt.Key.Key_Down]
+    assert rows.currentRow() == 5
