@@ -938,10 +938,8 @@ class Text(QWidget):
         if et == QEvent.Type.ApplicationFontChange:
             self._apply_style()
             return
-        # Reparent / style polish can wipe WA_SetPalette text colors. EnabledChange is here because the ink DEPENDS on
-        # the state now (a disabled card dims its labels): without the re-apply the colour resolved correctly and the
-        # cached paint stayed bright (measured 2026-12-04 on RVE's upscale card).
-        if et in (QEvent.Type.ParentChange, QEvent.Type.StyleChange, QEvent.Type.EnabledChange):
+        # Reparent / style polish can wipe WA_SetPalette text colors.
+        if et in (QEvent.Type.ParentChange, QEvent.Type.StyleChange):
             self._apply_style()
 
     def _on_scale_changed(self, *_args: object) -> None:
@@ -1063,25 +1061,10 @@ class Text(QWidget):
     def _resolve_color(self, spec: TextVariantSpec) -> QColor | None:
         if self._color_override is not None:
             return QColor(self._color_override)
-        if self._color_token_override is None and not self.isEnabled():
-            # A card disabled as a WHOLE must read disabled. The label painter had no state check at all, so RVE's
-            # upscale card dimmed its buttons and kept its titles bright (measured 2026-12-04: "ноль полный, нет
-            # никакого цветового различия"). The disabled ink pairs with the ACTIVE token (`<token>.disabled`), so a
-            # body label and a muted caption each dim within their own family.
-            active = spec.color_token
-            disabled = self.theme_manager.try_get_color(f"{active}.disabled") if active else None
-            if disabled is not None:
-                return disabled
 
         token = self._color_token_override or spec.color_token
         color = self.theme_manager.try_get_color(token)
         if color is not None:
-            # An explicit token override (a host pinning one label) still has to LOOK disabled: dim the colour it names
-            # instead of leaving it at full strength (see `_text_color` in the buttons' content painter).
-            if not self.isEnabled() and self._color_token_override is not None:
-                dimmed = QColor(color)
-                dimmed.setAlphaF(0.45)
-                return dimmed
             return color
 
         fallback = self.theme_manager.try_get_color("WindowText")

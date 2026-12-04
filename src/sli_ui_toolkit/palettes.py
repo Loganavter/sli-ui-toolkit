@@ -105,9 +105,6 @@ FLUENT_LIGHT = {
     "calendar.background.data": QColor("#c0c0c0"),
     "dialog.background": QColor("#ffffff"),
     "dialog.text": QColor("#1f1f1f"),
-    #: Disabled ink. The button content painter reads `dialog.text` for every state, so a disabled control used to paint
-    #: exactly like an enabled one - a whole disabled card looked live (measured 2026-12-04 on RVE's upscale card).
-    "dialog.text.disabled": QColor("#9e9e9e"),
     "dialog.border": QColor("#c0c0c0"),
     "dialog.input.background": QColor("#ffffff"),
     "dialog.button.background": QColor("#e1e1e1"),
@@ -117,8 +114,6 @@ FLUENT_LIGHT = {
     #: borrowing `dialog.text` for body copy and `list_item.text.rating` for a caption (same values they borrowed).
     "label.text": QColor("#1f1f1f"),
     "label.text.muted": QColor("#7f7f7f"),
-    #: Disabled ink for labels: a card disabled as a whole must READ disabled (owner, 2026-12-04).
-    "label.text.disabled": QColor("#9e9e9e"),
     "label.image.background": QColor("#ffffff"),
     "help.separator": QColor("#e5e5e5"),
     "help.code.background": QColor("#0D000000"),
@@ -259,8 +254,6 @@ FLUENT_DARK = {
     "calendar.background.data": QColor("#555555"),
     "dialog.background": QColor("#2b2b2b"),
     "dialog.text": QColor("#dfdfdf"),
-    #: See FLUENT_LIGHT - one step down from `dialog.text`, the ratio the other disabled inks use.
-    "dialog.text.disabled": QColor("#7a7a7a"),
     "dialog.border": QColor("#555"),
     "dialog.input.background": QColor("#3c3c3c"),
     "dialog.button.background": QColor("#3c3c3c"),
@@ -269,8 +262,6 @@ FLUENT_DARK = {
     #: See FLUENT_LIGHT - the label ink the text renderer borrowed from the dialog family.
     "label.text": QColor("#dfdfdf"),
     "label.text.muted": QColor("#9a9a9a"),
-    #: See FLUENT_LIGHT.
-    "label.text.disabled": QColor("#7a7a7a"),
     "label.image.background": QColor("#2b2b2b"),
     "help.separator": QColor("#4f4f4f"),
     "help.code.background": QColor("#1AFFFFFF"),

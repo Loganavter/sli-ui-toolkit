@@ -38,12 +38,9 @@ from sli_ui_toolkit.ui.widgets.text.engine.markdown import parse_help_blocks
 from sli_ui_toolkit.ui.widgets.text.engine.text_index import build_text_index
 from sli_ui_toolkit.widgets import (
     BaseFlyout,
-    Button,
     CalendarWidget,
-    CheckBox,
     CustomGroupWidget,
     ProgressBar,
-    Text,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -238,53 +235,6 @@ def test_progress_trough_falls_back_to_the_neutral_hairline(qapp, theme):
     image = _render(bar)
     assert _count(image, _OWNED) > 0, f"{theme}: the trough falls back to `separator.color`"
     assert _count(image, _BORROWED) == 0, f"{theme}: it does not fall back to `dialog.border`"
-
-
-def test_a_disabled_control_paints_dimmed_ink(qapp):
-    """A disabled control reads `dialog.text.disabled`.
-
-    The content painter consulted no state at all, so a disabled card painted exactly like a live one - RVE's upscale
-    card disables its whole Quality/reuse block while the stage is off and nothing on screen said so (owner,
-    2026-12-04: "ноль полный, нет никакого цветового различия").
-    """
-    _register(
-        qapp,
-        "light",
-        **{"dialog.text": _OWNED, "dialog.text.disabled": _BORROWED,
-           "checkbox.text": _NEUTRAL, "checkbox.text.disabled": _BORROWED},
-    )
-    live = Button(text="Best quality")
-    live.resize(320, 32)
-    enabled_image = _render(live)
-    assert _count(enabled_image, _OWNED) > 0, "an enabled control reads dialog.text"
-    assert _count(enabled_image, _BORROWED) == 0
-
-    off = Button(text="Best quality")
-    off.resize(320, 32)
-    off.setEnabled(False)
-    disabled_image = _render(off)
-    assert _count(disabled_image, _BORROWED) > 0, "a disabled control reads dialog.text.disabled"
-    assert _count(disabled_image, _OWNED) == 0
-
-    # The checkbox family carries its own disabled ink; this pins that it keeps answering it.
-    box = CheckBox("Reuse unchanged frames")
-    box.resize(320, 32)
-    box.setEnabled(False)
-    assert _count(_render(box), _BORROWED) > 0, "the checkbox label must read checkbox.text.disabled"
-
-    # A card disabled as a WHOLE dims its labels too, not only its buttons (the body variant reads `dialog.text`,
-    # so its disabled ink is `dialog.text.disabled` - the registration above already carries both).
-    from sli_ui_toolkit.ui.widgets.text.text import get_text_variant
-
-    caption = Text("Quality Preset")
-    caption.resize(320, 32)
-    caption_off = Text("Quality Preset")
-    caption_off.resize(320, 32)
-    caption_off.setEnabled(False)
-    spec = get_text_variant(caption._variant_name)
-    assert caption._resolve_color(spec).name() == QColor(_OWNED).name(), "an enabled label reads its active token"
-    assert caption_off._resolve_color(spec).name() == QColor(_BORROWED).name(), \
-        "a disabled label reads <active token>.disabled"
 
 
 # ------------------------------------------------------------ text engine
