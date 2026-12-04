@@ -938,8 +938,10 @@ class Text(QWidget):
         if et == QEvent.Type.ApplicationFontChange:
             self._apply_style()
             return
-        # Reparent / style polish can wipe WA_SetPalette text colors.
-        if et in (QEvent.Type.ParentChange, QEvent.Type.StyleChange):
+        # Reparent / style polish can wipe WA_SetPalette text colors. EnabledChange is here because the ink DEPENDS on
+        # the state now (a disabled card dims its labels): without the re-apply the colour resolved correctly and the
+        # cached paint stayed bright (measured 2026-12-04 on RVE's upscale card).
+        if et in (QEvent.Type.ParentChange, QEvent.Type.StyleChange, QEvent.Type.EnabledChange):
             self._apply_style()
 
     def _on_scale_changed(self, *_args: object) -> None:
@@ -1074,6 +1076,12 @@ class Text(QWidget):
         token = self._color_token_override or spec.color_token
         color = self.theme_manager.try_get_color(token)
         if color is not None:
+            # An explicit token override (a host pinning one label) still has to LOOK disabled: dim the colour it names
+            # instead of leaving it at full strength (see `_text_color` in the buttons' content painter).
+            if not self.isEnabled() and self._color_token_override is not None:
+                dimmed = QColor(color)
+                dimmed.setAlphaF(0.45)
+                return dimmed
             return color
 
         fallback = self.theme_manager.try_get_color("WindowText")

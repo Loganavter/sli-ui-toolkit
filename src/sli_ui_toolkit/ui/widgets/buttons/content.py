@@ -216,6 +216,10 @@ def _widget_paint_font(widget):
     return paint_font(widget)
 
 
+#: Alpha of a disabled ink that had to be dimmed from a host's own colour (no palette token for it).
+DIMMED_ALPHA = 0.45
+
+
 def _text_color(ctx: DrawContext, tm: ThemeManager) -> QColor:
     """Цвет текста: style/theme; solid overrides can still set foregroundColor.
 
@@ -225,15 +229,23 @@ def _text_color(ctx: DrawContext, tm: ThemeManager) -> QColor:
     различия").
     """
     style = read_widget_style(ctx.widget)
+    try:
+        disabled_widget = not ctx.widget.isEnabled()
+    except RuntimeError:
+        disabled_widget = False
+    if disabled_widget:
+        # A HOST OVERRIDE WINS THE COLOUR, NOT THE STATE: hosts pin a widget's ink per instance (RVE does), so a palette
+        # token alone never reached them and the disabled card stayed bright. When the colour is overridden, dim THAT
+        # colour; the palette's disabled ink is used when there is nothing to dim.
+        if style.foreground_color is not None:
+            dimmed = QColor(style.foreground_color)
+            dimmed.setAlphaF(DIMMED_ALPHA)
+            return dimmed
+        disabled = tm.try_get_color("dialog.text.disabled")
+        if disabled is not None and disabled.isValid():
+            return QColor(disabled)
     if style.foreground_color is not None:
         return style.foreground_color
-    try:
-        if not ctx.widget.isEnabled():
-            disabled = tm.try_get_color("dialog.text.disabled")
-            if disabled is not None and disabled.isValid():
-                return QColor(disabled)
-    except RuntimeError:
-        pass
     return QColor(tm.get_color("dialog.text"))
 
 
