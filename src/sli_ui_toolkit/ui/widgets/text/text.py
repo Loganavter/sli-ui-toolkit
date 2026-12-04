@@ -17,6 +17,7 @@ from PySide6.QtGui import (
     QColor,
     QContextMenuEvent,
     QDesktopServices,
+    QFont,
     QFontMetrics,
     QGuiApplication,
     QKeyEvent,
@@ -330,6 +331,15 @@ class Text(QWidget):
         self._color_override = QColor(color) if color is not None else None
         self._apply_style()
 
+    def setColor(self, color: QColor | None) -> None:
+        """Set an explicit text colour, the setter for the constructor's ``color=``.
+
+        Missing until a host needed it: a designer stylesheet's `color:` had nowhere to go on a toolkit label, so a
+        warning label stayed the body colour. Mirrors ``setColorToken`` (which sets the token instead).
+        """
+        self._color_override = QColor(color) if color is not None else None
+        self._apply_style()
+
     def setColorToken(self, token: str | None) -> None:
         self._color_token_override = token
         self._apply_style()
@@ -434,6 +444,21 @@ class Text(QWidget):
     def selected_plain_text(self) -> str:
         return self.selectedText()
 
+    def selected(self, *, as_source: bool = False) -> str:
+        """The selection as the contract names it: visible text, or source markdown.
+
+        ``as_source=True`` answers with the page-source markdown slice covering
+        the selection — the value "Copy as Markdown" puts on the clipboard — and
+        falls back to the visible text when the content carries no source
+        (``set_blocks``/``set_html`` never had a page to slice, so claiming
+        markdown would lie; same rule as :meth:`copy_selection_markdown`).
+        """
+        if as_source and self._engine is not None and self._mode == "document":
+            source = self._source_markdown
+            if source:
+                return self.selected_markdown(source)
+        return self.selectedText()
+
     def selected_markdown(self, source_markdown: str) -> str:
         """Document mode: the source-markdown slice covering the selection.
 
@@ -461,6 +486,15 @@ class Text(QWidget):
         QGuiApplication.clipboard().setText(text)
         self._clear_selection()
         return True
+
+    def copy(self) -> bool:
+        """Copy the selection under the contract name (clipboard + gesture end).
+
+        Delegates to :meth:`copy_selection` so the "copy drops the highlight"
+        rule keeps exactly one implementation; the facade and host menus call
+        this name.
+        """
+        return self.copy_selection()
 
     def copy_selection_markdown(self, source_markdown: str) -> bool:
         """Document mode: copy the selection's source-markdown slice, then
@@ -493,6 +527,38 @@ class Text(QWidget):
             self._engine.select_all_text()
             return
         self.setSelection(0, len(self._display_text))
+
+    def set_rich_link_color(self, color) -> None:
+        """Link colour for a rich body (this host's look, not Qt's stock blue)."""
+        if self._engine is not None:
+            self._engine.set_rich_link_color(color)
+        self._rich_link_color = color
+
+    def set_rich_font(self, font: QFont) -> None:
+        """Document mode: body font of a rich (``set_html``) surface.
+
+        A ``QTextDocument`` keeps one default face that does not re-resolve on
+        its own, so a host that renders HTML needs a way to state it without
+        constructing fonts itself (``TextSize``/``ui_font`` own that). Forward
+        only — the engine stores it and relayouts; plain mode has no rich body
+        and ignores it (same contract as :meth:`set_rich_link_color`).
+        """
+        if self._engine is not None:
+            self._engine.set_rich_font(font)
+
+    def set_html(self, html: str) -> None:
+        """Document mode: show an HTML body (rich text with caret + selection).
+
+        The body is a real ``QTextDocument`` — the rich layout ``QLabel``
+        renders rich text with — so a pane that fed HTML keeps its colours,
+        tables and line breaks, and gains what the label never had: a
+        blinking caret, drag selection and Ctrl+C. Plain bodies are HTML
+        too (escape the text, newlines as ``<br>``).
+        """
+        self._engine_for("document").set_rich_html(str(html))
+        self._source_markdown = ""
+        self.updateGeometry()
+        self.update()
 
     def set_markdown(self, markdown: str, *, resolve_asset: Any = None) -> None:
         """Document mode: replace the content with markdown blocks."""

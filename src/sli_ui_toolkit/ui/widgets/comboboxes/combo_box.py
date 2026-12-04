@@ -1,4 +1,5 @@
 from __future__ import annotations
+
 from sli_ui_toolkit.ui.inspector.spec import InspectSpec, SpecField  # noqa: E402
 
 import time
@@ -6,6 +7,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 from PySide6.QtCore import (
     QEvent,
+    QPoint,
     QRect,
     QSize,
     Qt,
@@ -16,7 +18,7 @@ from PySide6.QtGui import QFontMetrics, QMouseEvent
 from PySide6.QtWidgets import QApplication, QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
-from sli_ui_toolkit.ui.managers.ui_font import paint_font
+from sli_ui_toolkit.ui.managers.ui_font import measure_text_width, paint_font
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_FONT, AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from sli_ui_toolkit.ui.widgets.buttons import Button
@@ -36,7 +38,7 @@ from sli_ui_toolkit.ui.widgets.comboboxes._search import (
     normalize_for_search,
     visible_indices_normalized,
 )
-from sli_ui_toolkit.ui.widgets.comboboxes.capabilities import GearDragCapability
+from sli_ui_toolkit.ui.widgets.helpers.overlay_geometry import field_row_offset
 
 
 class ComboBox(Button):
@@ -48,17 +50,15 @@ class ComboBox(Button):
 
     BASE_HEIGHT = 33
     RADIUS = 6
+    #: Stroke width of the field's plate border, DESIGN px (unscaled, like the
+    #: paint path's own pen). The plate box (``field_rect``) is NOT shrunk by
+    #: it: the stroke is centred on the box's edge, so the hairline lives
+    #: inside the field. One constant feeds the pen and the crispness inset so
+    #: the drawn edge and the placed popup cannot drift apart.
+    FIELD_BORDER_WIDTH = 1.0
     ITEM_VERTICAL_PADDING = 12
     TEXT_HORIZONTAL_PADDING = 12
 
-    # "Gear-shifter" drag-select: hold the field for GEAR_HOLD_MS, or drag it
-    # sideways/vertically past GEAR_DRAG_THRESHOLD_PX right after pressing, to
-    # open the dropdown and scrub through rows by dragging — like sliding a
-    # gearbox knob into its slot. Releasing commits whichever row is under the
-    # field at that moment, immediately (no settle animation, no hold); a plain
-    # click/release still just toggles the list.
-    GEAR_HOLD_MS = 450
-    GEAR_DRAG_THRESHOLD_PX = 8
     # Keyboard typeahead window (typing_mode="jump"): keys typed within this
     # interval extend the query; a longer pause starts a new one.
     TYPEAHEAD_TIMEOUT_MS = 900
@@ -79,8 +79,6 @@ class ComboBox(Button):
             size=(0, self.BASE_HEIGHT),
             corner_radius=self.RADIUS,
             wheel_requires_focus=wheel_requires_focus,
-            long_press=True,
-            long_press_ms=self.GEAR_HOLD_MS,
             layers=[
                 _ComboFieldBgLayer(),
                 RippleLayer(),
@@ -118,17 +116,40 @@ class ComboBox(Button):
         self._visible_indices_cache: list[int] = []
         self._visible_positions_cache: dict[int, int] = {}
         self._visible_cache_dirty = True
+        # Focus context of the dropdown's open/close cycle (see
+        # _DropdownOverlay.show_for_owner / _restore_focus_policies):
+        # - ``_focus_before_grant``: the widget that held focus immediately
+        #   before this field received it. Needed because Qt's own click-focus
+        #   policy focuses the field from a real window-level press BEFORE
+        #   mousePressEvent runs, so by the time the list opens "the field has
+        #   focus" can be the opening click rather than a deliberate focus.
+        # - ``_list_driven_by_keyboard``: a key reached this widget while the
+        #   list was open, so a close driven by Enter/Space/Escape must keep
+        #   the field focused even if the list was opened by the pointer.
+        self._focus_before_grant: QWidget | None = None
+        self._list_driven_by_keyboard = False
+        app = QApplication.instance()
+        if isinstance(app, QApplication):
+            # Only records grants TO this field; focus moves elsewhere are
+            # ignored, so the record survives the row click that commits.
+            app.focusChanged.connect(self._on_app_focus_changed)
 
-        # Gear-shifter drag-select (see GEAR_HOLD_MS above) — behavior lives
-        # in GearDragCapability, mirroring Button's own capability system
-        # (LongPressCapability). Cached directly here (in addition to being
-        # reachable via get_capability) since hideDropdown() and the proxy
-        # properties below need cheap, frequent access.
-        self._gear = GearDragCapability(
-            hold_ms=self.GEAR_HOLD_MS,
-            drag_threshold_px=scaled_px(self.GEAR_DRAG_THRESHOLD_PX),
-        )
-        self.attach_capability(self._gear)
+        # Press-and-release selection: a press on the field (or a row) arms
+        # the gesture and the release commits the row under the pointer. The
+        # field holds the implicit mouse grab for the whole gesture, so the
+        # pointer's own travel arrives HERE, not at the rows — the row under it
+        # is derived from real geometry (``_row_index_at_global``), never by
+        # moving the cursor (Wayland forbids that: owner request 2026-11-24).
+        self._pointer_select_armed = False
+        self._pointer_select_index = -1
+        # True when the gesture began on the field. The popup parks the
+        # anchored row over the field, so a release back over the field must
+        # not count as "released over a row" — it is the opening click.
+        self._pointer_select_from_field = False
+        # A press on the field already opened/closed the list; ``clicked`` on
+        # the release is the same click, so ``_on_field_clicked`` must not
+        # toggle a second time (the signal itself still reaches the host).
+        self._press_toggled = False
 
         self.clicked.connect(self._on_field_clicked)
         connect_ui_metrics(
@@ -141,14 +162,30 @@ class ComboBox(Button):
         # reads no payload; the bus hands the merged axes frozenset, so the
         # factor forwarded below is a no-op.
         super().on_scale_changed(1.0)
-        self._gear.drag_threshold_px = scaled_px(self.GEAR_DRAG_THRESHOLD_PX)
         self.updateGeometry()
+        # Row height follows the trigger's live field height (and its font
+        # floor), so an open list must re-derive its card height/rows instead
+        # of leaving a stale popup behind a resized button.
+        self._refresh_open_overlay()
         self._sync_field_tooltip()
         self.update()
 
     def _item_height(self) -> int:
+        """The dropdown row's pitch: the TRIGGER's live drawn field height.
+
+        The button is the single source of height. Its own row box
+        (``field_row_rect``) and every pooled dropdown row
+        (``RowPool.rebind(row_height=...)``) read this one number, so a row
+        continues the button instead of sitting on top of it like a separate
+        surface (owner report 2026-12-01: a 26 px hover band under a 31 px
+        trigger, 2 px missing above and 3 px below).
+
+        A font that does not fit the trigger still raises the row. There is
+        deliberately no standalone fixed floor that could disagree with the
+        button the row is supposed to continue.
+        """
         return max(
-            scaled_px(28),
+            self.field_rect().height(),
             QFontMetrics(paint_font(self)).height()
             + scaled_px(self.ITEM_VERTICAL_PADDING),
         )
@@ -187,20 +224,8 @@ class ComboBox(Button):
         apply_elided_tooltip(
             self,
             self._field_display_text(),
-            self.width() - 2 * scaled_px(self.TEXT_HORIZONTAL_PADDING),
+            self.field_row_rect().width() - 2 * scaled_px(self.TEXT_HORIZONTAL_PADDING),
         )
-
-    @property
-    def _gear_active(self) -> bool:
-        """Proxy to GearDragCapability.active — _overlay.py reads this as a
-        plain ComboBox attribute and has no reason to know capabilities
-        exist."""
-        return self._gear.active
-
-    @property
-    def _gear_focus_index(self) -> int:
-        """Proxy to GearDragCapability.focus_index — see _gear_active."""
-        return self._gear.focus_index
 
     @property
     def _typing_focus_index(self) -> int:
@@ -219,11 +244,12 @@ class ComboBox(Button):
     def _focus_row_index(self) -> int:
         """The one row drawn as "this is what a commit takes", or -1.
 
-        Two owners share that role and never overlap: an active gear-drag
-        (row under the field frame) wins; otherwise the typeahead highlight.
+        Two owners share that role and never overlap: an armed press-and-release
+        selection (row under the pointer) wins; otherwise the typeahead
+        highlight.
         """
-        if self._gear.active:
-            return self._gear.focus_index
+        if self._pointer_select_armed:
+            return self._pointer_select_index
         return self._typing_focus_index
 
     def _invalidate_visible_cache(self) -> None:
@@ -233,6 +259,30 @@ class ComboBox(Button):
 
     def _visible_items(self) -> int:
         return min(len(self._visible_indices()), self._max_visible_items)
+
+    def _max_scroll_offset(self) -> int:
+        """Largest legal ``_scroll_offset`` — rows past the visible window.
+
+        The one formula for the list's scroll range: the popup's bar, its
+        wheel handler and the item mutators all read this, so a filtered list
+        is never clamped by the *total* item count (``removeItem`` used to do
+        exactly that) and a list that fits reports 0, not ``count - max``
+        clipped to zero by luck.
+        """
+        return max(0, len(self._visible_indices()) - self._visible_items())
+
+    def _refresh_open_overlay(self) -> None:
+        """Re-derive an open popup from the live row count / row height.
+
+        Every consumer of "how tall is the list" reads ``_visible_items() *
+        _item_height()``, but the popup's own geometry is a snapshot taken
+        when it opened: a filter that narrows the rows (``typing_mode=
+        "filter"``), an item mutation, or a font/scale change while the list
+        is open otherwise leaves the card at the open-time height while the
+        viewport, rows and scrollbar read the new numbers.
+        """
+        if self._expanded and self._overlay is not None:
+            self._overlay.refresh_geometry()
 
     def _visible_position_for_index(self, index: int) -> int:
         self._visible_indices()
@@ -304,12 +354,16 @@ class ComboBox(Button):
         if self._current_index == -1:
             self._current_index = 0
         self._invalidate_visible_cache()
+        self._refresh_open_overlay()
         self._sync_field_tooltip()
+        self.updateGeometry()
         self.update()
 
     def addItems(self, texts: list[str] | tuple[str, ...]):
         for text in texts:
             self.addItem(text)
+        self.updateGeometry()
+
 
     def insertItem(self, index: int, text: str, userData: Any = None):
         index = max(0, min(int(index), len(self._items)))
@@ -319,7 +373,9 @@ class ComboBox(Button):
         elif index <= self._current_index:
             self._current_index += 1
         self._invalidate_visible_cache()
+        self._refresh_open_overlay()
         self._sync_field_tooltip()
+        self.updateGeometry()
         self.update()
 
     def removeItem(self, index: int):
@@ -327,14 +383,19 @@ class ComboBox(Button):
             return
         del self._items[index]
         if not self._items:
+            # An empty list has no rows to park: close it like clear() does,
+            # instead of leaving a shadow-only card open.
             self._current_index = -1
+            self.hideDropdown()
         elif self._current_index >= len(self._items):
             self._current_index = len(self._items) - 1
         elif index < self._current_index:
             self._current_index -= 1
         self._invalidate_visible_cache()
-        self._scroll_offset = max(0, min(self._scroll_offset, max(0, self.count() - self._max_visible_items)))
+        self._scroll_offset = min(self._scroll_offset, self._max_scroll_offset())
+        self._refresh_open_overlay()
         self._sync_field_tooltip()
+        self.updateGeometry()
         self.update()
 
     def clear(self):
@@ -345,6 +406,7 @@ class ComboBox(Button):
         self._search_text = ""
         self._invalidate_visible_cache()
         self._sync_field_tooltip()
+        self.updateGeometry()
         self.update()
 
     def currentIndex(self) -> int:
@@ -433,8 +495,7 @@ class ComboBox(Button):
         self._invalidate_visible_cache()
         if self._expanded and self._overlay is not None:
             self._ensure_current_visible()
-            self._overlay._sync_scrollbar()
-            self._overlay.update()
+            self._overlay.refresh_geometry()
         self.update()
 
     def setSearchEnabled(self, enabled: bool) -> None:
@@ -475,8 +536,7 @@ class ComboBox(Button):
         self._scroll_offset = 0
         if self._expanded and self._overlay is not None:
             self._ensure_current_visible()
-            self._overlay._sync_scrollbar()
-            self._overlay.update()
+            self._overlay.refresh_geometry()
         self._sync_field_tooltip()
         self.update()
 
@@ -506,8 +566,7 @@ class ComboBox(Button):
             self.setCurrentIndex(visible[0])
         if self._expanded and self._overlay is not None:
             self._ensure_current_visible()
-            self._overlay._sync_scrollbar()
-            self._overlay.update()
+            self._overlay.refresh_geometry()
         self._sync_field_tooltip()
         self.update()
 
@@ -649,6 +708,10 @@ class ComboBox(Button):
         self._items[index].normalized_text = normalize_for_search(text)
         self._invalidate_visible_cache()
         self._sync_field_tooltip()
+        # The width hint is the widest ITEM, so filling an empty item with text must re-ask for geometry: a host that
+        # adds empty items and fills them from its retranslate() (the Designer's own pattern) otherwise keeps the width
+        # of the empty field - measured 100 px where the stock combo was 145, eliding "sudo_scene_detect".
+        self.updateGeometry()
         self.update()
 
     def setItemData(self, index: int, data: Any):
@@ -696,16 +759,26 @@ class ComboBox(Button):
         pass
 
     def _content_width_hint(self) -> int:
-        # Measure with the paint font (design size × UiScale) — the field
-        # layer draws through ``paint_font``, so a raw-font hint under-
-        # measures at scale > 1.0 and long labels elide inside the field.
+        """Widest item, measured exactly as ``_ComboFieldContentLayer`` paints it.
+
+        Same font (``paint_font``: design size × UiScale), same horizontal
+        padding on both sides, and a width that survives Qt's own elider. A raw
+        ``horizontalAdvance`` is what bit the host (2026-11-22): the hint landed
+        on ``text + 2·padding``, the painted text rect is ``width - 2·padding``,
+        and ``QFontMetrics.elidedText`` still elides at a limit equal to the
+        advance — "sudo_scene_detect" (advance 106, hint 130, measured at scale
+        1.0) painted as "sudo_scene_dete…". ``measure_text_width`` carries the
+        glyph-fudge that makes an exactly-fitting string stay unelided.
+        """
         fm = QFontMetrics(paint_font(self))
         text_width = 0
         for item in self._items:
-            text_width = max(text_width, fm.horizontalAdvance(item.text))
+            text_width = max(text_width, measure_text_width(fm, item.text))
         if self._minimum_contents_length > 0:
-            text_width = max(text_width, fm.horizontalAdvance("M" * self._minimum_contents_length))
-        return max(scaled_px(100), text_width + scaled_px(24))
+            text_width = max(
+                text_width, measure_text_width(fm, "M" * self._minimum_contents_length)
+            )
+        return max(scaled_px(100), text_width + 2 * scaled_px(self.TEXT_HORIZONTAL_PADDING))
 
     def sizeHint(self) -> QSize:
         return QSize(self._content_width_hint(), scaled_px(self.BASE_HEIGHT))
@@ -714,7 +787,36 @@ class ComboBox(Button):
         return QSize(max(scaled_px(80), self._content_width_hint()), scaled_px(self.BASE_HEIGHT))
 
     def _field_rect(self) -> QRect:
-        return QRect(0, 0, self.width(), scaled_px(self.BASE_HEIGHT))
+        """Deprecated alias of the public ``field_rect()`` (kept for hosts)."""
+        return self.field_rect()
+
+    def field_rect(self) -> QRect:
+        """The rect the field's plate is actually painted in (widget coords).
+
+        The combo's plate fills the whole widget rect: the border hairline is
+        stroked centred on the edge (``FIELD_BORDER_WIDTH``), so it sits inside
+        the field rather than shrinking it. Everything that talks about "the
+        field" — the painted label and chevron (``_ComboFieldContentLayer``),
+        the opening-click containment and the dropdown's placement — reads this
+        one rect (see ``Button.field_rect``).
+        """
+        return super().field_rect()
+
+    def field_row_rect(self) -> QRect:
+        """The row-sized box inside the drawn field that holds its label.
+
+        The dropdown parks its anchored row in exactly this box
+        (``helpers.overlay_geometry.field_row_offset``), so the painted value
+        and the row's own text share one line at every field height and scale.
+        """
+        field = self.field_rect()
+        row_h = self._item_height()
+        return QRect(
+            field.x(),
+            field.y() + field_row_offset(field, row_h),
+            field.width(),
+            row_h,
+        )
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -755,6 +857,10 @@ class ComboBox(Button):
             self._dropdown_focus_index = None
         self._expanded = True
         self._pressed = False
+        # A fresh list starts with no keyboard driving it (see
+        # keyPressEvent); a mouse open with typing must not inherit the
+        # previous cycle's keyboard modality.
+        self._list_driven_by_keyboard = False
         self._center_current_visible()
         self._sync_field_tooltip()
         self._overlay.show_for_owner()
@@ -777,7 +883,7 @@ class ComboBox(Button):
         return self._overlay.slot_for_index(index)
 
     def hideDropdown(self):
-        self._gear.cancel()
+        self._end_pointer_selection()
         if self._overlay is not None:
             self._overlay.clear_hover()
             self._overlay.hide()
@@ -800,34 +906,193 @@ class ComboBox(Button):
             window.removeEventFilter(self)
 
     def _on_field_clicked(self):
+        if self._press_toggled:
+            # The press that produced this click already opened/closed the
+            # list (see mousePressEvent); toggling here would undo it.
+            self._press_toggled = False
+            return
         if self._expanded:
             self.hideDropdown()
         else:
             self.showDropdown()
 
-    # -------- gear-shifter drag-select (see GearDragCapability) --------
+    def _on_app_focus_changed(self, old: QWidget | None, now: QWidget | None) -> None:
+        """Remember what held focus right before this field took it.
+
+        The signal carries the widget that just LOST focus — the only place
+        the pre-grant owner is observable: Qt's click-focus policy in
+        ``QWidgetWindow`` runs before the press reaches this widget, so
+        ``mousePressEvent`` already sees the field focused. A grant from
+        another window is not a widget to return to, so it records ``None``.
+        """
+        if now is not self:
+            return
+        self._focus_before_grant = None
+        if old is None or old is self or not isinstance(old, QWidget):
+            return
+        try:
+            if old.window() is self.window():
+                self._focus_before_grant = old
+        except RuntimeError:
+            # The previous focus widget was destroyed with its window.
+            return
+
+    def _deliberately_focused(self) -> bool:
+        """Whether the field holds focus from a user gesture, not a press.
+
+        The wheel policy's promise is about focus the user asked for; the
+        pointer press that opens the list is not that grant (see
+        ``WheelScrollPolicyMixin``). The question is answered by the unified
+        reason resolver, not ``_keyboard_focus``: that flag folds in the
+        app-wide input modality (``NavigationManager.resolve``) and reads
+        ``False`` for a Tab grant that follows mouse input, which would make a
+        Tab-focused list lose the field on close.
+        """
+        if not self.hasFocus():
+            return False
+        reason = getattr(self, "_last_focus_reason", None)
+        try:
+            from sli_ui_toolkit.ui.managers.navigation_manager import (
+                resolve_gesture_focus,
+            )
+        except Exception:  # degraded, manager module unavailable
+            return False
+        return resolve_gesture_focus(reason)
+
+    # -------- press opens, release picks (see _begin_pointer_selection) --------
+
+    def _begin_pointer_selection(self, *, from_field: bool) -> None:
+        """Arm a press-and-release selection: the pointer's moves highlight.
+
+        Nothing is committed here; the release commits the row under the
+        pointer (``_finish_pointer_selection``). ``from_field`` records where
+        the press landed so a release back over the field stays a click.
+        """
+        self._pointer_select_armed = True
+        self._pointer_select_from_field = from_field
+        self._pointer_select_index = -1
+
+    def _update_pointer_selection(self, global_pos: QPoint) -> None:
+        """Highlight the visible row under ``global_pos``, or none.
+
+        Driven only by the pointer's own motion, hit-tested against the rows'
+        real geometry. The field owns the implicit grab for the gesture, so Qt
+        delivers no native enter/leave to the rows during it — this is what
+        stands in for that, and it needs no cursor control.
+        """
+        if not self._pointer_select_armed or not self._expanded:
+            return
+        index = self._row_index_at_global(global_pos)
+        if index == self._pointer_select_index:
+            return
+        self._pointer_select_index = index
+        if self._overlay is not None:
+            # Rebind so the newly targeted row picks up the highlight look
+            # (``_SlotBgLayer`` reads ``owner._focus_row_index``).
+            self._overlay.update()
+
+    def _finish_pointer_selection(self, global_pos: QPoint) -> int:
+        """End the gesture and return the row under ``global_pos``, or -1.
+
+        Commits nothing itself: the field's and a row's own release path share
+        this hit test, and each applies its own commit + close.
+        """
+        index = (
+            self._row_index_at_global(global_pos)
+            if self._pointer_select_armed
+            else -1
+        )
+        self._end_pointer_selection()
+        return index
+
+    def _commit_pointer_selection(self, global_pos: QPoint) -> bool:
+        """Finish an armed gesture: commit the row under the pointer and close.
+
+        Returns whether a row was committed. A release that lands on no row
+        commits nothing new and leaves the list open.
+        """
+        if not self._pointer_select_armed:
+            return False
+        index = self._finish_pointer_selection(global_pos)
+        if index < 0:
+            return False
+        self.setCurrentIndex(index)
+        self._reset_typeahead()
+        self.hideDropdown()
+        return True
+
+    def _end_pointer_selection(self) -> None:
+        """Disarm the gesture and drop its highlight (also on any close)."""
+        if not self._pointer_select_armed and self._pointer_select_index < 0:
+            return
+        self._pointer_select_armed = False
+        self._pointer_select_from_field = False
+        self._pointer_select_index = -1
+        if self._overlay is not None:
+            self._overlay.update()
+
+    def _row_index_at_global(self, global_pos: QPoint) -> int:
+        """Item index of the visible row under a screen point, or -1."""
+        if not self._expanded or self._overlay is None:
+            return -1
+        if self._pointer_select_from_field and self.field_rect().contains(
+            self.mapFromGlobal(global_pos)
+        ):
+            # The popup parks the anchored row exactly over the field, so a
+            # release that returns to the field would hit that row
+            # geometrically. It is the opening click, not a row pick: the value
+            # is already that row and the list must stay open.
+            return -1
+        return self._overlay.row_index_at_global_pos(global_pos)
 
     def mousePressEvent(self, event: QMouseEvent):
-        self._gear.handle_press(event)
+        self._press_toggled = False
+        if (
+            event.button() == Qt.MouseButton.LeftButton
+            and self.isEnabled()
+            and self.count() > 0
+        ):
+            # A standard list opens on the PRESS, so the pointer can travel over
+            # the rows while the button is held and the release picks one. Qt
+            # gives the field the implicit grab for that whole travel, which is
+            # why those moves are handled here (see _update_pointer_selection).
+            self._press_toggled = True
+            if self._expanded:
+                self.hideDropdown()
+            else:
+                self.showDropdown()
+                self._begin_pointer_selection(from_field=True)
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event: QMouseEvent):
-        if self._gear.handle_move(event):
+        if self._pointer_select_armed and (event.buttons() & Qt.MouseButton.LeftButton):
+            self._update_pointer_selection(event.globalPosition().toPoint())
             event.accept()
             return
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event: QMouseEvent):
-        outcome = self._gear.handle_release(event)
-        if outcome is not None:
-            self._suppress_next_click = outcome.suppress_click
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._commit_pointer_selection(event.globalPosition().toPoint())
+        try:
+            # ``clicked`` may fire here (release on the field); the toggle
+            # already happened on the press, so the handler for it is a no-op
+            # for this gesture — the signal itself still reaches the host.
             super().mouseReleaseEvent(event)
-            self._suppress_next_click = False
-            event.accept()
-            return
-        super().mouseReleaseEvent(event)
+        finally:
+            self._press_toggled = False
 
     def keyPressEvent(self, event):
+        if self._expanded and event.key() not in (
+            Qt.Key.Key_Control,
+            Qt.Key.Key_Shift,
+            Qt.Key.Key_Alt,
+            Qt.Key.Key_Meta,
+        ):
+            # A key reached the OPEN list: the user is driving it from the
+            # keyboard now, so the close must keep the field focused even when
+            # the pointer opened it (see _DropdownOverlay._restore_focus_policies).
+            self._list_driven_by_keyboard = True
         if self._search_enabled and event.key() == Qt.Key.Key_Backspace:
             if self._typing_mode == "jump":
                 if self._handle_typeahead_backspace():
@@ -1001,10 +1266,9 @@ ComboBox.inspect_spec = InspectSpec(
         SpecField("max_visible_items", "maxVisibleItems"),
     ),
     token_family=(
-        "surface.background",
+        "input.background",
         "input.border.thin",
-        "list_item.background.hover",
-        "surface.background",
+        "input.background.hover",
     ),
     docs='docs/user/INPUTS_API.md',
 )

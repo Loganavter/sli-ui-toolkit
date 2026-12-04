@@ -2,7 +2,7 @@
 
 Text inputs, toggles, sliders, scroll areas, and small standalone atomic
 widgets. See [BUTTON_API.md](BUTTON_API.md) for `Button` and
-[LABELS_API.md](LABELS_API.md) for `Label`.
+[LABELS_API.md](LABELS_API.md) for `Text` (the display widget).
 
 ## Text & Value Inputs
 
@@ -41,9 +41,12 @@ ask the focused widget first: `ComboBox.acceptsTextKeys()` returns whether
 typing currently belongs to the field. Without that check the global route
 eats the overlay-movement letters before the ComboBox sees them.
 
-`ComboBox` also supports "gear" drag-select: press the field and drag (or hold
-for 450 ms) to open the list and scrub rows under the field; release commits
-the row under the field immediately — there is no settle animation or hold.
+`ComboBox` selects on mouse release, the way a list does: a press on the field
+opens the list, moving the pointer over the rows highlights the row under it,
+and the release commits that row and closes. A release that lands on no row
+commits nothing; a release back on the field is the opening click. Nothing in
+the gesture moves the pointer (`QCursor.setPos` is a no-op on Wayland) or
+depends on the popup moving under it.
 
 `CustomLineEdit` is a painted single-line editor (rendered by the toolkit
 painter pipeline; no stock text widget). Its public surface is the standard
@@ -111,12 +114,121 @@ name.setFocusedUnderlineColor(QColor("#0078D4"))
 name.setFocusedUnderlineThickness(1.5)
 ```
 
+`CustomLineEdit` takes its underline colour from its own token family rather
+than from the button family: `input.underline`, with
+`input.underline.focused` / `input.underline.disabled` for the two states. A
+token, when the palette defines it, owns the colour including its alpha — a
+disabled field no longer fakes "dimmer" by fading a still-bright button colour.
+Explicit setters (`underline_color`, `focused_underline_color`, …) still win
+over a token. Before a palette defines the tokens the field paints exactly what
+it painted before, so the tokens can land later without a visual change now.
+
+### State tokens: the field paints with its own keys
+
+A field's text, plate, placeholder and selection wash are input-family palette
+keys, not the dialog's or the surface's:
+
+| Key | Painted as |
+|---|---|
+| `input.background` | the field plate (idle, pressed and expanded alike) |
+| `input.text` | the text, the caret, the clear-button ink, the combobox label and chevron |
+| `input.text.disabled` | a disabled field's text (and the no-token underline mix) |
+| `input.placeholder` | the placeholder |
+| `input.selection.background` | the selection wash; an alpha overlay that composites over the plate |
+| `input.border.thin`, `input.underline*` | the hairline border and the underline (see above) |
+
+`CustomLineEdit`, `SpinBox` and `TimeLineEdit` (the latter two inherit the line
+edit's paint path) and the `ComboBox` field layers read these. A host that restyles its
+inputs therefore no longer repaints dialog bodies: `dialog.text` and
+`surface.background` are not what the field paints with. `ScrollableComboBox`
+reads `input.text` for its label; its plate still comes from the shared button
+variant layer (`variant="surface"` → `button.dialog.default.background`), which
+is the next migration for that widget.
+
+### The field's drawn rect owns the dropdown's geometry
+
+`ComboBox.field_rect()` is the one answer to "where is the plate a person sees
+and clicks" (`Button.field_rect()`, widget coordinates; the stock field fills
+the whole widget rect because the hairline border is stroked centred on the
+edge, inside it). `field_row_rect()` is the row-sized box inside it that holds
+the painted label, and the dropdown's placement reads only these:
+
+- the popup card is **flush with the drawn field's top** and exactly the drawn
+  field's **width** (plus the flyout shadow on both sides), never the widget's
+  size — a host whose plate is inset inside a taller or wider trigger gets the
+  popup on the plate (override `field_rect()` once);
+- the anchored row lands in `field_row_rect()`, so the row's text sits on the
+  field's own text line. The card carries that offset as top padding
+  (`helpers.field_row_offset`) instead of leaving a strip of the field's
+  rounded plate above the popup;
+- the card's corner radius is the field's own (`field_corner_radius()`,
+  scaled), so the two corner arcs nest at every `UiScale` factor;
+- the below/above mode (`calculate_anchored_dropdown_geometry`) measures its
+  gap from the drawn field's bottom edge.
+
+Nothing in that chain reads `anchor_widget.rect()`: an inset plate used to
+offset the popup by the inset and size it to the widget (owner report
+2026-11-26).
+
+The dropdown card and its rows are a list surface, not the field — they keep
+`list_item.background.hover` / `list_item.text.*`, and the card's plate stays a
+neutral `surface.*`. The `ComboBox` field's hover plate still follows
+`list_item.background.hover` because the palette ships no input hover key yet.
+
+A palette that predates one of these keys keeps the previous colour at that
+site (the field falls back to the enabled ink / the accent wash), so an older
+host palette degrades instead of breaking.
+
+### Per-instance colour overrides
+
+One control can diverge from its family without recolouring every control
+painted with that token. `TokenOverrideMixin` keeps a per-instance map of
+`palette key -> QColor`; the painters resolve through `resolve_token(widget,
+key)`, which answers, in order:
+
+```text
+explicit constructor/setter colour  >  instance override  >  family token  >  neutral fallback
+```
+
+```python
+from sli_ui_toolkit.widgets import TokenOverrideMixin, resolve_token
+
+combo.set_token_overrides({"input.background": QColor("#fff4e5")})
+combo.token_overrides()                  # {"input.background": QColor(...)}
+resolve_token(combo, "input.background") # the override
+combo.clear_token_overrides("input.background")  # back to the family token
+```
+
+- Values are `QColor` or a colour literal (`"#fff4e5"`). A **palette key is not a
+  value** — remapping a token for one widget is this map; remapping it for every
+  widget is `ThemeManager.set_color`. A non-colour value is logged and dropped.
+- The map is repaint-only: `ThemeManager` palettes are untouched, so two
+  instances of the same widget can differ and a theme switch keeps the override.
+- A key neither the widget nor the active palette defines logs once and paints
+  `NEUTRAL_TOKEN_FALLBACK` (`#808080`) — never a silent black.
+- Adopted today: `Button` (`background_color` / `set_background_color` write
+  `Button.BACKGROUND_TOKEN`), `CustomLineEdit` (text, plate, placeholder,
+  selection wash, all three underline states) — and therefore `SpinBox` /
+  `TimeLineEdit`, which inherit its paint path — `CheckBox` (outline, label,
+  hover/pressed plate, checked fill, check glyph), `Switch` (track, hover wash,
+  knobs, label) and `Slider` (groove, value fill, thumb). Other families adopt the
+  mixin when they are touched; `resolve_token` also works on a widget without
+  the mixin (it simply has no overrides).
+
 Wheel-scrollable widgets use the shared `wheel_requires_focus` policy. It
 defaults to `False`, so wheel interaction works on hover without clicking first.
 When a widget handles wheel input, it takes focus so focused visuals activate
 consistently. Set it to `True` when a control should only react after focus. The
 same policy is available on `Button`, `ComboBox`, `ScrollableComboBox`,
 `InstancesCounterButton`, `Slider`, `SpinBox`, and `TimeLineEdit`.
+
+A `ComboBox` open/close cycle is not a focus grant: a list opened while the
+field had no focus hands focus back to whatever had it (or to nothing), so the
+wheel policy keeps holding after the list closes. That includes the pointer
+press that opens the list — Qt focuses the field from the press itself, and the
+close still returns focus to the pre-press widget. A list opened from a focused
+field (Tab, Enter), or committed with the keyboard after a mouse-opened list,
+keeps the field focused when it closes.
 
 ```python
 spin = SpinBox(wheel_requires_focus=True)
@@ -126,15 +238,41 @@ button = Button(icon="line_weight", wheel_requires_focus=True)
 spin.setWheelRequiresFocus(False)
 ```
 
-`CheckBox(text=None, parent=None)` and `RadioButton(text=None, parent=None)`
-are theme-painted repaints of `QCheckBox`/`QRadioButton` — the only
-custom-typed constructor arguments are `text`/`parent`; everything else
-(tristate, `setChecked`, `setCheckState`, ...) is the standard Qt API.
+`CheckBox(text=None, parent=None, *, tristate=False, row=False)` and
+`RadioButton(text=None, parent=None)` paint themselves through the shared
+`Button` pipeline (there is no stock `QCheckBox`/`QRadioButton` underneath).
+
+`CheckBox` answers Qt's check-state surface. Two-state by default
+(`setChecked`/`isChecked`); with `tristate=True` — or `setTristate(True)` —
+clicks and `Space` cycle Unchecked → PartiallyChecked → Checked,
+`checkState()`/`setCheckState()` speak `Qt.CheckState`, and `stateChanged(int)`
+fires on every real state change (click, `Space`, `setChecked`,
+`setCheckState`, the tri-state cycle) exactly once, in the order a stock
+`QCheckBox` uses on that path (`toggled` then `stateChanged` for a gesture and
+`setCheckState`; `stateChanged` then `toggled` for a `setChecked` write). The
+indeterminate state paints as a dash in a filled indicator; `isChecked()` is
+true for it, exactly as in Qt.
+
+`row=True` releases the standalone 36x36 control square: the checkbox keeps its
+one-line height but has no minimum width and no maximum size, so a layout can
+stretch it across a settings row (horizontal `Minimum`, vertical `Fixed`). The
+default geometry and look are unchanged.
 
 ```python
 check = CheckBox("Enable feature")
+tri = CheckBox("Mixed", tristate=True)
+tri.setCheckState(Qt.CheckState.PartiallyChecked)
+row_check = CheckBox("Enable feature", row=True)
 radio = RadioButton("Option A")
 ```
+
+**State colours are the box's own.** `CheckBox` and `RadioButton` share the
+`checkbox.*` family: `checkbox.border` is the outline, `checkbox.text` /
+`checkbox.text.disabled` the label, `checkbox.background.hover` /
+`checkbox.background.pressed` the indicator's hover and pressed plate, and the
+existing `checkbox.check` / `checkbox.background.checked` the checked mark and
+fill. `accent` remains the checked radio dot and the focus ring. Overriding
+those keys restyles the box without touching dialogs.
 
 `Slider` adds track/thumb geometry and an optional custom track painter on
 top of `QSlider`:
@@ -155,6 +293,12 @@ slider.setTrackThickness(8)
 slider.setThumbRadius(9)
 ```
 
+**State colours are the slider's own.** The groove is `slider.track.unfilled`,
+the filled value `slider.track.filled` (`slider.track.hover` while the thumb is
+hovered, `slider.track.disabled` when the widget is disabled), the thumb plate
+`slider.thumb.outer` / `slider.thumb.disabled`. `accent` stays the edit-mode
+affordance and the keyboard focus ring.
+
 **Keyboard edit mode.** A `Slider` changes its value only after an explicit
 `Enter`: arrows move the navigation ring until then. `Enter` enters edit mode
 (the groove border and thumb ring turn accent), where the arrows and
@@ -164,7 +308,7 @@ the value captured on entry. Ask for the state with `slider.is_editing()`
 control or to the ring — a control without `is_editing()` keeps the older
 behaviour. See `docs/dev/NAVIGATION.md` §1.1.
 
-`SpinBox(parent=None, default_value=0, *, alignment=Qt.AlignmentFlag.AlignCenter, wheel_requires_focus=False, underline_color=None, underline_thickness=None, focused_underline_color=None, focused_underline_thickness=None)`
+`SpinBox(parent=None, default_value=0, *, alignment=Qt.AlignmentFlag.AlignCenter, wheel_requires_focus=False, underline_color=None, underline_thickness=None, focused_underline_color=None, focused_underline_thickness=None, single_step=1, show_step_buttons=False, step_button_width=None, field_height=32)`
 shares the alignment/underline/`wheel_requires_focus` knobs documented above
 for `CustomLineEdit`, plus range/value control:
 
@@ -172,6 +316,32 @@ for `CustomLineEdit`, plus range/value control:
 spin = SpinBox(default_value=50, alignment=Qt.AlignmentFlag.AlignRight)
 spin.setRange(0, 100)
 ```
+
+`show_step_buttons=True` gives the field Qt's own ▲/▼ gutter — one narrow
+column on the right, up above down, `STEP_BUTTON_WIDTH` (20 px by default,
+override with `step_button_width`) wide. The arrows step by `singleStep`, go
+inert at the range bound on their side, and `setStepButtonsVisible(False)`
+returns a plain field; the text area shrinks by exactly the gutter. The gutter
+defaults off, so a token-free `SpinBox` keeps its old geometry.
+`field_height` (design px, 32 by default) is the field height — the stock
+`QSpinBox` row the host mirrors is 29.
+
+```python
+count = SpinBox(default_value=4, show_step_buttons=True, field_height=29, step_button_width=20)
+```
+
+`DoubleSpinBox` takes the same three arguments plus `single_step` / `decimals`
+and steps by its float `singleStep`. The step is never finer than the field can
+*show*: `setDecimals(0)` on a field built with `single_step=0.1` raises the step
+to `1`, because a press that moves the value by a tenth under a text that stays
+`2` is an arrow that does nothing. `setDecimals` re-snaps the stored value onto
+that coarser grid. `Stepper` keeps its wide side-by-side gauge (`step=`,
+`setStep`) on top of the same shared gutter.
+
+The whole spin family keeps Qt's cursor split: an I-beam over the text (it is
+still edited by hand) and an arrow over the ▲/▼ gutter and its edges, decided
+by region on hover, so the pointer stops switching within the non-text part of
+the field.
 
 `Switch(parent=None)` takes no constructor config beyond `parent` — state
 text and its visibility are runtime setters:
@@ -181,6 +351,11 @@ switch = Switch()
 switch.set_state_texts("Enabled", "Disabled")  # default: "On" / "Off" (translated)
 switch.set_show_state_text(False)
 ```
+
+The switch paints `switch.track.off.border` (the off outline),
+`switch.track.hover` (the hover wash), `switch.track.disabled` (a disabled
+track), `switch.knob.off` / `switch.knob.on` / `switch.knob.border` and
+`switch.text` / `switch.text.disabled`; `accent` remains the checked track.
 
 ## Scrolling
 
@@ -296,7 +471,10 @@ size (fixed 40x40 px) and animation speed (15ms tick) are fixed; use
 
 `CustomGroupWidget(title_text="", parent=None)` draws a titled border frame
 around whatever is added via `add_widget(widget)`/`add_layout(layout)`;
-`set_title(title)` updates it at runtime. `CustomGroupBuilder` is a
+`set_title(title)` updates it at runtime. The frame and the legend read the
+dialog family's `dialog.border` / `dialog.text` over `surface.background` (the
+file declares `# token-family: dialog`): a group box is dialog-body chrome, and
+a palette without a frame family must not repaint it. `CustomGroupBuilder` is a
 chainable wrapper over the same API:
 
 ```python

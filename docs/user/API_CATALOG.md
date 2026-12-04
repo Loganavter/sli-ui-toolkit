@@ -283,6 +283,7 @@ constructor/builder API, and `defer_trigger` details:
 |------|-------------|
 | `ContextMenu` / `ContextMenuBuilder` / `ContextMenuAction` | Declarative right-click menus with a chainable builder. |
 | `popup_context_menu_for_anchor` / `show_context_menu` | Convenience popup helpers. |
+| `MenuStrip` / `MenuStripMenu` | Title-bar menu triggers over the same entries: each ghost `Button` opens its own `ContextMenu` below itself, one at a time, with a `ToolbarRowsSection` for host navigation. See [CONTEXT_MENU_API.md](CONTEXT_MENU_API.md#menustrip--title-bar-menu-triggers). |
 
 ### Labels
 
@@ -291,10 +292,11 @@ One painted text widget (`Text`), typography options, and built-in presets:
 
 | Widget | Description |
 |--------|-------------|
-| `Text` / `TextConfig` | The display widget: `mode="plain"` (static text), `mode="document"` (markdown engine), `mode="code"` (editable buffer). See [LABELS_API.md](LABELS_API.md#text-plain-mode). `canvas()` returns the hosted painted surface in engine modes (`None` in plain mode) for host-owned chrome: line-number map, fold rows, `line_at`, event filters. |
-| `TextScrollArea` | Scroll host for one painted `Text` (the composition `TextView` used to be): toolkit scrollbar, transparent viewport, rounded border overlay, `set_panel_fill(color|None)`, and `canvas()`/`editor()` for the hosted surface. Import: `sli_ui_toolkit.ui.widgets.composite`. |
+| `Text` / `TextConfig` | The display widget: `mode="plain"` (static text), `mode="document"` (markdown engine, or an HTML body via `set_html` — the QLabel-equivalent rich path with caret + selection), `mode="code"` (editable buffer). See [LABELS_API.md](LABELS_API.md#text-plain-mode). `canvas()` returns the hosted painted surface in engine modes (`None` in plain mode) for host-owned chrome: line-number map, fold rows, `line_at`, event filters. |
+| `TextScrollArea` | Scroll host for one painted `Text` (the composition `TextView` used to be): toolkit scrollbar, transparent viewport, rounded border overlay, `set_panel_fill(color|None)`, and `canvas()`/`editor()` for the hosted surface. Import: `sli_ui_toolkit.widgets` (also reachable at `sli_ui_toolkit.ui.widgets.composite`). |
 | `LabelVariantSpec` | Preset entry for the variant registry (`register_text_variant` / `get_text_variant`, also re-exported under the old `register_label_variant` / `get_label_variant` names). |
 | `DropZoneLabel` | Drag-and-drop zone visuals with file accept logic (internally a `Label`, kept for that subclass). |
+| `ImageLabel` | Painted static-image label: `setPixmap`/`pixmap`, `setScaledContents` (stretches over the contents rect like `QLabel`), `setAlignment` (defaults to QLabel's left+vcenter, placed with `QStyle::alignedRect` arithmetic), transparent or `background_token` surface, DPR-aware `sizeHint`. No text — `setText` warns and is ignored. Byte-identical to `QLabel` for unscaled pixmaps. |
 
 > **`Label` / `LabelConfig` are no longer part of the public surface** (text-unification wave C).
 > The class still exists at `sli_ui_toolkit.ui.widgets.atomic.text_labels.Label` for the three
@@ -318,9 +320,26 @@ setters for every widget below: **[INPUTS_API.md](INPUTS_API.md)**.
 | `ComboBox` / `ScrollableComboBox` | Custom-painted combo box family. |
 | `TimeLineEdit` | Compact toolkit-painted `HH:mm` input. |
 | `MinimalistScrollBar` / `OverlayScrollArea` | Thin/overlay-style scrollbars. |
-| `SurfaceScrollArea` | Scroll area painting its surface from a theme token (`dialog.background` default) — token fill or transparent mode. |
+| `SurfaceScrollArea` | Scroll area painting its surface from a theme token (`dialog.background` default) — token fill or transparent mode; `content_inset` reproduces a stock `QScrollArea` frame. |
+| `SurfacePanel` | Container that paints a token background (`background_token`, optional `radius` and `border_token`) — the toolkit answer to a page's `QWidget{background-color}` rule, with no stylesheet involved. |
 | `LoadingSpinner` | Animated conical-gradient loading spinner. |
-| `CustomGroupWidget` / `CustomGroupBuilder` | Grouped widget container with builder pattern. |
+| `ProgressBar` | Painted progress bar: determinate fill or an indeterminate moving chunk, `normal`/`success`/`error` states from tokens (`progress.track.background`, `progress.fill`/`success`/`error`, `progress.text` for the centred label), optional centred text; no stylesheet and no `QProgressBar` subclass. |
+| `CustomGroupWidget` / `CustomGroupBuilder` | Grouped widget container with builder pattern. Its fieldset frame and legend are dialog-family chrome (`dialog.border` / `dialog.text` over `surface.background`) and the file declares `# token-family: dialog`. |
+| `WheelScrollPolicyMixin` | Mixin for widgets that must ignore wheel scrolling until they own focus (opt-in `WheelScrollPolicy` handling; see INPUTS_API.md). |
+
+`ProgressBar` replaces a hand-painted bar in one import swap:
+
+```python
+from sli_ui_toolkit.widgets import ProgressBar
+
+bar = ProgressBar(maximum=100, height=8)
+bar.setValue(42)
+bar.setText("42%")           # text=None (default) paints no label
+# an export finished successfully:
+bar.setState("success")
+# bytes are unknown up front:
+bar.setIndeterminate(True)
+```
 
 ---
 
@@ -335,6 +354,12 @@ tabs. Full constructor options and behavior: **[TABS_API.md](TABS_API.md)**.
 |--------|-------------|
 | `TopTabBar` / `TopTabHost` | Horizontal content-section tabs for dialogs (export settings, wizards). Not for closable workspace documents. |
 | `AdaptiveTabStrip` | Compact workspace-style tabs with a trailing add button, adaptive close buttons and opt-in drag reordering. |
+
+### Rows
+
+| Widget | Description |
+|--------|-------------|
+| `ControlRow` | One labelled control: `ControlRow(control, label=..., hint=..., units=..., label_variant="group-title", orientation="vertical")` puts a title above (default `vertical`) or left of (`horizontal`, fixed label column re-read through `UiScale`) any toolkit widget, with an optional `caption` hint below and a units suffix after the control. `set_control` swaps the hosted widget and releases the previous one (reparented to `None`, never deleted); `set_label`/`set_hint`/`set_units` toggle each part. No QSS: title, hint and suffix are `Text`. Import: `sli_ui_toolkit.widgets`. |
 
 ### Flyouts & Panels
 
@@ -362,8 +387,13 @@ viewers — constructor options and a full wiring example:
 | Widget | Description |
 |--------|-------------|
 | `SidebarDialogShell` / `ScrollableDialogPage` | Sidebar + stacked pages dialog container (`sidebar_header=` pins a widget above the nav list), and a ready-made scrollable content page. |
+| `Splitter` / `SplitterHandle` | `QSplitter` whose handle paints the toolkit divider: one **device** pixel of `dialog.border` over `surface.background`, crisp at any `devicePixelRatio`, scaled handle width, double-click resets to equal panes. Import: `sli_ui_toolkit.widgets`. |
 | `IconListWidget` / `IconListItem` | Icon-based navigation list for sidebar shells — in-place search filtering (`set_search_text`, ComboBox-style visible-index pool, no per-keystroke rebuilds; `search_texts` for cross-language haystacks). |
 | `MarkdownHelpDialog` / `MarkdownHelpSection` | Painted markdown help dialog (`Text` in document mode; no `QTextBrowser`/HTML) with anchors, TOC, and `help://slug#anchor` navigation. |
+| `MessageDialog` / `MessageResult` | Painted message/confirm dialog (`QMessageBox` replacement): selectable body, optional "don't show again" box, `information`/`warning`/`critical` conveniences, `question(...) -> bool`. |
+| `TextInputDialog` | Single-line prompt on `CustomLineEdit` (`QInputDialog.getText` replacement): `get_text(...) -> (text, ok)`, validator gate, Enter/Escape. |
+| `DialogActionBar` | Primary (+optional secondary) button row with `accepted`/`rejected`; used by both dialogs, embeddable on its own. |
+| `BaseDialog` / `setup_dialog_scaffold(dialog, main_layout, ok_text, cancel_text="Cancel", show_cancel_button=True)` / `auto_size_dialog(dialog, min_width=0, min_height=0)` | The `QDialog` both toolkit dialogs sit on: the base class (host keeps applying its frameless decorator), the scaffold that appends the ok/cancel row and exposes `dialog.ok_button`/`cancel_button`, and the content-derived resize (posted while hidden, settled synchronously once visible). Import: `sli_ui_toolkit.widgets`. |
 
 > **`HelpDocumentView` and `TextView` are gone** (text-unification wave C). Both bodies
 > were already the shared engine under `ui/widgets/text/engine/`; the widgets around them
@@ -426,6 +456,21 @@ In-window modal surfaces, drag/drop zone painters, and rubber-band selection
 
 ---
 
+## Popup, In-Window & Drag-Drop Surfaces (from `sli_ui_toolkit.widgets`)
+
+Host-facing plumbing for popup windows, in-window overlay attachment and the
+toolkit's default drag coordinator. Import them from `sli_ui_toolkit.widgets`;
+the implementation modules stay reachable for internals.
+
+| Name | Description |
+|------|-------------|
+| `configure_popup_widget(widget)` | Apply the standard popup window flags/attributes (frameless `Qt.Popup`, translucent background, no activation, no focus). |
+| `bind_popup_transient_parent(widget, anchor)` | Set the native `QWindow.transientParent` for a parentless-flag popup so Wayland compositors place it over the anchor's window (no-op where the platform forbids it). |
+| `attach_in_window_widget(widget, anchor)` | Attach a surface to `anchor`'s in-window overlay layer; returns the layer, or `None` when no same-window layer applies. |
+| `ToolkitDragDropService` | Default in-window drag coordinator (`get_instance()`, `register_drop_target`/`unregister_drop_target`, `drag_state_changed`); visual ghost rendering stays host-owned via `configure_toolkit(dragdrop_service_getter=...)`. |
+
+---
+
 ## List Items
 
 Row widgets meant to be dropped into a host-owned list/flyout, imported from
@@ -443,9 +488,16 @@ Row widgets meant to be dropped into a host-owned list/flyout, imported from
 | Name | Description |
 |------|-------------|
 | `apply_editable_text_behavior(widget)` | Normalize QLineEdit focus/enter behavior. |
-| `calculate_centered_overlay_geometry(...)` | Compute centered overlay position relative to parent. |
-| `draw_bottom_underline(painter, ...)` | Draw a themed bottom underline on a widget. Prefer widget-level underline APIs for `Button`, `CustomLineEdit`, and `ComboBox`. |
+| `calculate_centered_overlay_geometry(...)` | Place a field-centric overlay card against the anchor's DRAWN field rect (`anchor_widget.field_rect()`): card flush with the field's top, the field's width, the field's radius. |
+| `field_row_offset(field_rect, row_height)` | The row box's offset inside a drawn field (`round((field_height - row_height) / 2)`) — the field's label and the dropdown's anchored row both use it, and the popup card carries it as top padding. |
+| `calculate_anchored_dropdown_geometry(...)` | Place a dropdown below/above the anchor's DRAWN field rect; the `gap` is measured from the painted edge. |
+| `draw_bottom_underline(painter, ...)` | Draw a themed bottom underline on a widget. Prefer widget-level underline APIs for `Button`, `CustomLineEdit`, and `ComboBox`. `token_prefix="input"` names the caller's own family (`{token_prefix}.underline`) instead of the button colour. |
 | `draw_rounded_shadow(painter, ...)` | Draw a rounded drop shadow behind a rect. |
+| `paint_focus_ring(widget, painter, theme_manager=None, *, corner_radius=None)` | Draw the one keyboard-focus ring for hand-painted atomic widgets (same accent/alpha/thickness as the button `FocusLayer`); returns whether it drew. Gate it on `widget._keyboard_focus and widget.hasFocus()`. |
+| `TokenOverrideMixin` | Per-instance colour overrides for a widget that paints from tokens: `set_token_overrides(mapping)`, `token_overrides()`, `clear_token_overrides(name=None)`. Values are `QColor` or a colour literal — never a palette key. Repaint-only: it never touches `ThemeManager` palettes. Adopted by `Button` (its `background_color` writes `Button.BACKGROUND_TOKEN`), `CustomLineEdit`, `CheckBox`, `Switch` and `Slider`. |
+| `ContextMenuMixin` | Opt-in themed right-click menu for any toolkit `QWidget` (`class MyWidget(ContextMenuMixin, QWidget)`): implement `build_context_menu() -> (entries, on_triggered)` and the mixin owns the event, the `ContextMenu` popup at `globalPos()`, the fail-open guard and "a second right-click dismisses the first". An empty entry tuple falls through to Qt's default. First consumer: `ConsoleView` (Copy / Select all / Clear). |
+| `resolve_token(widget, key)` | The painters' one lookup: instance override → `ThemeManager.try_get_color(key)` → `NEUTRAL_TOKEN_FALLBACK`. A key defined by neither logs once per key instead of painting a silent black. |
+| `NEUTRAL_TOKEN_FALLBACK` | The mid-grey (`#808080`) `resolve_token` returns for a key neither the widget nor the palette defines. |
 | `UnderlineConfig` | Configuration dataclass for underline painting. |
 
 ## Style Tokens (from `sli_ui_toolkit.style`)
@@ -481,7 +533,7 @@ convenience. `sli_ui_toolkit.style` is the canonical public path.
 Declarative keys (key wins over the literal on each retranslate; a miss paints the
 key so a gap is visible): `Button(text_key=..., badge_key=...)` (+ `setTextKey` /
 `setBadgeKey`), `ButtonRow.text_key`, `ButtonRegion.text_key`/`badge_key`,
-`Label(text_key=...)`/`Text(text_key=...)`, and
+`Text(text_key=...)`, and
 `ContextMenuAction.text_key`/`tooltip_key`. The lower-level
 `translatable_text` / `translatable_tooltip` / `translatable_placeholder` /
 `translatable_callback` helpers remain the escape hatch for arbitrary setters.
@@ -500,6 +552,10 @@ key so a gap is visible): `Button(text_key=..., badge_key=...)` (+ `setTextKey` 
 | `FlyoutManager` | Ensures only one registered flyout is active at a time. |
 | `DelayedActionTimer` | Single-shot delayed callback wrapper. |
 | `SettleGate` | Restartable quiet-period gate with optional per-pulse work (resize: cheap refit + deferred heavy pass). |
+| `settle_layout(widget, *children, deep=False)` | Synchronous layout settle after a self-derived size change: refreshes children hints and re-runs the layout in the same call (no `processEvents`, no posted re-run). `deep=True` also activates every descendant's layout, parents before children. |
+| `PendingSettle` / `settle_on_paint(widget, pending)` | Coalesced-reflow slot run at the widget's paint boundary: `schedule(widget, fn)` keeps the last of several requests, `settle_on_paint` installs the filter that runs it before the frame paints (0-timer fallback for hidden widgets). |
+| `connect_ui_metrics(widget, slot, *, axes=None)` | Subscribe `slot(axes)` to the `UiMetrics` appearance bus once per coalesced change (idempotent per `(widget, slot, axes)`); returns `[(signal, connection), ...]` for teardown and auto-drops on widget destruction. |
+| `resolve_keyboard_focus(reason, *, _last_input=None)` | Widget-facing focus-ring decision: delegates to `NavigationManager.is_keyboard_focus` and falls back to the static reason rule with no manager; every `focusInEvent` should call it instead of inlining its own tuple. |
 | `AnchoredFlyoutAutoHide` | Auto-hide helper for anchored flyouts. |
 
 ---
@@ -545,7 +601,7 @@ reference:
 
 | Function | Module | Description |
 |----------|--------|-------------|
-| `configure_toolkit(timings=..., overlay_resolver=..., dragdrop_service=..., ripple_duration_ms=..., default_defer_click=..., ui_scale_factor=...)` | `sli_ui_toolkit.config` | Overlay layer resolution, drag-drop, timing constants, button ripple duration + default click deferral, interface scale factor. |
+| `configure_toolkit(timings=..., overlay_resolver=..., rating_gesture_factory=..., dragdrop_service_getter=..., context_menu_surface=..., ripple_duration_ms=..., default_defer_click=..., default_underline_fade=..., ui_scale_factor=...)` | `sli_ui_toolkit.config` | Overlay layer resolution, rating swipe/click factory, drag-drop service getter, context-menu surface (`"in_window"` / `"popup"`), timing constants, button ripple duration + default click deferral + underline tip fade, interface scale factor. |
 | `set_ripple_duration_ms(ms)` / `get_ripple_duration_ms()` | `sli_ui_toolkit` / `widgets` | Process-wide Material ripple length (keeps `RippleEffect.DURATION_MS` in sync). |
 | `set_default_defer_click(value)` / `get_default_defer_click()` | `sli_ui_toolkit` / `widgets` | Process-wide default for `Button(defer_click=None)`. Use `DEFER_CLICK_AWAIT_RIPPLE` to await the system ripple. |
 | `configure_icon_resolver(resolver=..., named_icons=...)` | `sli_ui_toolkit.icons` | Icon resolution strategy. |
@@ -559,7 +615,7 @@ and flyouts. A host overlay object should provide `host`, `attach(widget)`,
 `anchor_rect(anchor)`, and `clamp_rect(rect, margin=...)`. Button dropdown menus
 fall back to the top-level window when no overlay layer is resolved. Their
 surface uses `flyout.background` / `flyout.border`; rows use
-`list_item.background.hover` only for hover/current feedback.
+`menu.background.hover` only for hover/current feedback.
 
 ---
 
@@ -571,6 +627,14 @@ surface uses `flyout.background` / `flyout.border`; rows use
 | `set_application_tooltips_enabled(bool)` | Enable/disable custom tooltips globally. |
 | `application_tooltips_enabled()` | Query current tooltip state. |
 | `PathTooltip` | Singleton tooltip renderer (internal, used by timeline and other widgets). |
+
+---
+
+## Host Gates (`sli_ui_toolkit.gates`)
+
+| Name | Description |
+|------|-------------|
+| `python -m sli_ui_toolkit.gates <paths...>` | Plain-AST checker for the toolkit's host-facing UI conventions (`toolkit-qss`, `raw-chrome-px`, `double-scaled-px`, `qcolor-at-import`, `empty-stylesheet`, `silent-swallow`, `token-ownership` + `-dynamic` / `-unresolved`); importable as `check_source` / `check_paths`, with `--json`, `--rule NAME` and a per-file `--baseline` ratchet — see [GATES.md](GATES.md). |
 
 ---
 

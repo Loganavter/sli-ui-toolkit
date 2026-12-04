@@ -19,8 +19,8 @@ from __future__ import annotations
 from typing import Any, Callable, ClassVar
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QSize, Qt, QTimer
-from PySide6.QtGui import QColor, QMouseEvent
-from PySide6.QtWidgets import QVBoxLayout, QWidget
+from PySide6.QtGui import QColor, QMouseEvent, QPainter
+from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
 
 from sli_ui_toolkit.config import get_dragdrop_service
 from sli_ui_toolkit.theme import ThemeManager
@@ -28,6 +28,7 @@ from sli_ui_toolkit.ui.inspector.spec import InspectSpec, SpecField
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from sli_ui_toolkit.ui.widgets.atomic import OverlayScrollArea
+from sli_ui_toolkit.ui.widgets.atomic.focus_ring import paint_focus_ring
 from sli_ui_toolkit.ui.widgets.atomic.minimalist_scrollbar import (
     OverlayScrollbarConfig,
 )
@@ -121,6 +122,17 @@ class ListPanel(QWidget):
 
         self.setObjectName("ListPanel")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        # The panel is the keyboard owner: arrows focus host-built rows, and
+        # Enter/Space activate through ``_on_item_clicked`` (the click path).
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self._keyboard_focus = False
+        self._focused_row_index = -1
+        self.setAccessibleName("List panel")
+        self.setAccessibleDescription(
+            "Up and Down move between rows, Home and End jump to the ends, "
+            "Page Up and Page Down move a page. Enter or Space activates the "
+            "focused row."
+        )
 
         self.layout_outer = QVBoxLayout(self)
         self.layout_outer.setContentsMargins(1, 1, 1, 1)
@@ -249,7 +261,11 @@ class ListPanel(QWidget):
         return template_spec(self)
 
     def _make_row_widget(self):
-        return make_row_widget(self)
+        widget = make_row_widget(self)
+        # Forward navigation keys from a focused row back to the panel's
+        # documented walk; activation keys stay with the row's own handler.
+        widget.installEventFilter(self)
+        return widget
 
     def _bind_row(self, index: int, widget) -> None:
         bind_row(self, index, widget)
@@ -332,6 +348,99 @@ class ListPanel(QWidget):
             if widget is not None:
                 widgets.append(widget)
         return widgets
+
+    # -------- keyboard row walk ------------------------------------------
+
+    def _focusable_rows(self):
+        """Materialized rows that can actually take focus, by item index."""
+        rows = [
+            widget
+            for widget in self._item_widgets()
+            if not widget.isHidden()
+            and widget.focusPolicy() != Qt.FocusPolicy.NoFocus
+        ]
+        return sorted(rows, key=lambda w: getattr(w, "index", -1))
+
+    def _focused_row(self):
+        rows = self._focusable_rows()
+        if not rows:
+            return None
+        index = self._focused_row_index
+        if index < 0:
+            index = self._current_app_index
+        for row in rows:
+            if getattr(row, "index", -1) == index:
+                return row
+        return rows[0]
+
+    def _move_row_focus(self, target: int) -> None:
+        rows = self._focusable_rows()
+        if not rows:
+            return
+        target = max(0, min(len(rows) - 1, target))
+        row = rows[target]
+        self._focused_row_index = getattr(row, "index", -1)
+        row.setFocus(Qt.FocusReason.OtherFocusReason)
+
+    def _handle_row_key(self, event) -> bool:
+        """Documented row walk; False means the event was not consumed."""
+        rows = self._focusable_rows()
+        if not rows:
+            return False
+        # ``keyPressEvent`` passes a QKeyEvent; the event-filter path passes a
+        # plain QEvent, whose stub has no ``key``. Read it duck-typed.
+        key = getattr(event, "key", lambda: None)()
+        current = next(
+            (i for i, row in enumerate(rows) if row is self._focused_row()), 0
+        )
+        if key == Qt.Key.Key_Down:
+            self._move_row_focus(current + 1)
+        elif key == Qt.Key.Key_Up:
+            self._move_row_focus(current - 1)
+        elif key == Qt.Key.Key_Home:
+            self._move_row_focus(0)
+        elif key == Qt.Key.Key_End:
+            self._move_row_focus(len(rows) - 1)
+        elif key == Qt.Key.Key_PageDown:
+            self._move_row_focus(current + self.MAX_VISIBLE_ITEMS)
+        elif key == Qt.Key.Key_PageUp:
+            self._move_row_focus(current - self.MAX_VISIBLE_ITEMS)
+        elif key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
+            row = self._focused_row()
+            if row is not None:
+                # Reuse the click signal path — no second activation logic.
+                self._on_item_clicked(getattr(row, "index", -1))
+        else:
+            return False
+        return True
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802 - Qt API
+        if not self._handle_row_key(event):
+            event.ignore()
+
+    def focusInEvent(self, event) -> None:  # noqa: N802 - Qt API
+        try:
+            from sli_ui_toolkit.ui.managers.navigation_manager import (
+                resolve_keyboard_focus,
+            )
+
+            self._keyboard_focus = resolve_keyboard_focus(event.reason())
+        except Exception:
+            self._keyboard_focus = False
+        super().focusInEvent(event)
+        self.update()
+
+    def focusOutEvent(self, event) -> None:  # noqa: N802 - Qt API
+        self._keyboard_focus = False
+        super().focusOutEvent(event)
+        self.update()
+
+    def paintEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().paintEvent(event)
+        if self._keyboard_focus and self.hasFocus():
+            painter = QPainter(self)
+            paint_focus_ring(self, painter, self.theme_manager)
+            painter.end()
 
     # -------- sizing --------
 
@@ -550,6 +659,22 @@ class ListPanel(QWidget):
         self._sync_selection_visuals()
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802
+        if watched in self._focusable_rows():
+            if event.type() == QEvent.Type.FocusIn:
+                self._focused_row_index = getattr(watched, "index", -1)
+            elif event.type() == QEvent.Type.KeyPress:
+                activation = getattr(event, "key", lambda: None)() in (
+                    Qt.Key.Key_Return,
+                    Qt.Key.Key_Enter,
+                    Qt.Key.Key_Space,
+                )
+                # A Button row already activates on these keys via its own
+                # keyPressEvent -> clicked -> ``_on_item_clicked``; don't fire
+                # the same signal twice.
+                if not (activation and hasattr(watched, "clicked")):
+                    if self._handle_row_key(event):
+                        event.accept()
+                        return True
         if watched is self.content_widget and isinstance(event, QMouseEvent):
             if event.type() == QEvent.Type.MouseButtonPress:
                 if event.button() == Qt.MouseButton.LeftButton:
@@ -635,7 +760,7 @@ ListPanel.inspect_spec = InspectSpec(
         SpecField("selected_indices", "selected_indices"),
         SpecField("drop_indicator_y", "drop_indicator_y"),
     ),
-    token_family=("surface.background", "flyout.border", "accent"),
+    token_family=("surface.background", "separator.color", "accent"),
     docs='docs/user/LIST_ITEMS_API.md',
 )
 

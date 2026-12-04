@@ -131,3 +131,83 @@ def test_left_from_text_field_mid_caret_stays_and_moves_caret(window):
     edit.setCursorPosition(2)
     assert section.navigate(Qt.Key.Key_Left, edit) is True
     assert QApplication.focusWidget() is edit
+
+
+def test_a_row_that_is_itself_the_control_is_walked(window):
+    """A row may BE the control: findChildren() alone makes such a row invisible to the walk.
+
+    Regression (app, 2026-12-04): a page declares its regions as containers, but a text field's row IS the field
+    (``inputFileText``). ``_focusable(row)`` then returned ``[]``, ``_focus_in_row`` failed, the section declined and
+    ``NavigationManager`` jumped to the NEXT SECTION - Down from "Select file" skipped the whole General page and
+    landed on the footer, where it then got trapped. The row is a focusable member of its own row.
+    """
+    from PySide6.QtWidgets import QLineEdit
+
+    row0 = _make_row(window, y=0)
+    btn_row0 = _make_focusable(row0, x=10, y=5)
+    leaf = QLineEdit(window)
+    leaf.setGeometry(0, 40, 300, 24)
+    leaf.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+    leaf.show()
+    row2 = _make_row(window, y=80)
+    btn_row2 = _make_focusable(row2, x=10, y=5)
+
+    section = ToolbarRowsSection(rows_provider=lambda: [row0, leaf, row2])
+
+    btn_row0.setFocus(Qt.FocusReason.OtherFocusReason)
+    assert section.navigate(Qt.Key.Key_Down, btn_row0) is True
+    assert QApplication.focusWidget() is leaf
+    assert section.navigate(Qt.Key.Key_Down, leaf) is True
+    assert QApplication.focusWidget() is btn_row2
+    assert section.navigate(Qt.Key.Key_Up, btn_row2) is True
+    assert QApplication.focusWidget() is leaf
+
+
+def test_an_empty_row_is_stepped_over_not_a_section_exit(window):
+    """An empty visual row must not end the section.
+
+    Regression (app, 2026-12-04): ``outputFileContainer`` holds no focusable control, ``_focus_slot`` returned False
+    and ``NavigationManager`` handed Down to the NEXT SECTION instead of the next row - the page walk jumped to the
+    footer and trapped. Empty rows are stepped over in the direction of travel.
+    """
+    row0 = _make_row(window, y=0)
+    btn_row0 = _make_focusable(row0, x=10, y=5)
+    empty = _make_row(window, y=40)
+    row2 = _make_row(window, y=80)
+    btn_row2 = _make_focusable(row2, x=10, y=5)
+
+    section = ToolbarRowsSection(rows_provider=lambda: [row0, empty, row2])
+
+    btn_row0.setFocus(Qt.FocusReason.OtherFocusReason)
+    assert section.navigate(Qt.Key.Key_Down, btn_row0) is True
+    assert QApplication.focusWidget() is btn_row2
+    assert section.navigate(Qt.Key.Key_Up, btn_row2) is True
+    assert QApplication.focusWidget() is btn_row0
+
+
+def test_a_read_only_document_does_not_swallow_up_and_down(window):
+    """A read-only text surface is not a vertical arrow sink.
+
+    Regression (app, 2026-12-04): the log console is a `QTextEdit` in read-only mode. `arrow_gate_open` only asked
+    for `is_editing`, so the console got its arrows first refusal, moved the caret, and Down never left the pane -
+    Tab was the only way out while the pane's own accessible description promised "Up/Down leave the pane".
+    """
+    from PySide6.QtWidgets import QTextEdit
+
+    row0 = _make_row(window, y=0)
+    btn_row0 = _make_focusable(row0, x=10, y=5)
+    console = QTextEdit(window)
+    console.setReadOnly(True)
+    console.setGeometry(0, 40, 300, 60)
+    console.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+    console.show()
+    row2 = _make_row(window, y=120)
+    btn_row2 = _make_focusable(row2, x=10, y=5)
+
+    section = ToolbarRowsSection(rows_provider=lambda: [row0, console, row2])
+
+    console.setFocus(Qt.FocusReason.OtherFocusReason)
+    assert section.navigate(Qt.Key.Key_Down, console) is True
+    assert QApplication.focusWidget() is btn_row2, "Down stayed in the read-only document"
+    assert section.navigate(Qt.Key.Key_Up, btn_row2) is True
+    assert QApplication.focusWidget() is console

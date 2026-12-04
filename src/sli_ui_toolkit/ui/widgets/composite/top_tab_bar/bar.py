@@ -4,16 +4,18 @@ from __future__ import annotations
 
 from typing import Iterable
 
-from PySide6.QtCore import QPointF, QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QPointF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QCursor, QPen
 from PySide6.QtWidgets import QHBoxLayout, QSizePolicy, QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
+from sli_ui_toolkit.ui.widgets.atomic.minimalist_scrollbar import MinimalistScrollBar
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_FONT, AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from sli_ui_toolkit.ui.widgets.buttons import DrawContext, Layer
 from sli_ui_toolkit.ui.widgets.buttons.button import Button
 from sli_ui_toolkit.ui.widgets.composite.adaptive_tab_strip import CloseButtonPolicy
+from sli_ui_toolkit.ui.widgets.composite.top_tab_bar.style import TabStyle
 from sli_ui_toolkit.ui.widgets.composite.top_tab_bar.constants import (
     DEFAULT_TAB_RADIUS,
     TAB_BAR_H_MARGIN,
@@ -88,20 +90,36 @@ class TopTabBar(QWidget):
         corner_radius: int = DEFAULT_TAB_RADIUS,
         close_policy: CloseButtonPolicy = CloseButtonPolicy.NONE,
         close_zone: int = 20,
+        style: "TabStyle | None" = None,
+        tab_factory=None,
     ) -> None:
         super().__init__(parent)
+        #: `factory(text, tab_height, style) -> QWidget` lets the HOST build its own tab button. The bar then only wires
+        #: it (checked state, click routing, width policy) and leaves its look and its height to the caller - the
+        #: alternative was a knob per visual detail, with the bar guessing what the host wanted.
+        self._tab_factory = tab_factory
         self._tab_height = int(tab_height)
         self._expand_tabs = bool(expand_tabs)
         self._show_indicator = bool(show_indicator)
         self._corner_radius = int(corner_radius)
         self._close_policy = CloseButtonPolicy(close_policy)
         self._close_zone = max(0, int(close_zone))
+        self._style = style or TabStyle()
         self._close_size = max(12, min(int(close_zone), self._tab_height))
         self._tabs: list[TabSpec] = []
         self._current_index: int = -1
+        #: focus follows the same index the adaptive tab strip uses: arrows
+        #: move it WITHOUT activating, only the activation keys select.
+        self._focused_index: int = -1
         #: tab index under the cursor (the bar owns hover, adaptive-style:
         #: the close slots derive their background from it)
         self._hover_index: int = -1
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setAccessibleName("Tabs")
+        self.setAccessibleDescription(
+            "Left and Right move between tabs, Home and End jump to the ends, "
+            "Enter or Space selects the focused tab, Delete closes it."
+        )
         self.setMouseTracking(True)
 
         # Fixed-width strip inside a stretchable host: QHBoxLayout must never
@@ -111,10 +129,6 @@ class TopTabBar(QWidget):
             QSizePolicy.Policy.MinimumExpanding,
             QSizePolicy.Policy.Fixed,
         )
-        outer = QHBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(0)
-
         self._strip = QWidget(self)
         self._strip.setObjectName("TopTabStrip")
         self._strip.setSizePolicy(
@@ -123,15 +137,15 @@ class TopTabBar(QWidget):
         )
         layout = QHBoxLayout(self._strip)
         layout.setContentsMargins(TAB_BAR_H_MARGIN, 0, TAB_BAR_H_MARGIN, 0)
-        layout.setSpacing(TAB_SPACING)
+        layout.setSpacing(self._style.tab_spacing(TAB_SPACING))
         self._layout = layout
 
-        outer.addWidget(
-            self._strip,
-            0,
-            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-        )
-        outer.addStretch(1)
+        self._h_offset = 0
+        self._hovering = False
+        self.setMouseTracking(True)
+        self._h_scroll = MinimalistScrollBar(Qt.Orientation.Horizontal, self)
+        self._h_scroll.set_animated_visible(False)
+        self._h_scroll.valueChanged.connect(self._on_h_scroll)
         self._sync_strip_geometry()
 
         try:
@@ -162,21 +176,45 @@ class TopTabBar(QWidget):
     def add_item(self, text: str, data: object | None = None) -> TabItem:
         closable = self._close_policy is not CloseButtonPolicy.NONE
         tab_height = self._scaled_tab_height()
-        button = TopTabButton(
-            text=text,
+        if self._tab_factory is not None:
+            button = self._tab_factory(text, tab_height, self._style)
+        else:
+            button = TopTabButton(
+                text=text,
             toggle=True,
             size=(0, tab_height),
             variant="top_tab",
-            corner_radii=(self._corner_radius, self._corner_radius, 0, 0),
-            close_zone=(
-                self._scaled_close_size() + TAB_CLOSE_MARGIN if closable else 0
+            corner_radii=(
+                self._style.tab_radius(self._corner_radius),
+                self._style.tab_radius(self._corner_radius),
+                0,
+                0,
             ),
+            flat=self._style.flat,
+            style=self._style,
+                close_zone=(
+                    self._scaled_close_size() + TAB_CLOSE_MARGIN if closable else 0
+                ),
+            )
+        if hasattr(button, "set_show_indicator"):
+            button.set_show_indicator(self._show_indicator)
+        # Keyboard reachability: each tab is a real tab stop, so the Button's
+        # FocusLayer paints the ring (mouse focus stays ring-free) and its
+        # keyPressEvent handles Enter/Space activation. The bar handles the
+        # movement keys through its event filter on these buttons.
+        button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        button.setAccessibleName(text)
+        button.setAccessibleDescription(
+            "Left and Right move between tabs, Home and End jump to the ends, "
+            "Enter or Space selects this tab."
+            + (" Delete closes it." if closable else "")
         )
-        button.set_show_indicator(self._show_indicator)
-        button.setFixedHeight(tab_height)
+        if self._tab_factory is None:
+            # The built-in button is fixed to the strip's height; a host-built one states its own (that is the point).
+            button.setFixedHeight(tab_height)
         if self._expand_tabs:
             button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-            button.setMinimumWidth(TAB_MIN_WIDTH)
+            button.setMinimumWidth(self._style.tab_min_width(TAB_MIN_WIDTH))
         else:
             button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
             button.setFixedWidth(button.sizeHint().width())
@@ -188,7 +226,9 @@ class TopTabBar(QWidget):
 
         index = len(self._tabs) - 1
         button.clicked.connect(lambda _i=index: self._on_tab_clicked(_i))
+        button.installEventFilter(self)
         self._layout.addWidget(button)
+        self._sync_h_scroll()
 
         if closable:
             # Embedded in the tab's right edge (adaptive-tab close-slot
@@ -224,6 +264,7 @@ class TopTabBar(QWidget):
         self._tabs.clear()
         prev = self._current_index
         self._current_index = -1
+        self._focused_index = -1
         self._sync_strip_geometry()
         if prev != -1:
             self.currentChanged.emit(-1)
@@ -247,9 +288,16 @@ class TopTabBar(QWidget):
             return
         prev = self._current_index
         self._current_index = idx
+        if idx >= 0:
+            self._focused_index = idx
         for i, tab in enumerate(self._tabs):
             selected = i == idx
-            tab.button.set_selected(selected)
+            # `set_selected` is the built-in button's spelling of "checked" plus its plate; a HOST-built button only has
+            # the Qt API, and the bar must not require its own class back (`tab_factory`).
+            if hasattr(tab.button, "set_selected"):
+                tab.button.set_selected(selected)
+            else:
+                tab.button.setChecked(selected)
             self._sync_tab_chrome(tab, selected)
         prev_item = TabItem(self, prev) if 0 <= prev < len(self._tabs) else None
         curr_item = TabItem(self, idx) if 0 <= idx < len(self._tabs) else None
@@ -258,6 +306,76 @@ class TopTabBar(QWidget):
 
     currentRow = currentIndex
     setCurrentRow = setCurrentIndex
+
+    # -- keyboard navigation (adaptive-tab contract) ------------------------
+
+    def _focusedTab(self) -> int:  # noqa: N802 - mirror the adaptive strip's name
+        if 0 <= self._focused_index < len(self._tabs):
+            return self._focused_index
+        return self._current_index
+
+    def _set_focused_index(self, index: int) -> None:
+        """Move the keyboard focus marker (never the selection)."""
+        count = len(self._tabs)
+        if count == 0:
+            return
+        self._focused_index = max(0, min(count - 1, index))
+        button = self._tabs[self._focused_index].button
+        if button.focusPolicy() != Qt.FocusPolicy.NoFocus:
+            button.setFocus(Qt.FocusReason.OtherFocusReason)
+
+    def _move_focus(self, delta: int) -> None:
+        base = self._focusedTab()
+        if base < 0:
+            base = 0
+        self._set_focused_index(base + delta)
+
+    def _activate_focused(self) -> bool:
+        index = self._focusedTab()
+        if 0 <= index < len(self._tabs) and index != self._current_index:
+            self.setCurrentIndex(index)
+            return True
+        return False
+
+    def _handle_tab_key(self, watched, event) -> bool:
+        """Consume the movement keys from a focused tab button.
+
+        Activation keys (Enter/Space) are deliberately absent: Button's own
+        keyPressEvent emits ``clicked``, which the bar already routes through
+        ``_on_tab_clicked`` — one activation path, not two.
+        """
+        key = event.key()
+        if key == Qt.Key.Key_Left:
+            self._move_focus(-1)
+        elif key == Qt.Key.Key_Right:
+            self._move_focus(1)
+        elif key == Qt.Key.Key_Home:
+            self._set_focused_index(0)
+        elif key == Qt.Key.Key_End:
+            self._set_focused_index(len(self._tabs) - 1)
+        elif key in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
+            index = next(
+                (i for i, tab in enumerate(self._tabs) if tab.button is watched),
+                self._focusedTab(),
+            )
+            if 0 <= index < len(self._tabs):
+                self.tabCloseRequested.emit(index)
+        else:
+            return False
+        return True
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802 - Qt API
+        """Substrip-level mirror of the same key map (bar-focused case)."""
+        if self._tabs and self._handle_tab_key(
+            self._tabs[self._focusedTab()].button, event
+        ):
+            event.accept()
+            return
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
+            if self._activate_focused():
+                event.accept()
+                return
+        super().keyPressEvent(event)
 
     # -- hover (bar-owned, adaptive-tab contract) ---------------------------
 
@@ -338,6 +456,71 @@ class TopTabBar(QWidget):
         if item is not None:
             item.setData(Qt.ItemDataRole.UserRole, value)
 
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().showEvent(event)
+        self._sync_h_scroll()
+
+    def enterEvent(self, event) -> None:  # noqa: N802 - Qt API
+        self._hovering = True
+        self._sync_h_scroll()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802 - Qt API
+        self._hovering = False
+        self._sync_h_scroll()
+        super().leaveEvent(event)
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802 - Qt API
+        # A tab is a CHILD: hovering it sends the bar a `Leave`, so the strip would drop its hover the moment the pointer
+        # is on a tab. The buttons report their own enter/leave instead.
+        if watched is not self and event.type() == QEvent.Type.Enter:
+            self._hovering = True
+            self._sync_h_scroll()
+        elif watched is not self and event.type() == QEvent.Type.Leave:
+            self._hovering = False
+            self._sync_h_scroll()
+        elif watched is not self and event.type() == QEvent.Type.FocusIn:
+            # A tab can also receive focus directly (Tab key); keep the
+            # stripped index in sync so the next arrow starts from there.
+            for index, tab in enumerate(self._tabs):
+                if tab.button is watched:
+                    self._focused_index = index
+                    break
+        elif (
+            watched is not self
+            and event.type() == QEvent.Type.KeyPress
+            and self._handle_tab_key(watched, event)
+        ):
+            return True
+        return super().eventFilter(watched, event)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API
+        """Shrink the tabs to fit instead of hiding the last ones.
+
+        A bar narrower than its content used to clip the overflowing tabs with no affordance at all - the host's last tab
+        ("Log") simply disappeared behind the pane. Now the redundant width is taken from each tab proportionally down to
+        a floor, and the label elides; every tab stays reachable at any width.
+        """
+        super().resizeEvent(event)
+        self._sync_h_scroll()
+
+    def _fit_tabs(self) -> None:
+        if not self._tabs or self._expand_tabs:
+            return
+        margins = self._layout.contentsMargins()
+        available = max(0, self.width() - margins.left() - margins.right())
+        widths = [button.sizeHint().width() for button in (tab.button for tab in self._tabs)]
+        spacing = self._layout.spacing() * max(0, len(widths) - 1)
+        if sum(widths) + spacing <= available:
+            for tab, width in zip(self._tabs, widths):
+                tab.button.setFixedWidth(width)
+            return
+        floor = max(24, self._style.tab_min_width(TAB_MIN_WIDTH) // 2)
+        budget = max(floor * len(widths), available - spacing)
+        scale = budget / max(1, sum(widths))
+        for tab, width in zip(self._tabs, widths):
+            tab.button.setFixedWidth(max(floor, int(width * scale)))
+
     def sizeHint(self) -> QSize:
         return QSize(self._content_width(), self._scaled_tab_height())
 
@@ -346,29 +529,121 @@ class TopTabBar(QWidget):
         # the squeeze test) — the bar must not force the host wider than it
         # wants, so the minimum is just the chrome floor, not the content.
         return QSize(self._layout.contentsMargins().left()
-                     + self._layout.contentsMargins().right() + TAB_MIN_WIDTH,
+                     + self._layout.contentsMargins().right() + self._style.tab_min_width(TAB_MIN_WIDTH),
                      self._scaled_tab_height())
 
     def _content_width(self) -> int:
         margins = self._layout.contentsMargins()
         width = margins.left() + margins.right()
         if not self._tabs:
-            return max(width, TAB_MIN_WIDTH)
-        widths = [
-            max(TAB_MIN_WIDTH, tab.button.sizeHint().width())
-            for tab in self._tabs
-        ]
+            return max(width, self._style.tab_min_width(TAB_MIN_WIDTH))
+        # The width a tab ACTUALLY occupies: `tab_min_width` is applied to the button when it is built (a fixed width
+        # for the built-in button, a minimum in expand mode), so flooring here again invented an overflow - five tabs
+        # whose hints summed to 500 were reported as 516 and the strip showed a scrollbar with nothing to scroll.
+        widths = [max(tab.button.minimumWidth(), tab.button.sizeHint().width()) for tab in self._tabs]
         width += sum(widths)
         if len(widths) > 1:
             width += self._layout.spacing() * (len(widths) - 1)
         return width
 
+    def required_width(self) -> int:
+        """The width this strip needs to show EVERY tab at its natural size.
+
+        A host that can size its column uses this instead of guessing, and a host that cannot gets a scrollbar rather
+        than tabs hidden behind the pane.
+        """
+        return self._content_width()
+
+    def scroll_offset(self) -> int:
+        return self._h_offset
+
+    def set_scroll_offset(self, offset: int) -> None:
+        maximum = max(0, self.required_width() - self.width())
+        self._h_offset = max(0, min(maximum, int(offset)))
+        self._place_strip()
+        if self._h_scroll.value() != self._h_offset:
+            self._h_scroll.blockSignals(True)
+            self._h_scroll.setValue(self._h_offset)
+            self._h_scroll.blockSignals(False)
+
+    def _on_h_scroll(self, value: int) -> None:
+        self._h_offset = int(value)
+        self._place_strip()
+
+    def _place_strip(self) -> None:
+        tab_height = self._scaled_tab_height()
+        self._strip.move(-self._h_offset, 0)
+
+    def wheelEvent(self, event) -> None:  # noqa: N802 - Qt API
+        """A wheel over the strip scrolls it while the tabs overflow, and leaves the event alone when they fit."""
+        if self.required_width() > self.width():
+            delta = event.angleDelta().y() or event.angleDelta().x()
+            if delta:
+                self.set_scroll_offset(self._h_offset - int(delta / 120) * max(24, self.width() // 4))
+                event.accept()
+                return
+        super().wheelEvent(event)
+
     def _sync_strip_geometry(self) -> None:
         width = self._content_width()
         tab_height = self._scaled_tab_height()
         self._strip.setFixedSize(width, tab_height)
-        self.setFixedHeight(tab_height)
+        # A host that wants a normal-scrollbar reservation states it: the row stays reserved, so showing the bar on hover
+        # cannot reflow the strip. The default keeps a stock `QTabWidget`'s geometry.
+        extra = scaled_px(self.SCROLL_STRIP_H) if self._style.reserve_scroll_row else 0
+        self.setFixedHeight(tab_height + extra)
+        self._place_strip()
+        self._sync_h_scroll()
         self.updateGeometry()
+
+    #: The overflow bar is a THIN strip of its own under the tabs - never an overlay on top of them.
+    SCROLL_STRIP_H = 4
+
+    def _sync_h_scroll(self) -> None:
+        """A horizontal bar only while the tabs overflow AND the pointer is on the strip, in its own row under the tabs."""
+        policy = self._style.scroll_policy
+        if policy == Qt.ScrollBarPolicy.ScrollBarAlwaysOff:
+            self._h_scroll.set_animated_visible(False)
+            self._h_scroll.hide()
+            self._h_offset = 0
+            self._place_strip()
+            if self.height() != self._scaled_tab_height():
+                self.setFixedHeight(self._scaled_tab_height())
+            return
+        maximum = max(0, self.required_width() - self.width())
+        bar_h = scaled_px(self.SCROLL_STRIP_H)
+        tab_height = self._scaled_tab_height()
+        hovering = bool(self._hovering or self._strip.underMouse() or self.underMouse())
+        if policy != Qt.ScrollBarPolicy.ScrollBarAlwaysOn and not hovering:
+            # The bar is a HOVER affordance: it appears while the pointer is over the strip and disappears otherwise.
+            self._h_scroll.set_animated_visible(False)
+            self._h_scroll.hide()
+            self._h_offset = 0
+            self._place_strip()
+            return
+        if maximum <= 0:
+            # Not "fade it out": a bar that fits must not show a scrollbar at all. `set_animated_visible(False)` leaves the
+            # widget created and mapped in some styles, which read as "always visible" on a strip that had nothing to
+            # scroll.
+            self._h_scroll.set_animated_visible(False)
+            self._h_scroll.hide()
+            self._h_offset = 0
+            self._place_strip()
+            if self.height() != tab_height:
+                self.setFixedHeight(tab_height)
+            return
+        if self.height() != tab_height + bar_h:
+            # The bar's own row: the widget grows by the thin strip so the tabs are never covered.
+            self.setFixedHeight(tab_height + bar_h)
+        self._h_scroll.setGeometry(0, tab_height, self.width(), bar_h)
+        self._h_scroll.setRange(0, maximum)
+        self._h_scroll.setPageStep(max(1, self.width()))
+        self._h_scroll.setSingleStep(max(1, self.width() // 8))
+        self._h_scroll.blockSignals(True)
+        self._h_scroll.setValue(min(self._h_offset, maximum))
+        self._h_scroll.blockSignals(False)
+        self._h_scroll.show()
+        self._h_scroll.set_animated_visible(True)
 
     def _on_tab_clicked(self, idx: int) -> None:
         if idx == self._current_index:

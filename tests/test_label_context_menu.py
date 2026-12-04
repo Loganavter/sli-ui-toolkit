@@ -15,6 +15,7 @@ from sli_ui_toolkit.ui.widgets.atomic.label_context_menu import (
     set_label_menu_builder,
 )
 from sli_ui_toolkit.ui.widgets.atomic.text_labels import Label  # internal: documented Label exception (queue task-text-unification-retirement-2026-10-21)
+from sli_ui_toolkit.widgets import Text
 
 
 
@@ -114,6 +115,45 @@ def test_select_all_action_selects_everything(qtbot) -> None:
 
     on_triggered(SELECT_ALL_ACTION_ID, None)
     assert label.selectedText() == "hello world"
+
+
+# -- the entries are callers of the surface API, never a second implementation --
+
+
+def test_copy_routes_through_the_surface_copy_api(qtbot, monkeypatch) -> None:
+    """``Text`` is duck-typed through the builder: its own ``copy_selection`` is
+    the one copy rule, so a recorder that skips the clipboard must leave the
+    clipboard untouched (the pre-change builder wrote it itself)."""
+    widget = Text("copy this fragment", mode="plain", selectable=True)
+    qtbot.addWidget(widget)
+    widget.setSelection(5, 4)
+    calls: list[bool] = []
+    monkeypatch.setattr(
+        widget, "copy_selection", lambda: (calls.append(True), True)[1]
+    )
+    QGuiApplication.clipboard().setText("<stale clipboard>")
+
+    entries, on_triggered = build_label_menu(widget)
+    assert entries[0].action_id == COPY_ACTION_ID
+    assert entries[0].enabled is True
+    on_triggered(COPY_ACTION_ID, None)
+
+    assert calls == [True]
+    assert QGuiApplication.clipboard().text() == "<stale clipboard>"
+
+
+def test_select_all_routes_through_the_surface_select_all(qtbot, monkeypatch) -> None:
+    widget = Text("hello world", mode="plain", selectable=True)
+    qtbot.addWidget(widget)
+    calls: list[int] = []
+    monkeypatch.setattr(widget, "selectAll", lambda: calls.append(1))
+
+    _entries, on_triggered = build_label_menu(widget)
+    on_triggered(SELECT_ALL_ACTION_ID, None)
+
+    assert calls == [1]
+    # The builder selected nothing by itself; the surface's own call did.
+    assert widget.hasSelectedText() is False
 
 
 def test_override_builder_is_honored(qtbot) -> None:

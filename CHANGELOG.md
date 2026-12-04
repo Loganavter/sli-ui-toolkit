@@ -4,13 +4,883 @@
 
 ### Added
 
+- **Text lists and context menus answer the keys a Qt user expects.** `TextListWidget` gains Home/End and
+  PageUp/PageDown (a page is the rows that actually fit the viewport, measured at two heights) with the current row
+  scrolled into view; `ContextMenu` gains Home/End, PageUp/PageDown and first-letter type-ahead (two identical
+  letters within 600 ms search a two-letter prefix, Qt's own rule), skipping disabled rows and separators. A move
+  that has nowhere to go is `ignore()`d so a host section can route it. Tests: `tests/test_text_list_widget.py`,
+  `tests/test_context_menu_keyboard.py`.
+- **Container widgets are keyboard reachable with focus rings and accessible names.** The top tab bar focuses its
+  tabs (Left/Right move a cursor without activating, Home/End, Return/Enter/Space activate, Delete/Backspace request
+  close); calendar day cells take arrows by day, PageUp/Down by month and Home/End to the week's edge, and a month
+  crossing is handed to the host view while focus follows the walked date; `ListPanel` walks its host rows and
+  activates through the same signal a click emits; the title bar's min/max/close buttons enter its focus order; and
+  `DropZoneLabel` gains an `activated` signal on Enter/Space. Every one of them paints the toolkit focus ring on
+  keyboard focus only and sets an accessible name. Tests: `tests/test_keyboard_containers.py`.
+- **`TileDeck` tiles are keyboard-navigable.** Left/Right walk a visual row, Up/Down land on the x-nearest tile of
+  the row above/below (`group_visual_rows`), Home/End reach the first/last tile, and a move with no target inside
+  the deck is explicitly `ignore()`d so `NavigationManager` can route it to a neighbouring section. With a stage
+  open, Up/Down walk the mini rail, Left enters the stage and Right returns to the rail's focused mini; Escape
+  still closes it and restores focus to the opener. Arrows move focus only — never activation — and each tile
+  exposes the key map as its accessible description. Focus uses the shared reason policy and the shared focus-ring
+  helper; tests: `tests/test_tile_deck.py`.
+- **Font roles on `UiFont`, and `ButtonRow.family`.** `UiFont.register_role(name, family)` names a face once per
+  process and validates it at registration (`QFontInfo.exactMatch`, optional `fixedPitch`), so a missing face is
+  loud in the one place it is named instead of resolving silently to the proportional UI face; `ui_font(family=)`
+  resolves a registered role first and a literal family second, so nothing existing changes. `ButtonRow` gains
+  `family` (last field, positional callers unaffected) and all four row-font resolve sites - `_row_layout`,
+  `measure_height`, `_resolve_row`, `style_api._content_text_width` - go through it, so a mono column inside a
+  button measures and paints in the same face.
+- **`TextFacade` / `TextOptions`: one options contract for text surfaces.** `TextSize(value, unit)` states a size in
+  design space (`pt` keeps its DPI meaning at every scale, `px` is already design pixels) and is resolved exactly once
+  by `ui_font`; `TextOptions` declares content format (`plain|markdown|html|blocks|code`), variant, family,
+  `selectable`, `context_menu`, `fit` and a translation `text_key`. `TextFacade.create/set_content/set_typography/
+  selected/copy` is a thin adapter over the existing `Text` engines — no second painter and no rendering path. A
+  conversion the chosen surface cannot perform raises `ValueError` instead of silently reinterpreting content;
+  `surface="rich"` renders a `QTextDocument` body and rejects markdown/blocks/code. `Text` gains `copy()`,
+  `selected(as_source=...)` and `set_rich_font()` so every surface speaks one selection/size protocol.
+  Exported from `sli_ui_toolkit.widgets` and `sli_ui_toolkit.ui.widgets.text`. Tests: `tests/test_text_facade.py`
+  (32 tests across size, format, selection/copy, fit, typography and menu). Investigation:
+  `inv-toolkit-text-contract-2026-12-01`.
+
+- **`ConsoleView` answers a right-click, and toolkit widgets now have one shared place to get a menu.**
+  `ConsoleView` shows the themed `ContextMenu` composite (Copy — enabled only with a selection, Select all, Clear;
+  action ids `console.copy` / `console.select_all` / `console.clear`) at the event's `globalPos()`, calling the
+  existing selection/`copy()`/`clear()` API. The audit that preceded it found the plumbing copied per widget: `Label`
+  and the plain `Text` path each override `contextMenuEvent` and open `label_context_menu` (a label-shaped builder,
+  duck-typed by `Text`), `Button` / `ComboBox` / `CustomLineEdit` / list surfaces have no menu at all, and the
+  document canvas / calendar / tab strip only emit a request signal for the host to wire. The new
+  `ContextMenuMixin` (`sli_ui_toolkit.widgets`) owns the event, the popup surface, the fail-open guard and
+  "second right-click dismisses the first"; a widget opts in with one `build_context_menu()` returning
+  `(entries, on_triggered)`, and an empty tuple falls through to Qt's default. `ConsoleView` is the first consumer;
+  every existing widget keeps its current path and public surface. Tests: `tests/test_console_view.py` (the menu on a
+  real `QContextMenuEvent`, the three labels, Copy disabled/enabled, clipboard, Clear, plus a non-console mixin
+  consumer and the empty-entries fall-through).
+
+- **`TileDeck`'s frame motion, adopted from Qt's own practice** (`plan-tile-deck-motion-2026-12-04`, P1). The
+  geometry animation now uses the mockup's exact `QEasingCurve.fromCubicBezier(QPointF(.22, 1), QPointF(.36, 1))`
+  (`OutQuint` where PySide6 predates 6.12), and its duration is derived from `SH_Widget_Animation_Duration`
+  (the 200 ms desktop default maps to 360 ms, clamped to 320-400; a hint of 0 places in one pass). `DeckTile` gains a
+  `morph` Qt property: icon scale and label/header alpha are PAINTED from it, so content fades in with the frame
+  instead of popping, with no `QGraphicsOpacityEffect` offscreen pass. The stage panel is laid out once at its
+  FINAL box and clipped by the growing tile instead of being re-laid out at every intermediate width; the rail is a
+  sibling column beside the stage. Retargeting keeps `stop() -> setStartValue(current) -> start()` (a second click
+  mid-flight never jumps from the creation start). The face icon is now rasterized through
+  `normalized_icon_pixmap(..., dpr=painter_dpr(p))`, so a fractional-scaling window gets the device's ratio rather
+  than the application's. Tests: `tests/test_tile_deck.py` gains the curve/duration, morph, retarget, final-panel-box
+  and rail-column rows.
+
+### Changed
+
+- **Scroll edge fades start at the first clipped pixel, and the ramp cannot overstate what is hidden.**
+  `OverlayScrollArea.edge_fade_sides()` used to require `HEIGHT - 1` = 23 px of hidden content, so 10-20 px of clipped
+  text showed no cue at all (owner, 2026-12-04). The gate is now `_EDGE_FADE_MIN_OVERFLOW` = 4 px: 1-2 px is panel
+  layout rounding (the 190 px panel needing 192 px from 2026-11-24), and a low gate is safe because `_EdgeFade` paints
+  `min(HEIGHT, hidden)` px per side instead of a fixed 24 px strip. The two ramps are independent - at the bottom only
+  the top one draws - and a 4-6 px overflow paints a 4-6 px ramp that is invisible clutter rather than a false promise.
+  New API: `OverlayScrollArea.edge_fade_hidden_amounts()` and `_EdgeFade.set_overflow()` / `ramp_heights()`;
+  `set_edges()` remains as a full-ramp bool shim. Tests: `tests/test_scroll_edge_fade.py` gains the 6 px, zero,
+  per-side and capped-ramp rows (the 2 px rounding row stays green).
+
+- **A combo dropdown row now continues its trigger button.** `ComboBox._item_height()` derives the row pitch from the
+  trigger's live drawn field height instead of a separate `scaled_px(28)` floor; font metrics remain only a floor for
+  unusually large text. `_SlotBgLayer` paints the hover/pressed/focus-row wash over the full cell, removing the
+  asymmetric 1 px inset that made the highlight read as a surface floating above the button. All consumers (anchored
+  popup row, card height, scrollbar, `RowPool`) read the one height. Tests: `tests/test_combo_row_seamless.py` (new,
+  geometry at 1.0/1.5/2.0 and a host-resized trigger, painted hover band in both themes, current-index ring) and the
+  updated `tests/test_combo_popup_geometry.py` (the old `scaled_px(28)` assertion retired). Owner report 2026-12-01:
+  the button is 31 px while the hover zone was 26 px, so the list looked like an interface laid over the button.
+
+- **One selection contract on the composite surfaces.** `ConsoleView.copy()` now returns `bool` and ends the selection
+  gesture (it used to return nothing and leave the wash painted after Copy / Ctrl+C); `ConsoleView.selected()`,
+  `TextScrollArea.copy()` and `TextScrollArea.selected()` expose the same surface read used everywhere else,
+  including `as_source=True` for a source-markdown slice in document mode. `TextScrollArea.scroll_to_anchor()` now
+  returns `int | None` exactly like `Text.scroll_to_anchor` (the anchor's content y, `None` when absent) while still
+  performing the clamped scroll. `build_label_menu` routes Copy / Select all through the surface's own
+  `copy_selection()` / `selectAll()` rather than writing the clipboard itself; the bare `QLabel` branch remains that
+  surface's canonical implementation. Tests: `tests/test_text_scroll_contract.py` (new, anchor parity + scroll,
+  copy/selected), plus new assertions in the console, label-menu and copy-gesture suites. Investigation:
+  `inv-toolkit-text-contract-2026-12-01`.
+
+- **`ConsoleView` paints through the shared text engine — the fourth text painter is gone.** The console kept its
+  own word wrapper (per-character `QFontMetrics.horizontalAdvance`), its own visual-row table, its own selection
+  rects and `painter.drawText` per row, with a fresh `QFont` per bold line: a second text painter beside
+  `ui/widgets/text/engine/`, which is exactly what `docs/dev/TEXT_UNIFICATION.md` was meant to leave behind. It now
+  holds one prepared `QTextLayout` per source `ConsoleLine` — built by the engine's `build_text_layout` with the
+  line's colour/bold/italic as `QTextCharFormat` spans, wrapped at the content width — and paints the body with the
+  engine's `paint_layout`; hit-testing and selection ride the layout's own `xToCursor`/`cursorToX` mapping through
+  `hit_test_text_offset` and `line_for_y`. What stays in the widget is the console: the line model, max-lines
+  trimming, follow-the-tail, the scrollbar facade, the edge fade, the selection state and clipboard copy — the
+  public API is unchanged. Deleted: `_wrap_line`, `_visual`, `_visual_index_at`, `_char_offset_at`,
+  `_paint_visual_line`, `_paint_selection`, `_line_font` and every per-row `drawText`. Two small engine extensions
+  made it expressible without a second painter: `build_text_layout(..., color=None, color_token="")` (a caller
+  painting a list of rows supplies each row's ink instead of a theme token; the document/code paths are unchanged)
+  and `paint_layout(..., selection_color=None)` (a caller keeps its own selection wash; the document default is
+  still accent at 80, the console keeps its 90). Measured offscreen at the Logs tab's 462x701, mixed plain/bold log
+  lines over 200/500 source lines, `render()` median of 40 against the pre-re-home painter in the same process:
+  paint 0.83/0.84 → 0.80/0.86 ms (parity — the difference is inside run-to-run noise); one full layout pass
+  (`append` + `_ensure_layout`) at 2000/5000 lines 2.5/5.3 → 2.7/5.2 ms; 2000 lines appended in batches of 20 with a
+  paint per tick 194 → 163 ms total. Pixels: content that does not
+  wrap at the console width renders byte-identically (same `QImage` SHA-256 at DPR 1 and 2, bold/italic/coloured
+  rows included); a row that DOES wrap can break at a different word, because the break rule is `QTextLayout`'s now
+  and not the old per-character advance loop (86 of 309 rows on the measured log; same total row count, glyphs,
+  colours and baselines unchanged — pinned by rendering the same rows through both rules). The selection wash is
+  painted by the engine over the glyphs (document-mode layering) instead of under them, at the same alpha and from
+  the layout's cursor geometry. Tests: `tests/test_console_engine_paint.py` (12 — engine-vs-`drawText` pixel
+  equality at DPR 1/2, repeat-paint stability, layout cache keying/bounding, font/width invalidation, point→char
+  mapping, drag selection, select-all/copy) plus the existing console contracts
+  (`tests/test_console_view.py`, `tests/test_console_follow_and_fade.py`).
+
+- **The remaining painters read their own family's tokens, not a neighbour's.** P3b closes the borrows the gate
+  still recorded in the calendar, the flyout body, the progress bar, the painted text renderer and the group
+  frame. Each site now reads a key its own file's family owns; a site whose family had no key got one in both
+  palettes, at the exact value the painter borrowed, so no shipped pixel moves (measured pair by pair in both
+  themes):
+  - **Calendar** (`calendar_widget/widget.py`, 3 → 0). The palette ships no `calendar.*` plate or ink, so the plate,
+    the ink and the cell-hover default are neutral: `surface.background` (unchanged), the Qt `Text` role (the value
+    `dialog.text` carried) and `surface.list` (the hover default was a `dialog.button.hover` read whose attribute no
+    painter consumes). The chip on a day that carries data stays the family's own key,
+    `calendar.background.data` (new; the value `button.toggle.background.checked` carried) because no neutral token
+    carries a mid-grey plate and `separator.color` would leave the marker nearly invisible on the light plate.
+  - **Menus** (`context_menu/rows.py`, 1 → 0). `menu.background.hover` (new, the value the rows borrowed from
+    `list_item.background.hover`) owns the row hover/current plate, so a host restyling menus no longer repaints
+    list rows; the palette keeps AA on the hover plate (`tests/test_contrast.py`) and parity with the list step.
+  - **Flyouts** (`base_flyout/builder.py`, 3 → 0). A flyout body's section/row/radio labels read `flyout.text`
+    (new) instead of `dialog.text`.
+  - **Progress bar** (`atomic/progress_bar.py`, 3 → 0). The centred label reads `progress.text` (new); the trough's
+    no-token fallback is the neutral `separator.color` instead of `dialog.border`, so a host palette that predates
+    the key gets a neutral hairline rather than a dialog's edge.
+  - **Painted text** (`text/engine/layout/builder.py`, 4 → 0). The label family owns its own ink now: the body
+    default is `label.text` and a figure caption `label.text.muted` (both new, the values `dialog.text` and
+    `list_item.text.rating` carried). A palette without them still falls back to `WindowText` in `build_text_layout`.
+  - **Group box** (`atomic/custom_group_widget.py`, 5 → 0) declares `# token-family: dialog` instead of moving its
+    values: its fieldset frame and legend are dialog-body chrome, no palette family owns a frame, and
+    `separator.color` is 37/255 lighter than `dialog.border` in the light theme — a host
+    (`magnifier_settings_flyout`) mirrors this exact paint routine to dock flush underneath a group, so the frame
+    must not move.
+  - **Underline painter** (`helpers/underline_painter.py`, 3 literal + 1 dynamic → 0) declares
+    `# token-family: button`: its default rule is the button family's `class` → `button.primary`/`button.default`
+    prefix, and a caller may still name its own family (`token_prefix="input"`). That caller-supplied prefix stays
+    the file's one `token-ownership-unresolved` finding — it is a genuinely runtime family, so a `# token-prefix:`
+    declaration would lie about it.
+  Library total (`token-ownership` + `-dynamic` + `-unresolved`): 67 → 44 (65 → 43, 1 → 0, 1 → 1). Each
+  `inspect_spec.token_family` names what its painter now reads. Docs: `docs/dev/DESIGN_LANGUAGE.md`,
+  `docs/user/API_CATALOG.md`, `docs/user/INPUTS_API.md`, `docs/user/CHARTS_API.md`, `docs/user/LABELS_API.md`.
+  Tests: `tests/test_painter_family_tokens.py` (18 — each site's owned vs borrowed token as sentinels in both
+  themes; 16 of 18 fail on the pre-migration tree, the two that pass pin the group frame's unchanged dialog ink),
+  `tests/test_menu_row_tokens.py` (the hover plate test now proves the menu key owns it),
+  `tests/test_contrast.py` (5 new pairs: `menu.text` on the hover plate, `flyout.text`, `progress.text`,
+  `label.text` on the surface and on a flyout card, plus the hover-step assertion for `menu.background.hover`),
+  `tests/test_theme_token_parity.py` (the six new keys are parity-checked in both palettes).
+
+- **The token-ownership gate exempts tables and lets a runtime prefix be declared.** A table names other families'
+  keys by design — the inspector panels display a family's tokens, and the variant registries map a variant to its
+  token prefix — but the gate counted every one of them as a borrow, training readers to ignore the baseline. The
+  three `token-*` rules now skip a new `TABLE_PATHS` exemption class beside the palette basenames
+  (`ui/inspector/`, `buttons/variants.py`, `text/variants.py`; a table carries no painting code, so the ownership
+  question does not apply, and the painter layers beside them stay judged). The one painter that genuinely reads a
+  table-bound prefix, `ui/widgets/buttons/layers/background.py`, declares it with a real comment —
+  `# token-prefix: variant.token_prefix -> button` — so the dynamic and unresolved rules judge the key instead of
+  reporting it forever; a local alias (`prefix = variant.token_prefix`) is followed, a declaration naming another
+  family is still `token-ownership-dynamic`, and without the comment both rules still fire. Rule ids and `Finding`
+  are unchanged. Baseline regenerated with all three rules: `token-ownership` 125 → 65, `token-ownership-dynamic`
+  1 → 1, `token-ownership-unresolved` 23 → 1 (149 → 67 recorded findings; the working tree measured 142 before,
+  the old baseline was already stale by 7). `docs/user/GATES.md` documents the exemption, the declaration syntax
+  and why a table is not a painter. Tests: `tests/test_gates.py` (new table-exemption, painter-still-flagged,
+  declaration, alias, wrong-family-declaration, docstring-not-a-comment, baseline-has-no-table-entries and
+  baseline-shrink cases; 89 in the file).
+
+- **The input family paints its own state tokens.** The palette had shipped the input family's state keys, but the
+  field painters still read a neighbour's: `dialog.text` for text / caret / placeholder / disabled ink,
+  `surface.background` for the plate, and the raw `accent` for the selection wash. A host that restyled its inputs
+  repainted dialog bodies and surfaces instead. `CustomLineEdit` now reads `input.background` (plate), `input.text`
+  (text, caret, clear-button ink), `input.text.disabled` (a disabled field, instead of fading `dialog.text` with
+  alpha 130), `input.placeholder` and `input.selection.background` (the wash, whose own alpha owns it; a palette
+  without the key keeps the accent at the pre-token alpha 90). `ComboBox`'s field layers
+  (`comboboxes/_layers.py`: plate, current-text label, chevron), `ScrollableComboBox`'s content layer and the
+  `SpinBox`/`DoubleSpinBox`/… inspect specs follow the same map. The owner's `_disabled_underline_colour()`
+  derivation is **kept** as the no-token fallback for a palette that predates `input.underline.disabled`, but it now
+  mixes `input.text.disabled` into `input.background` — its own family's two ends — instead of `dialog.text` over
+  `surface.background`; the shipped palettes paint the token directly. The dropdown card keeps its `list_item` /
+  `surface` reads (a card is a surface, not the field), and the field's hover plate still reads
+  `list_item.background.hover` because the palette ships no input hover key — accepted baseline debt, pinned by a
+  test — and `ScrollableComboBox`'s own plate still comes from the shared button variant layer
+  (`variant="surface"` → `button.dialog.default.background`), so only its label moved; that plate is the next
+  migration for that widget. Three combobox field files declare `# token-family: input` (the path map files
+  `comboboxes/` under `button` because `ComboBox` is a painted button); `docs/user/INPUTS_API.md` and
+  `docs/user/GATES.md` document the states and the declaration. Token-ownership findings (`sli_ui_toolkit.gates --rule token-ownership`, the baseline shrinks at
+  the supervisor's merge): `custom_line_edit.py` 7 → 0, `comboboxes/_layers.py` 4 → 1,
+  `comboboxes/scrollable_combobox.py` 3 → 0, `comboboxes/combo_box.py` 2 → 1, `atomic/spinbox.py` 2 → 0,
+  `comboboxes/_overlay.py` unchanged at 2 (the card's rows, not the field); library total 159 → 143. Tests:
+  `tests/test_input_field_tokens.py` (20 — plate, text, placeholder, disabled text and selection wash as pixels in
+  both themes with the new key and the borrowed key set to different colours, the combobox field's plate/text/
+  disabled/expanded states, the hover-plate debt, and the disabled-underline fallback's new sources; 18 of them fail
+  on the pre-migration tree).
+
+- **The box, switch and slider paint their own state tokens, not a neighbour's.** The palette phase added
+  `checkbox.*`, `switch.*` and `slider.*` state keys, but their painters still read the dialog family:
+  `CheckBox`/`RadioButton` drew the outline with `dialog.border`, the label with `dialog.text` and the hover plate
+  with `dialog.button.hover`; `Switch`'s hover wash was `dialog.button.hover`; `Slider`'s groove was `dialog.border`
+  and its filled value the shared `accent`. A host restyling dialogs therefore repainted every box, switch and
+  slider. Now:
+  - checkbox and radio (one family) read `checkbox.border`, `checkbox.text` / `checkbox.text.disabled` and
+    `checkbox.background.hover` / `checkbox.background.pressed` — the indicator gains a real pressed plate (pressed
+    wins while the pointer holds it), and the disabled label takes `checkbox.text.disabled` instead of a 110-alpha
+    fade over the enabled colour;
+  - the switch reads `switch.track.hover` for the hover wash, `switch.track.disabled` for a disabled track and
+    `switch.text.disabled` for a disabled label (previously an un-dimmed accent track and the enabled text);
+  - the slider reads `slider.track.unfilled` for the groove and its outline, `slider.track.filled` for the value fill
+    (`slider.track.hover` while the thumb is hovered, `slider.track.disabled` when disabled), and `slider.thumb.outer`
+    / `slider.thumb.disabled` for the thumb.
+  `accent` stays where it is a state accent (the checked box fill, the checked radio dot, the switch's on-track, the
+  slider's edit-mode ring and the focus rings). Each widget's `inspect_spec.token_family` now lists what its painter
+  reads. `token-ownership` findings in the four files: checkbox 6→0, radio 6→0, slider 2→0, switch 1→0 (15 total;
+  `tests/token_ownership_baseline.json` shrinks at merge). Docs: `docs/user/INPUTS_API.md`. Tests:
+  `tests/test_control_state_tokens.py` (14 test functions parametrized over both themes — hover/pressed/disabled pixels
+  per control, each asserting the pixel follows the family token and ignores the borrowed one, plus a whole-image
+  check that no dialog token moves a single pixel of these painters).
+
+### Fixed
+
+- **Keyboard navigation accepts every focus policy that carries `TabFocus`, not just `StrongFocus`.** Recon
+  2026-12-04: the row sections, click-realign and the flyout leaf filters all compared `focusPolicy() ==
+  StrongFocus`, so a control that legitimately opted into `TabFocus` alone was invisible to arrow navigation
+  and to realign; realign's generic fallback also accepted `ClickFocus`. One shared predicate
+  (`nav_rows.accepts_keyboard_focus`) now owns the rule — enabled, not hidden, `TabFocus` bit set — and is used
+  by every candidate filter on those paths, including the leaf check that keeps container widgets out.
+  `WheelFocus` joins `StrongFocus` as navigable; `ClickFocus`/`NoFocus` stay pointer-only. Arrow routing, the
+  value-edit gate and TrialDispatch are untouched, and the title-bar helper keeps its own policy. Tests:
+  `tests/test_nav_tabfocus_policy.py` (new, real Left/Right/nearest walks through a row section, an auto
+  section, realign and the flyout filters; red-before 4 failed on base).
+
+- **The ripple is clipped to the shape the background fills, not to the region's rect.** Owner report (2026-12-02):
+  on the row's "..." region — a rounded plate with its own `corner_radii` — the wave painted the region's square
+  corners, so the ripple was not "equal to the button's actual area". `RippleLayer` clipped to the widget's uniform
+  `corner_radius` plus the region's plain fill rect, which ignores both per-corner widget radii larger than
+  `corner_radius` and a region's own `corner_radii`. It now builds one path with the same decision order as
+  `BackgroundLayer.draw`: the widget capsule (per-corner `corner_radii`, footer-aware, inset past the border stroke),
+  then the region's rounded rect when it has `corner_radii`, else its `path_fn` path, else the fill-only path, and a
+  plain rect only when the region has no shape of its own. Group ripples keep the united group rect (layout gaps
+  included) but now respect the widget capsule's rounding. Wave geometry (centre, radius growth, alpha) is unchanged.
+  Tests: `tests/test_button_ripple_geometry.py` (new, 5 painted-pixel tests; red-before 3 failed / 2 passed on base).
+
+- **Hovering the ACTIVE top tab no longer turns it into a dark, disabled-looking button.** Owner screenshots
+  (2026-12-01): the selected tab's mid-grey plate went dark under the pointer. The plate was correct —
+  `top_tab`'s resolver returns `surface.background` for CHECKED — but `compose_background` then stacked a
+  HOVERED-only layer (`button.toggle.background.hover`, dark #4a4a4a) over it. A custom resolver that already
+  composes CHECKED/HOVERED now keeps its own full-state plate; `top_tab` uses the shipped
+  `button.toggle.background.checked.hover` token when checked and hovered, with fail-open preserved. Token-prefix
+  variants, custom backgrounds, PRESSED layers, ghost close buttons and multi-region buttons keep their paths.
+  Tests: `tests/test_top_tab_hover_checked.py` (new, real light/dark palettes; red-before 6 failed / 4 passed on base).
+
+- **A log pane that was laid out while hidden no longer keeps that layout until the next line arrives.** Owner report
+  (2026-11-28, the Logs tab): on the first show the restored console came up with a wrap and a scroll range built for a
+  viewport it did not have — the scrollbar thumb implied far more text than existed, the wrapped rows were chopped
+  mid-token, and the bar itself sat at its default rect over the first rows — and ONE appended line fixed all of it at
+  once. Both holes were state that only an append re-validated:
+  - `_ensure_layout` returns early unless the layout is dirty, and it was the only reader of the width: a console that
+    laid itself out while hidden (at its construction width, or a page width it no longer has) kept that wrap. The guard
+    is now the width comparison itself — a changed `_content_width()` re-wraps, a same-width pass still costs nothing
+    (measured on the base tree: a console resized 100 → 360 px while hidden reported 248 visual rows and
+    `maximum()=4198` against the 56 rows / `764` the real width asks for; after the fix the same read is 56 / `764`).
+  - A bar asked for while the ancestor chain is unmapped was never positioned (`_position_scrollbar` bailed on
+    `isVisible()`, which is false until the page is mapped, and nothing retried), and a show re-validated nothing. The
+    check is now `isHidden()` (an explicitly hidden bar is still left alone), and `showEvent` marks the layout dirty and
+    re-runs `_update_scroll_range()`. Measured on the base tree for a console on a non-current tab: after the switch the
+    bar's rect was `(0, 0, 14, 54)` — the construction default — instead of `(306, 6, 10, 167)`; after the fix the show
+    itself places it.
+  - Wrap break points are natural now: a break is allowed after any of `- _ / \ . : , ;` when no space fits earlier on
+    the row (last space, else last soft point, else the hard cut), so a TensorRT engine name splits at `-`/`_`/`.`
+    instead of `..._opt-:` / `tiling-...` / `...dev16.e` / `gine.`. Spans stay contiguous, non-overlapping, non-empty
+    and cover the whole string; a line that fits stays one span; the wrap cache key is still `(text, width)`.
+  Tests: new `tests/test_console_stale_layout.py` (2 — the tab-switch shape and a plain show of a hidden console, each
+  asserted against a fresh view built at the real size) and new `tests/test_console_wrap_breaks.py` (5 — engine-name
+  soft breaks, space-over-soft preference, hard cut, a plain sentence, and a coverage property over paths, URLs, long
+  numbers and Cyrillic).
+
+- **The ComboBox dropdown is placed from the field's DRAWN rect, not the widget's.** Owner report (2026-11-26): the
+  popup ignored the trigger field's height and rounding, so it constantly missed on geometry. One hook now owns "where
+  the plate is painted" — `Button.field_rect()` (widget coordinates, overridable by a host whose plate is inset inside
+  a taller/wider trigger) and `Button.field_corner_radius()` (design px) — and every consumer reads it:
+  - `_ComboFieldBgLayer` fills the same rect with the same radius, so the painted plate and the placed popup cannot
+    drift; `ComboBox.FIELD_BORDER_WIDTH` is the one hairline constant feeding both the pen and the crispness inset (the
+    stroke is centred on the edge, so it lives inside the field and does not shrink it), and
+    `setCornerRadiusPx()` now actually reaches the plate (it used to paint the class `RADIUS` regardless).
+  - `calculate_centered_overlay_geometry` / `calculate_anchored_dropdown_geometry` take an explicit `field_rect` and
+    measure everything from it: the card is flush with the drawn field's top and exactly the drawn field's width (plus
+    the flyout shadow), and the anchored gap is measured from the drawn bottom edge. A plate inset inside its widget
+    no longer offsets the popup by that inset or sizes it to the widget (measured at scale 1.0/1.5).
+  - The card's top edge is no longer parked on the anchored row, which used to leave `(field_height - row_height) / 2`
+    px of the field's own rounded plate visible above the popup (2 px at scale 1.0, 4 px at 1.5 — the seam). The card
+    instead carries that offset as its top padding (`field_row_offset`), so the anchored row still lands on the field's
+    text line — the 2026-10-22 fix — while the two surfaces meet flush.
+  - The card takes the FIELD's scaled corner radius instead of `BaseFlyout.CONTENT_RADIUS` (a design-px constant), so
+    the card's top corners nest in the plate's; the clip effect and the shadow follow the same value. `UiScale`-driven
+    radius drift (6/8 at 1.0, 9/8 at 1.5 → 8/12 before) is gone.
+  Note for hosts: both placement helpers now REQUIRE `field_rect` (pass `anchor_widget.field_rect()`); the old
+  private `ComboBox._field_rect()` survives as an alias of the public `field_rect()`.
+  Tests: `tests/test_combo_field_geometry.py` (13 cases, scale 1.0 + 1.5).
+
+- **List rows, menu rows and menu-strip triggers paint with their own families' keys.** The queue list
+  (`TextListWidget`) still painted `dialog.text`, `dialog.button.hover` and
+  `button.dialog.default.background.pressed`; context-menu rows and section titles painted `dialog.text`; the menu
+  strip's triggers inherited `dialog.text` from the button content layer. Those families now have their own keys
+  (`list_item.*`, `menu.*`), so the migration leaves a host able to restyle one control without repainting its
+  neighbour. Row states, per widget:
+  - `TextListWidget` — rows read `list_item.text.normal`, the selected row's ink `list_item.text.selected`, the hover
+    plate `list_item.background.hover` and the selection band `list_item.background.selected` (the old band was a
+    pressed BUTTON plate).
+  - `ContextMenuRow` / `SectionTitleRow` — label and title read `menu.text`; a disabled row reads
+    `menu.text.disabled` instead of fading the borrowed colour through layer opacity (its icon and chevron keep the
+    fade, so the row still dims as one plate). Hover/current keeps `list_item.background.hover`: the `menu.*` family
+    defines no hover key, the rows are list-shaped, and `docs/user/API_CATALOG.md` documents that one borrow — it is
+    the only `token-ownership` finding left in the file.
+  - `MenuStrip` — a trigger is a `Button`, so its label would fall back to `dialog.text`; the strip hands it
+    `menu.text` through `setForegroundColor` and re-resolves it on `theme_changed` (the ghost variant's own plate is
+    untouched).
+  - `ListPanel` — the plate's 1 px frame borrowed `flyout.border`; a list panel is not a flyout and the list family
+    owns no border key, so the frame reads the shared neutral `separator.color` hairline (values within 5/255 of the
+    old edge) and `inspect_spec.token_family` names that token instead.
+  `token-ownership` findings for the family: `text_list_widget.py` 3 → 0, `list_panel/{style,widget}.py` 1 + 1 → 0,
+  `context_menu/rows.py` 3 → 1 (the documented hover borrow), `menustrip/` 0 → 0. Tests:
+  `tests/test_text_list_widget.py` (+3 — the two plates in both themes, the row ink both themes), new
+  `tests/test_menu_row_tokens.py` (4 — enabled/disabled ink both themes and the kept hover plate),
+  `tests/test_menustrip.py` (+1 — the trigger ink, and a theme switch re-resolving it), new
+  `tests/test_list_panel_surface.py` (2 — the frame is the separator hairline, not `flyout.border`, both themes).
+  Each of these fails on the pre-migration tree (verified against `HEAD`).
+
+- **A field's underline is its own colour, not a button's.** A disabled output-path field kept a bright underline:
+  `draw_bottom_underline` resolved the widget's `class` property to `button.primary`/`button.default` and read
+  `.bottom.edge`, so any non-button widget painted a BUTTON colour (a `CustomLineEdit` carries `class="primary"`,
+  i.e. `#320078D4`), and "disabled" only faded that colour with alpha. The painter takes an optional
+  `token_prefix` (`draw_bottom_underline(..., token_prefix="input")` → `input.underline`; an explicit
+  `UnderlineConfig.color` still wins, and a missing family token falls back to the same button colour, so the button
+  layer — which always passes an explicit colour — is unchanged). `CustomLineEdit` passes `token_prefix="input"` and
+  resolves `input.underline` / `input.underline.focused` / `input.underline.disabled` with `try_get_color`, falling
+  back to the exact pre-token colour: a token, when present, owns the colour including its alpha, so the disabled
+  state stops faking dimness with transparency. Tokens are optional until the palette ships them — no visual change
+  before then, and the explicit `underline_color` setters still override. `docs/user/INPUTS_API.md` and
+  `docs/user/API_CATALOG.md` updated. Tests: `tests/test_underline_painter.py` (19 — painter family token, explicit
+  colour precedence, absent-token fallback byte-identical to the legacy band, the three line-edit states in both
+  themes, explicit override, and "no palette warning" for the family lookup).
+- **The host gate no longer reports a palette module's own colours.** `qcolor-at-import` flagged every module-scope
+  `QColor` constant, which is exactly what a palette module is made of: the smoke run over the toolkit itself
+  returned 234 of them from `palettes.py`. `palette.py`, `palettes.py`, `colors.py` and `colours.py` are exempt by
+  basename, and a host whose palette has another name passes `--allow-qcolor GLOB` (repeatable); a widget that reads
+  a colour at import is still a finding. Tests: `tests/test_gates.py` (+3 — the palette default, a widget file still
+  reported, the custom-glob exemption).
+
+### Added
+
+- **`TokenOverrideMixin` + `resolve_token(widget, key)` — one widget's colour, without the whole theme.** A colour
+  override was either a one-off widget attribute (`Text(color_token=)`, `Button(background_color=)`,
+  `CustomLineEdit(underline_color=)`) or global (`ThemeManager.set_color`, which repaints every widget painted with
+  that token), so "this ONE combo's hover is different" had no expression. A widget that paints from tokens can now
+  carry its own map — `set_token_overrides(mapping)`, `token_overrides()`,
+  `clear_token_overrides(name=None)` — and the painters read through `resolve_token`, whose order is explicit
+  constructor/setter colour > instance override > family token > `NEUTRAL_TOKEN_FALLBACK` (`#808080`; a key neither
+  the widget nor the palette defines logs once per key instead of painting a silent black). Values are `QColor` or a
+  colour literal; a palette key is rejected with a warning, because remapping a token for one widget is this map
+  while remapping it for every widget is a theme write. The map is repaint-only (`update()`, no palette mutation), so
+  two instances of one widget differ, a sibling keeps the family token, and a theme switch keeps the override.
+  Adopted: `Button` (its `background_color` / `set_background_color` now write `Button.BACKGROUND_TOKEN`, so
+  `getBackgroundColor` and `set_token_overrides` are one API), `CustomLineEdit` (text, plate, border, placeholder,
+  selection wash and all three underline states; an explicit underline colour still wins — and `SpinBox` /
+  `TimeLineEdit` inherit it through that paint path), `CheckBox` (outline, label, hover/pressed plate, checked fill
+  and glyph), `Switch` (track, hover wash, knobs, label) and `Slider` (groove, value fill, thumb); the remaining
+  families adopt the mixin as they are touched. The
+  state reads that were a one-line `ThemeManager.get_color` swap now go through the resolver; the ones that keep a
+  pre-token palette fallback consult the instance map first and keep their fallback. Docs: `docs/user/INPUTS_API.md`
+  (priority order + adoption list), `docs/user/API_CATALOG.md`. Tests: `tests/test_token_overrides.py` (14 test
+  functions, 26 cases — the
+  lookup order, two instances per adopted widget sampled as pixels in both themes, the override surviving a theme
+  switch, `clear_token_overrides` restoring the family token, a typo'd key logged once and ignored, a palette key
+  refused as a value, the read-only map, the mixin's merge/repaint/clear contract, and `ThemeManager` palettes
+  byte-equal after overrides in both themes; all red on the base tree, where the module does not exist).
+
+- **Seventh gate rule: `token-ownership` — a widget family may not paint with another family's palette keys.**
+  The colour-token investigation found a family borrowing its states from a neighbour (`input` reading `dialog.text`,
+  `checkbox` reading `dialog.button.hover`, `progress` and `slider` reading `dialog.*`), which leaves neither family
+  able to restyle its own widget, and `draw_bottom_underline` hard-coding `button.default`/`button.primary`. The rule
+  resolves a file's family from its path (`TOKEN_FAMILIES`, 25 fragments — `buttons/`/`comboboxes/` → button,
+  `atomic/spinbox` → input, `dialogs/` → dialog, …), lets `accent`/`link`/`separator.*`/`shadow.*`/`surface.*` and
+  the Qt palette roles through as neutral, and reports a literal key from any other family. An f-string key
+  (`f"{prefix}.border"`) is judged through the literal `prefix` / `token_prefix` assignment it is built from
+  (`token-ownership-dynamic`), and reported as `token-ownership-unresolved` when the prefix is a parameter or an
+  attribute with no literal in the file. A file maps to no family unless it declares one with
+  `# token-family: <name>`, so a helper or a new widget tree states its ownership instead of borrowing silently. The
+  palette module is exempt by basename, like `qcolor-at-import`. The library's current 181 borrows (158 literal, 1
+  dynamic, 22 unresolved across 61 files) are accepted debt in `tests/token_ownership_baseline.json`, regenerated by
+  `--write-baseline` and ratcheted per file by `tests/test_gates.py::test_token_ownership_baseline_is_not_exceeded`
+  — it may only shrink. `docs/user/GATES.md` documents the ownership rule, the neutral set, the comment override and
+  the baseline policy. Tests: `tests/test_gates.py` (+30 — cross-family and same-family, neutrals, the comment
+  override in both directions, a dynamic prefix that stays home and one that borrows, the unresolved report, prose
+  f-strings and prose-shaped declarations, the palette exemption, the family map, the baseline ratchet).
+
+- **Every control family now owns its own state tokens** (`FLUENT_LIGHT` / `FLUENT_DARK`, 29 new keys each; the two
+  palettes stay key-for-key identical). Until now `input` owned exactly one palette key (`input.border.thin`) while
+  `button` owned 23, so each control borrowed another family's state token to paint its own states — a checkbox
+  hovered with `dialog.button.hover`, a slider drew its filled portion with `accent`, a switch's track hover was the
+  dialog button plate, and the menu strip had no `menu.*` family at all. A host therefore could not restyle one
+  control without repainting its neighbour. The new keys, per family:
+  `input.background`, `input.border`, `input.text`, `input.text.disabled`, `input.placeholder`, `input.underline`,
+  `input.underline.focused`, `input.underline.disabled`, `input.selection.background`;
+  `checkbox.text`, `checkbox.text.disabled`, `checkbox.border`, `checkbox.background.hover`,
+  `checkbox.background.pressed`;
+  `switch.track.hover`, `switch.track.disabled`, `switch.text.disabled`;
+  `slider.track.filled`, `slider.track.hover`, `slider.track.disabled`, `slider.thumb.disabled`;
+  `list_item.text.selected`, `list_item.text.disabled`, `list_item.background.focused`;
+  `menu.background`, `menu.text`, `menu.text.disabled`, `menu.separator`;
+  `titlebar.menu.text`. No widget was migrated in this change — the keys are additive, and the existing painters keep
+  reading what they read today until their own migration lands. Value rules (also in `docs/dev/DESIGN_LANGUAGE.md`,
+  §"Control state ownership"):
+  - text pairs read on the plate their own family owns — `input.text`/`input.text.disabled`/`input.placeholder` on
+    `input.background`, `menu.text`/`menu.text.disabled` on `menu.background`, `checkbox.text`/`switch.text` on
+    `surface.background`, `list_item.text.selected` on `list_item.background.selected`, `titlebar.menu.text` on
+    `titlebar.background`. Enabled pairs clear AA 4.5:1; disabled pairs may sit below it but stay visibly dimmer than
+    the enabled token (disabled checks are 2.0:1-floor + ordering assertions in `tests/test_contrast.py`);
+  - `input.underline` is the idle line, `input.underline.focused` the accent, `input.underline.disabled` dimmer than
+    idle; `input.selection.background` is an alpha selection wash (`#330078D4` / `#4D0096FF`) that composites over the
+    field, like `button.default.background`;
+  - hover/pressed step one plate away from the base in the direction the shipped `button.*`/`list_item.*` pairs take
+    (light darkens, dark lightens); `menu.separator` follows `separator.color`;
+  - no new colour families: the focus/disabled fills are the existing `accent` washed over the family's own plate.
+
+  Measured ratios (light | dark): `input.text` 16.48|10.62, `input.placeholder` 4.61|5.03, `input.text.disabled`
+  2.68|3.30, `checkbox.text` 16.48|10.62 (disabled 2.68|3.30), `switch.text` 16.48|10.62 (disabled 2.68|3.30),
+  `list_item.text.selected` 4.53|4.53, `list_item.text.disabled` 2.68|2.73, `menu.text` 16.48|10.62 (disabled
+  2.68|3.30), `titlebar.menu.text` 9.07|8.46, `input.underline` 3.32|3.59 → `input.underline.focused` 4.53|4.59 →
+  `input.underline.disabled` 1.54|1.60. Tests: `tests/test_theme_token_parity.py` (+2 families — every declared key
+  present and valid in both palettes, both palettes exposing the same key set, plus per-key resolution through
+  `ThemeManager` in both themes) and `tests/test_contrast.py` (+14 parametrized cases — 7 new AA text pairs, the
+  disabled ordering/floor, the underline state ordering with `input.underline.focused == accent`, and the
+  hover-steps-away + `menu.separator == separator.color` rules).
+
+- **`MenuStrip` — the title-bar menu row every host was writing by hand.** The toolkit documented that it "does not
+  know about menus", so BlinkTable grew `csd_menu_strip.py` (~640 LOC) plus its presenter (~1179 LOC) to get File/Help
+  triggers whose dropdowns carry a label, a right-aligned shortcut and disabled/danger rows. All of that already exists
+  in the toolkit: `ContextMenu` with sections, separators, checkable/danger rows, shortcuts and submenus. The new
+  `sli_ui_toolkit.widgets.MenuStrip` is the missing row: `MenuStrip(parent, *, surface="in_window")` builds one ghost
+  `Button` per host-supplied menu and opens that menu's `ContextMenu` anchored bottom-left-to-top-left under its own
+  trigger through the in-window overlay. Entries are the EXISTING `ContextMenuEntry` models — no second menu model —
+  so `ContextMenuAction(text_key/shortcut/checked/enabled/danger/children)`, `ContextMenuSeparator` and
+  `ContextMenuSection` work unchanged. API: `add_menu(title, entries, *, text_key, icon, tooltip, enabled,
+  on_triggered)`, `set_menus(MenuStripMenu | (title, entries))`, `menu_titles()`, `menu_count()`,
+  `reveal(action_id, *, pulse=True)`, `close_menu()`, `current_menu()`, `clear()`, `navigation_section(tag=...)`, plus
+  the `actionTriggered(str, object)` signal. Only one dropdown is open at a time; clicking the same trigger again, Esc
+  or an outside click closes it (the last two via `ContextMenu`/`FlyoutManager`; the trigger honours the manager's
+  `_suppress_next_context_menu` handshake so a second click toggles instead of close-then-reopen).
+  `navigation_section()` returns a `ToolbarRowsSection` over the triggers for the host to register — the strip never
+  registers globally. Left/Right walk triggers, Down/Enter open, Esc closes; Down is handled on the trigger itself, so
+  it works with and without a host-registered section (the section's synthetic-key trial dispatch reaches the same
+  handler). `reveal` opens the owning menu for a command-palette/shortcut pointer and returns the row; the row now has
+  `ContextMenuRow.pulse()` (a transient hover-background flash with a row-parented timer) for that cue. Titles accept a
+  `text_key`, and `retranslate` re-resolves titles plus the open menu's keyed rows (the dropdown is reparented into the
+  window overlay, so the strip hands its translator over explicitly instead of relying on the parent walk). No QSS, no
+  host strings: the trigger look is the ghost title-bar convention, painted by the button pipeline.
+  `docs/user/CONTEXT_MENU_API.md` (new MenuStrip section), `docs/user/WINDOW_CHROME_API.md` (the "toolkit does not know
+  about menus" claim and the hand-written leading-widget example) and `docs/user/API_CATALOG.md` updated. Tests:
+  `tests/test_menustrip.py` (24 — titles, `set_menus` forms, rows with shortcut/disabled/danger, separators and section
+  titles, submenu branch, one-open-at-a-time, trigger toggle, outside click, action signal + per-menu callback, reveal
+  incl. unknown/submenu child/switching menus, pulse decay, Left/Right via `NavigationManager`, Down/Esc with and
+  without a section, Enter, empty strip, clear, translation keys for titles and rows, invalid surface), red-before: the
+  module and the `widgets` exports do not exist on the base tree, so the file fails at import.
+
+- **`ControlRow` — the labelled control row both hosts were building by hand.** BlinkTable's `DialogActionBar`,
+  its labeled directory/filename field row and its 665-LOC `ValueSliderRow`, plus REAL-Video-Enhancer's
+  `_row_checkbox`, all re-implemented the same three pieces: a title, a control and an optional caption below.
+  `sli_ui_toolkit.widgets.ControlRow(control, *, label=None, hint=None, units=None, label_variant="group-title",
+  orientation="vertical", parent=None)` composes any toolkit widget (or a plain `QWidget` composite) under a title,
+  with an optional `caption`-variant hint underneath and an optional units suffix after the control. The default
+  `vertical` stacks label / control / hint; `horizontal` puts the label in a left column whose width is
+  `LABEL_COLUMN_WIDTH` design px re-read through `scaled_px()` on every scale/font change (`connect_ui_metrics`,
+  no import-time scaled value and no double scaling). `set_control(control)` swaps the hosted widget and releases the
+  previous one (removed from the row and reparented to `None`, never deleted, so a widget pool survives);
+  `control()`, `set_label()`, `set_hint()` and `set_units()` are the rest of the surface — an empty part is hidden
+  rather than left as dead space. The title/hint/suffix are `Text` widgets (`Text` variants drive typography), so the
+  module contains no `setStyleSheet`, no palette literal and no host string. Tests: `tests/test_control_row.py`
+  (13 — both orientations, label/hint/units present and hidden-then-shown, `set_control` swap + release, real
+  `CheckBox(row=True)`/`ComboBox`/`Slider` and a plain composite inside, label column at factors 1.0/2.0/1.5/1.0
+  proving one scale per change, the public exports, and an AST check for stylesheets), red-before: import of
+  `ControlRow` absent on the base.
+
+- **`sli_ui_toolkit.gates` — the toolkit's host-facing UI conventions as a runnable, PySide6-free AST checker.** Both
+  hosts independently re-derived the same rules (BlinkTable's `tests/contracts/`, REAL-Video-Enhancer's
+  `harness/scripts/ui_gates.py`) because the library's contract tests are hard-wired to `src/sli_ui_toolkit` and cannot
+  judge a host tree. `python -m sli_ui_toolkit.gates <paths...>` (default: the current tree) parses source text without
+  importing it and reports `Finding(rule, path, line, message)` for six rules: `toolkit-qss` (`setStyleSheet` on a
+  resolved toolkit widget, with an *unresolved* receiver reported rather than passed), `raw-chrome-px` (bare design
+  numbers in `setFixed*` / `setMinimum*` / `setMaximum*` / `resize` / `QSize` / `setContentsMargins` / `setSpacing`;
+  `0`, `1` and `QWIDGETSIZE_MAX` are structural), `double-scaled-px` (`scaled_px(scaled_px(x))` and
+  `Button(size=scaled_px(...))`), `qcolor-at-import`, `empty-stylesheet` and `silent-swallow`. The CLI takes `--json`,
+  `--rule NAME` and `--baseline PATH` (a per-rule, per-file count ratchet: shrinking passes, a grown count or a file not
+  in the baseline fails), with `--write-baseline` to install one; exit codes are 0 clean, 1 findings, 2 scan error. The
+  rules are importable (`check_source` / `check_paths` / `findings_to_counts` / `baseline_violations`) for a host's own
+  pytest run. Docs: `docs/user/GATES.md` + one `API_CATALOG.md` row. Tests: `tests/test_gates.py` (35 — per-rule
+  fire/clean fixtures, receiver resolution, baseline shrink/grow/new-file cases, a fixture-tree CLI run, and a
+  subprocess that imports the package with `PySide6` blocked). Smoke run on this tree reports the library's current
+  debt for the baseline to absorb (palette `QColor`s and defensive `except: pass` dominate); none of it was fixed
+  here.
+
+- **`ToolbarRowsSection` can hand one row slot to a nested section — a grid between rows stays inside one navigation graph.** A host that needs a 2-D grid *between* toolbar rows (BlinkTable's recent-colours picker) had no library shape for it: registering the grid as a second `NavigationSection` made its vertical edge hand off to `NavigationManager._neighbor`, i.e. to the other section's `focus_first`/`focus_last` (the whole picker's outer edge), so the host swapped the dialog's section for a subclass. `ToolbarRowsSection.add_sub_section(row_index, section)` walks that slot as `section` instead of as one row: the parent still owns the nested widgets (one graph node — `_neighbor`, the modal ceiling and the flyout-owner path are untouched, and the nested section must **not** be registered), the slot's Up/Down edges land on the rows at `index - 1` / `index + 1`, Left/Right declined inside the nested section are consumed instead of falling through to the parent's flat x-walk, and `extra_keys` unions the nested sections'. `AutoNavigationSection` gains `yield_at_edges=False`: a standalone dialog section still consumes its edges, while a nested one yields so the parent resumes its row walk. Sections without sub-sections are unchanged (`_walk()` is then just the rows). Docs: `docs/dev/NAVIGATION.md` §5 plus the `navigation_sections` module docstring design note (why nested registration over a delegation protocol, and why no third registry). Tests: `tests/test_nav_nested_section.py` — grid slot entry/edges, horizontal containment, the no-sub-section base walk, and a negative index.
+
+- **The public modules now carry the names hosts already reach through `sli_ui_toolkit.ui.*`.** One host had 274
+  import lines through internal paths (16.6% of its toolkit usage), and several toolkit capabilities had no public
+  path at all: `sli_ui_toolkit.managers` carried neither `connect_ui_metrics` nor `resolve_keyboard_focus`, and nothing
+  public exported `settle_layout`, `PendingSettle`, `settle_on_paint`, `paint_focus_ring`, `TextScrollArea`,
+  `BaseDialog` / `setup_dialog_scaffold` / `auto_size_dialog`, `WheelScrollPolicyMixin`, `attach_in_window_widget`,
+  `configure_popup_widget`, `bind_popup_transient_parent` or `ToolkitDragDropService`. `sli_ui_toolkit.managers` gains
+  `connect_ui_metrics`, `resolve_keyboard_focus`, and the reflow pair `settle_layout` / `PendingSettle` /
+  `settle_on_paint` — managers is their coherent home rather than `widgets`: `SettleGate` already lives there, and
+  `pending_settle`'s own module docstring frames it as the companion of `settle_layout` (mechanism B/C of the same
+  one-frame-transient class), not as a widget. `sli_ui_toolkit.widgets` gains `paint_focus_ring`, `TextScrollArea`,
+  `WheelScrollPolicyMixin`, `BaseDialog`, `setup_dialog_scaffold`, `auto_size_dialog`, `ToolkitDragDropService`,
+  `attach_in_window_widget`, `configure_popup_widget` and `bind_popup_transient_parent`. Every public name is the very
+  same object as its internal source (no wrapper class, no copy), so `isinstance` checks, singleton lookups and
+  `_keyboard_focus` plumbing stay unified between the two paths. Nothing was removed or renamed: the internal imports
+  keep working, and no deprecation warning is emitted because the public path *is* the internal object rather than a
+  shim. `docs/user/API_CATALOG.md` gets one row per name (a new "Popup, In-Window & Drag-Drop Surfaces" section holds
+  the popup/attach/dragdrop group; `TextScrollArea`'s existing row now names the public import). Tests:
+  `tests/test_public_api.py` — 15 identity assertions (`is` against the source module) plus a fresh-interpreter
+  star-import per name; red-before on the base tree: `from sli_ui_toolkit.widgets import paint_focus_ring` and
+  `from sli_ui_toolkit.managers import PendingSettle` both raise `ImportError`.
+- **`MessageDialog`, `TextInputDialog` and `DialogActionBar` — the toolkit's own message/confirm and text-input dialogs.**
+  Each host had written its own on top of `BaseDialog` (BlinkTable's `AppMessageDialog` in 15 files plus its
+  `AppTextInputDialog`, REAL-Video-Enhancer's `ConfirmPopup`/`RegularQTPopup` family), so the same 400-800 LOC were
+  duplicated outside the toolkit. `MessageDialog.show_message(parent, title, text, *, kind, checkbox_text, ok_text,
+  cancel_text, default, destructive) -> MessageResult(ok, checked)` returns the "don't show again" state, with
+  `information`/`warning`/`critical` (one-button acknowledgements) and `question(...) -> bool` conveniences.
+  `TextInputDialog.get_text(parent, title, prompt, text="", *, ok_text, cancel_text, placeholder, validator)` keeps
+  `QInputDialog.getText`'s `(text, ok)` shape; an invalid `QValidator` value keeps the dialog open. Both sit on
+  `BaseDialog` (host keeps applying its frameless decorator), paint the `dialog.background` token, use `Text` for the
+  body/prompt and `CustomLineEdit` for the field, and share `DialogActionBar` (`.primary`/`.secondary`, `accepted`/
+  `rejected`, optional `destructive` tint from `progress.error`). Escape cancels, Enter activates the dialog's
+  `default` button; no QSS, no `QMessageBox`/`QInputDialog`/`QLineEdit`. Tests: `tests/test_message_dialog.py` +
+  `tests/test_text_input_dialog.py` (25 — accept/cancel/Escape/Enter, checkbox and `question` returns,
+  `get_text` `(text, ok)`/`("", False)`, validator gate, action-bar signals, a sampled pixel proving the
+  `dialog.background` token with `surface.background` set to a different colour, AST check that the stock widgets are
+  not imported).
+
+- **The splitter's one-device-pixel divider is published, not private to the sidebar dialog.** `QSplitter` inside
+  `src/sli_ui_toolkit` existed only as `dialog_shell._SidebarDialogSplitter` and was reachable only through
+  `SidebarDialogShell(resizable_sidebar=True).splitter`, so hosts that need a resizable two-pane layout painted their
+  own separator (BlinkTable's help and video-editor dialogs, a hand-painted band in the gallery) and could not
+  reproduce the part that matters: a divider exactly one **device** pixel wide at any `devicePixelRatio`
+  (`dialog.border` over `surface.background`), centred in the handle. `sli_ui_toolkit.widgets` now exports
+  `Splitter` / `SplitterHandle` (`ui/widgets/composite/splitter.py`): the handle paints that strip through the public
+  `hairline_rect()` geometry helper and re-reads both tokens on `theme_changed`; the handle width is design px
+  re-resolved through `UiScale` on every factor change (`set_handle_width`, default 6); both orientations, inherited
+  `setSizes`/`sizes`, `setChildrenCollapsible` and `splitterMoved` work unchanged, and a left double-click on the
+  handle resets the panes to equal shares (`reset_sizes()`). `SidebarDialogShell` now uses this class — the private
+  copy is deleted, its geometry (6 design px handle, non-collapsible, 200-px sidebar) is unchanged. Tests:
+  `tests/test_splitter.py` (18 — one device cell at DPR 1.0/1.5/2.0 in both orientations, scale-following handle
+  width, theme re-read, `setSizes` round-trip, collapse to 0 and the non-collapsible minimum, double-click reset,
+  right-button double-click ignored, and the shell exposing the public class).
+
+- **`ProgressBar` — the standalone painted progress bar both hosts were hand-painting.** BlinkTable subclassed
+  `QProgressBar` and repainted it in an export dialog; REAL-Video-Enhancer draws a thin bar inside a list-row painter.
+  The toolkit only had `ToastProgressBar` (toast-only, token names as constructor arguments). The new
+  `sli_ui_toolkit.widgets.ProgressBar` is a `ThemedWidget` with `setValue`/`setRange`, an indeterminate mode driven by
+  one timer that stops while hidden and on `setIndeterminate(False)`, `normal`/`success`/`error` states, opt-in
+  centred text (`text=None` paints nothing), a design-px `height` (default 6) resolved through `UiScale` in
+  `sizeHint`/paint, and no stylesheet or `QProgressBar` base. Palette: added `progress.fill` (absent entirely),
+  `progress.success` (a host already read it — the missing token made its success chunk resolve through
+  `try_get_color` to a fallback instead of the designed green) and `progress.error`, in both light and dark palettes,
+  each readable on `progress.track.background`. Tests: `tests/test_progress_bar.py` (31 — determinate ratio sampled
+  from the tokens in both themes, the three states, range clamping and inverted ranges, timer stop/start on
+  hide/show/`setIndeterminate(False)`, a tick moving the chunk and not the value, text opt-in, scale-aware size hint).
+
+- **`CheckBox` emits `stateChanged` on every state change, and can take a row shape.** The signal existed but was
+  wired only into `setCheckState`, so a click, `Space` or `setChecked` announced `toggled` alone — a host listening for
+  `stateChanged` (Qt's own seam, and the only one that can express `PartiallyChecked`) saw nothing from the paths users
+  actually take. Every path now funnels through one `_apply_check_state` seam and fires exactly once per real change,
+  never for a no-op, in the order a stock `QCheckBox` uses on that path (measured on QCheckBox 6.12, which the test
+  doubles as the oracle for): a gesture and `setCheckState` announce `stateChanged` after `toggled`, a `setChecked`
+  write before it (Qt emits it from `checkStateSet`). The tri-state cycle is unchanged in payload
+  (`Unchecked/Partially/Checked` = 0/1/2) and still collapses on a bool write.
+  `CheckBox(..., row=True)` releases Button's standalone 36x36 square — no minimum width, `QWIDGETSIZE_MAX` maximums,
+  horizontal `Minimum` / vertical `Fixed` policy — so a settings row can stretch the control at its one-line height
+  instead of the host rewriting the minimums, maximums and size policy itself (REAL-Video-Enhancer's
+  `advanced_settings` shim, duplicated in five places, is the caller this deletes). Default geometry and look are
+  untouched. Tests: `tests/test_checkbox_statechange_row.py` (9 — click, `Space`, `setChecked`, repeat write,
+  `setCheckState`, the tri-state click cycle, partial collapse and the no-op, plus the row shape and the unchanged
+  default), red-before on the pre-change tree (5 failed / 4 passed: the signal cases saw no `stateChanged`, `row=` was
+  a `TypeError`).
+
+- **Popup-surface `ContextMenu` now warns when the host window owns a QRhiWidget.** The library ships `context_menu_surface="popup"` (a real `Qt.Popup`
+  top-level whose QWidget parent is the host window) and says nothing about the documented compositing killer next to it: on Wayland/XWayland with NVIDIA
+  that combination breaks the window's compositing (in-window translucent surfaces such as toasts and flyouts render opaque, existing QRhiWidgets slow
+  down) — the reason BlinkTable recorded `inv-2026-10-06-ql-rhi-menu-first` and REAL-Video-Enhancer removed its only `Qt.Popup` (`f471d71f`). The first popup
+  menu opened in such a window now logs ONE `logging` warning (`ui/popup_surface.warn_popup_mode_with_qrhi_widgets`) naming the QRhiWidget subclasses
+  present and the `in_window` alternative; in-window menus and windows without QRhiWidgets never warn, and the menu still opens in the requested mode.
+  `docs/user/CONTEXT_MENU_API.md` carries the same constraint in prose. Tests: `tests/test_popup_surface_qrhi.py` (4 — popup warns once across two opens,
+  the global `context_menu_surface="popup"` path warns too, in-window never warns, no-QRhiWidget window never warns), red-before: 2 failed / 2 passed.
+
+### Changed
+
+- **The flyout no longer knows a host application's class name, and a host control can declare itself a sibling.** Focus
+  restore special-cased the literal string `"ScrollValueButton"` next to the toolkit's own `Button` /
+  `InstancesCounterButton` — a host class named inside the shared library (AGENTS.md forbids host-specific logic,
+  ARCHITECTURE.md forbids app dependencies on the toolkit). The heuristic is now `isinstance` against the toolkit
+  `Button` (any subclass, host names irrelevant) plus an opt-in, duck-typed protocol for everything else: a control sets
+  `flyout_focus_sibling = True` (or a zero-arg method returning true) and `_restore_focus_policies` leaves focus where
+  navigation put it (module docstring of `ui/widgets/composite/base_flyout/lifecycle.py`,
+  `docs/user/FLYOUT_SYSTEM.md` § "Focus return: the flyout-sibling protocol"). The undocumented `ImageCompareWidget` /
+  `_ScrollValueFlyout` mentions in comments are generic wording now, and `tests/test_flyout_host_neutrality.py` gates the
+  whole `src/sli_ui_toolkit` tree against a deny-list of host class names (`ScrollValueButton`, `_ScrollValueFlyout`,
+  `AppMessageDialog`, `ImageCompare`) with a reason-required allowlist; red-before: the guard and both protocol tests
+  failed on the pre-change tree. Behaviour for every existing path is unchanged (the existing focus-restore and
+  switch-navigation suites stay green).
+- **The ComboBox list selects on mouse RELEASE, with the pointer's own motion — the "gear-shifter" drag is gone.** The
+  old gesture was built around controlling the pointer: holding the field translated the POPUP under a stationary real
+  cursor (blanked icon, `QCursor.setPos` on release), a fixed `_GearFrame` outline pinned to the field marked the row a
+  release would commit, and `_hover_suppressed` plus `HoverCoordinator.suppress_all` existed because Qt delivers no
+  native enter/leave to the rows during the implicit grab. Wayland makes `QCursor.setPos` a no-op, so that gesture cannot
+  exist there (owner request 2026-11-24: "the list opens as usual, and MOUSE RELEASE selects the cell"). Now the list
+  behaves like a list: the press on the field opens it, the pointer's own travel highlights the row under it (hit-tested
+  against real row geometry from the field's own move events — the field holds the grab for the whole gesture), and the
+  release commits that row and closes. A release that lands on no row commits nothing and leaves the list open; a release
+  back on the field is the opening click, not a pick (the popup parks the anchored row exactly over the field); a press
+  on an open list still closes it. Deleted with the gesture: `GearDragCapability` (and the now-empty
+  `ui/widgets/comboboxes/capabilities/` package), `_GearFrame`, `_hover_suppressed`,
+  `_DropdownOverlay.hover_row_at_global_pos`, `HoverCoordinator.suppress_all`, `ComboBox.GEAR_HOLD_MS` /
+  `GEAR_DRAG_THRESHOLD_PX`, and the field's long-press capability. Wheel policy, keyboard commit, filter/shrink, the
+  card height gate and the look are unchanged. Red-before, on the pre-change tree: 4 of the 7 new tests fail at the
+  first post-press assertion (`_expanded is False`, `_overlay is None` — a press on the field opened nothing). Tests:
+  `tests/test_combo_standard_selection.py` (7 — press opens, press on a row does not commit, a move highlights the row
+  under the pointer, the release commits exactly that index and closes, a release outside commits nothing, the keyboard
+  path and both wheel-policy behaviours, and the card staying parked while the pointer travels).
+
+### Fixed
+
+- **`BaseFlyout(gpu_fill=True)` paints an opaque plate, and now says so.** `FlyoutGpuFillWidget` promised the opposite of what
+  a `QRhiWidget` can do: its docstring claimed a straight-alpha blended pass that "composites translucently over whatever sibling
+  raster widgets are already drawn under it". A `QRhiWidget`'s content is blitted at flush time and *overwrites* the siblings
+  under it — `WA_AlwaysStackOnTop` only moves it above everything, a mask is not a blend, and REAL-Video-Enhancer already paid
+  for that rule (`00efff55`). The pipeline no longer requests a blend state (QRhi blends only when a `TargetBlend` asks for it),
+  the pass clears to alpha 1.0 and the fill uniform forces alpha 1.0, so a colour with alpha < 255 paints opaque instead of
+  handing the blit an undefined look; the widget is also explicitly mouse-transparent (a plate, not a hit target). The
+  docstring, `BaseFlyout`'s `gpu_fill` comment, `set_background_brush`'s docstring and `docs/user/FLYOUT_SYSTEM.md` now state
+  that the GPU path is opaque and that translucency stays on the default QPainter path. The flag stays opt-in, no host call
+  site passes it today, and the default `gpu_fill=False` path is untouched. Tests: `tests/test_gpu_fill_qrhi.py` (12 — a
+  recording pipeline stand-in proves `_configure_opaque_pipeline` never calls `setTargetBlends`, a fake command buffer proves
+  `render()` clears to alpha 1.0 and writes fill alpha 1.0 for a 40-alpha colour, the module source carries no blend factor,
+  the docstrings keep no sibling-blending claim, the plate is mouse-transparent and hidden until a *solid* brush, the default
+  path has no plate), red-before: all 9 new contract assertions fail on the pre-change tree.
+
+- **`Stepper` and `TimeLineEdit` no longer take Up/Down while idle — the SpinBox arrow bug, resurfaced in two
+  subclasses.** Both accepted Up/Down unconditionally and `event.accept()`ed them (stepping by `step` / one minute),
+  so a focused field in a `ToolbarRowsSection` row was unreachable by row-to-row navigation — the regression
+  `docs/dev/NAVIGATION.md` §1.1 records as fixed for `SpinBox`. They take the **SpinBox shape** of the value-edit
+  contract (not `Slider`'s Enter edit mode): both are typed fields (`HH:mm`, typed digits) where Left/Right must stay
+  caret movement and neither has an editing affordance to show, so Up/Down now `event.ignore()` and the value steps
+  with PageUp/PageDown. Coverage is derived, not hand-listed: `tests/value_controls_allowlist.py` gains
+  `KEYBOARD_STEP_CONTROLS` (the typed-field shape) next to `VALUE_CONTROLS` (edit mode), the scan in
+  `tests/test_value_control_edit_contract.py` now also flags any class whose `keyPressEvent` steps its own value
+  (`setValue`, or a `_step*` helper that writes one), and `tests/test_nav_arrow_key_contract.py` parametrizes over
+  both registries — a new value control fails the gate until it declares one of the two shapes. Red-before, on the
+  pre-change tree: 4 of the new/parametrized cases fail (`Stepper`/`TimeLineEdit` accept Up while idle and step on
+  it). Tests: `tests/test_value_control_edit_contract.py` (19), `tests/test_nav_arrow_key_contract.py` (7),
+  `tests/test_stepper.py` (7), `tests/test_time_line_edit.py` (24).
+
+- **The ComboBox card's height is read when it changes, not once at open.** A filter, an item mutation or a
+  font/scale change left the card at the height it had when the list opened while the rows, the viewport and the
+  scrollbar already used the new one (a filtered 3-row list kept a 190 px card around an 87 px viewport).
+  `_refresh_open_overlay()` -> `refresh_geometry()` (scroll offset clamped first) now runs on filter/typing-mode
+  changes, add/insert/remove and scale/font changes, and the scroll range has one formula
+  (`_max_scroll_offset()`) instead of the overlay's and `removeItem`'s two. The popup card is named
+  `ComboBoxOverlay` so a probe can measure it. Audit matrix: `rve-combo-popup-geometry-2026-11-24`.
+
+- **An open ComboBox popup keeps its height in step with its rows.** The card's size was a snapshot taken when the
+  list opened (`visible rows × row height`), so a later change to either number left it behind: a `typing_mode=
+  "filter"` query that narrowed the rows showed a 6-row card around a 3-row viewport, and items appended while the
+  list was open were counted but never materialised. One gate (`ComboBox._refresh_open_overlay` →
+  `_DropdownOverlay.refresh_geometry`) now re-derives the card, viewport, row pitch and scrollbar whenever an open
+  list's rows or row height change (filter, item mutation, font/scale), clamping the scroll offset to the new list
+  first. The list's scroll range also had two formulas — `removeItem` clamped by the total item count while the
+  overlay used the visible rows, which disagree under a filter; `ComboBox._max_scroll_offset()` is now the one
+  source for the bar, its value handler, the wheel, the overflow test and the mutators. A dead
+  `_DropdownOverlay.GAP` (no reader) is gone, and a `removeItem` that empties the list closes the popup instead of
+  leaving a shadow-only card (owner question 2026-11-24: "parameters hardcoded by height can desync").
+
+- **The scroll edge fade only promises content that is really past the edge.** A scroll range smaller than the 24 px
+  ramp (a panel whose content overflowed its box by two pixels) painted "there is more below" over text that
+  already fit; `OverlayScrollArea.edge_fade_sides()` now requires at least a ramp's worth of remaining scroll on
+  each side (floor 2 px, so a tiny scroller still shows its edges). RVE hit it on the video-info panel: a 190 px
+  box whose content needed 192 px (owner report 2026-11-24).
+
+- **A ComboBox popup open/close cycle no longer defeats `wheel_requires_focus`.** The dropdown never grabs focus while
+  it is open, but the flyout close restored focus to its anchor (the field) even when no gesture had focused it —
+  this toolkit's `Button` takes no Qt focus from a mouse press. `hasFocus()` then read as "the user deliberately focused
+  the control", so the next wheel over a policy-protected combo stepped its value (owner report 2026-11-24). The overlay
+  now returns focus to the widget that had it before the list opened (or leaves nothing focused) when the field had
+  none, and keeps the field focused for a keyboard-opened list, exactly as before.
+
+- **Selecting a row with the pointer is not a focus grant either.** Round one's "did the field have focus at open" was
+  true for a pointer-opened list too: Qt's own click-focus policy focuses the field from a real window-level press
+  before the widget's handler runs (the toolkit `Button` adds no focus of its own, but Qt does), so the commit-then-close
+  restored the anchor and the next wheel stepped the value the user had just picked (owner report 2026-11-24, second
+  round). An open/close cycle now keeps the field focused only for a focus the user's gesture granted (Tab, Enter,
+  programmatic) or for a keyboard commit into a mouse-opened list; otherwise it restores the widget that held focus
+  before the opening press, or nothing. The reason question goes through `resolve_gesture_focus`, so no widget carries
+  its own focus-reason formula.
+
+- **`TopTabHost` gives every page the stack's geometry.** `QStackedLayout` in its default `StackOne` mode lays out only
+  the page it shows, so the others keep their size from the last time they were current (Qt's 640x480 at creation, or
+  the window's old width). Switching to one of those showed it clipped at that stale width, and the strip it did not
+  cover kept the previous page's pixels - measured in the host app as pages at 434x592 and 480x515 inside a 500x571
+  host, controls cut mid-word, healed only by a window resize. The host now resizes EVERY page on a stack resize and
+  settles each page's layout (`settle_layout`), and fits the page on a tab switch before it paints - the idiom the
+  inspector pane already used (`ui/inspector/view.py:108-128`); the guarantee belongs in the host so no consumer repeats
+  the event filter.
+
+- **An auto-hiding scrollbar no longer flashes when its widget is first created.** The overlay bar had one state -
+  "the axis overflows" - and the auto-hide timer removed it seconds later, so every new scrollable widget showed its
+  bar once and faded. AVAILABLE (the axis overflows, the host reserves the space) and VISIBLE (the user scrolled,
+  hovered or dragged) are separate now; hidden bars are still positioned, so one that appears later does not show at
+  its construction size.
+- **An icon-only button sizes to its icon plus padding** (Qt's `QToolButton` rule), floored at the standalone 36 px.
+  The hint used to be 36x36 whatever the icon was, so a host stating 35 px glyphs in a 55x45 slot got 36x36 and
+  every icon row shifted - measured on a nav rail that shrank from 55x45 to 36x36. `setIcon`/`setIconSize` also ask
+  for a new geometry now; before, a hint measured before the icon arrived was never recomputed.
+- **The host decides how a tab button is built** (`TopTabHost(tab_factory=…)`). Before, the strip always constructed
+  its own `TopTabButton`, so any visual detail the host wanted (padding, radius, a plate that stands away from the
+  content, a different height) needed a new knob inside the widget - a guess about which detail would come next, and
+  a plate drawn on the button's full rect had its bottom corners cut by the pane. The factory receives
+  `(text, tab_height, style)`, returns any widget with Qt's button API (`isChecked`/`setChecked`, `clicked`,
+  `setText`, `sizeHint`) and keeps its own geometry; the bar wires the state and the width policy.
+- **`SpinBox`/`DoubleSpinBox` can carry Qt's own ▲/▼ step gutter, so a host's
+  `QSpinBox` mock can go.** `SpinBox(show_step_buttons=True, field_height=29,
+  step_button_width=20)` adds the shape stock `QSpinBox` has — one narrow
+  column on the right, ▲ above ▼ — reusing `StepButtonsMixin`'s hold-to-repeat,
+  pressed overlay and accent wash (no new tokens: `accent`,
+  `input.border.thin`, and the ghost `Button` content colour). Measured off the
+  host's migrated Designer rows: field 29 px, gutter 20 px, halves 15 + 14 px;
+  clicking the lower arrow moves `2.00 → 1.50` at `single_step=0.5`. The arrows
+  step by `singleStep` (int on `SpinBox`, float on `DoubleSpinBox`, snapped like
+  `setValue`), each goes disabled at its own bound (`0 - singleStep` is inert at
+  the minimum), `setStepButtonsVisible(False)` returns a plain field, and the
+  text area — margins and `sizeHint` — shrinks by exactly the gutter width
+  (right margin 8 → 28 px, hint 71 → 91 px on a 0…10 field). `StepButtonsMixin`
+  gained `STEP_LAYOUT` (`"horizontal"` default, `"vertical"`) and an optional
+  `_step_button_enabled(delta)` hook, so `Stepper` (44 px side-by-side gauge,
+  22 px arrows) and `TimeLineEdit` paint and lay out exactly as before. Every
+  new argument defaults to today's behaviour (`show_step_buttons=False`), so an
+  unconfigured `SpinBox` is the old control. Tests:
+  `tests/test_spinbox_step_gutter.py` (11 — the host's 29/20 numbers through the
+  constructor, the stacked rects, the exact gutter-sized text shrink, the
+  hidden-gutter fallback, a rendered grab with a glyph in each half, a
+  `QTest.mouseClick` on the lower and the upper arrow, bound disabling, the int
+  variant, the untouched plain `SpinBox`, and `Stepper` still side-by-side).
+
+- **`CheckBox` has Qt's tri-state, so a host's `QCheckBox` mock can go.**
+  `CheckBox(text, tristate=True)` (or `setTristate(True)`) cycles
+  Unchecked → PartiallyChecked → Checked on clicks and `Space` — the exact order
+  measured on stock `QCheckBox` 6.11.2 — and answers `checkState()` /
+  `setCheckState()` with `Qt.CheckState`, plus Qt's `stateChanged(int)` signal.
+  The measured signal order is Qt's: `toggled(bool)` only when the checked bool
+  changes (so partial → checked emits `stateChanged` alone), then
+  `stateChanged(int)`; `isChecked()` is true for the partial state and a bool
+  `setChecked` collapses it (Qt's `checkStateSet`). The indeterminate mark
+  paints as a dash in the accent-filled indicator from the existing
+  `checkbox.check` / `checkbox.background.checked` tokens — no new tokens, and
+  a two-state `CheckBox` paints pixel-identically to before (pinned by
+  comparison against itself). Tests: `tests/test_checkbox_tristate.py` (10 —
+  the default two-state control, the click/Space cycle, the signal order and
+  its idempotence, `setChecked` collapsing partial, `setTristate(False)`
+  restoring two-state clicks, and three paint probes: dash vs tick, filled vs
+  empty, and tri-state-checked == two-state-checked pixel for pixel).
+- **`Button` carries Qt's `autoExclusive` and `autoRepeat`, with Qt's
+  measured semantics.** `auto_exclusive=True` / `setAutoExclusive()` unchecks
+  the siblings in the same parent that are also exclusive and checkable, and a
+  checked exclusive button stays checked when clicked (no `toggled`) — probed
+  on stock `QPushButton` 6.11.2, where a non-exclusive sibling is left checked
+  beside the exclusive pair, and that is the behaviour implemented.
+  `auto_repeat=True` re-emits `pressed`/`clicked` (and the region-scoped pair)
+  after `auto_repeat_delay`, then every `auto_repeat_interval` until release,
+  leaving the widget, disabling it, or clearing the flag; the defaults are
+  Qt's **measured** 300 / 100 ms (`QPushButton().autoRepeatDelay()` is 300, not
+  the 500 in the Qt docs summary this was briefed from). Both flags default
+  off, so an unconfigured `Button` behaves exactly as before (a sibling test
+  pins that unexclusive toggles still stack). `isCheckable()` is public now
+  (Qt parity; the host's Find Action code branches on it). A repeat tick does
+  not flip a toggle: Qt's stock checkable button toggles on every tick, which
+  would thrash the value under the held pointer, and the contract here is
+  `pressed`/`clicked`. Tests:
+  `tests/test_button_auto_exclusive_repeat.py` (16 — defaults, old behaviour
+  without the flag, the three-button exclusive group with the third unchecking
+  the others, re-click keeping checked, mixed exclusive/plain siblings,
+  non-checkable siblings, programmatic `setChecked`, `isCheckable`, repeat
+  counts over a measured hold, interval vs delay rates, silence by default,
+  stop on release / on flag clear, region signals, and no per-tick state
+  flip). Full suite 2072 passed / 4 skipped, mypy 0 new errors (7 pre-existing
+  in untouched modules).
+
+- **Tabs can be styled any way a host wants, and a strip that does not fit reports the width it needs or scrolls.**
+  `TopTabHost(tab_style=TabStyle(...))` states gap under the strip, flat buttons (a plate on the selected tab, no
+  folder outline, no join cover, no accent underline), radius, padding, spacing, a minimum width and the selection
+  token - with today's folder look as the default. `TopTabBar.required_width()` answers how wide the strip must be
+  to show every tab at its natural size, and a narrower bar **scrolls horizontally** (overlay bar, wheel included)
+  instead of clipping its last tabs with no affordance - measured on a host whose fifth tab was simply hidden.
+  The overflow bar is a THIN strip in its own row **under** the tabs (4 px, `SCROLL_STRIP_H`), never an overlay on top of them,
+  and it is hidden outright when nothing overflows (a faded-out bar still read as "always visible").
+  `TopTabHost(pane_fill_token=None)` additionally drops the pane fill, and `TabStyle(border=False)` its stroke.
+- **`progress.track.background` is a palette token** (light `#e6e6e6`, dark `#3c3c3c`). A host whose page overrides a
+  single progress bar's track had no way to carry that colour once its stylesheet was gone: `slider.track.background`
+  is the global bar colour, and a host-only token cannot be registered (the palette builder refuses names FLUENT
+  does not carry). Measured on the migrating host: the bar's track is `417x25` of the page.
+- **A host can tell the tab host NOT to paint its pane: `TopTabHost(pane_fill_token=None)`.** The pane always
+  cleared its rectangle and filled a surface, so a page that paints its own body showed the pane's colour in every
+  gap inside the tabs - measured on a migrated page where the stock build was uniform `#16191d` (its QSS painted
+  every widget) and the pane showed `#1f232a` underneath. `None` skips both the clear and the fill; the rounded
+  stroke stays.
+- **`TextListWidget` reports `QListWidget`'s own minimum (70x70, scaled) instead of zero.** A zero minimum lets a
+  box layout hand the list its row's whole leftover; the stock list keeps 70 px and the row keeps its split.
+- **`TextListWidget` — a compact flat text list, so a host's queue stops being a stock `QListWidget`.** `IconListWidget` is a navigation list (one `Button` per row, 44 px rows, a plate behind each); migrating a queue of names to it measured **+3.2 % on the page**, because the row chrome is a different control, not a different style of the same one. `TextListWidget` paints text rows of a stated height (22 px default) with one selection band, hover feedback, keyboard Up/Down and the calls a `QListWidget` host makes (`addItem`/`insertItem`/`takeItem`/`clear`/`count`/`itemText`/`currentRow`/`setCurrentRow`), on a token plate with no stylesheet. Tests: `tests/test_text_list_widget.py` (7).
+- **`RichTextView.setTextPixelSize` sizes the text in pixels, not points.** `setFontPointSize(12)` converts through the screen DPI (12 pt = 16 px on a 96 dpi desktop), so a host whose design is stated in pixels - RVE's controls are 12 px - saw every line of a migrated pane grow. The pixel setter states the size directly and re-syncs the wrapped height. Tests: `tests/test_rich_text_view.py` (8 in the file).
+- **`RichTextView` — a scrolling rich-text pane, so a host stops keeping a read-only `QTextEdit` for one.** Three panes in the migrating host were the same control from different call sites: release notes (`setMarkdown`), a system-info panel (`setText`), a video-info panel (`setFontPointSize` + `setText` with HTML). None could move, because the toolkit had no word-wrapped rich text **with a scroll host** (`Text`/`Label` do not scroll, `ConsoleView` has no rich text). `RichTextView` composes an `OverlayScrollArea` with a variant `Label` and exposes those calls; the one non-obvious part is `_sync_height` — with `widgetResizable` the scroll area fixes the width, and a QLabel-derived widget does not report the wrapped height it needs at that width, so without it the text is clipped instead of scrolled. Tests: `tests/test_rich_text_view.py` (6).
+- **The stock-widget call surface a migrating host actually uses: `ConsoleView.setPlainText/setHtml/verticalScrollBar` and `IconListWidget.addItem/insertItem/takeItem`.** A lane migrating a log pane found `ConsoleView` had no `setPlainText` (the glue sets the whole log), no `setHtml` (the Designer's retranslate) and no `verticalScrollBar().setValue(maximum())` (the pin-to-bottom), and the queue list had no `addItem`/`insertItem`/`takeItem`, so both stayed stock. `setHtml` shows the document's PLAIN text (a painted console has no rich-text engine), the scrollbar is a `QScrollBar`-shaped facade over the console's own scroll (`_content_height` is now the single owner of the range), and `insertItem` rebuilds the rows because each nav button is wired to the row index it had at build time. `ConsoleView`/`ConsoleLine` are exported from `sli_ui_toolkit.widgets` (they were not public). Tests: `tests/test_host_compat_surfaces.py` (5).
+- **`surface.page` is a palette token.** A page body is not a dialog surface: hosts keep the navigation/page colour apart from `surface.background` (which the toolkit's controls paint), so `SurfacePanel` had no honest token to read. Light `#f5f5f5`, dark `#1e1e1e`; a host overrides it with its own value.
+- **`SurfacePanel` paints a container background from a token, so a host can stop styling pages with QSS.** Nothing in the toolkit painted a plain surface: `SurfaceScrollArea` did it for scroll bodies, but a navigation page is a layout of panels, and a host that deletes its page stylesheets lost the page colour. `SurfacePanel(background_token=, radius=, border_token=)` fills (optionally rounds and strokes) one comment-free widget through `ThemeManager`, re-reading on `theme_changed`; an unknown token paints nothing and logs instead of silently painting the `surface.background` fallback `get_color` returns. Square fills are not antialiased (a rounded-edge pass left a translucent 1 px rim, corner alpha 63 of 255). Tests: `tests/test_surface_panel.py` (7).
+- **`TopTabHost(pane_inset=, chrome_inset=, tab_height=)` reproduces a stock `QTabWidget`'s pane geometry.** The rounded pane's 2 px content inset (`PANE_CONTENT_INSET`) and the 1 px chrome are right for a styled host and wrong for a page replacing a stock tab widget: measured on a migrated settings page, the tab bar pushed the pane 7 px down and 2 px in, the page's stack went 1008 -> 1002 px wide, and every control inside moved 1-4 px (widget ink up to 46 %). `pane_inset=None` keeps the radius-derived default, `chrome_inset` defaults to 1, so nothing changes for existing hosts; a flat pane is `tab_height=22, pane_radius=0, pane_inset=0, chrome_inset=0`. Tests: `tests/test_top_tab_host_geometry.py` (3).
+- **`OverlayScrollArea(content_inset=N)` reproduces a stock `QScrollArea`'s frame inset.** The overlay area sets `NoFrame` and owns `setViewportMargins` for its bar, so a host that replaces a stock scroll area loses the stock `StyledPanel` frame's one pixel on every side: measured on a migrated page, content went **1008 → 1010 px** wide and every child shifted, a 2.5 % whole-page pixel deviation with no style difference at all. `content_inset` insets the viewport on all four sides and adds to (never replaces) the bar's reserved margin; `SurfaceScrollArea` now forwards every `OverlayScrollArea` option, so the surface answer and the stock geometry compose. Tests: `tests/test_scroll_area_content_inset.py` (4).
+
+- **`ImageLabel` paints a static pixmap, so image hosts no longer need a stock `QLabel`.** The toolkit had no painter-based widget for `setPixmap` / `setScaledContents`, which kept every image and preview label outside the "no stock Q* widget" rule. `ui/widgets/atomic/image_label.py` mirrors the Designer-facing surface (`setPixmap`/`pixmap`, `setScaledContents`/`hasScaledContents`, `setAlignment`/`alignment`, `clear`, `text()` = `""`; `setText` warns and changes nothing) and paints from a transparent surface — optional `background_token` fills it through `ThemeManager`, never QSS. Unscaled, the pixmap is drawn at `deviceIndependentSize()` (so a DPR-tagged 2× screenshot is not blurry) at the position `QStyle::alignedRect` gives — integer division, right-to-left aware — with QLabel's default alignment (`AlignLeft | AlignVCenter`); `setScaledContents(True)` stretches over the contents rect like `QLabel`, because a host that replaced the widget measured a 1-2 % page deviation while this widget preserved the aspect ratio. `sizeHint()` is the pixmap's logical size, `minimumSizeHint()` drops to zero only for scaled contents, and the widget sets `WA_TranslucentBackground` so uncovered corners show the parent surface rather than a palette box. Tests: `tests/test_image_label.py` (10 — set/clear, scaled vs unscaled hint, DPR-tagged hint, centred and aligned draws, stretched coverage, transparent default and token background, the `setText` no-op) and `tests/test_image_label_qlabel_parity.py` (39 — the oracle is `QLabel` itself: byte-identical unscaled placement over six sizes × five alignments plus the default, and scaled coverage with a bounded filter delta).
+
 - **The playhead and the selection wash now render ON TOP of the GPU filmstrip band.** A child widget composites above every `QPainter` pass of its parent, so the band (`StripBand`) hid the playhead line and the selection wash wherever it covered the strip row — the old answer was a docstring obligation ("the renderer draws those itself") that no test could enforce and the host renderer may not have honoured. `TimelineOverlay` (`ui/widgets/composite/timeline_widget/overlay.py`) is one more child of the timeline: `WA_TranslucentBackground`, `WA_TransparentForMouseEvents`, no focus, painting ONLY those two things. `TimelineWidget.enable_strip_band` creates it, `sync_strip_band` places it from `band.band_rect()` — the same single-owner rect the band got — and raises it **after** `band.place`, `disable_strip_band` destroys it, and it stays hidden while no band is active; hit-testing, wheel zoom and scrub stay on the timeline. Its paint translates the painter onto the parent's CONTENT frame by exactly the band offset (no second `scroll` arithmetic) and calls the two paint bodies extracted out of `render.paint_timeline`: `render.paint_selection_wash(widget, painter, geo, *, start_x, end_x)` and `render.paint_playhead(widget, painter, geo, *, start_x, end_x)` — the parent pass and the overlay draw the SAME code with the SAME culling, and the parent keeps drawing both, so a timeline without a band is unchanged. The renderer's job is now tiles only. Tests: `tests/test_timeline_playhead_overlay.py` (8 — the overlay is a visible child after the band in `children()` order and stays topmost after a re-sync; transparent to mouse events, no focus, a click at the band's y still reaches the timeline's press path through `QApplication.widgetAt`; geometry equals the band rect at three scroll values and after a zoom; a `render()` into a `QImage` calls both shared functions once with the band's content span and `dx == -band_rect.left()`, the playhead content x satisfies `x_head == local_x + gutter + scroll`, and the pixel column carries ink; with the band disabled the overlay is gone and the parent pass still draws wash + playhead; source gates that `strip_band.py` no longer assigns the chrome to the renderer and that the overlay reads only `content_geometry`). Full suite 1943 passed / 4 skipped, mypy 0 errors. The composited result (overlay pixels over the band's GPU texture) is a live-capture gate, not an offscreen assertion.
 
 - **A host can own the horizontal axis: the overlay h-thumb is now opt-out.** `OverlayScrollArea` (and therefore `SurfaceScrollArea`) gains `set_horizontal_scrollbar_enabled(bool)` / `horizontal_scrollbar_enabled()`. With the flag off the custom horizontal thumb is never made visible — including on scroll activity or a persistent auto-hide policy that would normally re-show it — and no bottom viewport margin is reserved for it, while the native `QAbstractScrollArea` horizontal scrollbar keeps its range and `setValue` control (it is the scrolling mechanism). Default is `True`, so every existing host keeps today's two-bar behaviour, and the vertical overlay thumb is untouched. This is for hosts that draw their own horizontal control for the same axis (a timeline footer bar), where two thumbs appeared for one axis. Tests: `tests/test_scroll_area_h_scrollbar_toggle.py` (5 — default thumb shown with its margin; flag off hides it and reserves no margin with the native range/value intact; scroll activity and `set_scrollbar_auto_hide(None)` cannot resurrect it; vertical unaffected; re-enabling restores thumb + margin).
 
 - **`StripBand` — the timeline's filmstrip row can be drawn by the host as one GPU pass.** A new `QRhiWidget` child (`ui/widgets/composite/timeline_widget/strip_band.py`, exported from `sli_ui_toolkit.widgets`) holds the GPU lifecycle and the view state, and calls an injected renderer: `set_renderer(render, release)` where `render(command_buffer, band)` draws the tiles for `band.view()` and `release()` drops the host's GPU resources. `initialize()` creates nothing app-specific, `render()` forwards the command buffer, `releaseResources()` forwards the release — no readback, no `QImage`, no timers. `set_view(scroll_x, zoom)` is synchronous and idempotent (one `update()` per call, no settle gate or debounce), `place(rect)`/`band_rect()` keep the band over the strip row only, and `device_pixel_ratio()`/`device_pixel_size()` pass the live ratio through unrounded (the host renders at device pixels). The widget is paint-only (transparent to mouse events, no focus), so scrub/wheel on the timeline keep working; it stays app-agnostic — frames, scenes and tile geometry never enter the toolkit. `TimelineWidget` wires it opt-in: `enable_strip_band(render=None, release=None)` creates/places/syncs the child and returns it, `disable_strip_band()` drops it, `sync_strip_band()` re-places and re-pushes the view (called by the widget on resize and every viewport commit), `strip_band_rect()` is the band area in widget coordinates. While a visible band covers the strip row, `render.draw_thumbnail_strip(..., draw_tiles=False)` keeps the background fill and stops drawing per-tile pixmaps underneath it, so the two paths never both pay for the strip. Tests: `tests/test_timeline_strip_band.py` (13 — view store/one update per call, renderer/release injection and silent no-ops, placement in a fake parent, ratio passthrough unrounded at a fractional ratio, a source-level assertion that the module owns no timer/readback symbol, and the timeline hook end to end). The QRhi path itself needs a mapped window with an RHI backend and is not asserted offscreen.
 
+- **The advertised export surface no longer drifts from the code it names.** `sli_ui_toolkit.widgets.__all__` omitted
+  `SurfacePanel` even though the module imported it, `docs/user/API_CATALOG.md` sold it as a `widgets` export and a
+  host already imported it through that path — it was public only by accident, and a star-import consumer lost the
+  name. Conversely `ui/widgets/composite.__all__` still listed `FlyoutMode`, an `Enum` that existed only in the removed
+  `unified_flyout` package: `from ... import *` raised `AttributeError` on it. `SurfacePanel` is listed now,
+  `FlyoutMode` is gone (the current `BaseFlyout` family has no mode concept), and `tests/test_public_api.py` pins
+  every public module's `__all__` to resolve via `getattr` and to star-import in a fresh interpreter, plus
+  `SurfacePanel`'s catalogue-backed entry (3 of the added tests fail on the pre-change tree).
+
 ### Changed
+
+- **`RichTextView` hosts the painted `Text(mode="document")` engine, so a rich pane has a real caret.** Its body
+  used to be a `QLabel` subclass: selected text sat in a static wash, nothing blinked, and the caret — once the
+  `QTextEdit` mock was gone there was none at all — never reacted to focus. The pane now composes the same
+  `OverlayScrollArea` with `Text(mode="document")`, whose canvas owns the caret (the engine's 500 ms blink timer,
+  started on `focusInEvent`, stopped on `focusOutEvent`), drag selection, double-click word selection and Ctrl+C.
+  Content keeps its exact look because the rich path is Qt's own `QTextDocument` — the layout `QLabel` renders rich
+  text with — so HTML (colours, tables, `<br>`) still renders as HTML, plain text still turns newlines into line
+  breaks, and `setMarkdown` still goes through `QTextDocument.setMarkdown` → HTML. New engine API:
+  `Text.set_html(html)` (document mode), `TextCanvasCore.set_rich_html/set_rich_font/set_rich_inset/relayout_rich/
+  is_rich` (`ui/widgets/text/engine/rich_surface.py` holds the surface). Geometry is still the engine's: the content
+  height is `canvas().minimumHeight()` after the body is laid out at the viewport width, applied to the inner widget
+  as a FIXED height and re-measured on resize plus one event-loop turn later — a short body now yields a ZERO scroll
+  range (`verticalScrollBar().maximum() == 0`, the "you can scroll it into emptiness" report). `padding`/`set_padding`
+  move from the label's margins to the engine's content inset; `label` is still the attribute name but it is the
+  painted `Text` surface now. Tests: `tests/test_rich_text_view.py` (15 — content, HTML colour reaching the pixels,
+  caret blink + gone after focus out, mouse drag + Ctrl+C, double-click word, zero scroll range, engine/ink height
+  parity, a size set before the content, the whole host call surface).
 
 - **The ripple follows the Material 3 reference geometry: it is a centred circle, not a wave raced from the press point to the far corner — and its rim widens with its own speed.** The shape was the reason the wave looked "doubled" on wide controls. Measured on the pre-change tree (60 Hz, a 1200x44 button, press near the left end): the radius was the distance from the press point to the farthest corner, the expansion a fixed 200 ms, and the edge moved **88 px per frame** as a hard 1 px line — at that speed the eye sees the previous position next to the current one. Now (`ui/widgets/buttons/layers/ripple.py`, Compose `RippleAnimation` / Flutter `InkRipple`): the wave starts at **0.3 x the longest side**, ends at **half the diagonal + 10 dp measured from the rect's centre**, and its **centre slides** from the press point to the rect centre while it grows — so a long button finishes as one centred circle instead of two fronts travelling to its ends. Phases: fade in **75 ms** linear, expand **240 ms** cubic-bezier(0.4, 0, 0.2, 1), fade out **90 ms** linear. The expand does **not** stretch with the control (a 450 ms stretch, shipped earlier in this cycle, read as slow and viscous — owner, 2026-11-20); instead the **rim is one 60 Hz frame of the edge's own travel wide, clamped to 10–35 % of the radius**: a 160 px button keeps a crisp edge, a 1200 px one gets motion blur proportional to its speed — the band guarantees consecutive frames overlap. Edge step per frame (160 / 400 / 800 / 1200 px): **14 / 30 / 59 / 85** inside a rim of 12 / 28 / 55 / 82 px; total wave 330 ms on every width (was 289 ms with a hard edge, and 600 ms with the stretch). `DURATION_MS` / `get_ripple_duration_ms()` default **240 ms** (the expansion phase); `defer_click="ripple"` waits it. `theme_manager`'s `DURATION_MS` fallbacks follow. Tests: `tests/test_ripple_motion.py` (11 — alpha phases, the M3 bezier, centre-based radius, the per-width edge step and the rim covering it, wall-clock ticks, a hidden widget, a painted mid-wave contrast, and the acceptance: no 60 Hz edge step above 90 px on a 1200 px button). Full suite 1953 passed / 4 skipped, mypy 0 errors.
 
@@ -18,6 +888,33 @@
 
 ### Fixed
 
+- **Every item mutation re-measures a combo's width.** `setItemText` was fixed earlier; `addItem`, `addItems`,
+  `insertItem`, `removeItem` and `clear` still only repainted, so a field laid out before its items arrived kept the
+  empty 100 px floor (measured: 100 px wide against a 139 px hint, eliding the selected text).
+- **A `ComboBox` never elides an item that its own `sizeHint` says fits.**
+  The hint measured `paint_font` (right) but added only `2 × 12` px of padding
+  to a raw `horizontalAdvance`, so on the host's retranslate()-filled item
+  `sudo_scene_detect` it landed at 130 px: the painted text rect is
+  `width - 2·padding = 106`, and `QFontMetrics.elidedText` elides at a limit
+  equal to the advance (measured: 106 → `sudo_scene_dete…`, 107 → the whole
+  string), so a field sized by its own hint still elided. `_content_width_hint`
+  now measures through `measure_text_width` — the toolkit's advance/boundingRect
+  normalizer — and adds the same `TEXT_HORIZONTAL_PADDING` on both sides the
+  content layer paints with: 139 px for that item, and the layer's own
+  `elidedText` call at that width returns the full string. Also checked: a
+  name-with-the-same-font-at-scale case and the existing `setItemText`
+  re-measure stay green. Tests: `tests/test_field_width_contract.py` (4 —
+  including `test_a_combo_never_sizes_below_the_text_it_paints`, which asserts
+  `sizeHint().width() >= painted advance + 2·padding` **and** re-runs Qt's
+  elider at the resulting text-rect width).
+- **`TextListWidget`'s inner scroll area is `Preferred`, which is what makes the list take `QListWidget`'s share of
+  its row.** A layout item inherits the expansion of the widget's own layout, and an Expanding child made the
+  list claim its row's leftover: measured on a migrated queue page, the list took 330 px against the stock 256 and
+  the button column beside it lost 79 px. With the inner area Preferred the row splits 256/200 exactly like the
+  stock list, and the page measures 1.46 % instead of 2.72 %.
+- **A checkbox outline is a crisp 1 px line, not a blurred 2 px one.** The indicator's `drawRoundedRect` centred a 1 px pen on an integer edge, so half of it fell outside the box and antialiased into two grey rows - measured against the stock QSS box (crisp white border) on a migrated settings row. The stroke is drawn on a rect inset by half a pen width; the box keeps its size, the border lands on whole pixels.
+- **`ImageLabel` keeps the slot a host gives it: `minimumSizeHint` is the pixmap's size clamped by the widget's maximum, not zero.** With scaled contents the label reported no minimum, so a row whose other members add up to the whole width starved an info icon to 0 px while the stock `QLabel` kept its 25 - measured on a migrated settings row where the icon disappeared entirely. Unscaled behaviour is unchanged.
+- **A double spin box prints and parses its value through the LOCALE, like Qt's `QDoubleSpinBox`.** The formatter was `f"{value:.{decimals}f}"`, so a Russian desktop showed `3.5` where the stock widget shows `3,5` - a host replacing the widget measured a text change on every setting row. `_format` now uses `QLocale().toString`, and the editor accepts the locale separator as well as a plain `.` (it parsed with `float(text)`, which rejects the glyph the user sees). Tests: `tests/test_spinbox_locale.py` (5).
 - **The button ripple measures wall time and keeps its edge readable: the wave no longer stretches on a busy frame or dies before it reaches the border.** Two defects in one layer (`ui/widgets/buttons/layers/ripple.py`). (1) `_elapsed` advanced by a fixed `TICK_MS` per timeout, so every GUI-thread hitch was ADDED to the wave: measured on the pre-change tree with a busy paint override, 20 ms/frame stretched the 280 ms wave to **413 ms** and 26 ms/frame to **527 ms** — 18 frames over 43 fps — while a 60 ms stall at press made it **334 ms**. (2) The overlay opacity was `peak * (1 - progress)` — brightest at t=0 and only fading — while the radius eased out. Sampled per frame on a real window (xcb, 180x48 button): the wave covered 31 % of the button in the first 32 ms, was 90 % of its radius at 192 ms, and its edge contrast fell to **9/255 at 192 ms and 2/255 at 256 ms** of a 280 ms wave, i.e. the last ~100 ms carried no visible motion. Now the elapsed time comes from a `QElapsedTimer` (the same measurement `MarqueeDriver` uses for its phase), so a slow frame shortens the remaining frames — 20 ms/frame runs **218 ms**, 26 ms/frame **223 ms**, with a stall absorbed instead of appended. The envelope is `wave_opacity` (ramp in over the first 10 %, hold the peak until 62 %, smoothstep fade over the last third) over `wave_radius` (ease-out quad), sampled at `TICK_MS = 8`: 25 frames over 200 ms with peak contrast held from 24 ms to 128 ms and the fade gone by 184 ms. `DURATION_MS` / `get_ripple_duration_ms()` default drops 280 → **200 ms**, inside the toolkit's documented 100–200 ms band (the app's own flyouts run 80 ms). `theme_manager`'s `DURATION_MS` fallbacks follow. Tests: `tests/test_ripple_motion.py` (7 — the envelope's ramp/hold/fade and monotonicity, radius monotonicity and fast start, the 200 ms default and the `set_ripple_duration_ms` class-attribute sync, a 50 ms hitch advancing `_elapsed` by measured time instead of one tick, a hidden widget ending the wave, and a painted mid-wave contrast ≥ 25/255 with a tail ≤ 4/255; the contrast probe reads 14/255 and the tick probe 16 ms on the pre-change clone). Full suite 1950 passed / 4 skipped, mypy 0 errors.
 
 - **A gesture now costs one geometry recomputation and one commit: the duplicate commits and the stale band place are gone.** Measured on the pre-change tree (2026-11-04): one zoom tick placed the filmstrip band **twice**, and the first place ran from `resizeEvent` *inside* the width pin — i.e. with the pre-commit zoom and the pre-commit scroll (`set_view(0, 0.001321…)` before the commit that moved the view to `(80, 0.001652…)`); a live resize turn of a FITTED view committed **three** times (`fitView`, `liveResize`, then a no-change `settle`); and a programmatic **range** change committed **twice** (`hostScroll` ×2) because `rangeChanged` was treated as a user scroll. Four single-site fixes: `TimelineWidget.resizeEvent` no longer places the band while `_suppress_resize_recalc` marks our own width pin (the operation that owns the pin places it after its commit; `_on_scale_changed` gained the explicit place it used to get from that resize), `interaction.schedule_live_resize` re-frames a fitted view in the SAME pass as its geometry commit (`viewport_geometry_changed(..., fit=True)` with the new `interaction.fitted_state` building the payload `fit_view` used to compute) instead of `fit_view` + a second commit, `interaction.viewport_geometry_changed` skips a pass whose state equals the committed one (the settle flush's no-change `settle` commit; the fixed width is still synced), and `interaction.host_scroll` returns on a two-argument range change (a range shrink that clamps the value still arrives as a real `valueChanged` step). After: one zoom tick = **1** `setFixedWidth` write, **1** band place/`set_view` carrying the committed view, **1** `_commitState` (API centre and wheel cursor anchors); one fitted live-resize turn including the settle flush = **1** `liveResize` commit, and the view is still fitted; a range change = **0** commits with the deferred ingest fit intact. The settle gate (120 ms) and the protected ingest fit are untouched — `test_armed_gate_still_runs_the_deferred_fit` and `test_a_range_change_does_not_retire_the_deferred_fit` stay green. Tests: `tests/test_timeline_one_gesture.py` (5 — counters only, red on the pre-change tree: 5 failed at the numbers above), the six timeline guard modules unchanged, full suite 1935 passed / 4 skipped, mypy 0 errors.
@@ -63,6 +960,10 @@
 - **Every HiDPI raster in the toolkit is now allocated in DEVICE pixels and tagged with its ratio (verified at DPR 1 / 1.25 / 2).** `QPainter` scales commands by the paint device's `devicePixelRatio` (`combinedTransform` = dpr, `worldTransform` = identity), so a raster allocated in LOGICAL px and then tagged gets a logical canvas of `size / dpr` — at DPR 2 it covers a quarter of its widget. Four sites had that shape: the `Button` marquee static snapshot (`buttons/button.py`, a 120x64 card snapshotted into a 60x32 quadrant — 1440 ink px per fast frame vs 7680 for the full frame), the marquee text strip (`helpers/marquee_text.py`, devIndep 170x10 for an intended 340x20), the icon recolour (`managers/icon_manager.py`, which *dropped* the ratio entirely so a 64x64@2x glyph painted twice as large with the art pinned to the top-left corner — now matches the `tinted_pixmap` sibling in `sidebar_nav_list/icons.py`), and `_scaled_pixmap_rect` (`buttons/content.py`, where geometry was right but the cover was a 1/dpr raster the painter upscaled — it now takes the painter's ratio and caches per ratio). Each fix is the same arithmetic: allocate `round(logical * dpr)`, `setDevicePixelRatio(dpr)`, keep painting in logical px. The rounded CSD mask (`windows/rounded_body.py`) was **measured correct** — it already allocates at `round(logical * dpr)`, tags the ratio and lets Qt scale the path, so its corners step per physical pixel (radius 12 at DPR 2 spans 24 device rows); its docstring now states that, plus the fact that the `QRegion` fallback can only step per logical pixel. Tests: `tests/test_dpr_rasters.py` (18 — a red-on-base guard per site: `deviceIndependentSize()` must equal the intended logical rect, the snapshot ink must match the full frame, the strip glyphs must match a direct `drawText` at the same phase, the mask arc must span `radius * dpr` device rows), and `tests/test_paint_cache.py` now renders into a device-resolution target instead of a logical one (the old harness compared a device-res snapshot against a 1x render, so parity could only fail at DPR > 1; 71 passed at 1 / 1.25 / 2, previously 7 failed at DPR 2).
 
 - **A button no longer recomputes its region rects when its geometry did not change.** `Button.resizeEvent` retired the static paint snapshot and rebuilt every region rect/path unconditionally, so a host that re-applies its layout at the same size paid the full pass per re-apply — measured in the app as ~251 ms of GUI block per session-mode sync (`ui/main_window/workspace.py::sync_session_mode` toggles a button). The pass is now memoized on the inputs `ButtonController.recompute_rects` actually reads (`_region_rects_cache_key()`: widget size, density, variant, corner radius/radii, icon size, split/divider, plus a version bumped whenever the region list is rebuilt — per-region weights and `rect_fn`/`path_fn` closures cannot be compared by value); `_recompute_region_rects()` reports whether it ran, and `resizeEvent` retires the snapshot only then. A density/variant/corner-radius/icon-size change still reaches the next pass (each term is in the key) and `set_regions`/`set_spec` always invalidate. Measured: 2000 same-size resize events on a 3-region button 43.9 ms → 12.8 ms; the rects after a real resize stay identical to a from-scratch controller pass. Tests: `tests/test_button_region_recompute.py` (8 — a same-size resize and 100 no-op resizes recompute zero times, red on the previous tree at 100/100; a real resize recomputes exactly once and round-trips to identical rects; a rebuilt region list and a density/variant/corner-radius/icon-size change still recompute).
+
+### Docs
+
+- **Seven documentation drifts corrected against the code they name (docs-only, no `src/` change).** A doc that names a retired symbol or a non-existent option is a correctness defect — an agent executes it — so each claim was re-opened at its line and fixed to the code, never the reverse: `docs/user/LABELS_API.md` now opens on `Text` (three modes, `Text.__init__` options, `register_text_variant`) and states that `Label`/`LabelConfig` are internal (`DropZoneLabel`'s base plus the three named capability gaps), instead of presenting them as the public widget; `docs/user/API_CATALOG.md`'s `configure_toolkit` row lists the real signature (`rating_gesture_factory`, `dragdrop_service_getter` — it was documented as the non-existent `dragdrop_service` —, `context_menu_surface`, `default_underline_fade`); `docs/dev/FAMILIES.md` names the packages' defining modules (`sidebar_nav_list/widget.py`, `list_panel/widget.py`, `toast/notification.py`, `simple_options_flyout/widget.py`) instead of flat files that no longer exist; `docs/dev/NAVIGATION.md` cites `AutoNavigationSection` at `navigation_sections.py:548` (was 413) and attributes `_nav_side`/`_nearest_focus`/`_nav_exit` to the code that actually reads them, with current line numbers; `docs/dev/DESIGN_LANGUAGE.md`'s typography section says `Text` (`plain`/`document`/`code`) and lists the real kwargs; `docs/dev/TEXT_UNIFICATION.md` marks the proposed `formatting` / `line_numbers` / `show_toc` constructor options as **not implemented** and names what exists (`set_line_number_start`, `canvas().set_line_number_map`, host-composed TOC), with a corrected constructor sketch and a `shipped in 4.0.0` status; `docs/user/TEXT_VIEW_API.md` says on its first line that `TextView` is gone and points at `Text`, `TextScrollArea` and `LABELS_API.md`. Remaining `Label(...)` examples that would raise `ImportError` (`BUTTON_API.md`, `INPUTS_API.md`, `CONFIGURATION.md`) now use `Text`. Suite unchanged at 2224 passed / 4 skipped.
 
 ## 4.0.0
 

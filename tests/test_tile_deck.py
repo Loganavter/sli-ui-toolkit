@@ -1,0 +1,478 @@
+"""`TileDeck`: a grid of tiles, one of which opens into a stage beside a rail.
+
+The reference (a page of life-style tiles) is a CSS-grid + Web Animations morph. Qt has neither, so the deck places
+its tiles itself and animates their `geometry`; these rows pin the geometry and the state machine, not the look.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+pytest.importorskip("PySide6")
+
+from PySide6.QtCore import QEasingCurve, QEvent, QPointF, QRect, Qt
+from PySide6.QtGui import QFocusEvent, QKeyEvent
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QWidget
+
+from sli_ui_toolkit import FLUENT_DARK, FLUENT_LIGHT, ThemeManager
+from sli_ui_toolkit.ui.managers.navigation_manager import resolve_keyboard_focus
+from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
+from tests._nav_contract import assert_yields_arrows_when_idle
+from sli_ui_toolkit.ui.widgets.composite.deck import (BODY_PAD, GAP, MINI_HEIGHT, MINI_SIZE, RAIL_WIDTH, TILE_HEIGHT,
+                                                       TileDeck)
+
+
+def _theme() -> None:
+    tm = ThemeManager.get_instance()
+    tm.register_palettes(FLUENT_LIGHT, FLUENT_DARK)
+    tm.set_theme("light")
+
+
+def _deck(qtbot, count: int = 5, width: int = 900) -> TileDeck:
+    _theme()
+    deck = TileDeck()
+    qtbot.addWidget(deck)
+    deck.set_animated(False)                 # geometry is asserted, not watched
+    for index in range(count):
+        deck.add_tile(f"t{index}", title=f"Tile {index}", detail=f"{index + 1}x")
+    deck.resize(width, deck.sizeHint().height())
+    deck.show()
+    qtbot.waitExposed(deck)
+    qtbot.wait(10)
+    return deck
+
+
+def test_a_closed_deck_is_a_grid_of_equal_tiles(qtbot):
+    deck = _deck(qtbot, 5, 900)
+    rects = deck.target_rects()
+
+    assert len(rects) == 5
+    tops = {rect.top() for rect in rects.values()}
+    assert len(tops) == 1, "five tiles in one row share a top edge"
+    assert len({rect.height() for rect in rects.values()}) == 1
+    assert rects["t0"].left() < rects["t1"].left() < rects["t4"].left()
+
+
+def test_opening_one_tile_leaves_a_rail_and_a_stage(qtbot):
+    deck = _deck(qtbot, 5, 900)
+    deck.open("t2")
+    rects = deck.target_rects()
+
+    stage = rects["t2"]
+    rail = [rects[key] for key in ("t0", "t1", "t3", "t4")]
+    assert stage.left() >= RAIL_WIDTH, "the stage starts to the right of the rail"
+    assert stage.width() > rail[0].width() * 4, "the stage is the wide half"
+    assert all(rect.width() == rail[0].width() for rect in rail), "the rail is one square size"
+    assert all(rect.height() <= scaled_px(MINI_HEIGHT) + 1 for rect in rail), "a rail tile keeps the mini height"
+    assert len({rect.top() for rect in rail}) == len(rail), "rail tiles stack, never overlap"
+    assert deck.current() == "t2"
+
+
+def test_closing_returns_every_tile_to_the_grid(qtbot):
+    deck = _deck(qtbot, 4, 900)
+    grid = deck.target_rects()
+    deck.open("t1")
+    deck.close()
+
+    assert deck.current() is None
+    assert deck.target_rects() == grid
+
+
+def test_the_stage_grows_to_its_panel_and_stays_bounded(qtbot):
+    deck = _deck(qtbot, 3, 900)
+    panel = QWidget()
+    panel.setMinimumHeight(400)
+    panel.setMaximumHeight(400)
+    panel.setFixedHeight(400)
+    deck.tile("t0").set_panel(panel)
+    deck.open("t0")
+
+    stage = deck.target_rects()["t0"]
+    assert stage.height() <= deck.STAGE_MAX_HEIGHT if hasattr(deck, "STAGE_MAX_HEIGHT") else True
+    from sli_ui_toolkit.ui.widgets.composite.deck import STAGE_MAX_HEIGHT, STAGE_MIN_HEIGHT
+    assert STAGE_MIN_HEIGHT <= stage.height() <= STAGE_MAX_HEIGHT, "a stage is clamped, not unbounded"
+
+
+def test_a_tile_reports_its_state_and_the_deck_signals_it(qtbot):
+    deck = _deck(qtbot, 3, 900)
+    seen: list = []
+    deck.opened.connect(seen.append)
+    deck.closed.connect(seen.append)
+
+    deck.open("t1")
+    deck.close()
+
+    assert [tile.state() for tile in deck.tiles()] == ["grid", "grid", "grid"], "after close every tile is in the grid"
+    assert seen == ["t1", "t1"]
+    assert deck.tile("t1").panel() is None
+
+
+def test_a_rail_tile_switches_the_stage_without_closing(qtbot):
+    deck = _deck(qtbot, 3, 900)
+    deck.open("t0")
+    deck.open("t2")
+
+    assert deck.current() == "t2"
+    assert deck.tile("t2").state() == "open" and deck.tile("t0").state() == "mini"
+
+
+def test_escape_closes_the_open_stage(qtbot):
+    from PySide6.QtTest import QTest
+
+    deck = _deck(qtbot, 3, 900)
+    deck.open("t1")
+    deck.setFocus()
+    QTest.keyClick(deck, Qt.Key.Key_Escape)
+
+    assert deck.current() is None
+
+
+def test_a_panel_follows_its_tile_while_it_grows(qtbot):
+    deck = _deck(qtbot, 3, 900)
+    panel = QWidget()
+    deck.tile("t0").set_panel(panel)
+    deck.open("t0")
+    qtbot.wait(10)
+
+    tile = deck.tile("t0")
+    assert tile.panel() is panel, "the host keeps its widget's identity through the scroll area"
+    assert tile.scroll_area() is not None and tile.scroll_area().parent() is tile
+    assert panel.parent() is tile.scroll_area().viewport(), "the host panel is reparented into the body scroller"
+    assert tile.scroll_area().geometry().top() >= tile.header_height(), "the scroller sits under the header"
+    assert tile.rect().contains(tile.scroll_area().geometry())
+
+
+def test_a_tile_opens_a_close_control_in_its_header(qtbot):
+    deck = _deck(qtbot, 3, 900)
+    tile = deck.tile("t1")
+    assert tile._close.isVisible() is False, "a closed tile shows no close control"
+
+    deck.open("t1")
+    qtbot.wait(10)
+
+    assert tile._close.isVisible() is True
+    assert tile._close.geometry().right() <= tile.rect().right()
+    tile._close.click()
+    assert deck.current() is None, "the header's close control must leave the stage"
+
+
+def test_the_grid_reduces_its_columns_to_fit_the_width(qtbot):
+    """A five-across grid in a ~500 px column clipped the last tile (measured live 2026-12-03)."""
+    deck = _deck(qtbot, 5, 460)
+
+    rects = deck.target_rects()
+    assert max(rect.right() for rect in rects.values()) < deck.width(), "a tile is clipped at the deck's edge"
+    assert len({rect.top() for rect in rects.values()}) > 1, "five tiles cannot share one row at this width"
+
+
+# -- the frame's motion (plan-tile-deck-motion-2026-12-04, P1) -----------------------------------------
+
+
+def _animated_deck(qtbot, count: int = 3, width: int = 900) -> TileDeck:
+    """The same deck as `_deck`, but with its geometry animation left on."""
+    _theme()
+    deck = TileDeck()
+    qtbot.addWidget(deck)
+    for index in range(count):
+        deck.add_tile(f"t{index}", title=f"Tile {index}", detail=f"{index + 1}x")
+    deck.resize(width, deck.sizeHint().height())
+    deck.show()
+    qtbot.waitExposed(deck)
+    qtbot.wait(10)
+    return deck
+
+
+def test_the_motion_uses_the_reference_curve_and_a_clamped_duration(qtbot):
+    deck = _animated_deck(qtbot, 3)
+    deck.open("t0")
+    anim = deck._tile_anims["t0"]
+
+    if hasattr(QEasingCurve, "fromCubicBezier"):
+        reference = QEasingCurve.fromCubicBezier(QPointF(0.22, 1), QPointF(0.36, 1))
+        assert anim.easingCurve().type() == QEasingCurve.Type.BezierSpline
+        assert anim.easingCurve().valueForProgress(0.1) == pytest.approx(reference.valueForProgress(0.1), abs=1e-4)
+    else:  # PySide6 < 6.12: the documented OutQuint fallback
+        assert anim.easingCurve().type() == QEasingCurve.Type.OutQuint
+    assert 320 <= anim.duration() <= 400, "the desktop budget maps into the 320-400 ms band"
+
+
+def test_duration_comes_from_the_style_hint_and_zero_means_no_animation(monkeypatch):
+    class _Style:
+        def __init__(self, hint: int) -> None:
+            self.hint = hint
+
+        def styleHint(self, _hint, *args) -> int:  # noqa: N802 - Qt API
+            return self.hint
+
+    for hint, expected in ((0, 0), (200, 360), (50, 320), (1000, 400)):
+        monkeypatch.setattr(QApplication, "style", staticmethod(lambda h=hint: _Style(h)))
+        assert TileDeck._duration_ms() == expected
+
+
+def test_morph_is_a_painted_float_property(qtbot):
+    """Content progress is a painted property, not an offscreen opacity effect."""
+    deck = _deck(qtbot, 1, 900)
+    tile = deck.tile("t0")
+
+    assert tile.morph == pytest.approx(1.0)
+    tile.setMorph(2.5)
+    assert tile.morph == pytest.approx(1.0), "morph is clamped to [0, 1]"
+    tile.setMorph(-1.0)
+    assert tile.morph == pytest.approx(0.0)
+    tile.setMorph(0.0)
+    qtbot.wait(10)
+    blank = tile.grab().toImage()
+    tile.setMorph(1.0)
+    qtbot.wait(10)
+    full = tile.grab().toImage()
+    assert blank != full, "morph changes what the tile paints, not just a stored number"
+
+
+def test_morph_is_animated_alongside_the_geometry(qtbot):
+    deck = _animated_deck(qtbot, 3)
+    deck.open("t0")
+    tile = deck.tile("t0")
+
+    qtbot.waitUntil(lambda: 0.0 < tile.morph < 1.0, timeout=1500)
+    assert deck.isAnimating(), "the frame animation is still running"
+    qtbot.wait(400)
+    assert tile.morph == pytest.approx(1.0), "a settled tile shows all its content"
+
+
+def test_a_mid_flight_retarget_starts_from_the_current_geometry(qtbot):
+    """`setEndValue` alone re-interpolates from creation's start and jumps; stop + start=current does not."""
+    deck = _animated_deck(qtbot, 3)
+    deck.open("t0")
+    tile = deck.tile("t0")
+    anim = deck._tile_anims["t0"]
+    original_start = anim.startValue()
+    assert original_start is not None, "the tile's animation carries an explicit 'start = current' value"
+
+    qtbot.waitUntil(lambda: tile.geometry() != original_start, timeout=1500)
+    current = QRect(tile.geometry())
+    assert current != QRect(original_start), "the tile is genuinely mid-flight"
+    deck.open("t1")                       # retargets t0 from the stage toward the rail
+
+    assert QRect(anim.startValue()) == current, "the retarget continues from where the tile IS"
+
+
+def test_the_panel_keeps_its_final_box_while_the_frame_grows(qtbot):
+    deck = _deck(qtbot, 3, 900)           # animated off: one settled stage to measure
+    panel = QWidget()
+    deck.tile("t0").set_panel(panel)
+    deck.open("t0")
+    tile = deck.tile("t0")
+    final_panel = QRect(panel.geometry())
+    final_scroll = QRect(tile.scroll_area().geometry())
+    final_tile = QRect(tile.geometry())
+
+    tile.resize(final_tile.width() // 2, final_tile.height())   # an intermediate animation frame
+
+    assert panel.geometry() == final_panel, "the panel is laid out once; the frame clips it"
+    assert tile.scroll_area().geometry() == final_scroll, "the scroller keeps its final box through the frames"
+    assert panel.width() == final_tile.width() - 2 * scaled_px(BODY_PAD)
+
+
+def test_the_rail_is_a_sibling_column_not_an_overlay(qtbot):
+    deck = _deck(qtbot, 5, 900)
+    deck.open("t2")
+    rects = deck.target_rects()
+    stage = rects["t2"]
+    rail = [rects[key] for key in ("t0", "t1", "t3", "t4")]
+
+    assert all(rect.right() <= RAIL_WIDTH for rect in rail), "every rail tile stays in the rail's own column"
+    assert stage.left() >= RAIL_WIDTH, "the stage is a sibling column, not painted over the rail"
+
+
+# -- keyboard navigation: focus is the cursor, arrows never activate -----------------------------------
+
+
+def _focus(deck: TileDeck, tile_id: str):
+    tile = deck.tile(tile_id)
+    tile.setFocus()
+    assert QApplication.focusWidget() is tile
+    return tile
+
+
+def _row_ids(deck: TileDeck, top: int) -> list[str]:
+    rects = deck.target_rects()
+    return sorted((key for key, rect in rects.items() if rect.top() == top),
+                  key=lambda key: rects[key].left())
+
+
+def test_right_and_left_walk_inside_a_visual_row(qtbot):
+    deck = _deck(qtbot, 6, 460)                     # three columns, two rows
+    row = _row_ids(deck, min(rect.top() for rect in deck.target_rects().values()))
+    assert len(row) >= 2
+
+    _focus(deck, row[0])
+    QTest.keyClick(deck.tile(row[0]), Qt.Key.Key_Right)
+    assert QApplication.focusWidget() is deck.tile(row[1]), "Right steps to the next tile in the row"
+    QTest.keyClick(deck.tile(row[1]), Qt.Key.Key_Left)
+    assert QApplication.focusWidget() is deck.tile(row[0]), "Left steps back"
+    assert deck.current() is None, "moving focus never opens a stage"
+
+
+def test_down_lands_on_the_tile_nearest_the_departing_x(qtbot):
+    """RED-BEFORE: at the base commit the arrow does nothing at all, so focus stays on the departing tile."""
+    deck = _deck(qtbot, 6, 460)
+    rects = deck.target_rects()
+    top = min(rect.top() for rect in rects.values())
+    bottom = max(rect.top() for rect in rects.values())
+    assert bottom > top, "the grid must have a second row for the x-nearest rule to mean anything"
+    upper, lower = _row_ids(deck, top), _row_ids(deck, bottom)
+    assert len(upper) >= 2 and len(lower) >= 2
+
+    # Depart from the tile above the RIGHT end of the lower row, so the nearest-x candidate is not lower[0].
+    depart = min(upper, key=lambda key: abs(rects[key].center().x() - rects[lower[-1]].center().x()))
+    expected = min(lower, key=lambda key: abs(rects[key].center().x() - rects[depart].center().x()))
+    assert expected == lower[-1], "the stand must actually discriminate x-nearest from first-in-row"
+
+    _focus(deck, depart)
+    QTest.keyClick(deck.tile(depart), Qt.Key.Key_Down)
+    assert QApplication.focusWidget() is deck.tile(expected)
+    QTest.keyClick(deck.tile(expected), Qt.Key.Key_Up)
+    assert QApplication.focusWidget() is deck.tile(depart), "Up is the mirror of Down"
+
+
+def test_home_and_end_go_to_the_first_and_last_grid_tiles(qtbot):
+    deck = _deck(qtbot, 6, 460)
+    _focus(deck, "t2")
+    QTest.keyClick(deck.tile("t2"), Qt.Key.Key_End)
+    assert QApplication.focusWidget() is deck.tile("t5")
+    QTest.keyClick(deck.tile("t5"), Qt.Key.Key_Home)
+    assert QApplication.focusWidget() is deck.tile("t0")
+
+
+def test_an_arrow_at_the_decks_edge_is_ignored(qtbot, monkeypatch):
+    """RED-BEFORE: at the base commit the tile delegates the key to a base that can accept it."""
+    deck = _deck(qtbot, 6, 460)
+    rects = deck.target_rects()
+    top = min(rect.top() for rect in rects.values())
+    bottom = max(rect.top() for rect in rects.values())
+    rightmost = _row_ids(deck, top)[-1]
+    tile = deck.tile(rightmost)
+
+    # QWidget's own default ignores, so a plain isAccepted() probe would also pass for a tile that just calls
+    # super().keyPressEvent(). Make the base a CANARY that accepts: reaching it must fail, because a base that
+    # accepts would swallow the key NavigationManager needs at the deck's edge.
+    monkeypatch.setattr(QWidget, "keyPressEvent", lambda self, event: event.accept())
+    event = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Right, Qt.KeyboardModifier.NoModifier)
+    tile.keyPressEvent(event)
+    assert not event.isAccepted(), "Right off the last column yields to NavigationManager"
+    last_row_tile = deck.tile(_row_ids(deck, bottom)[-1])
+    event = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Down, Qt.KeyboardModifier.NoModifier)
+    last_row_tile.keyPressEvent(event)
+    assert not event.isAccepted(), "Down off the last row yields too"
+
+    # The shared idle probe: a deck with no neighbour to move to keeps all arrows unaccepted.
+    assert_yields_arrows_when_idle(lambda: _deck(qtbot, 1, 600).tile("t0"))
+
+
+def test_the_rail_walks_vertically_and_the_stage_is_reached_from_it(qtbot):
+    deck = _deck(qtbot, 4, 900)
+    deck.open("t2")
+    rail = [tile.tile_id() for tile in deck.tiles() if tile.tile_id() != "t2"]
+    assert rail == ["t0", "t1", "t3"]
+
+    _focus(deck, "t0")
+    QTest.keyClick(deck.tile("t0"), Qt.Key.Key_Down)
+    assert QApplication.focusWidget() is deck.tile("t1")
+    QTest.keyClick(deck.tile("t1"), Qt.Key.Key_Down)
+    assert QApplication.focusWidget() is deck.tile("t3")
+    QTest.keyClick(deck.tile("t3"), Qt.Key.Key_Left)
+    assert QApplication.focusWidget() is deck.tile("t2"), "Left from a mini enters the open stage"
+    QTest.keyClick(deck.tile("t2"), Qt.Key.Key_Right)
+    assert QApplication.focusWidget() is deck.tile("t3"), "Right from the stage returns to the rail's mini"
+    QTest.keyClick(deck.tile("t3"), Qt.Key.Key_Up)
+    assert QApplication.focusWidget() is deck.tile("t1")
+    assert deck.current() == "t2", "none of these moves opens or closes a stage"
+
+
+def test_escape_closes_the_stage_and_returns_focus_to_its_opener(qtbot):
+    deck = _deck(qtbot, 3, 900)
+    deck.open("t1")
+    opener = deck.tile("t1")
+    _focus(deck, "t1")
+    deck.setFocus()
+    QTest.keyClick(deck, Qt.Key.Key_Escape)
+
+    assert deck.current() is None
+    assert QApplication.focusWidget() is opener
+
+
+def test_escape_from_a_rail_mini_also_returns_focus_to_the_opener(qtbot):
+    deck = _deck(qtbot, 3, 900)
+    deck.open("t1")
+    opener = deck.tile("t1")
+    mini = _focus(deck, "t0")
+    QTest.keyClick(mini, Qt.Key.Key_Escape)
+
+    assert deck.current() is None
+    assert QApplication.focusWidget() is opener, "the mini's ignored Escape must reach the deck"
+
+
+def test_every_tile_states_its_key_map_to_accessibility(qtbot):
+    deck = _deck(qtbot, 1, 600)
+    tile = deck.tile("t0")
+    assert tile.accessibleName() == "Tile 0"
+    assert tile.accessibleDescription() == "Enter opens the stage; arrows move between stages"
+
+
+def test_keyboard_focus_uses_the_toolkit_resolver(qtbot):
+    deck = _deck(qtbot, 1, 600)
+    tile = deck.tile("t0")
+    assert tile.focusPolicy() == Qt.FocusPolicy.StrongFocus
+    assert tile._keyboard_focus is False
+
+    reason = Qt.FocusReason.TabFocusReason
+    tile.focusInEvent(QFocusEvent(QEvent.Type.FocusIn, reason))
+    assert tile._keyboard_focus == bool(resolve_keyboard_focus(reason)), (
+        "focus modality is resolved centrally, not by a literal in the tile")
+    tile.focusOutEvent(QFocusEvent(QEvent.Type.FocusOut))
+    assert tile._keyboard_focus is False
+
+
+def test_a_keyboard_focused_tile_paints_the_accent_ring(qtbot):
+    """The deck paints its own ring (`paint_focus_ring`) because a tile is not a Button.
+
+    Offscreen, the live capture cannot prove the ring: on a session without a window manager the window is not active,
+    so `hasFocus()` is false and the gate correctly suppresses it. This row forces the same state the toolkit's button
+    ring test uses and samples the painted edge.
+    """
+    from PySide6.QtGui import QColor, QImage, QPainter
+    from sli_ui_toolkit.theme import ThemeManager
+
+    tm = ThemeManager.get_instance()
+    from sli_ui_toolkit import FLUENT_DARK, FLUENT_LIGHT
+
+    tm.register_palettes(FLUENT_LIGHT, FLUENT_DARK)
+    tm.set_theme("light")
+
+    deck = TileDeck()
+    deck.resize(300, 240)
+    deck.show()
+    tile = deck.add_tile("ring", title="Ring")
+    deck._relayout(animate=False)
+    qtbot.waitExposed(deck)
+    tile.setFocus(Qt.FocusReason.OtherFocusReason)
+    qtbot.wait(20)
+    tile._keyboard_focus = True
+
+    image = tile.grab().toImage()
+
+    # `accent` is not in the FLUENT palettes the ring test binds; the widget falls back to #4aa3ff.
+    try:
+        accent = QColor(tm.get_color("accent"))
+    except Exception:
+        accent = QColor("#4aa3ff")
+    if not accent.isValid():
+        accent = QColor("#4aa3ff")
+    matches = 0
+    for y in range(6, tile.height() - 6):
+        for x in range(0, 4):
+            c = image.pixelColor(x, y)
+            if abs(c.red() - accent.red()) < 45 and abs(c.blue() - accent.blue()) < 45:
+                matches += 1
+    assert matches > 5, "a keyboard-focused tile must paint the accent ring on its edge"

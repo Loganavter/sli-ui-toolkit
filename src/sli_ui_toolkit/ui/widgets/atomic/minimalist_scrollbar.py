@@ -5,8 +5,9 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
-from PySide6.QtCore import QEvent, QRect, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QRegion, QWheelEvent
+from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, Qt, QTimer
+from PySide6.QtGui import (QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPalette, QPixmap,
+                           QRegion, QWheelEvent)
 from PySide6.QtWidgets import QApplication, QScrollArea, QScrollBar, QWidget
 
 from sli_ui_toolkit.core.debug_flags import any_flag
@@ -87,6 +88,14 @@ _SCROLL_MIN_NOTCH_PX = 40
 # event ScrollBegin — re-basing each one makes the viewport crawl).
 _SCROLL_GESTURE_GAP_S = 0.12
 
+# The smallest overflow treated as real hidden content (px). 1-2 px is the
+# layout rounding a panel hits when its content measures a hair taller than
+# the viewport (owner, 2026-11-24: a 190 px panel needing 192); 3 px is still
+# close enough to that rounding that a ramp over it is clutter. Above this
+# floor the honest ramp is only a few pixels tall, so a low gate costs no
+# false promise: a 4 px ramp says "4 px are hidden", not "24 px are hidden".
+_EDGE_FADE_MIN_OVERFLOW = 4
+
 class MinimalistScrollBar(QScrollBar):
     def __init__(self, orientation=Qt.Orientation.Vertical, parent=None) -> None:
         super().__init__(orientation, parent)
@@ -112,6 +121,11 @@ class MinimalistScrollBar(QScrollBar):
         # persistent auto-hide policy must not bring it back while the host
         # owns this axis (e.g. a timeline that draws its own footer bar).
         self._suppressed = False
+        #: The axis overflows (the host reserves space for a bar) - AVAILABLE is not VISIBLE: an auto-hiding bar appears
+        #: only after real activity, so a newly created scrollable widget does not flash its bar once and fade (owner
+        #: report 2026-11-22).
+        self._available = False
+        self._activity_seen = False
         self._idle_timer = QTimer(self)
         self._idle_timer.setSingleShot(True)
         self._idle_timer.timeout.connect(self._on_idle_timeout)
@@ -303,13 +317,18 @@ class MinimalistScrollBar(QScrollBar):
         self._idle_timer.start(int(self._auto_hide_seconds * 1000))
 
     def _on_idle_timeout(self) -> None:
+        self._activity_seen = False
         if not self.isVisible():
             return
         if self._is_dragging or self._hovered:
             self._restart_idle_timer()
             return
+        # FADE OUT, do not unmap. A hidden widget cannot be hovered, and the gutter is exactly where a reader reaches
+        # for after the bar has gone - measured: with the bar unmapped, entering the strip that should hold it did
+        # nothing, because `enterEvent` never arrived (owner, 2026-12-04: "after scrolling it disappears and hovering
+        # where it should be does not bring it back"). The bar stays mapped, paints nothing at alpha 0, and its own
+        # `enterEvent` pokes it back.
         self._anim_alpha = 0.0
-        super().setVisible(False)
         self.update()
 
     def _on_activity(self, *_args) -> None:
@@ -326,7 +345,50 @@ class MinimalistScrollBar(QScrollBar):
         self.update()
         self._restart_idle_timer()
 
+    def set_thumb_thickness(self, idle: int | None = None, hover: int | None = None, drag: int | None = None) -> None:
+        """Set the thumb's idle / hover / drag thickness in px; ``None`` leaves one alone.
+
+        The three widths were module-private: the bar's *slot* is public (``MINIMAL_SCROLLBAR_WIDTH``) but how thick the
+        thumb itself draws was not, so a host that wants a heavier or lighter handle had to fork the bar. Values are
+        clamped to the slot's width (a thumb wider than its bar reads as a track), and the change repaints immediately.
+        """
+        limit = int(MINIMAL_SCROLLBAR_WIDTH)
+        changed = False
+        for name, value in (("_idle_thickness", idle), ("_hover_thickness", hover), ("_drag_thickness", drag)):
+            if value is None:
+                continue
+            clamped = max(1, min(int(value), limit))
+            if getattr(self, name) != clamped:
+                setattr(self, name, clamped)
+                changed = True
+        if changed:
+            self._update_state_targets()
+
+    def thumb_thickness(self) -> tuple[int, int, int]:
+        """The current idle / hover / drag thickness - for hosts and tests to read back."""
+        return (self._idle_thickness, self._hover_thickness, self._drag_thickness)
+
+    def set_available(self, available: bool) -> None:
+        """Tell the bar its axis overflows. An auto-hiding bar stays hidden until activity (see `_poke`)."""
+        available = bool(available)
+        if self._available == available:
+            return
+        self._available = available
+        if not available:
+            self._anim_alpha = 0.0
+            super().setVisible(False)
+            self._idle_timer.stop()
+            self.update()
+            return
+        if self._auto_hide_seconds is None or self._activity_seen:
+            self._anim_alpha = 1.0
+            if not self.isVisible():
+                super().setVisible(True)
+            self._restart_idle_timer()
+            self.update()
+
     def _poke(self) -> None:
+        self._activity_seen = True
         if self._suppressed:
             return
         if self._auto_hide_seconds is None:
@@ -336,6 +398,17 @@ class MinimalistScrollBar(QScrollBar):
         self._anim_alpha = 1.0
         self.update()
         self._restart_idle_timer()
+
+    def scrub_report(self) -> dict:
+        """The bar's own paint/hover state, for the control channel's `state:` verb."""
+        return {
+            "alpha": round(float(self._anim_alpha), 3),
+            "hovered": bool(self._hovered),
+            "available": bool(self._available),
+            "auto_hide": self._auto_hide_seconds,
+            "dragging": bool(self._is_dragging),
+            "suppressed": bool(self._suppressed),
+        }
 
     def set_auto_hide(self, seconds: float | None) -> None:
         """Hide the bar after ``seconds`` without scroll activity.
@@ -368,6 +441,9 @@ class MinimalistScrollBar(QScrollBar):
         if self._suppressed == suppressed:
             return
         self._suppressed = suppressed
+        if not suppressed:
+            # The host explicitly re-enabled the axis: that is activity, so an auto-hiding bar comes back.
+            self._activity_seen = True
         if suppressed:
             self._idle_timer.stop()
             if self.isVisible():
@@ -404,6 +480,101 @@ def overlay_scrollbar_max_inset(
     return bar_width + bar_gap + _OVERLAY_INSET_MARGIN
 
 
+class _EdgeFade(QWidget):
+    """Gradient strip at the clipped edge of a scroll viewport.
+
+    Painted as a child of the AREA over the viewport, up to 24 px per side - but never taller than the content actually
+    hidden on that side (see `set_overflow`). The colour is the surface the content sits on (see
+    `OverlayScrollArea.edge_fade_colour`), so the ramp reads as the content fading out; it is a plain fillRect per visible
+    edge, i.e. a fixed cost per paint.
+
+    Why not a `QGraphicsEffect` on the viewport: that renders the widget into an offscreen pixmap on every paint, and the
+    pixmap is the WHOLE widget - for a render log with thousands of lines that is seconds per frame, which froze the GUI
+    thread at ~80 % CPU (owner, 2026-11-22, window unresponsive after a render). An effect that fades by alpha is only
+    affordable on a small, static widget.
+    """
+
+    #: Maximum height of a ramp. 24 px is enough for the eye to read it as a fade and short enough not to hide a text
+    #: line; a smaller overflow paints a correspondingly shorter ramp instead of covering reachable content.
+    HEIGHT = 24
+
+    def __init__(self, area: QWidget) -> None:
+        super().__init__(area)
+        self.setObjectName("ScrollEdgeFade")
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self._colour = QColor(0, 0, 0)
+        self._top = False
+        self._bottom = False
+        self._top_px = 0
+        self._bottom_px = 0
+        self.hide()
+
+    def set_colour(self, colour) -> None:
+        colour = QColor(colour)
+        if colour.isValid() and colour != self._colour:
+            self._colour = colour
+            self.update()
+
+    def set_edges(self, top: bool, bottom: bool) -> None:
+        """Bool entry point, kept for callers that only know which side continues.
+
+        It states a full-ramp overflow per visible side; use `set_overflow`
+        when the real pixel counts are known.
+        """
+        self.set_overflow(self.HEIGHT if top else 0, self.HEIGHT if bottom else 0)
+
+    def set_overflow(self, top_px: int, bottom_px: int) -> None:
+        """State the real hidden pixels per edge; each ramp is `min(HEIGHT, hidden)`.
+
+        The two sides are independent: scrolling to the end makes the top ramp
+        follow the scroll position while the bottom one disappears. A side
+        below `_EDGE_FADE_MIN_OVERFLOW` is layout rounding, not content.
+        """
+        top_px, bottom_px = max(0, int(top_px)), max(0, int(bottom_px))
+        top = top_px >= _EDGE_FADE_MIN_OVERFLOW
+        bottom = bottom_px >= _EDGE_FADE_MIN_OVERFLOW
+        if ((top, bottom) == (self._top, self._bottom)
+                and (top_px, bottom_px) == (self._top_px, self._bottom_px)
+                and self.isVisible() == (top or bottom)):
+            return
+        self._top, self._bottom = top, bottom
+        self._top_px, self._bottom_px = top_px, bottom_px
+        if not (top or bottom):
+            self.hide()
+            return
+        if not self.isVisible():
+            self.show()
+        self.raise_()
+        self.update()
+
+    def ramp_heights(self) -> tuple[int, int]:
+        """The (top, bottom) ramp heights actually painted, 0 for a quiet edge."""
+        return (min(self.HEIGHT, self._top_px) if self._top else 0,
+                min(self.HEIGHT, self._bottom_px) if self._bottom else 0)
+
+    def paintEvent(self, event) -> None:  # noqa: N802 - Qt API
+        painter = QPainter(self)
+        solid = QColor(self._colour)
+        solid.setAlpha(255)
+        clear = QColor(self._colour)
+        clear.setAlpha(0)
+        top_height, bottom_height = self.ramp_heights()
+        if top_height:
+            height = min(top_height, self.height())
+            gradient = QLinearGradient(0, 0, 0, height)
+            gradient.setColorAt(0.0, solid)
+            gradient.setColorAt(1.0, clear)
+            painter.fillRect(QRect(0, 0, self.width(), height), gradient)
+        if bottom_height:
+            height = min(bottom_height, self.height())
+            gradient = QLinearGradient(0, self.height() - height, 0, self.height())
+            gradient.setColorAt(0.0, clear)
+            gradient.setColorAt(1.0, solid)
+            painter.fillRect(QRect(0, self.height() - height, self.width(), height), gradient)
+
+
 class OverlayScrollArea(QScrollArea):
     def __init__(
         self,
@@ -416,6 +587,7 @@ class OverlayScrollArea(QScrollArea):
         scrollbar_auto_hide: Any = _UNSET,
         corner_radius: int | None = None,
         widget_resizable: bool | None = None,
+        content_inset: int = 0,
     ):
         """Scroll area with an overlay-style thin scrollbar.
 
@@ -427,8 +599,21 @@ class OverlayScrollArea(QScrollArea):
         Both axes get an overlay bar (vertical + horizontal); each appears
         only while its axis overflows. ``widget_resizable=False`` keeps
         fixed-size content (the area never stretches it to the viewport).
+
+        ``content_inset`` reproduces a stock ``QScrollArea``'s frame inset:
+        the stock widget's default ``StyledPanel`` frame shrinks the viewport
+        by one pixel on every side, so a host replacing it with this widget
+        loses 2 px of content width and every child shifts - measured on a
+        migrated page whose content went 1008 -> 1010 px wide. The inset is
+        applied together with the bar's reserved margin (this class owns
+        ``setViewportMargins``, so a host cannot set its own).
         """
         super().__init__(parent)
+        # An overlay area paints nothing behind its content: the host's surface shows through, exactly like the
+        # stock area this replaces when the page's stylesheet said `QScrollArea{background:transparent}`. Without the
+        # pin the viewport auto-fills the palette `Window` role - measured on a migrated page: half the page turned
+        # `dialog.background` (#1f232a) instead of the page colour (#16191d) the moment the page's QSS was deleted.
+        self.viewport().setAutoFillBackground(False)
         cfg = config or OverlayScrollbarConfig()
         self._corner_radius = 8 if corner_radius is None else max(0, int(corner_radius))
         self._reserve_scrollbar_space = (
@@ -444,12 +629,24 @@ class OverlayScrollArea(QScrollArea):
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.custom_v_scrollbar = MinimalistScrollBar(Qt.Orientation.Vertical, self)
         self.custom_h_scrollbar = MinimalistScrollBar(Qt.Orientation.Horizontal, self)
+        # Names the control channel can address: the bars are auto-hiding children with no other handle, and
+        # "the bar came back on hover" is a claim a probe has to be able to read instead of guessing from a capture.
+        self.custom_v_scrollbar.setObjectName("overlayVScrollBar")
+        self.custom_h_scrollbar.setObjectName("overlayHScrollBar")
+        # Edge fades are opt-in: a host enables them (RVE does it for every area in one walk) and states the colour the
+        # content sits on, because the fade has to end in that colour, not in a guess.
+        self._edge_fade_enabled = False
+        self._edge_fade_colour: QColor | None = None
+        self._edge_fade = None
+        self.verticalScrollBar().valueChanged.connect(self._sync_edge_fade)
+        self.verticalScrollBar().rangeChanged.connect(self._sync_edge_fade)
         self._scrollbar_width = max(
             0, int(cfg.reserve_width if scrollbar_width is None else scrollbar_width)
         )
         self._scrollbar_gap = max(
             0, int(cfg.gap if scrollbar_gap is None else scrollbar_gap)
         )
+        self._content_inset = max(0, int(content_inset))
         self._stored_items_count = 0
         self._update_timer = QTimer(self)
         self._update_timer.setSingleShot(True)
@@ -527,6 +724,9 @@ class OverlayScrollArea(QScrollArea):
         super().setWidget(widget)
         if widget is not None:
             widget.installEventFilter(self)
+            # QScrollArea flips autoFillBackground on for the content widget; an attribute survives polish, a palette
+            # does not. `SurfaceScrollArea` paints its own plate and pins this again with its own reasoning.
+            widget.setAutoFillBackground(False)
         self._queue_scrollbar_sync()
 
     def eventFilter(self, watched, event):
@@ -544,6 +744,115 @@ class OverlayScrollArea(QScrollArea):
 
     def reserve_scrollbar_space(self) -> bool:
         return self._reserve_scrollbar_space
+
+    def set_edge_fade_enabled(self, enabled: bool) -> None:
+        """Show a gradient at the edge that continues (a cheap overlay, see ``_EdgeFade``)."""
+        enabled = bool(enabled)
+        if enabled == self._edge_fade_enabled:
+            return
+        self._edge_fade_enabled = enabled
+        if not enabled:
+            if getattr(self, "_edge_fade", None) is not None:
+                self._edge_fade.hide()
+                self._edge_fade.deleteLater()
+            self._edge_fade = None
+            return
+        self._edge_fade = _EdgeFade(self)
+        self._sync_edge_fade(force=True)
+
+    def scrub_report(self) -> dict:
+        """The AREA's overlay bars, for the control channel's `state:` verb on the area itself.
+
+        Both bars carry the same object name in every area, so a probe that asks for `overlayVScrollBar` gets whichever
+        area was built first (measured 2026-12-04: the preview's bar answered for `scrollArea_4`, with `available:
+        False`, and a hover check on it proved nothing). Asking the AREA removes the ambiguity.
+        """
+        vertical = self.custom_v_scrollbar
+        horizontal = self.custom_h_scrollbar
+        return {
+            "value": int(self.verticalScrollBar().value()),
+            "maximum": int(self.verticalScrollBar().maximum()),
+            "v_bar": vertical.scrub_report(),
+            "v_rect": [vertical.x(), vertical.y(), vertical.width(), vertical.height()],
+            "v_visible": bool(vertical.isVisible()),
+            "h_bar": horizontal.scrub_report(),
+            "h_rect": [horizontal.x(), horizontal.y(), horizontal.width(), horizontal.height()],
+            "h_visible": bool(horizontal.isVisible()),
+        }
+
+    def edge_fade_enabled(self) -> bool:
+        return bool(self._edge_fade_enabled)
+
+    def set_edge_fade_colour(self, colour) -> None:
+        """Override the ramp colour; ``None`` restores the derived surface colour."""
+        self._edge_fade_colour = QColor(colour) if colour is not None else None
+        self._sync_edge_fade(force=True)
+
+    def edge_fade_colour(self) -> QColor:
+        """The colour the content sits on.
+
+        Order: an explicit override, the area's own surface token, then the nearest ANCESTOR that paints a surface
+        (a toolkit panel carries its token) - the pane a scroll area lives in, which is the colour the ramp has to end in.
+        Only then the palette Window role. The first version used the palette alone and showed a band wherever the pane's
+        plate differed by a few levels.
+        """
+        if self._edge_fade_colour is not None:
+            return QColor(self._edge_fade_colour)
+        manager = ThemeManager.get_instance()
+        token = getattr(self, "_surface_token", None)
+        if not token:
+            parent = self.parentWidget()
+            while parent is not None:
+                candidate = getattr(parent, "background_token", None)
+                if callable(candidate):
+                    try:
+                        found = candidate()
+                    except Exception:
+                        found = None
+                    if found:
+                        token = found
+                        break
+                parent = parent.parentWidget()
+        if token:
+            try:
+                colour = QColor(manager.get_color(token))
+                if colour.isValid():
+                    return colour
+            except Exception:
+                pass
+        return QColor(self.palette().color(QPalette.ColorRole.Window))
+
+    def edge_fade_hidden_amounts(self) -> tuple[int, int]:
+        """(top, bottom) - real pixels of content hidden past each viewport edge."""
+        bar = self.verticalScrollBar()
+        return (bar.value() - bar.minimum(), bar.maximum() - bar.value())
+
+    def edge_fade_sides(self) -> tuple[bool, bool]:
+        """(top, bottom) - the edges where content continues past the viewport.
+
+        An edge counts once `_EDGE_FADE_MIN_OVERFLOW` px are hidden: 1-2 px is layout rounding (owner, 2026-11-24: a
+        190 px info panel whose content needed 192, with a 24 px ramp promising hidden text that was not there). The old
+        gate demanded `HEIGHT - 1` = 23 px, so 10-20 px of genuinely clipped text showed no cue at all (owner,
+        2026-12-04). The gate can be this low because the ramp no longer lies: it paints `min(HEIGHT, hidden)` px, so at
+        the floor the strip is 4 px of invisible clutter rather than a 24 px claim about content the reader can reach.
+        """
+        top_px, bottom_px = self.edge_fade_hidden_amounts()
+        return (top_px >= _EDGE_FADE_MIN_OVERFLOW,
+                bottom_px >= _EDGE_FADE_MIN_OVERFLOW)
+
+    def _sync_edge_fade(self, *args, force: bool = False) -> None:
+        fade = getattr(self, "_edge_fade", None)
+        if fade is None:
+            return
+        viewport = self.viewport()
+        geometry = viewport.geometry()
+        if force or geometry != fade.geometry():
+            fade.setGeometry(geometry)
+        fade.set_colour(self.edge_fade_colour())
+        fade.set_overflow(*self.edge_fade_hidden_amounts())
+        # The bars own the right/bottom edge; keep them above the ramp.
+        self.custom_v_scrollbar.raise_()
+        self.custom_h_scrollbar.raise_()
 
     def set_scrollbar_width(self, width: int) -> None:
         """Reserved gutter width (px) for the overlay bar.
@@ -847,8 +1156,10 @@ class OverlayScrollArea(QScrollArea):
             f"v_show={v_show} h_show={h_show} h_enabled={self._h_scrollbar_enabled} "
             f"reserve={self._reserve_scrollbar_space}"
         )
-        self.custom_v_scrollbar.set_animated_visible(v_show)
-        self.custom_h_scrollbar.set_animated_visible(h_show)
+        # `set_available`, not `set_animated_visible`: the bar's presence is reserved by the host either way, and the
+        # widget itself only appears once the user actually scrolls/hovers it.
+        self.custom_v_scrollbar.set_available(v_show)
+        self.custom_h_scrollbar.set_available(h_show)
         # Reserve the bar's gap only while that axis actually overflows.
         # When everything fits there is no bar to make room for, so the
         # viewport takes the full size instead of holding a dead gutter.
@@ -860,7 +1171,8 @@ class OverlayScrollArea(QScrollArea):
         try:
             _rm = self._scrollbar_width if (self._reserve_scrollbar_space and v_show) else 0
             _bm = self._scrollbar_width if (self._reserve_scrollbar_space and h_show) else 0
-            self.setViewportMargins(0, 0, _rm, _bm)
+            _i = self._content_inset
+            self.setViewportMargins(_i, _i, _i + _rm, _i + _bm)
         except Exception:
             pass
         self._position_scrollbars()
@@ -873,9 +1185,8 @@ class OverlayScrollArea(QScrollArea):
         self._position_v_scrollbar()
 
     def _position_v_scrollbar(self):
-        if not self.custom_v_scrollbar.isVisible():
-            sdbg("OverlayScrollArea position: bar hidden, not positioned")
-            return
+        # Positioned even while hidden: an auto-hiding bar appears later, and a bar whose geometry was never set shows
+        # at its construction size (measured: 14 px high against a 10 px reserved width).
         # Anchor to the scroll area's right edge so reserve_scrollbar_space=True
         # places the bar in the reserved gap rather than inside the viewport.
         sdbg(
@@ -891,7 +1202,7 @@ class OverlayScrollArea(QScrollArea):
         sdbg(f"OverlayScrollArea position -> scrollbar={self.custom_v_scrollbar.geometry()}")
 
     def _position_h_scrollbar(self):
-        if not self.custom_h_scrollbar.isVisible():
+        if False:  # positioned even while hidden, see _position_v_scrollbar
             sdbg("OverlayScrollArea position: h-bar hidden, not positioned")
             return
         # Anchor to the scroll area's bottom edge (mirror of the right-edge
@@ -943,8 +1254,14 @@ class SurfaceScrollArea(OverlayScrollArea):
         parent: QWidget | None = None,
         *,
         surface_token: str | None = "surface.background",
+        **scroll_area_options,
     ) -> None:
-        super().__init__(parent)
+        # Everything OverlayScrollArea accepts (content_inset, reserve policy,
+        # scrollbar width/gap, corner radius, widget_resizable) is forwarded:
+        # the surface token is the only thing this subclass adds, and a host
+        # that replaces a stock scroll area needs both the surface answer and
+        # the stock geometry.
+        super().__init__(parent, **scroll_area_options)
         self.set_corner_radius(0)
         self._surface_token: str | None = None
         self.viewport().setAutoFillBackground(False)

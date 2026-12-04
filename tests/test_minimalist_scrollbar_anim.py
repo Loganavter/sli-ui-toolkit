@@ -88,14 +88,16 @@ def test_auto_hide_fades_after_idle(qtbot):
     bar._poke()
     qtbot.wait(50)
     assert bar.isVisible()
-    qtbot.waitUntil(lambda: not bar.isVisible(), timeout=2000)
+    qtbot.waitUntil(lambda: bar._anim_alpha == 0.0, timeout=2000)
+    # FADED, not unmapped: a hidden widget cannot be hovered, and the gutter is where a reader reaches for it.
+    assert bar.isVisible(), "an auto-hidden bar stays mapped so its enterEvent can bring it back"
 
 
 def test_scroll_activity_reshows_hidden_bar(qtbot):
     bar = _make_bar(qtbot)
     bar.set_auto_hide(0.2)
     bar._poke()
-    qtbot.waitUntil(lambda: not bar.isVisible(), timeout=2000)
+    qtbot.waitUntil(lambda: bar._anim_alpha == 0.0, timeout=2000)
     bar.setValue(20)  # scroll activity
     assert bar.isVisible()
     qtbot.waitUntil(lambda: bar._anim_alpha == 1.0, timeout=1500)
@@ -111,7 +113,24 @@ def test_overlay_area_bar_autohides_and_reshows(qtbot):
     area.show()
     qtbot.waitExposed(area)
     bar = area.custom_v_scrollbar
+    # An auto-hiding bar does not appear on creation: it is available, and the first real scroll brings it up.
+    assert bar._available
+    assert not bar.isVisible(), "the bar must not flash on the first layout"
+    area.verticalScrollBar().setValue(100)  # scroll activity shows it
     assert bar.isVisible()
-    qtbot.waitUntil(lambda: not bar.isVisible(), timeout=3000)
-    area.verticalScrollBar().setValue(100)  # scroll activity re-shows
+    qtbot.waitUntil(lambda: bar._anim_alpha == 0.0, timeout=3000)
+    assert bar.isVisible(), "a faded bar stays mapped - that is what makes the hover possible"
+
+def test_a_faded_bar_comes_back_on_hover(qtbot):
+    """The owner's report (2026-12-04): after scrolling the bar vanished, and hovering where it should be did nothing.
+
+    It was UNMAPPED on idle, so no `enterEvent` could ever reach it. A faded bar stays visible at alpha 0 and its
+    hover brings it back.
+    """
+    bar = _make_bar(qtbot)
+    bar.set_auto_hide(0.2)
+    bar._poke()
+    qtbot.waitUntil(lambda: bar._anim_alpha == 0.0, timeout=2000)
     assert bar.isVisible()
+    bar.setHoverActive(True)          # what enterEvent does on the strip
+    assert bar._anim_alpha == 1.0, "hovering the gutter must bring the faded bar back"

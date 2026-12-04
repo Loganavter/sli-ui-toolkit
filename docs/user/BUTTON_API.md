@@ -43,9 +43,17 @@ btn.clicked.connect(
 rows = [
     ButtonRow(text='Title', size=14, weight='bold'),
     ButtonRow(text='Subtitle', size=11),
+    ButtonRow(text='1 234 frames', size=11, family='mono'),   # a fixed-pitch column for numbers
 ]
 btn = Button(rows=rows, toggle=True, size=(60, 50))
 ```
+
+`ButtonRow.family` names the face that row is painted in, or `None` for the UI face. It takes a registered ROLE
+(`UiFont.register_role("mono", <a face this host has>)`) or a literal family name; a role is the durable form, because
+a literal that this machine does not have resolves to the proportional UI face with identical metrics - silently.
+Registration warns once when the face does not resolve exactly, and `require_fixed_pitch=True` warns when it resolves
+but is proportional. The field is the LAST field of the dataclass, so positional callers (`ButtonRow("Title", 14,
+"bold")`) keep their meaning.
 
 ### Button Regions
 
@@ -527,6 +535,24 @@ for ctx in button.iter_regions(paint_ctx):
     ...
 ```
 
+#### The painted field rect (`field_rect` / `field_corner_radius`)
+
+Two accessors describe the plate a person actually sees, so that anything
+placed *against* a control (a dropdown, a drop shadow, a host's own chrome)
+anchors to the paint and not to the widget box:
+
+```python
+field = button.field_rect()             # QRect, widget coordinates
+radius = button.field_corner_radius()   # int, DESIGN px (paint scales it)
+```
+
+The default is the whole widget rect — where `BackgroundLayer` / `BorderLayer`
+paint a single-region Button; the border is stroked centred on the edge, so the
+hairline lives *inside* the box and does not shrink it. A widget whose plate is
+inset inside a taller/wider widget overrides `field_rect()` once and every
+consumer follows (`ComboBox` is the in-tree example — its dropdown placement,
+its label and its border all read it).
+
 #### Updating one region at runtime
 
 Two problems come up once a button has more than one region: changing one
@@ -645,6 +671,10 @@ Button(
     toggle: bool = False,
     long_press: bool = False,
     long_press_ms: int = 600,
+    auto_exclusive: bool = False,
+    auto_repeat: bool = False,
+    auto_repeat_delay: int = 300,
+    auto_repeat_interval: int = 100,
     badge: int | None = None,
     badge_key: str | None = None,
     show_underline: bool = False,
@@ -678,6 +708,10 @@ Button(
 | `toggle` | `bool` | `False` | Toggleable button (on/off state) |
 | `long_press` | `bool` | `False` | Detect press-and-hold |
 | `long_press_ms` | `int` | `600` | Time (ms) before long-press triggers |
+| `auto_exclusive` | `bool` | `False` | Qt `QAbstractButton::autoExclusive`: when this button becomes checked it unchecks the checkable, also-exclusive siblings in the same parent, and clicking it while checked keeps it checked. See [Qt parity knobs](#qt-parity-knobs-autoexclusive--autorepeat). |
+| `auto_repeat` | `bool` | `False` | Qt `QAbstractButton::autoRepeat`: re-emit `pressed`/`clicked` while the button is held. |
+| `auto_repeat_delay` | `int` | `300` | Hold time (ms) before the first repeat (Qt's measured default). |
+| `auto_repeat_interval` | `int` | `100` | Time (ms) between repeats (Qt's default). |
 | `badge` | `int` | `None` | Number badge (top-right corner) |
 | `badge_key` | `str \| None` | `None` | Declarative translation key for the badge; re-resolved on each language change (numeric/plain badges are untouched). |
 | `show_underline` | `bool` | `False` | Show underline decoration |
@@ -785,6 +819,39 @@ button.setRegionChecked("copy", True)
 button.update_region("copy", enabled=False, text="Copied!")
 button.region("copy").checked = True
 ```
+
+### Qt parity knobs (`autoExclusive` / `autoRepeat`)
+
+Both mirror `QAbstractButton` and default off, so an unconfigured button
+behaves exactly as before.
+
+```python
+# Radio-like row of checkable buttons: one checked at a time.
+for label in ("Left", "Centre", "Right"):
+    Button(label, toggle=True, auto_exclusive=True, parent=row)
+
+# Spinner-style button: pressed/clicked repeat while the pointer is held.
+arrow = Button("chevron_right", auto_repeat=True,
+               auto_repeat_delay=300, auto_repeat_interval=100)
+arrow.setAutoRepeatDelay(400)
+arrow.setAutoRepeatInterval(60)
+```
+
+- `setAutoExclusive(bool)` / `autoExclusive()` — a checked exclusive button
+  unchecks the siblings in the same parent that are **also** exclusive and
+  checkable; a plain (non-exclusive or non-checkable) sibling is left alone,
+  matching Qt. Clicking an already-checked exclusive button keeps it checked
+  and emits no `toggled`.
+- `setAutoRepeat(bool)` / `autoRepeat()`, `setAutoRepeatDelay(ms)` /
+  `autoRepeatDelay()`, `setAutoRepeatInterval(ms)` / `autoRepeatInterval()` —
+  a held press re-emits `pressed`/`clicked` (and the region-scoped
+  `regionPressed`/`regionClicked`) after the delay, then at the interval until
+  release, leaving the widget, disabling it, or clearing the flag. A repeat
+  tick does **not** flip a `toggle=True` button (Qt's stock checkable button
+  flips on every tick; a toolkit toggle must not thrash the value under the
+  pointer).
+- `isCheckable()` — true when a gesture may toggle the button (`toggle=True`
+  or a `toggle=True` region).
 
 ### Visual Properties
 
@@ -945,12 +1012,12 @@ respect padding). Do **not** marquee composite status lines such as
 ``"just now · Image Compare"`` — put the overflowing label on its own row
 instead. Short text is unchanged (no animation).
 
-For ``QLabel`` / toolkit ``Label`` use the same helper:
+For ``QLabel`` / toolkit ``Text`` (plain mode) use the same helper:
 
 ```python
-from sli_ui_toolkit.widgets import Label, apply_marquee
+from sli_ui_toolkit.widgets import Text, apply_marquee
 
-Label("Long title…", marquee=True, elide=False)
+Text("Long title…", marquee=True, elide=False)
 # or later:
 apply_marquee(any_qlabel)
 ```
@@ -1072,7 +1139,7 @@ row = QWidget()
 lay = QHBoxLayout(row)
 lay.setContentsMargins(0, 0, 0, 0)
 lay.setSpacing(6)
-lay.addWidget(Label('path', pixel_size=13, bold=True))
+lay.addWidget(Text('path', pixel_size=13, bold=True))
 button = Button(
     rows=[ButtonRow(text='/long/path/to/file.py:42', size=None, ratio=1.0, marquee=True)],
     variant='surface',

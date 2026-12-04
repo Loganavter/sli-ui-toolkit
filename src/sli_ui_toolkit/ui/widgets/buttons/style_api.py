@@ -11,8 +11,8 @@ setProperty, setFixedSize…).
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from typing import Any, Callable, cast
+from collections.abc import Mapping, Sequence
+from typing import Any, Callable, ClassVar, cast
 
 from PySide6.QtCore import QEvent, QSize, Qt
 from PySide6.QtGui import QColor, QCursor, QFontMetrics
@@ -54,6 +54,11 @@ def _normalize_underline_thickness(thickness: float | None) -> float | None:
 class _ButtonStyleApi:
     """Mixin: визуальные атрибуты + dynamic Qt-property dispatch."""
 
+    #: Map key ``background_color`` / ``set_background_color`` write: the
+    #: button's own override slot, read back by ``getBackgroundColor`` and
+    #: mirrored into ``_custom_bg_color`` (the field the painter layers read).
+    BACKGROUND_TOKEN: ClassVar[str] = "button.background"
+
     # Declared here only so mypy can resolve them across the mixin split —
     # the real assignments/definitions live in Button.__init__ (button.py),
     # the sibling _ButtonEvents mixin (events.py), or QWidget itself.
@@ -66,6 +71,12 @@ class _ButtonStyleApi:
     _content_align: Qt.AlignmentFlag
     _content_padding: tuple[float, float, float, float]
     _background_color: QColor | None
+    _custom_bg_color: QColor | None
+    # TokenOverrideMixin members this mixin calls (Button supplies them).
+    token_overrides: Callable[[], Mapping[str, QColor]]
+    set_token_overrides: Callable[[Mapping[str, QColor | str]], None]
+    clear_token_overrides: Callable[..., None]
+    _token_override: Callable[[str], QColor | None]
     _controller: Any
     _checked: bool
     _rows: list[Any]
@@ -217,11 +228,18 @@ class _ButtonStyleApi:
         return getattr(self, "_hover_compose", "replace")
 
     def set_background_color(self, color: QColor | None):
-        self._custom_bg_color = color
-        self.update()
+        """The button's own fill. ``None`` drops the override (variant fill returns).
+
+        Writes the instance override map, so this and ``set_token_overrides``
+        are one API: a later override call replaces the colour set here.
+        """
+        if color is None:
+            self.clear_token_overrides(self.BACKGROUND_TOKEN)
+        else:
+            self.set_token_overrides({self.BACKGROUND_TOKEN: color})
 
     def getBackgroundColor(self) -> QColor | None:
-        return self._custom_bg_color
+        return self._token_override(self.BACKGROUND_TOKEN)
 
     def setBorderColor(self, color: QColor | None) -> None:
         self._border_color_override = color
@@ -282,6 +300,10 @@ class _ButtonStyleApi:
         else:
             self._icon_unchecked = self._icon_checked = icon
         self._sync_main_region(icon=icon)
+        # An icon changes the hint (an icon-only button is icon + padding), and a hint measured before the icon arrives
+        # stays at the standalone 36x36: a host's icon buttons then render a third smaller than stated (measured: a nav
+        # rail at 55x45 became 36x36).
+        self.updateGeometry()
         self.update()
 
     def setText(self, text: str):
@@ -340,8 +362,12 @@ class _ButtonStyleApi:
             self.setMaximumWidth(16777215)
             self.setMinimumHeight(max(32, self.minimumHeight()))
             self.setMaximumHeight(16777215)
-            self._corner_radius_px = 2
-            self.setProperty("cornerRadiusPx", 2)
+            # Only a button that has no radius of its own gets the default: a caller who passed `corner_radius=`
+            # (RVE passes 10 for its design) had it overwritten the moment the label arrived - a 10 px rounded plate
+            # rendered square (measured on every text button built with `text=""` and filled in later).
+            if not getattr(self, "_corner_radius_explicit", False):
+                self._corner_radius_px = 2
+                self.setProperty("cornerRadiusPx", 2)
         elif not has_text and had_text:
             # Icon-only 36×36 design floor: recorded as the design fixed size
             # so ``on_scale_changed`` re-derives it at the live factor (a raw
@@ -349,8 +375,9 @@ class _ButtonStyleApi:
             # later UiScale change).
             self._design_fixed_size = (36, 36)
             self.setFixedSize(scaled_px(36), scaled_px(36))
-            self._corner_radius_px = 6
-            self.setProperty("cornerRadiusPx", 6)
+            if not getattr(self, "_corner_radius_explicit", False):
+                self._corner_radius_px = 6
+                self.setProperty("cornerRadiusPx", 6)
         self.updateGeometry()
         self.update()
 
@@ -363,7 +390,20 @@ class _ButtonStyleApi:
         self.update()
 
     def setIconSize(self, size: QSize):
-        self._icon_size_px = max(1, size.width())
+        """Qt's name for the painted icon box - and the box lives in the REGION spec, not in this field.
+
+        Diagnosis (2026-11-22): the constructor passes ``icon_size`` into the main region spec, and the painter takes
+        ``ctx.region_icon_size_px`` first (painter.py:113). The setter only wrote ``_icon_size_px`` and the property, so
+        the region kept the construction value: a stated 35 px icon painted 22 px, while ``Button(icon_size=35)``
+        painted 35. Traced by wrapping ``IconContent.draw``: region=22, ctx.icon=35, style=35, prop=35.
+        """
+        self._icon_size_px = max(1, int(min(size.width(), size.height())))
+        self.setProperty("iconSizePx", self._icon_size_px)
+        self.updateGeometry()
+        controller = getattr(self, "_controller", None)
+        for region in getattr(controller, "regions", ()) or ():
+            if getattr(region, "id", None) == "_main":
+                region.icon_size_px = self._icon_size_px
         self.update()
 
     def set_footer_mode(self, is_footer: bool):
@@ -393,6 +433,7 @@ class _ButtonStyleApi:
                     ui_font(
                         pixel_size=getattr(row, "size", None),
                         bold=(getattr(row, "weight", "normal") == "bold"),
+                        family=getattr(row, "family", None),
                     )
                 )
                 widths.append(measure_text_width(fm, getattr(row, "text", "") or ""))
@@ -416,6 +457,15 @@ class _ButtonStyleApi:
             wrapped = self._wrapped_height_for_width(max(w, self.width()))
             if wrapped > h:
                 h = wrapped
+            return QSize(w, h)
+        if self._icon_unchecked and not self._has_text and not self._rows:
+            # An ICON-ONLY button sizes like Qt's QToolButton: the icon plus the content padding, with the standalone
+            # 36 px floor as a minimum. The old rule returned 36x36 whatever the icon was, so a host that states an icon
+            # size (a 35 px nav glyph in 55x45) got a smaller control and every icon row shifted.
+            pad = self._content_padding
+            # no icon→text gap here: there is no text to separate from
+            w = max(scaled_px(36), scaled_px(self._icon_size_px) + scaled_px(int(pad[0]) + int(pad[2])))
+            h = max(scaled_px(36), scaled_px(self._icon_size_px) + scaled_px(int(pad[1]) + int(pad[3])))
             return QSize(w, h)
         if self._has_wrapped_rows():
             # Region-only content (no ``text``/``rows``): the historic 36×36

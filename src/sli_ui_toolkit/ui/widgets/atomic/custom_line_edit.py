@@ -61,9 +61,11 @@ from sli_ui_toolkit.ui.managers.ui_font import apply_text_color, apply_ui_font
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from sli_ui_toolkit.ui.widgets.helpers import (
+    TokenOverrideMixin,
     UnderlineConfig,
     apply_editable_text_behavior,
     draw_bottom_underline,
+    resolve_token,
 )
 
 if TYPE_CHECKING:
@@ -88,7 +90,7 @@ class EchoMode:
     PasswordEchoOnEdit = 3
 
 
-class CustomLineEdit(QWidget):
+class CustomLineEdit(QWidget, TokenOverrideMixin):
     """Painted single-line text input."""
 
     inspect_spec: ClassVar[InspectSpec]
@@ -117,6 +119,21 @@ class CustomLineEdit(QWidget):
     # Wheel scroll step: pixels of horizontal travel per wheel-delta unit
     # (one notch = 120 units ≈ 24 px).
     WHEEL_PX_PER_DELTA = 0.2
+    #: How much of the TEXT colour a DISABLED field's underline carries, mixed over the plate it sits on. The line has
+    #: to stay a visible edge - a mere alpha drop on the white one (24/255) vanished into the plate - while reading as
+    #: grey rather than white. Owner, 2026-11-24: a disabled output-path field kept the white underline of an editable
+    #: field, so "not interactive" was invisible. `setDisabledUnderlineColor` overrides the mix outright; the family
+    #: token `input.underline.disabled` now comes before the mix, which stays as the no-token fallback (the owner's
+    #: BRIDGE note in 867ae73).
+    DISABLED_UNDERLINE_MIX = 0.30
+    # Underline colour tokens for this field's own family. Before them the
+    # field painted the button family's token, so a disabled output-path
+    # field kept a bright button underline (reported 2026-11-24). A missing
+    # token falls back to the exact pre-token colour, so the family read is
+    # safe in either direction.
+    UNDERLINE_TOKEN = "input.underline"
+    UNDERLINE_FOCUSED_TOKEN = "input.underline.focused"
+    UNDERLINE_DISABLED_TOKEN = "input.underline.disabled"
 
     def __init__(
         self,
@@ -127,6 +144,7 @@ class CustomLineEdit(QWidget):
         underline_thickness: float | None = None,
         focused_underline_color: QColor | None = None,
         focused_underline_thickness: float | None = None,
+        disabled_underline_color: QColor | None = None,
         submit_preset: bool = False,
     ):
         super().__init__(parent)
@@ -137,6 +155,9 @@ class CustomLineEdit(QWidget):
         self._focused_underline_thickness = self._normalize_thickness(
             focused_underline_thickness
         )
+        #: A host may state the disabled colour outright; `None` keeps the field's own colour at
+        #: `DISABLED_UNDERLINE_ALPHA` (a grey line on every theme, no new palette key to forget).
+        self._disabled_underline_color = disabled_underline_color
 
         self._text = ""
         self._cursor = 0
@@ -212,9 +233,17 @@ class CustomLineEdit(QWidget):
         self.update()
 
     def _apply_theme_style(self):
-        text = self.theme_manager.get_color("dialog.text")
+        # The field's own family owns its text colour; before the token existed the field read
+        # ``dialog.text`` and a host could not restyle an input without repainting dialog bodies.
+        text = resolve_token(self, "input.text")
         apply_text_color(self, text)
         self.update()
+
+    def _on_token_overrides_changed(self) -> None:
+        # An ``input.text`` override has to reach the widget palette too, not
+        # only the paint pass (``_apply_theme_style`` is the one owner of it).
+        if hasattr(self, "theme_manager"):
+            self._apply_theme_style()
 
     def fontMetrics(self) -> QFontMetrics:  # noqa: N802
         return QFontMetrics(self.font())
@@ -510,6 +539,17 @@ class CustomLineEdit(QWidget):
     def focusedUnderlineThickness(self) -> float | None:  # noqa: N802
         return self._focused_underline_thickness
 
+    def setDisabledUnderlineColor(self, color: QColor | None) -> None:  # noqa: N802
+        """The underline a DISABLED field paints; ``None`` restores the field's own colour, dimmed."""
+        self._disabled_underline_color = color
+        self.setProperty("disabledUnderlineColor", color)
+        self.update()
+
+    set_disabled_underline_color = setDisabledUnderlineColor
+
+    def disabledUnderlineColor(self) -> QColor | None:  # noqa: N802
+        return self._disabled_underline_color
+
     # -- size hints ---------------------------------------------------------
 
     def minimumSizeHint(self) -> QSize:  # noqa: N802
@@ -533,6 +573,23 @@ class CustomLineEdit(QWidget):
         top = self._margins[1]
         bottom = self.height() - self._margins[3]
         return QRect(left, top, max(0, right - left), max(0, bottom - top))
+
+    def _disabled_underline_colour(self) -> QColor:
+        """The grey a disabled field draws its underline in: its own disabled text mixed into its own plate.
+
+        Both ends are the input family's own tokens now (`input.text.disabled` over `input.background`), so a host's
+        palette moves the line together with the field. The mix keeps the pre-token character of the line — a grey
+        *line*, not the full text grey — and this derivation is only reached by a palette that predates
+        `input.underline.disabled`: the shipped palettes paint that token directly (the owner's BRIDGE note in 867ae73).
+        """
+        plate = resolve_token(self, "input.background")
+        text = resolve_token(self, "input.text.disabled")
+        mix = max(0.0, min(1.0, float(self.DISABLED_UNDERLINE_MIX)))
+        return QColor(
+            int(round(plate.red() + (text.red() - plate.red()) * mix)),
+            int(round(plate.green() + (text.green() - plate.green()) * mix)),
+            int(round(plate.blue() + (text.blue() - plate.blue()) * mix)),
+        )
 
     def _clear_button_reserve(self) -> int:
         if not self._show_clear_button():
@@ -560,7 +617,10 @@ class CustomLineEdit(QWidget):
         radius = scaled_px(self.RADIUS)
         rounded = QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5)
 
-        bg = self.theme_manager.get_color("surface.background")
+        # The field plate is the input family's own token (a host may plate its
+        # inputs differently from its dialog surfaces); an instance override
+        # wins, so one field can plate itself without touching its siblings.
+        bg = resolve_token(self, "input.background")
         painter.setBrush(bg)
         painter.setPen(Qt.PenStyle.NoPen)
         painter.drawRoundedRect(rounded, radius, radius)
@@ -573,7 +633,7 @@ class CustomLineEdit(QWidget):
         self._paint_clear_button(painter)
 
         # Border + underline on top (flat cap, sub-pixel thin).
-        thin = QColor(self.theme_manager.get_color("input.border.thin"))
+        thin = QColor(resolve_token(self, "input.border.thin"))
         alpha = max(8, int(thin.alpha() * 0.66))
         thin.setAlpha(alpha)
         pen = QPen(thin)
@@ -583,26 +643,78 @@ class CustomLineEdit(QWidget):
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawRoundedRect(rounded, radius, radius)
 
-        if self.hasFocus():
-            cfg = UnderlineConfig(
-                color=(
-                    self._focused_underline_color
-                    or self.theme_manager.get_color("accent")
-                ),
-                alpha=120,
-                thickness=self._focused_underline_thickness or 1.5,
-                arc_radius=float(self.RADIUS),
-                vertical_offset=0.0,
-            )
+        # Underline state colour. A family token, when the palette defines it,
+        # owns the whole colour — alpha included — so a disabled field stops
+        # faking "dimmer" with transparency over a still-bright hue. Without
+        # the token each branch keeps the exact pre-token pixels; only then
+        # does the family prefix below have to fall back to the button colour.
+        focused = self.hasFocus()
+        # ``line_alpha is None`` means "the token owns its alpha"; every
+        # fallback keeps the pre-token fade.
+        line_color: QColor | None
+        line_alpha: int | None
+        if not self.isEnabled():
+            line_prefix: str | None = None
+            if self._disabled_underline_color is not None:
+                line_color, line_alpha = self._disabled_underline_color, None
+            else:
+                disabled = self._token_override(self.UNDERLINE_DISABLED_TOKEN)
+                if disabled is None:
+                    disabled = self.theme_manager.try_get_color(
+                        self.UNDERLINE_DISABLED_TOKEN
+                    )
+                if disabled is not None:
+                    line_color, line_alpha = disabled, None
+                else:
+                    line_color, line_alpha = self._disabled_underline_colour(), None
+            line_thickness = self._underline_thickness or 1.0
+        elif focused:
+            # The colour is always explicit here: the state fallback is the
+            # accent, never the family's plain underline.
+            line_prefix = None
+            if self._focused_underline_color is not None:
+                line_color, line_alpha = self._focused_underline_color, 120
+            else:
+                focused_token = self._token_override(self.UNDERLINE_FOCUSED_TOKEN)
+                if focused_token is None:
+                    focused_token = self.theme_manager.try_get_color(
+                        self.UNDERLINE_FOCUSED_TOKEN
+                    )
+                line_color = (
+                    focused_token
+                    if focused_token is not None
+                    else resolve_token(self, "accent")
+                )
+                line_alpha = None if focused_token is not None else 120
+            line_thickness = self._focused_underline_thickness or 1.5
         else:
-            cfg = UnderlineConfig(
-                color=self._underline_color,
-                alpha=60,
-                thickness=self._underline_thickness or 1.0,
-                arc_radius=float(self.RADIUS),
-                vertical_offset=0.0,
-            )
-        draw_bottom_underline(painter, rect, self.theme_manager, cfg)
+            line_prefix = "input"
+            # Priority: the colour a host set on this instance (constructor or
+            # setter) > this instance's token override > the family token; a
+            # ``None`` colour lets the underline painter resolve the token.
+            token = self._token_override(self.UNDERLINE_TOKEN)
+            if token is None:
+                token = self.theme_manager.try_get_color(self.UNDERLINE_TOKEN)
+            if self._underline_color is None and token is not None:
+                line_color, line_alpha = token, None
+            else:
+                line_color, line_alpha = self._underline_color, 60
+            line_thickness = self._underline_thickness or 1.0
+
+        cfg = UnderlineConfig(
+            color=line_color,
+            alpha=line_alpha,
+            thickness=line_thickness,
+            arc_radius=float(self.RADIUS),
+            vertical_offset=0.0,
+        )
+        draw_bottom_underline(
+            painter,
+            rect,
+            self.theme_manager,
+            cfg,
+            token_prefix=line_prefix,
+        )
         painter.end()
 
     def _paint_selection(self, painter: QPainter, rect: QRect) -> None:
@@ -622,28 +734,60 @@ class CustomLineEdit(QWidget):
         hi = max(lo, min(hi, len(shown)))
         x0 = start_x + fm.horizontalAdvance(shown[:lo])
         x1 = start_x + fm.horizontalAdvance(shown[:hi])
-        accent = QColor(self.theme_manager.get_color("accent"))
-        accent.setAlpha(90)
+        # The wash is the family's own token, which carries its own alpha (it composites over the plate, like
+        # `button.default.background`). A palette that predates it keeps the accent wash at the pre-token alpha;
+        # an instance override is consulted first either way.
+        wash = self._token_override("input.selection.background")
+        if wash is None:
+            wash = self.theme_manager.try_get_color("input.selection.background")
+        if wash is None:
+            wash = resolve_token(self, "accent")
+            wash.setAlpha(90)
+        else:
+            wash = QColor(wash)
         line = self._text_line_rect(rect)
-        painter.fillRect(QRect(int(x0), line.top(), int(x1 - x0), line.height()), accent)
+        painter.fillRect(QRect(int(x0), line.top(), int(x1 - x0), line.height()), wash)
+
+    def _text_colour(self, *, enabled: bool) -> QColor:
+        """The field's text ink: its own family's token, the disabled one when the field is off.
+
+        The disabled state reads `input.text.disabled` instead of fading `dialog.text` with alpha, so "not
+        editable" is a palette decision (a host can restyle it) rather than a paint trick. A palette without the
+        token keeps the pre-token alpha fade over the enabled ink.
+        """
+        if enabled:
+            return resolve_token(self, "input.text")
+        disabled = self._token_override("input.text.disabled")
+        if disabled is None:
+            disabled = self.theme_manager.try_get_color("input.text.disabled")
+        if disabled is not None:
+            return QColor(disabled)
+        colour = resolve_token(self, "input.text")
+        colour.setAlpha(130)
+        return colour
 
     def _paint_text(self, painter: QPainter, rect: QRect) -> None:
         fm = self.fontMetrics()
         shown = self._display_text_painted()
         if shown:
-            color = QColor(self.theme_manager.get_color("dialog.text"))
-            if not self.isEnabled():
-                color.setAlpha(130)
+            color = self._text_colour(enabled=self.isEnabled())
             painter.setFont(self.font())
             painter.setPen(color)
             start_x = self._text_start_x(rect)
             y = rect.top() + (rect.height() + fm.ascent() - fm.descent()) // 2
             painter.drawText(QPointF(start_x, y), shown)
         elif self._placeholder and not self._text and not self._read_only:
-            color = QColor(self.theme_manager.get_color("dialog.text"))
-            color.setAlpha(120)
+            placeholder = self._token_override("input.placeholder")
+            if placeholder is None:
+                placeholder = self.theme_manager.try_get_color("input.placeholder")
+            if placeholder is None:
+                # A palette without the token keeps the pre-token ink (the enabled colour, faded).
+                placeholder = resolve_token(self, "input.text")
+                placeholder.setAlpha(120)
+            else:
+                placeholder = QColor(placeholder)
             painter.setFont(self.font())
-            painter.setPen(color)
+            painter.setPen(placeholder)
             start_x = self._text_start_x(rect, for_width=fm.horizontalAdvance(self._placeholder))
             y = rect.top() + (rect.height() + fm.ascent() - fm.descent()) // 2
             painter.drawText(QPointF(start_x, y), self._placeholder)
@@ -658,7 +802,7 @@ class CustomLineEdit(QWidget):
         # Same basis as the painted text (see _paint_selection).
         shown = self._display_text_painted()
         cx = start_x + fm.horizontalAdvance(shown[: max(0, min(self._cursor, len(shown)))])
-        color = QColor(self.theme_manager.get_color("dialog.text"))
+        color = resolve_token(self, "input.text")
         line = self._text_line_rect(rect)
         painter.fillRect(
             QRect(int(cx), line.top(), max(1, scaled_px(1)), line.height()), color
@@ -670,8 +814,8 @@ class CustomLineEdit(QWidget):
         if not (self._clear_button_hover or self.hasFocus()):
             return
         btn = self._clear_button_rect()
-        accent = QColor(self.theme_manager.get_color("accent"))
-        ink = QColor(self.theme_manager.get_color("dialog.text"))
+        accent = resolve_token(self, "accent")
+        ink = resolve_token(self, "input.text")
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(Qt.PenStyle.NoPen)
         wash = QColor(accent)
@@ -1178,6 +1322,16 @@ class CustomLineEdit(QWidget):
         self.editingFinished.emit()
         self.update()
 
+    def changeEvent(self, event) -> None:  # noqa: N802
+        """Repaint on an enable/disable switch: the underline's strength is a function of it.
+
+        Qt repaints a styled widget on its palette change; this one paints itself, so the switch is stated here rather
+        than hoped for (owner, 2026-11-24: a disabled field kept the white underline of an editable one).
+        """
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.EnabledChange:
+            self.update()
+
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
         self._ensure_caret_visible()
@@ -1229,8 +1383,17 @@ CustomLineEdit.inspect_spec = InspectSpec(
         SpecField("underline_thickness", "underlineThickness"),
         SpecField("focused_underline_color", "focusedUnderlineColor"),
         SpecField("focused_underline_thickness", "focusedUnderlineThickness"),
+        SpecField("disabled_underline_color", "disabledUnderlineColor"),
     ),
-    token_family=("surface.background", "input.border.thin", "dialog.text", "accent"),
+    token_family=(
+        "input.background",
+        "input.border.thin",
+        "input.text",
+        "input.text.disabled",
+        "input.placeholder",
+        "input.selection.background",
+        "accent",
+    ),
     docs="docs/user/INPUTS_API.md",
 )
 

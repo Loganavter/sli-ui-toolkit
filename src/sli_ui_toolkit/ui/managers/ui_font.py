@@ -30,6 +30,7 @@ Host wiring (Improve-ImgSLI ``FontManager``)::
 
 from __future__ import annotations
 
+import logging
 import weakref
 from typing import Any, Optional
 
@@ -39,6 +40,8 @@ from PySide6.QtWidgets import QApplication, QWidget
 
 from sli_ui_toolkit.ui.managers.ui_metrics import UiMetrics
 from sli_ui_toolkit.ui.managers.ui_scale import UiScale
+
+_LOG = logging.getLogger(__name__)
 
 
 def _application_families() -> list[str]:
@@ -81,6 +84,8 @@ class UiFont(QObject):
         super().__init__()
         self._family_override: str | None = None
         self._event_filter_installed = False
+        #: name -> family, see `register_role`.
+        self._roles: dict[str, str] = {}
         # Live apply() wirings, keyed weakly by widget: re-applying to the
         # same widget first disconnects the previous resync instead of
         # stacking a duplicate (one font change then re-ran setFont N
@@ -150,6 +155,42 @@ class UiFont(QObject):
         # the ancestor chain, which may still hold the pre-apply face).
         return pin_font_size(font)
 
+    # -- font ROLES -----------------------------------------------------------------------------------------------
+    #
+    # A role is a NAME for a face ("mono") that a host registers once, so no call site has to carry a family string
+    # that may not exist on the machine: `ui_font(family="monospace")` resolves to the proportional UI face with
+    # byte-identical metrics on a host without that alias (measured 2026-12-02), i.e. a typo is silent. The registry
+    # validates at registration (`QFontInfo.exactMatch` / `fixedPitch`) and warns once, so the one place a face is
+    # named is also the one place a missing face is loud.
+
+    def register_role(self, name: str, family: str, *, require_fixed_pitch: bool = False) -> str:
+        """Register ``family`` under ``name`` and answer the family actually registered.
+
+        A family that does not resolve exactly is still registered (a host may know better than this process's font
+        database) but the mismatch is WARNED once, because the alternative is a silent proportional fallback painted
+        under a role whose whole purpose is a fixed-pitch column.
+        """
+        from PySide6.QtGui import QFontInfo
+
+        info = QFontInfo(QFont(family))
+        if not info.exactMatch():
+            _LOG.warning("font role %r: %r does not resolve exactly on this host (got %r) - it will paint as that",
+                         name, family, info.family())
+        elif require_fixed_pitch and not info.fixedPitch():
+            _LOG.warning("font role %r: %r resolves but is not fixed-pitch", name, family)
+        self._roles[str(name)] = str(family)
+        return str(family)
+
+    def role_family(self, name: str | None) -> str | None:
+        """The family registered under ``name``, or ``None`` when it is not a registered role."""
+        if not name:
+            return None
+        return self._roles.get(str(name))
+
+    def roles(self) -> dict[str, str]:
+        """A copy of the registry - for a host that wants to report what it registered."""
+        return dict(self._roles)
+
     def resolve(
         self,
         *,
@@ -174,7 +215,8 @@ class UiFont(QObject):
         scale = UiScale.get_instance()
         font = self.base_font()
         if family:
-            _set_ui_family(font, family, source=font)
+            # A registered ROLE resolves to its face here; anything else is a literal family and keeps working.
+            _set_ui_family(font, self._roles.get(str(family), family), source=font)
         if pixel_size is not None:
             font.setPixelSize(scale.scaled_px(pixel_size))
         elif point_size is not None:
@@ -214,11 +256,37 @@ class UiFont(QObject):
         return self.resolve(**kwargs)
 
     def paint_font(self, widget: QWidget | None = None, **overrides) -> QFont:
-        """Font for custom painters: UI family + size/weight hints from a widget."""
+        """Font for custom painters: UI family + size/weight hints from a widget.
+
+        A widget whose font came from `apply()` already carries a SCALED size, so its size is preserved instead of
+        being multiplied by the factor a second time (`_applied_size_matches`). A caller's explicit
+        `pixel_size=`/`point_size=` is design space and still wins - it goes through `rebase()` as before.
+        """
         source = widget.font() if widget is not None else None
         merged = dict(overrides)
         if widget is not None and bool(widget.property("sliBold")):
             merged["bold"] = True
+        if (
+            source is not None
+            and "pixel_size" not in merged
+            and "point_size" not in merged
+            and _applied_size_matches(widget, source)
+        ):
+            font = rebase_family(source)
+            for key in ("bold", "italic", "underline", "strike_out", "weight"):
+                if key in merged:
+                    value = merged[key]
+                    if key == "bold":
+                        font.setBold(bool(value))
+                    elif key == "italic":
+                        font.setItalic(bool(value))
+                    elif key == "underline":
+                        font.setUnderline(bool(value))
+                    elif key == "strike_out":
+                        font.setStrikeOut(bool(value))
+                    else:
+                        font.setWeight(QFont.Weight(int(value)))
+            return pin_font_size(font)
         return self.rebase(source, **merged)
 
     def apply(self, widget: QWidget, **overrides) -> QFont:
@@ -252,6 +320,7 @@ class UiFont(QObject):
         instead of being kept alive by the singleton's own signal."""
         font = self.resolve(**overrides)
         widget.setFont(font)
+        _record_applied_size(widget, overrides)
 
         self._disconnect_apply(widget)
         ref = weakref.ref(widget)
@@ -270,6 +339,7 @@ class UiFont(QObject):
                 connections.clear()
                 return
             target.setFont(self.resolve(**overrides))
+            _record_applied_size(target, overrides)
 
         connections.append(
             (self.font_changed, self.font_changed.connect(_resync))
@@ -363,6 +433,49 @@ def pin_font_size(font: QFont) -> QFont:
     elif font.pointSizeF() > 0:
         font.setPointSizeF(font.pointSizeF())
     return font
+
+
+#: Dynamic widget property recording what `apply()` last resolved, as ``("px"|"pt", design_value)``.
+#:
+#: `apply()` writes a *resolved* (already scaled) font onto the widget, while `rebase()`/`paint_font()` treat a
+#: source size as DESIGN space and multiply it by the factor again - so a painter measuring an applied widget used
+#: to see the size twice (measured 2026-11-24: a toolkit `Button` applied with `pixel_size=12` painted at 27 px at
+#: factor 1.5 and 48 px at 2.0, i.e. squared; the process tab strip then needed 1475 px at 2.0 instead of ~886).
+#: The marker lets `paint_font()` tell the two apart WITHOUT changing `apply()`'s contract, and it self-validates:
+#: if someone later sets a different font on the widget, the recorded value no longer matches the live size and
+#: the design-space path is used again.
+APPLIED_SIZE_PROPERTY = "sliAppliedSize"
+
+
+def _record_applied_size(widget, overrides) -> None:
+    """Remember the design size `apply()` resolved onto ``widget`` (no size override -> no marker)."""
+    pixel_size = overrides.get("pixel_size")
+    point_size = overrides.get("point_size")
+    if pixel_size is not None:
+        widget.setProperty(APPLIED_SIZE_PROPERTY, ("px", int(pixel_size)))
+    elif point_size is not None:
+        widget.setProperty(APPLIED_SIZE_PROPERTY, ("pt", float(point_size)))
+    else:
+        try:
+            widget.setProperty(APPLIED_SIZE_PROPERTY, None)
+        except Exception:
+            pass
+
+
+def _applied_size_matches(widget, font: QFont) -> bool:
+    """True when ``font`` is exactly what `apply()` resolved for this widget (so its size is already scaled)."""
+    if widget is None or font is None:
+        return False
+    marker = widget.property(APPLIED_SIZE_PROPERTY)
+    if not isinstance(marker, (tuple, list)) or len(marker) != 2:
+        return False
+    kind, value = marker
+    scale = UiScale.get_instance()
+    if kind == "px":
+        return font.pixelSize() > 0 and font.pixelSize() == scale.scaled_px(int(value))
+    if kind == "pt":
+        return font.pointSizeF() > 0 and abs(font.pointSizeF() - float(value) * scale.factor()) < 0.01
+    return False
 
 
 def ui_font(**overrides) -> QFont:

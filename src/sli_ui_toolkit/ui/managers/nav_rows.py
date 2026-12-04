@@ -16,8 +16,32 @@ from __future__ import annotations
 from collections.abc import Iterable
 
 import shiboken6
-from PySide6.QtCore import QPoint
+from PySide6.QtCore import QPoint, Qt
 from PySide6.QtWidgets import QWidget
+
+
+def accepts_keyboard_focus(widget: QWidget) -> bool:
+    """Whether *widget* may take part in keyboard navigation.
+
+    One rule for every candidate filter (row sections, click realign, flyout
+    leaves): an enabled, not-explicitly-hidden widget whose focus policy
+    carries ``TabFocus``. ``StrongFocus`` and ``WheelFocus`` both carry it;
+    ``ClickFocus`` and ``NoFocus`` do not, so a pointer-only control stays
+    invisible to the arrow ring. ``isHidden()`` (not ``isVisible()``) is the
+    right test here: a child of a not-yet-shown flyout is not visible but has
+    not been hidden, and must still count as navigable content.
+
+    Never raises: navigation runs from an application-wide event filter, so a
+    widget whose C++ side was torn down mid-walk must not take arrows down.
+    """
+    try:
+        return (
+            widget.isEnabled()
+            and not widget.isHidden()
+            and bool(widget.focusPolicy() & Qt.FocusPolicy.TabFocus)
+        )
+    except RuntimeError:
+        return False
 
 
 def group_visual_rows(
@@ -77,4 +101,4 @@ def group_visual_rows(
     return rows
 
 
-__all__ = ["group_visual_rows"]
+__all__ = ["accepts_keyboard_focus", "group_visual_rows"]

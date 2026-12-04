@@ -77,6 +77,15 @@ the user enters it, arrows navigate the ring.
   Left/Right must stay cursor movement — value-stepping there uses
   PageUp/PageDown instead, which nothing else claims (so SpinBox does not
   implement `is_editing()` for the arrow gate).
+- `Stepper` (`ui/widgets/atomic/stepper.py`) and `TimeLineEdit`
+  (`ui/widgets/atomic/time_line_edit.py`): same typed-field shape as
+  `SpinBox` — Up/Down `event.ignore()`, PageUp/PageDown step. Both are typed
+  fields (digits / `HH:mm`), so Left/Right stay caret movement and no edit
+  mode is invented; they repeated the old SpinBox bug until
+  `tests/test_value_control_edit_contract.py`'s keyboard-step scan caught
+  them. Any value control must declare one of the two shapes (§1.1's edit mode
+  or this typed-field one) and register it in
+  `tests/value_controls_allowlist.py`.
 
 **Negative example (fixed, kept here as the cautionary case):** `SpinBox`
 used to unconditionally `setValue()` + `event.accept()` on Up/Down, with no
@@ -120,6 +129,31 @@ register_navigation(page)
 place every nav-participating widget in the app answers "do you have
 navigation?" the same way.
 
+#### (A.1) What counts as a row, and what happens to an empty one
+
+A row is anything the walk can land in: a container **or the control itself**. Both are legal, and the section treats
+them the same:
+
+- a row that IS a control (`inputFileText`, a checkbox plate) is a focusable member of its own row —
+  `ToolbarRowsSection._focusable()` includes the row when `accepts_keyboard_focus(row)` is true. Declaring a bare
+  `QLineEdit` as a row needs no wrapper;
+- a row with **no** focusable member (a label plate, a stage whose controls are all hidden) is never the end of the
+  section: Down/Up step over it to the next row that has something, and only then yield at the section's edge.
+
+Why this is written down: a page declared its regions visually, seven of them were the control itself and two were
+empty plates. `findChildren()` saw nothing in the first, `_focus_slot` failed on the second, and in both cases the
+manager handed the key to the NEXT SECTION — Down skipped seventeen rows and trapped in the footer. A per-hop test
+cannot see that; assert the ordered walk (`tests/test_toolbar_rows_section.py` has both red-before cases).
+
+#### (A.2) A read-only document yields Up/Down
+
+A read-only text surface (`QTextEdit`/`QPlainTextEdit` with `setReadOnly(True)`) is **not** a vertical arrow sink: its
+`keyPressEvent` accepts Down to move the caret, so a focused log or document would keep every Up/Down and the pane
+could only be left with Tab — while its own accessible description promises "Up/Down leave the pane". The section
+refuses to hand such a widget Up/Down (`_widget_handles`), so they walk the rows; PageUp/PageDown/Home/End still belong
+to the document, and Left/Right keep the caret (they are useful inside a field).
+`tests/test_toolbar_rows_section.py::test_a_read_only_document_does_not_swallow_up_and_down` is the red-before case.
+
 ### (B) "What is the app shell's fixed section registration order?"
 
 Not a per-page pattern — a single, one-time, ordered manifest for the
@@ -132,8 +166,11 @@ and have startup call that one function instead of several separate
 ### (C) "When may this control consume an arrow key itself?"
 
 Not a registration problem — see §1. New widgets with in-widget arrow-key
-behavior should follow the `Slider`/`ComboBox`/`SpinBox` pattern above and
-add a case to `tests/test_nav_arrow_key_contract.py`.
+behavior should follow the `Slider`/`ComboBox`/`SpinBox` pattern above; a value
+control `keyPressEvent` that steps a value is caught by
+`tests/test_value_control_edit_contract.py`'s scan and must declare a shape in
+`tests/value_controls_allowlist.py`, which is what
+`tests/test_nav_arrow_key_contract.py` derives its cases from.
 
 ### (D) Flyout side and focus — declarative, no 40+ lines
 
@@ -153,7 +190,7 @@ bind_flyout(btn, flyout, side="above")               # just side routing
 bind_auto_preview(btn, flyout, side="above")         # + hover/focus/Enter/Esc auto
 ```
 
-`BaseFlyout` reads `_nav_side`, `_nearest_focus`, `_nav_exit` (`lifecycle.py:270`, `widget.py:324`). `bind_flyout` sets `NavigationManager._flyout_side` + `FlyoutManager.link`; `bind_auto_preview` installs a single `eventFilter` on the anchor for preview (hover→`grab=False`, Enter/click→`grab=True`).
+`NavigationManager` reads the class attribute `_nav_side` (`ui/managers/navigation_manager.py:638`); `BaseFlyout` reads `_nearest_focus` (`ui/widgets/composite/base_flyout/lifecycle.py:465`) and `_nav_exit` (`ui/widgets/composite/base_flyout/widget.py:415`). `bind_flyout` sets `NavigationManager._flyout_side` + `FlyoutManager.link`; `bind_auto_preview` installs a single `eventFilter` on the anchor for preview (hover→`grab=False`, Enter/click→`grab=True`).
 
 ### (E) Any container — zero-config rows
 
@@ -167,7 +204,7 @@ auto_navigation(calendar_widget)  # finds StrongFocus, clusters by y into rows, 
 declare_navigation_rows(owner, [row1, row2, row3], tag="my-panel")
 ```
 
-Replaces `calendar_manager`/`checkbox_manager` — one generic `AutoNavigationSection` (`navigation_sections.py:413`) instead of 100 managers. For `IconList` use `IconListNavSection` directly.
+Replaces `calendar_manager`/`checkbox_manager` — one generic `AutoNavigationSection` (`ui/managers/navigation_sections.py:548`) instead of 100 managers. For `IconList` use `IconListNavSection` directly.
 
 ## 3. Contract test: `assert_yields_arrows_when_idle`
 
@@ -175,15 +212,17 @@ Replaces `calendar_manager`/`checkbox_manager` — one generic `AutoNavigationSe
 constructs a fresh widget and asserts the arrows are left unaccepted
 (`event.isAccepted()` is `False`) in its idle state, using the same
 trial-dispatch technique `ToolbarRowsSection._widget_handles` uses at
-runtime. Add your widget to `tests/test_nav_arrow_key_contract.py` (or a
-dedicated widget test module, wiring in the same helper) whenever you add
-or touch a `keyPressEvent` override that mentions Up/Down or Left/Right —
-this is what would have caught `SpinBox`'s bug before it shipped. A
-value control that implements the value-edit contract (§1.1) must leave
-**all four** arrows unaccepted while idle (`Slider` has its own
-Left/Right case in that module); `tests/test_slider_edit_mode.py` drives
-the full Enter/arrows/WASD/Enter, Esc and configurable-affordance contract
-against real widgets.
+runtime. `tests/test_nav_arrow_key_contract.py` derives its cases from the
+registries in `tests/value_controls_allowlist.py`, so a value control is
+covered there the moment it declares its shape in that registry — this is what
+would have caught `SpinBox`'s bug before it shipped, and what now catches a
+subclass that inherits the machinery (or writes its own `keyPressEvent`
+stepping). A value control that implements the value-edit contract (§1.1) must
+leave **all four** arrows unaccepted while idle (`Slider` has its own
+Left/Right case in that module); a typed-field control (§1.1, `SpinBox` shape)
+leaves Up/Down unaccepted and steps with PageUp/PageDown.
+`tests/test_slider_edit_mode.py` drives the full Enter/arrows/WASD/Enter, Esc
+and configurable-affordance contract against real widgets.
 
 ## 4. Modal sections — overlays that own the keyboard
 
@@ -229,7 +268,60 @@ lookup (`_modal_ceiling`), effective-index resolution
 (`_reclaim_modal_focus`) are private manager internals. Behaviour with no modal
 section registered is unchanged.
 
-## 5. Checklists
+## 5. Nested sub-sections — a grid in one row slot
+
+Sometimes one vertical slot of a row section is not a row: BlinkTable's
+recent-colours picker has a 2-D chip grid between its toolbar rows
+(`src/ui/widgets/color/recents_nav.py`). Registering the grid as a second
+section cannot express that. `NavigationManager` only knows section order, so
+when the grid declines a vertical key at its edge the key goes to the adjacent
+*section* (`_neighbor` → that section's `focus_first`/`focus_last`), i.e. the
+picker's outer edge instead of the row above/below.
+
+Declare the grid as a **sub-section of the row section**:
+
+```python
+from sli_ui_toolkit.ui.managers.navigation_sections import (
+    AutoNavigationSection, ToolbarRowsSection,
+)
+
+rows = [search_row, filter_row, chips_row, footer_row]
+section = ToolbarRowsSection(lambda: rows)
+section.add_sub_section(
+    2,  # chips_row's slot: 0-based index into the visible rows
+    AutoNavigationSection(chips_row, yield_at_edges=True),
+)
+NavigationManager.get_instance().register(owner, section)
+```
+
+Semantics (the rationale is the `navigation_sections` module docstring's
+"Nested sub-sections" design note):
+
+- the sub-section *replaces* its row in the vertical walk, so its top/bottom
+  edges land on the rows at `index - 1` / `index + 1`; only at the ends of the
+  parent's sequence does the key yield out of the section;
+- the parent owns the nested widgets, so **do not register** the nested
+  section. One graph node means `_neighbor`, the modal ceiling and the
+  flyout-owner path cannot be reached through the grid; re-adding a section on
+  the same index replaces the slot's section;
+- Left/Right inside the nested section never fall through to the parent's
+  x-walk; a declined horizontal key there is consumed (a flat x-sort of a
+  grid's cells would make Right at the last column step to the next grid
+  *row*);
+- the nested section must **decline** Up/Down at the edges where the parent
+  resumes. `ToolbarRowsSection` and `IconListNavSection` already do;
+  `AutoNavigationSection` consumes its edges by default (a standalone dialog
+  must not leak keys to a section behind it), so pass `yield_at_edges=True`
+  when nesting it;
+- the parent's `extra_keys` is the union of its own and the nested sections',
+  so a nested section that wants `Enter`/`Escape` still receives them;
+- the row index addresses the live `_rows()` list (visible rows, visual
+  order): hide a row above the slot and the index shifts, so register against
+  the layout you actually show;
+- a section with no sub-sections behaves exactly as before — the row walk,
+  edge yields and `focus_first`/`focus_last`/`focus_nearest` are unchanged.
+
+## 6. Checklists
 
 **Adding a new widget with its own arrow-key handling:**
 
@@ -243,6 +335,10 @@ section registered is unchanged.
       PageUp/PageDown or another key instead, see `SpinBox`).
 - [ ] Add a case to `tests/test_nav_arrow_key_contract.py` using
       `assert_yields_arrows_when_idle` (value controls: all four arrows).
+      Value controls are covered by derivation instead of a hand-written case:
+      declare the shape in `tests/value_controls_allowlist.py`
+      (`VALUE_CONTROLS` for edit mode, `KEYBOARD_STEP_CONTROLS` for
+      PageUp/PageDown) — the AST scan fails until you do.
 
 **Adding a new navigable page/toolbar:**
 
@@ -254,6 +350,16 @@ section registered is unchanged.
       contributor that adds widgets straight to a layout without going
       through the builder is invisible to keyboard navigation.
 
+**Nesting a grid or list inside a row slot (§5):**
+
+- [ ] Call `section.add_sub_section(row_index, nested)` on the **registered**
+      row section; do not register `nested` separately.
+- [ ] Make `nested` decline Up/Down at its edges (`AutoNavigationSection`
+      needs `yield_at_edges=True`; the row/icon-list sections already yield).
+- [ ] Prove the slot's vertical edges land on the neighbouring rows and that
+      Left/Right at the nested section's edge cannot reach the parent's
+      x-walk — `tests/test_nav_nested_section.py` is the worked example.
+
 **Adding a modal overlay section:**
 
 - [ ] Declare `modal` (property) returning `True` while the overlay is up,
@@ -261,3 +367,26 @@ section registered is unchanged.
       focus-reclaim has somewhere to go.
 - [ ] Register it so anything that must stay reachable above it (a flyout
       opened from inside) is registered *after* it.
+
+## 18. Widget key maps (2026-12-04)
+
+Every widget below is a leaf of the same graph: arrows are the manager's unless the widget has a documented mode,
+activation is Space/Return/Enter only, and arrival is never activation. The ring is the shared `FocusLayer` /
+`paint_focus_ring`, painted for keyboard focus only.
+
+| widget | arrows | other keys | notes |
+|---|---|---|---|
+| `Button` + subclasses (`CheckBox`, `RadioButton`, tab buttons, menu rows) | — (yield) | Space / Return / Enter activate; auto-repeat suppressed | `buttons/events.py` |
+| `DeckTile` / `TileDeck` | Left/Right inside a row, Up/Down to the x-nearest tile of the next row, Home/End; rail Up/Down, Left into the stage, Right back | Space/Return/Enter open; Escape closes | `composite/deck/deck.py` |
+| `TextListWidget` | Up/Down (+Shift extends), Home/End, PageUp/PageDown by a visible page; Up ignored at the first row | Ctrl+A, Escape | `composite/text_list_widget.py` |
+| `ContextMenu` | Up/Down (wrap), Home/End, PageUp/PageDown | Enter activates, Escape closes, first-letter type-ahead (600 ms two-letter prefix) | `composite/context_menu/menu.py` |
+| `TopTabBar` | Left/Right move the cursor without activating, Home/End | Return/Enter/Space activate, Delete/Backspace request close | `composite/top_tab_bar/` |
+| `CalendarWidget` | arrows by day, PageUp/PageDown by month, Home/End to the week edge | Enter/Space select | `composite/calendar_widget/` |
+| `ListPanel` | Up/Down/Home/End/PageUp/PageDown over focusable host rows; ignored when there are none | Enter/Space activate through the click path | `composite/list_panel/` |
+| `DropZoneLabel` | — | Enter/Space emit `activated` | `atomic/drop_zone_label.py` |
+| `CustomerTitleBar` window controls | Left/Right via the title bar | Enter/Space activate | `windows/custom_title_bar/` |
+| `Slider` / `Switch` / `SpinBox` / `ComboBox` / `Timeline` | see §1.1 and their own docs | Enter enters edit mode where one exists | unchanged |
+
+Discovery rule: `nav_rows.accepts_keyboard_focus(widget)` — enabled, not explicitly hidden, and
+`focusPolicy() & TabFocus` — is the single predicate used by the row/auto/icon sections, click realign, the
+flyout's leaf filters and its own internal arrow walk. `ClickFocus` and `NoFocus` stay out of the arrow ring.

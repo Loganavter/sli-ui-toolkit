@@ -6,10 +6,10 @@ from PySide6.QtGui import QColor
 from sli_ui_toolkit.ui.widgets.composite.calendar_widget.day_button import CalendarDayButton
 
 
-def test_calendar_day_button_does_not_take_focus(qapp):
+def test_calendar_day_button_takes_keyboard_focus(qapp):
     button = CalendarDayButton()
 
-    assert button.focusPolicy() == Qt.FocusPolicy.NoFocus
+    assert button.focusPolicy() == Qt.FocusPolicy.StrongFocus
 
 
 def test_calendar_day_button_starts_ripple_on_press(qtbot):

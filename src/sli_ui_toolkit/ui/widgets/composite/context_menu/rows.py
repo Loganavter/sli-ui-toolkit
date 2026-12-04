@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 
-from PySide6.QtCore import QPointF, QRect, QRectF, QSize, Qt
+from PySide6.QtCore import QPointF, QRect, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QBrush, QColor, QFontMetrics, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget
 
@@ -86,7 +86,8 @@ class SectionTitleRow(QWidget):
 
     def paintEvent(self, event):  # noqa: N802 - Qt API
         painter = QPainter(self)
-        painter.setPen(QPen(ThemeManager.get_instance().get_color("dialog.text")))
+        # The section title sits on the menu card, so it reads the menu family's ink.
+        painter.setPen(QPen(ThemeManager.get_instance().get_color("menu.text")))
         painter.setFont(ui_font(pixel_size=self.TITLE_PIXEL_SIZE, bold=True))
         painter.drawText(
             self.rect().adjusted(scaled_px(12), 0, -scaled_px(12), 0),
@@ -115,6 +116,7 @@ class _RowBgLayer(Layer):
         states = ctx.effective_states
         return (
             widget._submenu_open
+            or getattr(widget, "_pulse", False)
             or widget.isChecked()
             or ButtonState.HOVERED in states
             or ButtonState.PRESSED in states
@@ -126,7 +128,9 @@ class _RowBgLayer(Layer):
         p = ctx.painter
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QBrush(tm.get_color("list_item.background.hover")))
+        # The menu family owns its own one-step hover plate (`menu.background.hover`, the value these rows used to
+        # borrow from `list_item.background.hover`), so a host that restyles menus leaves list rows alone.
+        p.setBrush(QBrush(tm.get_color("menu.background.hover")))
         pos = getattr(widget, "position", "middle")
         if pos == "middle":
             p.drawRoundedRect(rect, self.INNER_R, self.INNER_R)
@@ -173,12 +177,12 @@ class _RowContentLayer(Layer):
 
         if widget._danger and not disabled:
             text_color = _DANGER_COLOR
+        elif disabled:
+            # The menu family owns its disabled ink; the row chrome (icon, chevron) still fades through the layer
+            # opacity, so a disabled row dims as one plate instead of a grey label on full-strength chrome.
+            text_color = tm.get_color("menu.text.disabled")
         else:
-            text_color = tm.get_color("dialog.text")
-
-        if disabled:
-            p.save()
-            p.setOpacity(self._DISABLED_OPACITY)
+            text_color = tm.get_color("menu.text")
 
         x = widget._check_gutter
         if widget._icon_source is not None:
@@ -188,12 +192,17 @@ class _RowContentLayer(Layer):
             # before it is shown on a screen, so a pixmap cached at construction
             # would carry the application ratio (2.0 on a 125 % Wayland session
             # while the window paints at 1.25) and be resampled by 0.625.
+            if disabled:
+                p.save()
+                p.setOpacity(self._DISABLED_OPACITY)
             p.drawPixmap(
                 icon_rect,
                 normalized_icon_pixmap(
                     widget._icon_source, icon_size, dpr=painter_dpr(p)
                 ),
             )
+            if disabled:
+                p.restore()
             x += icon_size + scaled_px(8)
 
         p.setPen(QPen(text_color))
@@ -248,9 +257,6 @@ class _RowContentLayer(Layer):
                 )
             )
 
-        if disabled:
-            p.restore()
-
 
 class ContextMenuRow(Button):
     ROW_HEIGHT = 32
@@ -292,6 +298,10 @@ class ContextMenuRow(Button):
         elif self._has_children:
             self._trailing_width = scaled_px(20)
         self._submenu_open = False
+        # Transient attention flash requested through ``pulse()`` (MenuStrip
+        # reveal). Painted by ``_RowBgLayer`` exactly like a hover background.
+        self._pulse = False
+        self._pulse_timer: QTimer | None = None
         self._has_text = bool(self._text)
         self.position = "only"
         self.action_id = action.action_id
@@ -348,6 +358,28 @@ class ContextMenuRow(Button):
                 self.action_id,
                 bool(is_open),
             )
+        self.update()
+
+    def pulse(self, duration_ms: int = 480) -> None:
+        """Flash the row's hover background once, then fade back.
+
+        The cue ``MenuStrip.reveal`` leaves on the row it points at; it never
+        changes the row's state, so a later click/Enter behaves normally. The
+        timer is parented to the row, so a menu closing mid-flash cannot leave
+        a callback on a dead widget.
+        """
+        self._pulse = True
+        self.update()
+        timer = self._pulse_timer
+        if timer is None:
+            timer = QTimer(self)
+            timer.setSingleShot(True)
+            timer.timeout.connect(self._end_pulse)
+            self._pulse_timer = timer
+        timer.start(max(1, int(duration_ms)))
+
+    def _end_pulse(self) -> None:
+        self._pulse = False
         self.update()
 
     def enterEvent(self, event):  # noqa: N802 - Qt API

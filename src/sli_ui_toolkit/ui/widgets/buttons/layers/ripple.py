@@ -35,6 +35,7 @@ from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 
 from ..context import DrawContext
 from ._base import Layer
+from .background import rounded_rect_path
 
 
 #: Material 3 ripple phases (Compose `RippleAnimation`, Flutter `InkRipple`):
@@ -322,30 +323,8 @@ class RippleLayer(Layer):
 
         p = ctx.painter
         p.save()
-        clip = QPainterPath()
-        radius_corner = max(0, ctx.corner_radius - 1)
-        clip.addRoundedRect(
-            ctx.rect.adjusted(1.0, 1.0, -1.0, -1.0),
-            radius_corner,
-            radius_corner,
-        )
-        p.setClipPath(clip)
-        if ctx.region_rect is not None:
-            if _region_group(ctx) is not None:
-                # Unite over the whole group — covers layout gaps inside the
-                # shared capsule. Hairline fill-path overlap stays for
-                # ungrouped abutting regions below.
-                group_clip = QPainterPath()
-                group_clip.addRect(radius_rect)
-                p.setClipPath(group_clip, Qt.ClipOperation.IntersectClip)
-            else:
-                # Use effective_fill_path (not effective_path) — same hairline
-                # overlap fix as BackgroundLayer: clipping to the exact
-                # hit-test rect leaves a visible antialiased seam against the
-                # neighboring region when the split boundary isn't pixel-aligned
-                # (e.g. 0.33/0.66 fractional weights).
-                p.setClipPath(ctx.effective_fill_path, Qt.ClipOperation.IntersectClip)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setClipPath(_ripple_clip_path(ctx))
         p.setPen(Qt.PenStyle.NoPen)
 
         if ripple.color_from is not None and ripple.color_to is not None:
@@ -371,6 +350,89 @@ class RippleLayer(Layer):
                 p.drawEllipse(center, radius, radius)
 
         p.restore()
+
+
+def _ripple_clip_path(ctx: DrawContext) -> QPainterPath:
+    """The path the ripple is clipped to — the same shape the background fills.
+
+    A ripple used to be clipped to the widget's uniform ``corner_radius`` plus
+    the region's plain rect, so on a region that declares its own
+    ``corner_radii`` (the row's "..." plate) the wave painted the region's
+    square corners where the background had already rounded them away
+    (owner 2026-12-02: "не всегда равен фактической площади кнопки ... не
+    учитывает скругление"). The shape now follows the same decision order as
+    ``BackgroundLayer.draw``: the widget capsule, then the region's own rounded
+    rect when it has ``corner_radii``, else its ``path_fn`` path, else the
+    fill-only path (hairline-overlap fix against abutting siblings), else the
+    plain rect. Geometry of the wave itself is untouched.
+    """
+    outer = _widget_clip_path(ctx)
+    region_clip = _region_clip_path(ctx)
+    if region_clip is None:
+        return outer
+    return outer.intersected(region_clip)
+
+
+def _widget_clip_path(ctx: DrawContext) -> QPainterPath:
+    """The widget capsule, inset past the border stroke.
+
+    ``BorderLayer`` strokes ON the widget rect and paints before the ripple, so
+    a full-bleed clip would tint the border. The inset shrinks the corner radii
+    by the same amount — the inset of a rounded rect with radius r has r - 1 —
+    which keeps per-corner radii (``corner_radii``) honest instead of falling
+    back to the uniform ``corner_radius``.
+    """
+    inset = 1
+    rect = ctx.rect.adjusted(inset, inset, -inset, -inset)
+    tl, tr, br, bl = (max(0, int(r) - inset) for r in ctx.corner_radii)
+    if ctx.is_footer:
+        return rounded_rect_path(rect, (0, 0, br, bl))
+    return rounded_rect_path(rect, (tl, tr, br, bl))
+
+
+def _region_clip_path(ctx: DrawContext) -> QPainterPath | None:
+    """Clip contributed by the scoped region, or ``None`` when the capsule is enough."""
+    region_rect = ctx.region_rect
+    if region_rect is None:
+        return None
+    # A grouped ripple is painted once over the united group rect (it covers
+    # layout gaps between siblings by design), so it clips to that rect, not to
+    # one member's plate. When the group IS the widget, the capsule above
+    # already states the shape — a plain rect here would square its corners.
+    if _region_group(ctx) is not None:
+        group_rect = ctx.effective_ripple_rect
+        if group_rect == ctx.rect:
+            return None
+        path = QPainterPath()
+        path.addRect(group_rect)
+        return path
+    if ctx.region_corner_radii is not None:
+        return rounded_rect_path(region_rect, ctx.region_corner_radii)
+    if _region_has_path_fn(ctx):
+        # effective_fill_path == the path_fn path for a path region.
+        return QPainterPath(ctx.effective_fill_path)
+    # A plain region covering the whole widget has no shape of its own; its
+    # rect fill would square off the capsule's rounded corners.
+    if region_rect == ctx.rect:
+        return None
+    # effective_fill_path (not effective_path) keeps the hairline-overlap fix
+    # from BackgroundLayer against fractional split boundaries.
+    return ctx.effective_fill_path
+
+
+def _region_has_path_fn(ctx: DrawContext) -> bool:
+    if ctx.region_id is None:
+        return False
+    controller = getattr(ctx.widget, "_controller", None)
+    regions = (
+        controller.regions
+        if controller is not None
+        else getattr(ctx.widget, "_regions", [])
+    )
+    for region in regions:
+        if region.id == ctx.region_id:
+            return getattr(region, "path_fn", None) is not None
+    return False
 
 
 def _ripple_for(ctx: DrawContext) -> RippleEffect | None:

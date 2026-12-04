@@ -134,6 +134,8 @@ Examples:
 - `SidebarDialogShell`
 - `MarkdownHelpDialog`
 - `ProcessConsoleWidget`
+- `MenuStrip`, which owns the title-bar trigger buttons and opens each menu's
+  `ContextMenu` below its own trigger, reusing the `ContextMenuEntry` models
 - `AdaptiveTabStrip`, which owns tab painting, add/close controls, and
   adaptive close-button layout while the host owns document/session lifecycle
 
@@ -253,11 +255,6 @@ Current split:
   Search and ranking helpers.
 - `_models.py`
   Small internal item model.
-- `capabilities/`
-  ComboBox-specific composable gesture/interaction behavior (e.g.
-  `GearDragCapability`, the press-hold/drag-to-scrub gesture), attached via
-  the `Button.attach_capability()` `ComboBox` inherits. Mirrors
-  `buttons/capabilities/` (`ButtonCapability`, `LongPressCapability`).
 - `scrollable_combobox.py`
   Separate lightweight widget with different behavior.
 
@@ -287,7 +284,10 @@ Typical examples:
 
 - underline drawing;
 - shadow drawing;
-- overlay geometry calculations.
+- overlay geometry calculations;
+- the opt-in mixins widget classes adopt (`WheelScrollPolicyMixin`,
+  `TokenOverrideMixin` — per-instance colour overrides plus the
+  `resolve_token(widget, key)` lookup every adopted painter reads through).
 
 ### `ui/managers/`
 

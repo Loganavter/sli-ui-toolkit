@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from typing import Callable, Iterable, Literal
 
 logger = logging.getLogger(__name__)
@@ -20,6 +21,7 @@ from sli_ui_toolkit.ui.popup_surface import (
     bind_popup_transient_parent,
     configure_popup_widget,
     popup_contains_global,
+    warn_popup_mode_with_qrhi_widgets,
 )
 from sli_ui_toolkit.ui.managers.ui_metrics import (
     AXIS_FONT,
@@ -50,6 +52,17 @@ def _ctx_menu_debug(message: str, *args) -> None:
     """Env-gated context-menu trace line (already carries its ``[ctx-menu]`` prefix)."""
     if _ctx_menu_debug_enabled():
         logger.debug(message, *args)
+
+
+#: Qt's own type-ahead rule (``QMenu``): two identical letters within this window mean a two-letter prefix.
+TYPEAHEAD_PREFIX_WINDOW_MS = 600
+
+
+def _current_focus_reason() -> Qt.FocusReason:
+    """Focus reason for programmatic row moves — the central policy, never a literal (NAVIGATION.md §1)."""
+    from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
+
+    return NavigationManager.get_instance().current_focus_reason()
 
 
 class ContextMenu(BaseFlyout):
@@ -127,6 +140,10 @@ class ContextMenu(BaseFlyout):
         super().__init__(parent, attach_overlay=not (self._surface == "popup"))
         self._on_triggered = on_triggered
         self._rows: list[ContextMenuRow] = []
+        # Type-ahead: the last single letter and when it was typed. Only a REPEAT of that letter inside the window
+        # becomes a two-letter prefix; a two-letter search clears the state so a third letter starts fresh.
+        self._typeahead_char: str | None = None
+        self._typeahead_at = 0.0
         # Menus must not steal window activation (Wayland / QRhi).
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -155,6 +172,17 @@ class ContextMenu(BaseFlyout):
 
     def is_popup_surface(self) -> bool:
         return self._surface == "popup"
+
+    def _warn_popup_qrhi_coexistence(self) -> None:
+        """Report a host window that owns QRhiWidgets when opening as a popup.
+
+        Popup mode next to a QRhiWidget breaks the host window's compositing
+        on Wayland/XWayland with NVIDIA (see ``ui/popup_surface.py``). Warning
+        at open time, not at construction: the host's QRhi surfaces may be
+        created after the menu was built. Behaviour is unchanged either way.
+        """
+        if self.is_popup_surface():
+            warn_popup_mode_with_qrhi_widgets(self, self._logical_parent)
 
     def row_for_action(self, action_id: str) -> QWidget | None:
         """Return the live row widget for ``action_id``, if present."""
@@ -572,22 +600,117 @@ class ContextMenu(BaseFlyout):
             return
         if key in (Qt.Key.Key_Up, Qt.Key.Key_Down):
             _ctx_menu_debug("[ctx-menu] %s pressed", "Down" if key == Qt.Key.Key_Down else "Up")
-            self._navigate_rows(1 if key == Qt.Key.Key_Down else -1)
+            if self._navigate_rows(1 if key == Qt.Key.Key_Down else -1):
+                event.accept()  # a modal menu keeps its arrows, even at the wrapped edges
+            else:
+                event.ignore()  # nothing to move to — let a caller's section route the key
+            return
+        if key in (Qt.Key.Key_Home, Qt.Key.Key_End):
+            self._move_to_edge(first=key == Qt.Key.Key_Home)
+            event.accept()
+            return
+        if key in (Qt.Key.Key_PageUp, Qt.Key.Key_PageDown):
+            self._move_by_page(1 if key == Qt.Key.Key_PageDown else -1)
+            event.accept()
+            return
+        if self._typeahead(event):
             event.accept()
             return
         super().keyPressEvent(event)
 
-    def _navigate_rows(self, step: int) -> None:
-        """Move focus between visible rows."""
-        if not self._rows:
-            return
+    # -------- row focus / keyboard --------
+
+    def _enabled_rows(self) -> list[int]:
+        """Index of every focusable row. Separators aren't rows at all; disabled actions are skipped."""
+        return [index for index, row in enumerate(self._rows) if row.isEnabled()]
+
+    def _focus_row(self, index: int) -> None:
+        """Give a row keyboard focus through the central reason policy so the FocusLayer ring follows the cursor."""
+        self._rows[index].setFocus(_current_focus_reason())
+
+    def _navigate_rows(self, step: int) -> bool:
+        """Move focus between enabled rows, wrapping at the ends. Returns False when there is nowhere to go."""
+        enabled = self._enabled_rows()
+        if not enabled:
+            return False
         focused = QApplication.focusWidget()
-        idx = next((i for i, r in enumerate(self._rows) if r is focused), None)
-        if idx is None:
-            target = 0 if step > 0 else len(self._rows) - 1
+        idx = next((i for i, row in enumerate(self._rows) if row is focused), None)
+        if idx is None or idx not in enabled:
+            target = enabled[0] if step > 0 else enabled[-1]
         else:
-            target = (idx + step) % len(self._rows)
-        self._rows[target].setFocus(Qt.FocusReason.OtherFocusReason)
+            target = enabled[(enabled.index(idx) + step) % len(enabled)]
+        self._focus_row(target)
+        return True
+
+    def _move_to_edge(self, *, first: bool) -> bool:
+        enabled = self._enabled_rows()
+        if not enabled:
+            return False
+        self._focus_row(enabled[0] if first else enabled[-1])
+        return True
+
+    def _visible_page_rows(self) -> int:
+        """Rows that fit the menu's own visible height (separators/titles consume space but are not focusable)."""
+        panel = getattr(self, "container", None)
+        height = panel.height() if panel is not None else self.height()
+        height = max(1, height)
+        used = 0
+        count = 0
+        for row in self._rows:
+            row_height = max(0, row.height())
+            if row_height <= 0 or used + row_height > height:
+                break
+            used += row_height
+            count += 1
+        return max(1, count)
+
+    def _move_by_page(self, step: int) -> bool:
+        enabled = self._enabled_rows()
+        if not enabled:
+            return False
+        focused = QApplication.focusWidget()
+        idx = next((i for i, row in enumerate(self._rows) if row is focused), None)
+        position = enabled.index(idx) if idx in enabled else (0 if step > 0 else len(enabled) - 1)
+        target = max(0, min(len(enabled) - 1, position + step * self._visible_page_rows()))
+        self._focus_row(enabled[target])
+        return True
+
+    def _typeahead(self, event) -> bool:
+        """QMenu-style first-letter search: cycle from the current row, skip disabled ones, support 'aa' prefixes."""
+        if event.modifiers() & (
+            Qt.KeyboardModifier.ControlModifier
+            | Qt.KeyboardModifier.AltModifier
+            | Qt.KeyboardModifier.MetaModifier
+        ):
+            return False
+        text = event.text()
+        if len(text) != 1 or not text[0].isprintable() or text[0].isspace():
+            return False
+        letter = text[0].lower()
+        now = time.monotonic()
+        repeat = (
+            self._typeahead_char == letter
+            and (now - self._typeahead_at) * 1000 <= TYPEAHEAD_PREFIX_WINDOW_MS
+        )
+        prefix = letter + letter if repeat else letter
+        # A double-letter search is complete: the next letter starts a fresh single-letter search.
+        self._typeahead_char = None if repeat else letter
+        self._typeahead_at = 0.0 if repeat else now
+
+        enabled = self._enabled_rows()
+        if not enabled:
+            return False
+        focused = QApplication.focusWidget()
+        start = next((i for i, row in enumerate(self._rows) if row is focused), -1)
+        for offset in range(1, len(self._rows) + 1):
+            index = (start + offset) % len(self._rows)
+            if index not in enabled:
+                continue
+            label = str(getattr(self._rows[index], "_text", "") or "").strip().lower()
+            if label.startswith(prefix):
+                self._focus_row(index)
+                return True
+        return False
 
     # -------- public show API (popup.py) --------
 
@@ -599,6 +722,7 @@ class ContextMenu(BaseFlyout):
         **kwargs,
     ):
         self._relayout_widths()
+        self._warn_popup_qrhi_coexistence()
         if self.is_popup_surface():
             popup_ops.popup_show_aligned(
                 self,
@@ -618,7 +742,9 @@ class ContextMenu(BaseFlyout):
             self._visible_menus.add(self)
 
     def popup_at(self, global_pos: QPoint, *, animation: str | None = None) -> None:
+        self._warn_popup_qrhi_coexistence()
         popup_ops.popup_at(self, global_pos, animation=animation)
 
     def exec_at(self, global_pos: QPoint) -> str | None:
+        self._warn_popup_qrhi_coexistence()
         return popup_ops.exec_at(self, global_pos)

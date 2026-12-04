@@ -272,19 +272,30 @@ def test_cluster_arrow_fallthrough_at_ends(qapp, qtbot):
     qtbot.addWidget(bar)
     qapp.processEvents()
     try:
-        assert len(bar._focusable_buttons()) == 2
+        controls = bar._controls.buttons()
+        # Window controls are keyboard reachable too: the two probe buttons
+        # plus the bar's min/max/close are all in the focus chain.
+        assert all(btn in bar._focusable_buttons() for btn in controls)
+        assert len(bar._focusable_buttons()) == 2 + len(controls)
         # Mid-cluster: Right moves focus and is consumed.
         left.setFocus()
         qapp.processEvents()
         assert qapp.focusWidget() is left
         assert bar.eventFilter(left, _key_press(Qt.Key.Key_Right)) is True
         assert qapp.focusWidget() is right
+        # Walk through the window controls to the right end.
+        for expected in controls:
+            focused = qapp.focusWidget()
+            assert bar.eventFilter(focused, _key_press(Qt.Key.Key_Right)) is True
+            assert qapp.focusWidget() is expected
         # Right end: falls through (not consumed).
-        assert bar.eventFilter(right, _key_press(Qt.Key.Key_Right)) is False
+        assert bar.eventFilter(controls[-1], _key_press(Qt.Key.Key_Right)) is False
         # Left end: falls through (not consumed).
-        right.setFocus()
-        assert bar.eventFilter(right, _key_press(Qt.Key.Key_Left)) is True
-        assert qapp.focusWidget() is left
+        controls[0].setFocus()
+        for expected in (right, left):
+            focused = qapp.focusWidget()
+            assert bar.eventFilter(focused, _key_press(Qt.Key.Key_Left)) is True
+            assert qapp.focusWidget() is expected
         assert bar.eventFilter(left, _key_press(Qt.Key.Key_Left)) is False
     finally:
         bar.deleteLater()

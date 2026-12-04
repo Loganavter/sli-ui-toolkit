@@ -17,6 +17,8 @@ capability API, state/value API и paint plumbing.
 """
 
 from __future__ import annotations
+
+import warnings
 from sli_ui_toolkit.ui.inspector.spec import InspectSpec, SpecField  # noqa: E402
 
 import dataclasses
@@ -25,7 +27,7 @@ import time
 from collections.abc import Sequence
 from typing import Any, ClassVar, TYPE_CHECKING, cast
 
-from PySide6.QtCore import QEvent, QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QRect, QRectF, Qt, QTimer, Signal
 import shiboken6 as sip
 
 logger = logging.getLogger(__name__)
@@ -43,7 +45,11 @@ from sli_ui_toolkit.deprecations import (
 )
 from sli_ui_toolkit.i18n import get_current_language, translator_for
 from sli_ui_toolkit.ui.managers.ui_scale import UiScale, scaled_px
-from sli_ui_toolkit.ui.widgets.helpers import WheelScrollPolicyMixin, register_hover_widget
+from sli_ui_toolkit.ui.widgets.helpers import (
+    TokenOverrideMixin,
+    WheelScrollPolicyMixin,
+    register_hover_widget,
+)
 
 from .capabilities import (
     ButtonCapability,
@@ -111,7 +117,7 @@ def _state_property(state: ButtonState):
     return property(getter, setter)
 
 
-class Button(QWidget, WheelScrollPolicyMixin, _ButtonStyleApi, _ButtonEvents):
+class Button(QWidget, WheelScrollPolicyMixin, TokenOverrideMixin, _ButtonStyleApi, _ButtonEvents):
     clicked = Signal()
     pressed = Signal()
     released = Signal()
@@ -123,6 +129,15 @@ class Button(QWidget, WheelScrollPolicyMixin, _ButtonStyleApi, _ButtonEvents):
     # import — see below): the inspector spec and unified descriptor.
     inspect_spec: ClassVar[InspectSpec]
     widget_descriptor: ClassVar[WidgetDescriptor]
+
+    def _on_token_overrides_changed(self) -> None:
+        """Mirror the override map's background slot into the painter's field.
+
+        Defined on Button, not on ``_ButtonStyleApi``: the style mixin sits
+        after ``TokenOverrideMixin`` in the MRO, so its version of this hook
+        would never be reached.
+        """
+        self._custom_bg_color = self._token_override(self.BACKGROUND_TOKEN)
 
     def enterEvent(self, event):
         _ButtonEvents.enterEvent(self, event)
@@ -213,6 +228,37 @@ class Button(QWidget, WheelScrollPolicyMixin, _ButtonStyleApi, _ButtonEvents):
     def heightForWidth(self, width: int):
         return _ButtonStyleApi.heightForWidth(self, width)
 
+    # -------- public API: the PAINTED plate rect --------
+
+    def field_rect(self) -> QRect:
+        """The rect this widget's plate is actually painted in (widget coords).
+
+        One source of truth for "where does a person see this control": the
+        paint layers fill the plate on ``effective_rect`` (the widget rect for a
+        single-region Button) and flyout placement must anchor to the same box,
+        not to whatever rect the widget happens to have. A widget that draws its
+        plate inside the widget rect — a host chrome/border inset, or a
+        control whose visible field is a part of a taller trigger — overrides
+        this, and every consumer (the plate's own layers, a dropdown's
+        placement) follows without a second copy of the inset.
+
+        Default: the whole widget rect, which is where Button's own
+        ``BackgroundLayer``/``BorderLayer`` paint it (the border is stroked
+        centred on the edge, so the hairline lives INSIDE this box and does not
+        shrink it).
+        """
+        return QRect(self.rect())
+
+    def field_corner_radius(self) -> int:
+        """The drawn corner radius of the plate, in DESIGN px.
+
+        Design px on purpose: the paint boundary scales it
+        (``scaled_px``), exactly like ``make_draw_context`` does, and a
+        flyout/card that must nest on the plate's corners asks for the same
+        value instead of re-deriving it from a button/card constant.
+        """
+        return max(0, int(self._corner_radius_px))
+
     @staticmethod
     def _drop_singleton_slots(pairs) -> None:
         """Drop app-lifetime singleton connections at C++ destruction.
@@ -231,11 +277,18 @@ class Button(QWidget, WheelScrollPolicyMixin, _ButtonStyleApi, _ButtonEvents):
         for signal, slot in pairs:
             for _ in range(64):
                 try:
-                    signal.disconnect(slot)
-                except Exception:
-                    # Best-effort: RuntimeError (no such connection),
-                    # TypeError, or SystemError depending on teardown
-                    # order — none of them may fail destruction.
+                    with warnings.catch_warnings():
+                        # PySide reports "no such connection" as a RuntimeWarning (and returns False), while other
+                        # teardown orders raise. Both are normal here: the slot may have been disconnected already
+                        # (a subclass, or the singleton torn down first). Unsuppressed, every button in a window
+                        # printed one warning per remaining attempt at shutdown - hundreds of lines of noise.
+                        warnings.simplefilter("ignore", RuntimeWarning)
+                        removed = signal.disconnect(slot)
+                except (RuntimeError, TypeError, SystemError):
+                    # Best-effort: none of these may fail destruction.
+                    break
+                if not removed:
+                    # Nothing left to remove; looping again would only re-warn.
                     break
 
     toggled = Signal(bool)
@@ -262,6 +315,11 @@ class Button(QWidget, WheelScrollPolicyMixin, _ButtonStyleApi, _ButtonEvents):
         toggle: bool = False,
         long_press: bool = False,
         long_press_ms: int = 600,
+        auto_exclusive: bool = False,
+        auto_repeat: bool = False,
+        # Qt's own defaults, measured on QAbstractButton 6.11.2: 300 / 100 ms.
+        auto_repeat_delay: int = 300,
+        auto_repeat_interval: int = 100,
         badge: int | str | None = None,
         badge_key: str | None = None,
         show_underline: bool = False,
@@ -411,6 +469,20 @@ class Button(QWidget, WheelScrollPolicyMixin, _ButtonStyleApi, _ButtonEvents):
             tuple(str(t) for t in width_texts) if width_texts else ()
         )
 
+        # Qt ``QAbstractButton`` parity for generated stock-UI hosts. Both are
+        # opt-in: an unconfigured Button keeps today's behaviour exactly.
+        self._auto_exclusive = bool(auto_exclusive)
+        self._auto_repeat = bool(auto_repeat)
+        self._auto_repeat_delay = max(0, int(auto_repeat_delay))
+        self._auto_repeat_interval = max(1, int(auto_repeat_interval))
+        self._auto_repeat_holding = False
+        self._auto_repeat_region: str | None = None
+        # Two-stage repeat (delay, then interval) on one timer: the first
+        # timeout flips it out of single-shot mode (see _auto_repeat_tick).
+        self._auto_repeat_timer = QTimer(self)
+        self._auto_repeat_timer.setSingleShot(True)
+        self._auto_repeat_timer.timeout.connect(self._auto_repeat_tick)
+
         self._variant = variant
         self._density = density
         self._icon_size_px = icon_size
@@ -420,6 +492,8 @@ class Button(QWidget, WheelScrollPolicyMixin, _ButtonStyleApi, _ButtonEvents):
         if corner_radius is None:
             corner_radius = 2 if self._has_text else 6
         self._corner_radius_px = corner_radius
+        #: True when the caller stated a radius; the automatic "text arrived" defaults must not overwrite it.
+        self._corner_radius_explicit = corner_radius is not None
         # Corner-radii tuples are design px; the scaled copy feeds hit-test
         # and paint paths consistently and is re-derived in on_scale_changed.
         self._design_corner_radii: tuple[int, int, int, int] | None = (
@@ -435,7 +509,13 @@ class Button(QWidget, WheelScrollPolicyMixin, _ButtonStyleApi, _ButtonEvents):
 
         self._foreground_color: QColor | None = None
         self._background_color: QColor | None = None
-        self._custom_bg_color: QColor | None = background_color
+        # The custom background is an instance override like any other, so
+        # ``set_background_color`` and ``set_token_overrides`` reach one slot
+        # (``_on_token_overrides_changed`` mirrors the map into this field the
+        # painter layers read). A constructor colour is the map's first entry.
+        self._custom_bg_color: QColor | None = None
+        if background_color is not None:
+            self.set_token_overrides({self.BACKGROUND_TOKEN: background_color})
         self._accent_color: QColor | None = None
         self._show_underline = show_underline
         self._underline_thickness = _normalize_underline_thickness(underline_thickness)
@@ -817,8 +897,9 @@ class Button(QWidget, WheelScrollPolicyMixin, _ButtonStyleApi, _ButtonEvents):
         started idle. A host that swaps its layout under the pointer (e.g. a
         toolbar control that grows a value half on enter and rebuilds on every
         value change) then painted that half with the idle background/text
-        family — measured on ``ScrollValueButton``: the digit capsule resolved
-        only the base colour (``#f0f0f0``) on a hovered body (``#e6e6e6``).
+        family — measured on a host control's value capsule: the digit capsule
+        resolved only the base colour (``#f0f0f0``) on a hovered body
+        (``#e6e6e6``).
         State belongs to the control, not to the region id, so it is restored
         here instead of asking every host to re-assert it.
         """
@@ -1000,12 +1081,57 @@ class Button(QWidget, WheelScrollPolicyMixin, _ButtonStyleApi, _ButtonEvents):
     def isChecked(self) -> bool:
         return self._checked
 
+    # -------- public API: Qt ``QAbstractButton`` semantics --------
+
+    def isCheckable(self) -> bool:
+        """True when a user gesture may toggle this button (Qt parity)."""
+        if self._has_toggle:
+            return True
+        return any(bool(getattr(region, "toggle", False)) for region in self._regions)
+
+    def setAutoExclusive(self, enabled: bool) -> None:
+        """Make exclusive siblings in the same parent share one checked button.
+
+        Qt semantics: when this button becomes checked, every sibling that is
+        also ``autoExclusive`` and checkable is unchecked, and clicking an
+        already-checked exclusive button keeps it checked. Off by default.
+        """
+        self._auto_exclusive = bool(enabled)
+
+    def autoExclusive(self) -> bool:
+        return self._auto_exclusive
+
+    def setAutoRepeat(self, enabled: bool) -> None:
+        """Re-emit ``pressed``/``clicked`` while the button is held (Qt parity)."""
+        self._auto_repeat = bool(enabled)
+        if not self._auto_repeat:
+            self._auto_repeat_stop()
+
+    def autoRepeat(self) -> bool:
+        return self._auto_repeat
+
+    def setAutoRepeatDelay(self, delay_ms: int) -> None:
+        self._auto_repeat_delay = max(0, int(delay_ms))
+
+    def autoRepeatDelay(self) -> int:
+        return self._auto_repeat_delay
+
+    def setAutoRepeatInterval(self, interval_ms: int) -> None:
+        self._auto_repeat_interval = max(1, int(interval_ms))
+
+    def autoRepeatInterval(self) -> int:
+        return self._auto_repeat_interval
+
     def setRegionChecked(self, region_id: str, checked: bool, *, emit: bool = True) -> None:
         """Programmatically set the CHECKED state of any region (not just `"_main"`).
 
         Generalizes `setChecked` — same effect a user click would have on a
         `toggle=True` region. When the region belongs to a ``group=``, CHECKED
         mirrors to every sibling in that group (same as HOVERED/PRESSED).
+
+        A checked button with ``autoExclusive`` unchecks its exclusive
+        siblings in the same parent (Qt ``QAbstractButton`` semantics), for
+        programmatic writes as well as clicks.
         """
         checked = bool(checked)
         linked = self._linked_region_ids(region_id)
@@ -1021,6 +1147,28 @@ class Button(QWidget, WheelScrollPolicyMixin, _ButtonStyleApi, _ButtonEvents):
             self.regionToggled.emit(region_id, checked)
             if region_id == "_main" or "_main" in linked:
                 self.toggled.emit(checked)
+        if checked:
+            self._uncheck_auto_exclusive_siblings()
+
+    def _uncheck_auto_exclusive_siblings(self) -> None:
+        """Qt ``autoExclusive``: one checked button per parent among peers.
+
+        Only siblings that are themselves ``autoExclusive`` and checkable are
+        uncheckable by this group (measured against ``QPushButton``: a
+        non-exclusive sibling stays checked beside an exclusive one).
+        """
+        if not self._auto_exclusive:
+            return
+        parent = self.parentWidget()
+        if parent is None:
+            return
+        for sibling in parent.children():
+            if not isinstance(sibling, Button) or sibling is self:
+                continue
+            if not sibling.autoExclusive() or not sibling.isCheckable():
+                continue
+            if sibling.isChecked():
+                sibling.setChecked(False)
 
     # -------- paint --------
 

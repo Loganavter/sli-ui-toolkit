@@ -1,4 +1,5 @@
 from sli_ui_toolkit.ui.widgets.composite.base_flyout import BaseFlyout
+from sli_ui_toolkit.ui.widgets.composite.control_row import ControlRow
 from sli_ui_toolkit.ui.widgets.composite.adaptive_tab_strip import (
     AdaptiveTabStrip,
     CloseButtonPolicy,
@@ -19,6 +20,10 @@ from sli_ui_toolkit.ui.widgets.composite.context_menu import (
 from sli_ui_toolkit.ui.widgets.composite.icon_action_flyout import (
     IconAction,
     IconActionFlyout,
+)
+from sli_ui_toolkit.ui.widgets.composite.menustrip import (
+    MenuStrip,
+    MenuStripMenu,
 )
 from sli_ui_toolkit.ui.widgets.composite.list_panel import (
     ListPanel,
@@ -56,10 +61,16 @@ from sli_ui_toolkit.ui.widgets.composite.preview_panel import (
 from sli_ui_toolkit.ui.widgets.composite.simple_options_flyout import (
     SimpleOptionsFlyout,
 )
+from sli_ui_toolkit.ui.widgets.composite.splitter import (
+    Splitter,
+    SplitterHandle,
+    hairline_rect,
+)
 from sli_ui_toolkit.ui.widgets.composite.sidebar_nav_list import (
     IconListItem,
     IconListWidget,
 )
+from sli_ui_toolkit.ui.widgets.composite.top_tab_bar.style import TabStyle
 from sli_ui_toolkit.ui.widgets.composite.top_tab_bar import (
     TopTabBar,
     TopTabHost,
@@ -88,8 +99,13 @@ from sli_ui_toolkit.ui.widgets.composite.calendar_widget import (
     CalendarYearInfo,
 )
 
+from sli_ui_toolkit.ui.widgets.composite.console_view import ConsoleView, ConsoleLine
+from sli_ui_toolkit.ui.widgets.composite.rich_text_view import RichTextView
+from sli_ui_toolkit.ui.widgets.composite.text_list_widget import TextListWidget
+
 __all__ = [
     "BaseFlyout",
+    "ControlRow",
     "AdaptiveTabStrip",
     "CloseButtonPolicy",
     "ContextMenu",
@@ -104,9 +120,12 @@ __all__ = [
     "popup_context_menu_for_anchor",
     "IconAction",
     "IconActionFlyout",
+    "MenuStrip",
+    "MenuStripMenu",
     "IconListItem",
     "IconListWidget",
     "TopTabBar",
+    "TabStyle",
     "TopTabHost",
     "TopTabItem",
     "IndexedToggleFlyout",
@@ -125,12 +144,14 @@ __all__ = [
     "ScrollableDialogPage",
     "SidebarDialogShell",
     "SimpleOptionsFlyout",
-    "FlyoutMode",
+    "Splitter",
+    "SplitterHandle",
+    "hairline_rect",
     "ToastAction",
     "ToastNotification",
     "ToastManager",
     "ToastProgressBar",
-                    "CalendarDayButton",
+    "CalendarDayButton",
     "CalendarDayInfo",
     "CalendarMonthInfo",
     "CalendarViewModel",
@@ -139,6 +160,10 @@ __all__ = [
     "SunburstChartWidget",
     "SunburstSegmentData",
     "SunburstSegmentItem",
+    "ConsoleLine",
+    "ConsoleView",
+    "RichTextView",
+    "TextListWidget",
     "StripBand",
     "TimelineCallbacks",
     "TimelineWidget",

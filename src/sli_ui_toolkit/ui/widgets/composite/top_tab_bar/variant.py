@@ -1,5 +1,7 @@
 """Button variant ``top_tab`` — folder/content-section tab chrome."""
 
+# token-family: button — this module registers a button variant, so its
+# button.* reads serve that family rather than borrowing from it.
 from __future__ import annotations
 
 from PySide6.QtGui import QColor
@@ -16,6 +18,13 @@ def _top_tab_resolve(states, tm: ThemeManager) -> QColor:
     if ButtonState.DISABLED in states:
         return _TRANSPARENT
     if ButtonState.CHECKED in states:
+        # The checked tab owns its hover state: use the checked-hover token
+        # instead of the generic unchecked-hover colour. Idle checked keeps
+        # the surface plate; fail-open stays surface.background -> Window.
+        if ButtonState.HOVERED in states:
+            checked_hover = tm.try_get_color("button.toggle.background.checked.hover")
+            if checked_hover is not None:
+                return QColor(checked_hover)
         color = tm.try_get_color("surface.background")
         if color is not None:
             return QColor(color)

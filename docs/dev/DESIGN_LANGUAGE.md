@@ -64,16 +64,20 @@ widgets with `setStyleSheet`.
 - `@dialog.background` — dialog surfaces
 - `@dialog.border` — subtle borders
 - `@dialog.input.background` — input field fill
-- `@flyout.background` / `@flyout.border` — flyout surfaces
-- `@list_item.background.hover` — hovered/current rows inside flyouts and menus; ctrl+LMB-selected rows get a soft accent wash over this base (current row included when selected)
+- `@flyout.background` / `@flyout.border` / `@flyout.text` — flyout surfaces and body ink
+- `@list_item.background.hover` — hovered/current list rows (flyout rows, combobox cards); menus read their own `@menu.background.hover`; ctrl+LMB-selected rows get a soft accent wash over this base (current row included when selected)
 - `@input.border.thin` — hairline input borders
 
 ## Typography
 
-Text uses the unified `Label` component and the process-wide **`UiFont`**
-resolver (`sli_ui_toolkit.managers.ui_font` / `UiFont`). Prefer direct
-typography options for local UI needs and register variants only when a preset
-is shared across multiple surfaces.
+Text is painted by the unified `Text` component (`ui/widgets/text/text.py`) — one
+class with three fixed modes: `mode="plain"` (static text), `"document"`
+(markdown) and `"code"` (editable buffer); see
+[TEXT_UNIFICATION.md](TEXT_UNIFICATION.md) and
+[../user/LABELS_API.md](../user/LABELS_API.md) — plus the process-wide **`UiFont`** resolver
+(`sli_ui_toolkit.managers.ui_font` / `UiFont`). Prefer direct typography
+options for local UI needs and register variants only when a preset is shared
+across multiple surfaces.
 
 ### Single source of truth (`UiFont`)
 
@@ -99,8 +103,8 @@ apply_text_color(label, theme.get_color("dialog.text"))
 | Copying `widget.font()` before host font apply | Resolve through `UiFont` (pinned family) |
 | `unpolish`/`polish` after `setPalette` on dialogs | Polish first, then set palette (`ThemeManager.apply_theme_to_dialog`) |
 
-| Use case | Recommended `Label` options |
-|----------|-----------------------------|
+| Use case | Recommended `Text(..., mode="plain")` options |
+|----------|------------------------------------------------|
 | Section headers | `pixel_size=13, bold=True` |
 | Body text | `pixel_size=12` |
 | Captions/status text | `pixel_size=11` |
@@ -108,8 +112,10 @@ apply_text_color(label, theme.get_color("dialog.text"))
 | Constrained labels | `elide=True, expanding=True` |
 
 Common options include `family`, `pixel_size`, `bold`, `italic`, `underline`,
-`strike_out`, `color`, `color_token`, `alignment`, `elide`, `minimum_width`,
-`expanding`, `word_wrap`, and `selectable`.
+`strike_out`, `color`, `color_token`, `alignment`, `elide`, `marquee`,
+`minimum_width`, `expanding`, `word_wrap`, `selectable` and `editable` (the last
+in `mode="code"`). The full list is `Text.__init__`
+(`ui/widgets/text/text.py:136-167`).
 
 ## Control Geometry
 
@@ -133,10 +139,10 @@ including `sizeHint`s and fixed sizes — and re-flows live via
 | `RadioButton` | 20×20 px indicator, fully round | inherited from `CheckBox` |
 | `Switch` | 44×22 px track, 12 px knob, 2 px knob margin | `Switch.TRACK_WIDTH` / `TRACK_HEIGHT` / `KNOB_DIAMETER` / `KNOB_MARGIN` |
 | `Slider` | 5 px track height, 8 px thumb radius | `Slider.TRACK_HEIGHT` / `RADIUS` |
-| `SpinBox` | Fixed 32 px height, width based on numeric range | `setFixedHeight(32)` |
+| `SpinBox` | Fixed 32 px height (`field_height` overrides; the host's stock row is 29), width based on numeric range + gutter | `setFixedHeight(scaled_px(field_height))`; opt-in ▲/▼ gutter: one `STEP_BUTTON_WIDTH` (20 px) right-hand column, stacked, arrows 10 px |
 | `TimeLineEdit` | Fixed 32 px `HH:mm` input + two right-side 22 px step buttons | `CustomLineEdit.setFixedHeight(32)` |
 | `CustomLineEdit` | Fixed 32 px height | `setFixedHeight(32)` |
-| `ComboBox` | 33 px fixed height, 8 px corner radius, 24 px arrow area | `ComboBox.BASE_HEIGHT` |
+| `ComboBox` | 33 px fixed height, `ComboBox.RADIUS` corner radius (6 design px, scaled by `UiScale`; the dropdown card takes the same radius via `field_corner_radius()`), 24 px arrow area | `ComboBox.BASE_HEIGHT` / `ComboBox.RADIUS` |
 | `ScrollableComboBox` | 33 px fixed height | `setFixedHeight(33)` |
 | `Button` (icon) | 44×44 px default, 22×22 px icon | `Button` constructor `size=` / `icon_size=` |
 | `Button` (icon, dropdown menu trigger) | 36×36 px when used as a flyout anchor | `button.py:435` / `button.py:454` |
@@ -299,31 +305,83 @@ Grouped by widget family (full keys in `src/sli_ui_toolkit/palettes.py`):
 
 - **Buttons** — `button.default.*`, `button.primary.*`, `button.dialog.default.*`,
   `button.toggle.background.*` (normal/hover/pressed/checked/checked.hover).
-- **Inputs** — `input.border.thin`.
-- **Flyouts & overlays** — `flyout.background`, `flyout.border`, `shadow.color`,
-  `separator.color`.
+- **Inputs** — `input.border.thin` (the hairline divider), plus the input line's
+  own state set: `input.background`, `input.border`, `input.text`,
+  `input.text.disabled`, `input.placeholder`, `input.underline` (idle),
+  `input.underline.focused` (the accent), `input.underline.disabled` (dimmer
+  than idle), `input.selection.background` (an alpha wash over the field).
+- **Check boxes** — `checkbox.check`, `checkbox.background.checked`,
+  `checkbox.text`, `checkbox.text.disabled`, `checkbox.border`,
+  `checkbox.background.hover`, `checkbox.background.pressed`.
+- **Flyouts & overlays** — `flyout.background`, `flyout.border`, `flyout.text`,
+  `shadow.color`, `separator.color`.
+- **Menus** — `menu.background` (the in-window card plate),
+  `menu.background.hover` (the row hover/current plate), `menu.text`,
+  `menu.text.disabled`, `menu.separator` (follows `separator.color`).
 - **List items** — `list_item.background.normal`, `list_item.background.hover`,
+  `list_item.background.focused` (accent-tinted focus plate),
   `list_item.background.selected` (`#0078D4` both themes, keeps AA 4.5:1
-  with white selected text), `list_item.text.normal`, `list_item.text.rating`,
-  `list_item.icon.selected` (`#ffffff` both themes).
+  with white selected text), `list_item.text.normal`, `list_item.text.selected`
+  (reads on the selection blue, not on the row), `list_item.text.disabled`,
+  `list_item.text.rating`, `list_item.icon.selected` (`#ffffff` both themes).
 - **Surfaces** — `surface.background` (Required tier, see above),
   `surface.list` (button idle fill, `#f0f0f0` / `#3c3c3c`).
 - **Dialogs** — `dialog.background`, `dialog.text`, `dialog.border`,
   `dialog.input.background`, `dialog.button.background`, `dialog.button.hover`,
   `dialog.button.ok.background`.
-- **Labels** — `label.image.background`.
+- **Labels** — `label.text` (the `Text` renderer's body ink), `label.text.muted`
+  (captions and the secondary step), `label.image.background`.
+- **Progress bar** — `progress.track.background` (falls back to the neutral
+  `separator.color`), `progress.fill`, `progress.success`, `progress.error`,
+  `progress.text` (the centred label).
+- **Calendar** — `calendar.background.data` (the chip on a day that carries data).
+  The plate, the ink and the cell hover default are neutral: a calendar paints
+  `surface.background`, the `Text` role and `surface.list`.
 - **Help dialog** — `help.separator`, `help.code.background`, `help.nav.background`,
   `help.nav.border`, `help.nav.hover`, `help.nav.selected`, `help.nav.selected.text`.
 - **Toasts** — `toast.background`, `toast.text`, `toast.border`,
   `toast.progress.background`, `toast.progress.fill` (fill falls back to `accent`).
 - **Slider** — `slider.track.background`, `slider.track.unfilled`,
-  `slider.thumb.outer`.
-- **Switch** — `switch.track.off.border`, `switch.knob.off`, `switch.knob.on`,
-  `switch.knob.border`, `switch.text`.
+  `slider.track.filled` (the accent), `slider.track.hover` (one accent step
+  brighter), `slider.track.disabled` (a washed accent), `slider.thumb.outer`,
+  `slider.thumb.disabled`.
+- **Switch** — `switch.track.off.border`, `switch.track.hover`,
+  `switch.track.disabled`, `switch.knob.off`, `switch.knob.on`,
+  `switch.knob.border`, `switch.text`, `switch.text.disabled`.
+- **Title bar** — `titlebar.background`, `titlebar.text`, `titlebar.menu.hover`,
+  `titlebar.menu.text` (softer than the window title, still AA on the bar).
 - **Tooltip** — `tooltip.background`, `tooltip.text`, `tooltip.border`.
 - **Color dialog** — `color_dialog.background`, `color_dialog.text`,
   `color_dialog.input.background`, `color_dialog.input.border`.
 - **Misc Qt roles** — `AlternateBase`, `ToolTipBase`, `ToolTipText`, `BrightText`.
+
+#### Control state ownership
+
+Every control family owns the state keys its own widget paints, so a host can
+restyle one control without repainting its neighbour's family. The rules a new
+key (or a new palette) has to keep:
+
+- **A label reads on the plate its family owns.** `input.text`,
+  `input.text.disabled` and `input.placeholder` resolve against
+  `input.background`; `menu.text` against `menu.background` (and on
+  `menu.background.hover`); `flyout.text` against `flyout.background`;
+  `progress.text` against `progress.track.background`; `label.text` against
+  `surface.background` and `flyout.background`;
+  `list_item.text.selected` against `list_item.background.selected`;
+  `checkbox.text` and `switch.text` against `surface.background`;
+  `titlebar.menu.text` against `titlebar.background`. The enabled pairs clear
+  AA 4.5:1 (`tests/test_contrast.py`); disabled pairs may fall below it but must
+  stay visibly dimmer than the enabled token on the same plate (the suite
+  asserts the ordering and a 2.0:1 perceivability floor).
+- **Hover and pressed are one step from the base plate**, in the direction the
+  shipped `button.*` / `list_item.*` pairs take: light plates darken, dark
+  plates lighten.
+- **The underline has three ordered states** — idle `input.underline`, accent
+  `input.underline.focused`, and `input.underline.disabled`, which is dimmer
+  than idle.
+- **Owned means not borrowed.** A control that needs a state its family does not
+  have gets the key added to both palettes, rather than reaching for
+  `dialog.button.hover` or `accent` directly.
 
 ### App-specific extensions
 

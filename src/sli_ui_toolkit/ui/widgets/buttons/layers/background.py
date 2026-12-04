@@ -21,6 +21,9 @@ from ..variants import (
 
 from ._base import Layer
 
+# The variant registry binds the prefix; this painter reads the keys under it.
+# token-prefix: variant.token_prefix -> button
+
 # Ambient group hover strength when hover_compose="stack".
 _AMBIENT_HOVER_FACTOR = 0.45
 
@@ -204,6 +207,26 @@ def resolve_button_background(
         ]
         return theme_layers, border
 
+    # A custom resolve_bg (e.g. top_tab) already composes CHECKED/HOVERED
+    # itself: its full-state result IS the checked plate. The generic path
+    # below would append a HOVERED-only overlay on top and paint the
+    # unchecked-hover colour over it (owner 2026-12-01: the active tab
+    # darkened on hover). Keep the resolver's checked/checked-hover fidelity
+    # for that plate even when a hover_color or ambient group stack is
+    # present. Token-prefix variants, custom backgrounds and PRESSED keep
+    # their existing compose layers.
+    if (
+        use_variant_checked
+        and variant.resolve_bg is not None
+        and ButtonState.PRESSED not in states
+    ):
+        theme_layers = [
+            c
+            for c in resolve_background_layers(variant, states, tm)
+            if c.alpha() > 0
+        ]
+        return theme_layers, border
+
     # CHECKED with custom hover_color or stack: checked overlay on base, then
     # the same compose hover rules as unchecked regions.
     if use_variant_checked:
@@ -292,6 +315,13 @@ class BackgroundLayer(Layer):
             and region_rect is not None
             and (
                 region_rect != ctx.rect
+                # A region that declares its OWN SHAPE is a subregion even when its rect is the whole widget: its
+                # `path_fn` path is what it must be painted with. Leaving the path out painted such a region as a plain
+                # rounded rect while the ripple (which now clips to the same path) stayed inside the shape - the two
+                # layers disagreed about the same region. `tests/test_button_regions.py` asserted a local copy of this
+                # predicate that DID include the path (its own copy, never the layer's behaviour), which is how the
+                # divergence survived: the copy said True and the layer painted a rectangle.
+                or ctx.region_path is not None
                 or ctx.region_corner_radii is not None
             )
         )

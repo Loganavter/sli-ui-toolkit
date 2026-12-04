@@ -22,7 +22,7 @@ from sli_ui_toolkit.ui.widgets.buttons.state import ButtonState
 from sli_ui_toolkit.ui.widgets.composite.base_flyout import BaseFlyout
 from sli_ui_toolkit.ui.widgets.helpers import (
     calculate_centered_overlay_geometry,
-    centered_inner_offset,
+    field_row_offset,
 )
 from sli_ui_toolkit.ui.widgets.virtual_list import RowPool, visible_window
 
@@ -66,13 +66,13 @@ def apply_elided_tooltip(widget: QWidget, text: str, available_width: int) -> No
 class _SlotBgLayer(Layer):
     """Прозрачный фон, list_item.background.hover на hover/pressed.
 
-    ``widget._is_focus_row`` gives the same hover-look background to whichever
-    single row a commit would take: the row under the gear-shifter's fixed
-    frame during a drag (ComboBox._gear_active / _gear_focus_index), or the
-    row the keyboard typeahead currently walks (_typing_focus_index). That row
-    reads as "this is what gets picked" the same way a normal hover does — on
-    top of (not instead of) the stationary outline drawn separately by
-    ``_GearFrame``, pinned to the field's own position.
+    ``widget._is_focus_row`` gives the same hover-look background to the one
+    row a commit would take when the row is not natively hovered: the row
+    under the pointer during a press-and-release selection
+    (``ComboBox._pointer_select_index`` — the field holds the implicit grab,
+    so the rows never see those moves themselves), or the row the keyboard
+    typeahead currently walks (``_typing_focus_index``). That row reads as
+    "this is what gets picked" the same way a normal hover does.
     """
 
     def applies(self, ctx) -> bool:
@@ -89,7 +89,13 @@ class _SlotBgLayer(Layer):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QBrush(tm.get_color("list_item.background.hover")))
-        p.drawRoundedRect(ctx.rect.toRect().adjusted(0, 1, 0, -1), 6, 6)
+        # The wash IS the row's cell: no fixed vertical inset. The old
+        # ``adjusted(0, 1, 0, -1)`` shrank only the highlight (2 px above, 3 px
+        # below in the owner's build) while the row itself kept its full pitch,
+        # so the band read as a surface laid over the trigger rather than its
+        # continuation (owner report 2026-12-01). The rounded corners stay;
+        # the current-index ring paints its own crisp inset inside this rect.
+        p.drawRoundedRect(ctx.rect.toRect(), 6, 6)
 
 
 class _CurrentIndexRingLayer(Layer):
@@ -102,11 +108,11 @@ class _CurrentIndexRingLayer(Layer):
 
     Not ``FocusLayer``: that layer gates on real Qt ``hasFocus()``, which
     this popup never grants to a row (the field keeps keyboard focus so
-    gear-drag/search keep working — see
+    typeahead/search keep working — see
     docs/legacy/plan_combobox_baseflyout_unification.md §2.4 Option A).
     This is the same visual (ring geometry/color) driven off the combo's own
-    current-index state instead, and yields to the gear-drag frame's own
-    highlight while a drag is active.
+    current-index state instead, and yields to the pointer's own highlight
+    (``_SlotBgLayer``) while a press-and-release selection is in progress.
 
     Gated on ``owner._keyboard_focus`` (set by ``Button.focusInEvent`` —
     True for Tab/arrow-granted focus, False for a mouse click), same
@@ -118,7 +124,7 @@ class _CurrentIndexRingLayer(Layer):
     def applies(self, ctx) -> bool:
         widget = ctx.widget
         owner = widget._overlay._owner
-        if not owner._expanded or owner._gear_active:
+        if not owner._expanded or owner._pointer_select_armed:
             return False
         typing_index = owner._typing_focus_index
         if typing_index >= 0:
@@ -229,92 +235,48 @@ class _DropdownItemSlot(Button):
         available = self.width() - 2 * scaled_px(self._text_padding)
         apply_elided_tooltip(self, self._text, available)
 
-    def hoverHitTest(self, pos) -> bool:
-        # While the mouse is grabbed for a gear-drag, hover here comes only
-        # from HoverCoordinator (see hover_coordinator.py), an app-wide
-        # QApplication event filter that reconciles every registered
-        # widget's hover on every MouseMove/Enter anywhere in the app via
-        # QApplication.widgetAt(real_cursor_pos), calling this method to
-        # confirm the hit — Qt itself doesn't deliver native enter/leave to
-        # other widgets while a widget holds the implicit grab. During a
-        # gear-drag it's the *popup* that physically translates under a
-        # stationary (blank-cursor) real pointer, so widgetAt() can
-        # legitimately land on a row here — HoverCoordinator would then
-        # light it up on top of the gear-focus frame's own highlight, a
-        # second highlight the frame doesn't own. Returning False makes
-        # _reconcile_widget treat this row as an explicit miss instead.
-        if self._overlay._hover_suppressed:
-            return False
-        return super().hoverHitTest(pos)
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        # A press on a row arms the same press-and-release selection the field
+        # arms on open; nothing is committed until the release lands on a row
+        # (see ComboBox._finish_pointer_selection).
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._overlay._owner._begin_pointer_selection(from_field=False)
+        super().mousePressEvent(event)
 
-    def enterEvent(self, event) -> None:
-        # The grab that keeps other widgets from seeing native enter/leave
-        # (see hoverHitTest above) ends the moment mouseReleaseEvent
-        # returns, while the committed close still clears the drag state
-        # (GearDragCapability.cancel(), reached through hideDropdown). If the
-        # real cursor happens to sit over a *different* row as the grab lets
-        # go, Qt delivers this a genuine native Enter for it, and Button's
-        # own base implementation would light it up — a second, unwanted
-        # highlight next to the gear-focus one until _hover_suppressed clears.
-        # Swallow it while suppressed; leaveEvent still runs
-        # normally so nothing can get stuck lit.
-        if self._overlay._hover_suppressed:
-            return
-        super().enterEvent(event)
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        if event.buttons() & Qt.MouseButton.LeftButton:
+            self._overlay._owner._update_pointer_selection(
+                event.globalPosition().toPoint()
+            )
+        super().mouseMoveEvent(event)
 
-
-class _GearFrame(QWidget):
-    """Outline-only marker drawn on top of the list, pinned to the
-    ComboBox field's own screen rect (not a "row within the popup" — the
-    field's literal position/size), while a gear-shifter drag is in
-    progress (see ComboBox._gear_active). It never moves; whichever row
-    happens to be behind it at release time is what gets committed. Reuses
-    the field's own border pen (``input.border.thin``, same as
-    ``_ComboFieldBgLayer``) rather than an arbitrary accent color.
-    """
-
-    def __init__(self, parent: QWidget):
-        super().__init__(parent)
-        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        self.hide()
-
-    def paintEvent(self, event):
-        overlay = self.parentWidget()
-        owner = getattr(overlay, "_owner", None)
-        tm = overlay._theme if overlay is not None else ThemeManager.get_instance()
-        radius = overlay.CONTENT_RADIUS if overlay is not None else 6
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        pen = QPen(QColor(tm.get_color("input.border.thin")))
-        pen.setWidthF(max(1.0, 2.0 * UiScale.get_instance().factor()))
-        p.setPen(pen)
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.drawRoundedRect(QRectF(self.rect()).adjusted(1.0, 1.0, -1.0, -1.0), radius, radius)
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._overlay._owner._commit_pointer_selection(
+                event.globalPosition().toPoint()
+            )
+        super().mouseReleaseEvent(event)
 
 
 class _DropdownOverlay(BaseFlyout):
-    GAP = 6
 
     def __init__(self, owner: "ComboBox", parent: QWidget):
         super().__init__(parent)
+        #: Named after its OWNER so a live probe (or a layout dump) can address one card: every combo carries an overlay
+        #: with no Designer name, and `findChild` by a shared name returns whichever was built first - the backend combo's
+        #: hidden card answered a question about the model combo's popup (measured live 2026-11-24).
+        owner_name = owner.objectName() if owner is not None else ""
+        self.setObjectName(f"{owner_name}Overlay" if owner_name else "ComboBoxOverlay")
         self._owner = owner
         self._theme = owner._theme
         self.custom_v_scrollbar = MinimalistScrollBar(Qt.Orientation.Vertical, self)
         self._scrollbar_width = MINIMAL_SCROLLBAR_WIDTH
         # Rows are children of self.container (BaseFlyout's shadow-clipped
         # surface), not of the overlay itself, so Qt clips their painting to
-        # the list area — needed during a gear-shifter drag, where rows are
-        # positioned at sub-item pixel offsets and can briefly extend a few
-        # pixels above/below the list.
+        # the list area.
         self._list_viewport = QWidget(self.container)
         self._list_viewport.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)
         self._pool = RowPool(self._list_viewport, self._make_slot)
-        self._gear_frame = _GearFrame(self)
-        # See _DropdownItemSlot.enterEvent — true for the duration of a
-        # gear-drag gesture (and a beat past its release), to swallow the
-        # native Enter Qt posts to whatever row sits under the cursor once
-        # the field's implicit mouse grab lets go.
-        self._hover_suppressed = False
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)
         self.setMouseTracking(True)
         self.custom_v_scrollbar.valueChanged.connect(self._on_scrollbar_value_changed)
@@ -326,9 +288,41 @@ class _DropdownOverlay(BaseFlyout):
         # regardless of geometry so the drag tracks the cursor outside the
         # 10px column and the release always resets its internal dragging state.
         self._sb_dragging = False
+        # Whether the field held focus from a user gesture (Tab/Enter), not
+        # from the pointer press that opens the list. The popup never grabs
+        # focus (see ``show_for_owner``), so a close must not hand the field a
+        # focus the gesture did not ask for — see ``_restore_focus_policies``.
+        self._field_focus_was_deliberate = True
 
     def _item_height(self) -> int:
         return self._owner._item_height()
+
+    def _field_rect(self) -> QRect:
+        return self._owner.field_rect()
+
+    def _card_top_pad(self) -> int:
+        """Blank card surface above the first row, in px.
+
+        The card's top edge is flush with the DRAWN field's top (see
+        ``_reposition``), while the anchored row must stay on the field's own
+        text line — so the card carries the field's row offset as its top
+        padding instead of the field's rounded plate peeking above the popup.
+        Same formula the field's label uses, so the two cannot drift.
+        """
+        return field_row_offset(self._field_rect(), self._item_height())
+
+    def _content_size(self) -> QSize:
+        """Size of the painted card: the list plus the field's row offset.
+
+        The WIDTH is the drawn field's — a host whose plate is inset inside a
+        taller or wider widget gets a popup on the plate, not on the widget —
+        with ``minimumWidth`` still honoured as a floor.
+        """
+        field = self._field_rect()
+        return QSize(
+            max(field.width(), self._owner.minimumWidth()),
+            self._list_height() + self._card_top_pad(),
+        )
 
     def _visible_items(self) -> int:
         return self._owner._visible_items()
@@ -343,13 +337,25 @@ class _DropdownOverlay(BaseFlyout):
         return self.container.geometry()
 
     def _has_scrollbar(self) -> bool:
-        return len(self._visible_item_indices()) > self._owner.maxVisibleItems()
+        # Overflow is exactly "a scroll offset exists", from the one formula
+        # the bar/wheel/mutators share (combo_box._max_scroll_offset).
+        return self._owner._max_scroll_offset() > 0
 
     def _list_rect(self) -> QRect:
+        """The rows' viewport, in container coordinates.
+
+        Offset by the card's top pad (``_card_top_pad``): the card is flush with
+        the field's top, the rows start on the field's text line.
+        """
         width = self._content_rect().width()
         if self._has_scrollbar():
             width -= overlay_scrollbar_max_inset()
-        return QRect(0, 0, max(0, width), self._list_height())
+        return QRect(
+            0,
+            self._card_top_pad(),
+            max(0, width),
+            self._list_height(),
+        )
 
     # -------- slot pool management (shared VirtualRowPool) --------
 
@@ -386,18 +392,30 @@ class _DropdownOverlay(BaseFlyout):
         # its geometry is already container-local — no translate needed.
         self._list_viewport.setGeometry(self._list_rect())
 
+    def refresh_geometry(self) -> None:
+        """Re-derive the open popup from the live row count and row height.
+
+        ``_list_height()`` is the popup's content height (visible rows × row
+        height), and the card, viewport, row pitch and scrollbar must all move
+        with it. Opening is the only path that used to derive them, so a
+        filter that narrows the rows (``typing_mode="filter"``), an item
+        mutation or a font/scale change while the list is open left the card
+        at its open-time size while those consumers read the new numbers.
+        ``ComboBox._refresh_open_overlay`` is the single caller-side gate.
+
+        The scroll offset is clamped first: a list that just got shorter (or
+        a window that shows more rows) must not keep a row position past its
+        last row.
+        """
+        owner = self._owner
+        owner._scroll_offset = min(owner._scroll_offset, owner._max_scroll_offset())
+        self._reposition()
+        self._sync_scrollbar()
+        self._rebind_slots()
+
     def _rebind_slots(self) -> None:
         self._position_viewport()
-        # Row layout itself never special-cases a drag — see
-        # ComboBox._update_gear_drag: in the non-overflow case, the whole
-        # popup window (this widget: card + shadow + rows) is what
-        # physically translates via self.move(), so card/shadow and rows
-        # move together automatically, with zero per-row math. The overflow
-        # (more items than fit) case keeps the window static and scrolls
-        # via owner._scroll_offset like a normal opened list, same as
-        # always — that logic lives entirely in this one method.
         self._rebind_slots_normal()
-        self._update_gear_frame()
 
     def _rebind_slots_normal(self) -> None:
         owner = self._owner
@@ -423,67 +441,28 @@ class _DropdownOverlay(BaseFlyout):
             if slot.isVisible():
                 slot._sync_elided_tooltip()
 
-    def _update_gear_frame(self) -> None:
-        """Position the fixed outline over the field's real screen rect.
+    def row_index_at_global_pos(self, global_pos: QPoint) -> int:
+        """Item index of the visible row under a screen point, or -1.
 
-        Computed via global coordinates (not "row N of the popup"), so it
-        stays correct regardless of where the popup window currently sits —
-        including while that window is being dragged around by
-        ComboBox._update_gear_drag.
-
-        Sized to row height, not the field's own (fixed BASE_HEIGHT) height:
-        the field height and the dropdown row height are independent
-        quantities — row height tracks font metrics, the field doesn't — so
-        they rarely match exactly. Framing at the field's height left a
-        gap between the frame and whichever row was riding under it, and
-        because that gap is usually an odd pixel count it split unevenly
-        (e.g. 1px/2px) rather than centering, so the row visibly poked past
-        the outline on one edge and sat recessed on the other. Matching the
-        frame to row height instead makes it hug the row exactly, at every
-        step of the drag, not just at the anchor.
-        """
-        owner = self._owner
-        if not owner._gear_active:
-            self._gear_frame.hide()
-            return
-        item_h = self._item_height()
-        field_rect = owner.rect()
-        field_top_left_global = owner.mapToGlobal(field_rect.topLeft())
-        local_top_left = self.mapFromGlobal(field_top_left_global)
-        # centered_inner_offset (not plain // 2): the popup positions the
-        # anchored row with this same helper (overlay_geometry), so a
-        # different rounding here left the row's top poking a full pixel out
-        # of the frame.
-        local_top_left.setY(local_top_left.y() + centered_inner_offset(field_rect.height(), item_h))
-        frame_rect = QRect(local_top_left, QSize(field_rect.width(), item_h))
-        self._gear_frame.setGeometry(frame_rect)
-        self._gear_frame.show()
-        self._gear_frame.raise_()
-
-    def hover_row_at_global_pos(self, global_pos: QPoint) -> None:
-        """Mark whichever visible row sits under ``global_pos`` as hovered.
-
-        Used when the list opens via a long-press-only gesture (see
-        ``GearDragCapability._begin_drag``'s overflow branch): the popup
-        appears without the mouse having moved into it, so Qt never fires
-        the row's own ``enterEvent`` — without this the just-opened list
-        would show no hover at all until the user physically moves the
-        mouse.
+        The pointer's own position is the only input: a press-and-release
+        selection hit-tests real row geometry (see
+        ``ComboBox._update_pointer_selection``), so no synthetic
+        ``QApplication.widgetAt`` reconciliation is needed to know which row a
+        release would pick.
         """
         local = self._list_viewport.mapFromGlobal(global_pos)
         for slot in self._slots:
             if not slot.isVisible():
                 continue
-            slot._hovered = slot.geometry().contains(local)
+            if slot.geometry().contains(local):
+                return slot._item_index
+        return -1
 
     def clear_hover(self) -> None:
-        """Drop hover state on every slot (used, incl. hidden, ones).
+        """Drop native hover state on every slot (used, incl. hidden, ones).
 
-        ``hover_row_at_global_pos`` forces ``_hovered`` on directly rather
-        than through Qt's own enter/leave tracking, and slots are a reused
-        pool — without an explicit clear on close, a row hidden while still
-        force-hovered would show that stale hover the next time it's rebound
-        to a different item.
+        Slots are a reused pool: a row hidden while still hovered must not show
+        that stale hover the next time it is rebound to a different item.
         """
         for slot in self._slots:
             slot._hovered = False
@@ -506,6 +485,16 @@ class _DropdownOverlay(BaseFlyout):
     # -------- show/position --------
 
     def show_for_owner(self):
+        # The popup is field-centric: it never grabs Qt focus (see below), so
+        # it must not grant focus on close either. Record whether the field
+        # held focus from a real gesture — a keyboard-opened list (Tab, Enter)
+        # keeps it after closing; a pointer-opened one must give back whatever
+        # had focus before the opening press. ``hasFocus()`` alone is not that
+        # signal: Qt's click-focus policy focuses the field from a real press
+        # before the widget sees it (owner report 2026-11-24, second round:
+        # open, pick a row, the wheel stepped the committed value).
+        # See tests/test_combo_popup_wheel_policy.py.
+        self._field_focus_was_deliberate = self._owner._deliberately_focused()
         # An OPEN centres the target row under the field (the popup is
         # centred on the field, so the middle window row is the one the user
         # reads as "current"); later scrolling only keeps rows in view.
@@ -513,7 +502,7 @@ class _DropdownOverlay(BaseFlyout):
         self._anchor_widget = self._owner
         # Field-centric focus model (see
         # docs/legacy/plan_combobox_baseflyout_unification.md §2.4 Option A):
-        # real Qt focus stays on the ComboBox field so gear-drag/search keep
+        # real Qt focus stays on the ComboBox field so typeahead/search keep
         # working. Nav-section registration is Phase 2 (still local
         # keyPressEvent-driven Up/Down for now).
         self._skip_focus_grab = True
@@ -525,28 +514,82 @@ class _DropdownOverlay(BaseFlyout):
         self.raise_()
         self.update()
 
+    def _restore_focus_policies(self) -> None:
+        """Keep the pre-open focus situation; never grant the field focus.
+
+        ``BaseFlyout`` restores focus to the anchor (the explicit trigger) so
+        keyboard navigation continues where it was. For the dropdown that is
+        wrong when the user did not focus the field: the anchor restore then
+        hands it Qt focus, which ``WheelScrollPolicyMixin`` reads as "the user
+        deliberately focused this control" and the wheel starts stepping the
+        combo (owner report 2026-11-24).
+
+        Two cases keep the field focused:
+        - it held focus from a real gesture when the list opened (Tab/Enter);
+        - the list was driven by the keyboard since (a row committed with
+          Enter after a pointer-opened list — the user is on the keyboard now).
+
+        Everything else is a pointer-driven cycle and must leave focus exactly
+        where the opening gesture found it: the field's own ``focus_before_grant``
+        widget, or nothing. The field itself is never a valid target — the
+        opening press may have focused it, which is the grant this fixes.
+        """
+        owner = self._owner
+        if self._field_focus_was_deliberate or (
+            owner.hasFocus() and getattr(owner, "_list_driven_by_keyboard", False)
+        ):
+            super()._restore_focus_policies()
+            return
+        anchor = getattr(self, "_anchor_widget", None)
+        prev = getattr(self, "_previous_focus_widget", None)
+        if prev is owner:
+            # show() captured the field because the opening press had already
+            # focused it (Qt's click-focus policy, see ComboBox.
+            # _on_app_focus_changed); the real pre-gesture widget is the one
+            # the field took that focus from.
+            prev = getattr(owner, "_focus_before_grant", None)
+        # BaseFlyout prefers the anchor over ``_previous_focus_widget``; with
+        # the anchor withdrawn it restores ``prev`` (or nothing, when nothing
+        # had focus before the gesture).
+        self._anchor_widget = None
+        self._previous_focus_widget = prev
+        try:
+            super()._restore_focus_policies()
+        finally:
+            self._anchor_widget = anchor
+        # A row's own press focuses it (StrongFocus + Qt's click policy). When
+        # no pre-gesture widget could be restored, that row is still focused
+        # until the tree is hidden — and hiding the focused widget makes Qt
+        # walk the focus chain, which can land on the field and grant the wheel
+        # after all. Drop the in-popup focus explicitly instead.
+        current = QApplication.focusWidget()
+        if current is not None and (current is self or self.isAncestorOf(current)):
+            current.clearFocus()
+
     def _reposition(self):
         owner = self._owner
         window = self.parentWidget()
         if window is None:
             return
 
-        # Same selection-centered geometry as a normal click so the list stays
-        # aligned with the field. Find Action only changes which row gets the
+        # The popup is placed from the field's DRAWN rect (Button.field_rect),
+        # never from the widget rect: a plate inset inside its widget would
+        # otherwise be offset by that inset, sized to the widget instead of the
+        # field, and its rounded top edge would peek above the card (owner
+        # report 2026-11-26). Find Action only changes which row gets the
         # accent wash (``_focus_row``), not where the popup is parked.
-        # Deliberately not routed through BaseFlyout.show_aligned — no
-        # existing anchor-point mode centers content on a specific row (see
-        # plan §2.3 Option A); this stays a local override calling
-        # setGeometry directly.
+        # Deliberately not routed through BaseFlyout.show_aligned — no existing
+        # anchor-point mode is field-rect based (see plan §2.3 Option A); this
+        # stays a local override calling setGeometry directly.
         # The row the scroll targeted (a Find Action reveal may point at a row
         # that is not ``currentIndex``) — the popup must park on THAT row.
+        self._sync_card_radius()
         anchor_index = owner._focus_or_current_index()
         outer = calculate_centered_overlay_geometry(
             anchor_widget=owner,
+            field_rect=self._field_rect(),
             owner_window=window,
-            content_size=QSize(
-                max(owner.width(), owner.minimumWidth()), self._list_height()
-            ),
+            content_size=self._content_size(),
             shadow_radius=self.SHADOW_RADIUS,
             current_index=anchor_index,
             visible_index=max(
@@ -554,27 +597,52 @@ class _DropdownOverlay(BaseFlyout):
                 owner._visible_position_for_index(anchor_index) - owner._scroll_offset,
             ),
             row_height=self._item_height(),
-            scrollable=len(self._visible_item_indices()) > owner.maxVisibleItems(),
+            scrollable=self._has_scrollbar(),
         )
         self.setGeometry(outer)
         self._position_scrollbar()
 
+    def _sync_card_radius(self) -> None:
+        """Make the card's corners the FIELD's corners.
+
+        ``BaseFlyout.CONTENT_RADIUS`` is a card-family constant in design px,
+        while the field's radius is the combo's own token scaled by
+        ``UiScale`` — two different numbers for the same visible corner. The
+        card's top corners sit ON the field's top corners (see ``_reposition``),
+        so a mismatch exposes the field's plate in the wedge between the two
+        arcs, and the size of that wedge follows the scale factor. The card
+        therefore takes the field's SCALED radius; the clip effect (which
+        rounds the rows) and the shadow follow the same value.
+        """
+        radius = scaled_px(self._owner.field_corner_radius())
+        if radius == self.CONTENT_RADIUS:
+            return
+        self.CONTENT_RADIUS = radius
+        clip = getattr(self, "_container_clip", None)
+        if clip is not None:
+            clip.set_radius(radius)
+        self.update()
+
     def _position_scrollbar(self):
+        # The bar tracks the LIST area, not the whole card: the card's top pad
+        # (``_card_top_pad``) is blank surface and the thumb's travel must stay
+        # proportional to the rows.
         content = self._content_rect()
+        list_rect = self._list_rect()
         if not self._has_scrollbar():
             self.custom_v_scrollbar.setVisible(False)
             return
         x = content.right() - self._scrollbar_width + 1
         self.custom_v_scrollbar.setGeometry(
             x,
-            content.y(),
+            content.y() + list_rect.y(),
             self._scrollbar_width,
-            content.height(),
+            list_rect.height(),
         )
         self.custom_v_scrollbar.raise_()
 
     def _sync_scrollbar(self):
-        max_offset = max(0, len(self._visible_item_indices()) - self._visible_items())
+        max_offset = self._owner._max_scroll_offset()
         if max_offset <= 0:
             self.custom_v_scrollbar.setVisible(False)
             return
@@ -588,7 +656,7 @@ class _DropdownOverlay(BaseFlyout):
         self._position_scrollbar()
 
     def _on_scrollbar_value_changed(self, value: int):
-        new_offset = max(0, min(int(value), max(0, len(self._visible_item_indices()) - self._visible_items())))
+        new_offset = max(0, min(int(value), self._owner._max_scroll_offset()))
         if new_offset == self._owner._scroll_offset:
             return
         self._owner._scroll_offset = new_offset
@@ -650,6 +718,15 @@ class _DropdownOverlay(BaseFlyout):
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
+        owner = self._owner
+        if owner._pointer_select_armed and event.buttons() & Qt.MouseButton.LeftButton:
+            # The press started on the field or on a row: whichever widget holds
+            # the implicit grab forwards the pointer's own travel here, and the
+            # row under it is re-derived from real geometry (no cursor warping,
+            # no widgetAt reconciliation).
+            owner._update_pointer_selection(event.globalPosition().toPoint())
+            event.accept()
+            return
         if self._sb_dragging:
             if self._forward_to_scrollbar(event):
                 return
@@ -663,6 +740,11 @@ class _DropdownOverlay(BaseFlyout):
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event):
+        owner = self._owner
+        if event.button() == Qt.MouseButton.LeftButton and owner._pointer_select_armed:
+            owner._commit_pointer_selection(event.globalPosition().toPoint())
+            event.accept()
+            return
         if self._sb_dragging:
             self._forward_to_scrollbar(event)
             self._sb_dragging = False
@@ -672,8 +754,8 @@ class _DropdownOverlay(BaseFlyout):
         super().mouseReleaseEvent(event)
 
     def wheelEvent(self, event):
-        visible_count = len(self._visible_item_indices())
-        if visible_count <= self._owner._max_visible_items:
+        max_offset = self._owner._max_scroll_offset()
+        if max_offset <= 0:
             event.ignore()
             return
         delta = event.angleDelta().y()
@@ -681,7 +763,7 @@ class _DropdownOverlay(BaseFlyout):
             self._owner._scroll_offset = max(0, self._owner._scroll_offset - 1)
         elif delta < 0:
             self._owner._scroll_offset = min(
-                visible_count - self._owner._max_visible_items,
+                max_offset,
                 self._owner._scroll_offset + 1,
             )
         self._sync_scrollbar()

@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-from PySide6.QtCore import QDate, Qt, Signal
+from PySide6.QtCore import QDate, QEvent, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QWheelEvent
 from PySide6.QtWidgets import (
+    QApplication,
     QGridLayout,
     QHBoxLayout,
     QLabel,
@@ -23,8 +24,12 @@ from sli_ui_toolkit.ui.widgets.composite.calendar_widget.models import (
 
 _THEME_KEYS = {
     "accent": "accent",
-    "hover": "dialog.button.hover",
-    "text": "dialog.text",
+    # The palette ships no `calendar.*` family for the plate, the ink or the hover step, so those read neutral
+    # tokens: the calendar surface (`surface.background`), the ink (`Text`, the Qt role the borrowed `dialog.text`
+    # carried), and the cell hover default (`surface.list`, the neutral list plate). `calendar.background.data`
+    # stays the family's own key: no neutral carries the mid-grey chip a data day wears.
+    "hover": "surface.list",
+    "text": "Text",
     "bg": "surface.background",
 }
 
@@ -122,6 +127,16 @@ class CalendarWidget(QWidget):
         ]
 
         self._last_vm: CalendarViewModel | None = None
+        #: Date the keyboard walked into while the host was still showing the
+        #: old month. Consumed by ``update_view`` after the new grid is bound,
+        #: so focus follows the view switch instead of being lost with the
+        #: hidden cell (Qt's own QCalendarWidget behaviour).
+        self._pending_focus_date: QDate | None = None
+        self.setAccessibleName("Calendar")
+        self.setAccessibleDescription(
+            "Arrows move by day, Page Up and Page Down by month, Home and End "
+            "by week edge. Enter or Space selects the focused day."
+        )
         self._setup_ui()
         self._theme_manager.theme_changed.connect(self._on_theme_changed)
 
@@ -132,7 +147,7 @@ class CalendarWidget(QWidget):
         text = QColor(_theme_color(tm, _THEME_KEYS["text"], "#F2F2F2"))
         accent = QColor(_theme_color(tm, _THEME_KEYS["accent"], "#3A7AFE"))
         checked = QColor(
-            _theme_color(tm, "button.toggle.background.checked", "#C0C0C0")
+            _theme_color(tm, "calendar.background.data", "#C0C0C0")
         )
         is_dark = bool(getattr(tm, "is_dark", lambda: False)())
 
@@ -152,6 +167,8 @@ class CalendarWidget(QWidget):
 
         palette = {**defaults, **self._color_overrides}
         self._accent = palette["accent"]
+        # `hover` is only the default behind the public `hover_color=` override: no day-view painter reads it yet,
+        # so it stands on the neutral list plate rather than another family's dialog button step.
         self._hover = palette["hover"]
         self._text = palette["text"]
         self._bg = palette["bg"]
@@ -197,9 +214,9 @@ class CalendarWidget(QWidget):
         self.update()
 
     def paintEvent(self, event) -> None:  # noqa: N802
-        """Fill the calendar surface from the resolved ``dialog.background``
+        """Fill the calendar surface from the resolved ``surface.background``
         token (``self._bg``) — a plain QWidget would otherwise fall back to
-        the QPalette ``Window`` role, darker than the dialog surface token.
+        the QPalette ``Window`` role, darker than the surface token.
         The view stack, the views and the day buttons are transparent, so
         the fill shows through them."""
         painter = QPainter(self)
@@ -363,6 +380,7 @@ class CalendarWidget(QWidget):
             btn = CalendarDayButton()
             btn.date_clicked.connect(self.date_clicked.emit)
             btn.date_context_menu.connect(self.date_context_menu.emit)
+            btn.installEventFilter(self)
             self._day_buttons.append(btn)
             days_grid.addWidget(btn, i // 7, i % 7)
         layout.addLayout(days_grid)
@@ -394,6 +412,66 @@ class CalendarWidget(QWidget):
         widget.setLayout(year_layout)
         year_layout.setSpacing(self._spacing_unit())
         return widget
+
+    # -- keyboard navigation -----------------------------------------------
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802 - Qt API
+        # Day cells are the tab stops; the grid owns the movement keys. Enter
+        # and Space are NOT consumed here — Button emits the click (and thus
+        # ``date_clicked``) for those, keeping one selection path.
+        if watched in self._day_buttons and event.type() == QEvent.Type.KeyPress:
+            date = getattr(watched, "date", None)
+            if date is not None and self._handle_day_key(date, event.key()):
+                event.accept()
+                return True
+        return super().eventFilter(watched, event)
+
+    @staticmethod
+    def _month_step(date: QDate, step: int) -> QDate:
+        year = date.year()
+        month = date.month() + step
+        if month < 1:
+            year -= 1
+            month = 12
+        elif month > 12:
+            year += 1
+            month = 1
+        day = min(date.day(), QDate(year, month, 1).daysInMonth())
+        return QDate(year, month, day)
+
+    def _handle_day_key(self, date: QDate, key: int) -> bool:
+        if key == Qt.Key.Key_Left:
+            target = date.addDays(-1)
+        elif key == Qt.Key.Key_Right:
+            target = date.addDays(1)
+        elif key == Qt.Key.Key_Up:
+            target = date.addDays(-7)
+        elif key == Qt.Key.Key_Down:
+            target = date.addDays(7)
+        elif key == Qt.Key.Key_Home:
+            target = date.addDays(1 - date.dayOfWeek())
+        elif key == Qt.Key.Key_End:
+            target = date.addDays(7 - date.dayOfWeek())
+        elif key == Qt.Key.Key_PageUp:
+            target = self._month_step(date, -1)
+        elif key == Qt.Key.Key_PageDown:
+            target = self._month_step(date, 1)
+        else:
+            return False
+
+        for button in self._day_buttons:
+            if not button.isHidden() and button.date == target:
+                button.setFocus(Qt.FocusReason.OtherFocusReason)
+                self._pending_focus_date = None
+                return True
+        # Target is outside the displayed month: ask the host to switch views
+        # and remember where focus must land once the new grid is bound.
+        if date.daysTo(target) > 0:
+            self.navigate_next.emit()
+        else:
+            self.navigate_previous.emit()
+        self._pending_focus_date = target
+        return True
 
     def update_view(self, vm: CalendarViewModel) -> None:
         self._last_vm = vm
@@ -478,6 +556,19 @@ class CalendarWidget(QWidget):
 
             btn.setRows(rows, compact=True)
             btn.update()
+
+        # A cross-month key press changed the view: move focus onto the same
+        # date in the new grid, but only if the calendar still owns focus
+        # (never steal it from the host on a data-only refresh).
+        pending = self._pending_focus_date
+        if pending is not None:
+            focused = QApplication.focusWidget()
+            if focused is self or self.isAncestorOf(focused):
+                for button in self._day_buttons:
+                    if not button.isHidden() and button.date == pending:
+                        button.setFocus(Qt.FocusReason.OtherFocusReason)
+                        self._pending_focus_date = None
+                        break
 
     def _update_month_view(self, vm: CalendarViewModel) -> None:
         sub_color_obj = QColor(self._muted_text)

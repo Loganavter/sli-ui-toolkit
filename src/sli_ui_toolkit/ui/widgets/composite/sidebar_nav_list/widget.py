@@ -79,6 +79,8 @@ class IconListWidget(QWidget):
         row_height: int = 44,
         selected_icon_mode: SelectedIconMode = "invert",
         button_factory: Callable[[IconListItem], Button] | None = None,
+        row_spacing: int = 8,
+        content_margins: tuple[int, int, int, int] | None = None,
     ) -> None:
         super().__init__(parent)
         self._row_height = int(row_height)
@@ -108,10 +110,14 @@ class IconListWidget(QWidget):
 
         self._host = QWidget()
         self._host_layout = QVBoxLayout(self._host)
+        # Nav-list density by default (an 8 px gutter and an 8 px gap between rows). A host migrating a COMPACT stock
+        # list states its own numbers: the defaults give 44 px rows with 8 px of air, which is right for navigation and
+        # wrong for a file queue (measured: the queue page moved 1.8 % with the nav spacing alone).
+        left, top, right, bottom = content_margins if content_margins is not None else (8, 4, 8, 4)
         self._host_layout.setContentsMargins(
-            scaled_px(8), scaled_px(4), scaled_px(8), scaled_px(4)
+            scaled_px(left), scaled_px(top), scaled_px(right), scaled_px(bottom)
         )
-        self._host_layout.setSpacing(scaled_px(8))
+        self._host_layout.setSpacing(scaled_px(row_spacing))
         self._host_layout.addStretch(1)
         self._scroll.setWidget(self._host)
         # QScrollArea.setWidget flips autoFillBackground on for the content
@@ -241,6 +247,42 @@ class IconListWidget(QWidget):
         self._append_row(spec)
         self._rebuild_visible()
         return _ListItem(self, len(self._rows) - 1)
+
+    # -- QListWidget-compatible model (a host migrating a list keeps its calls) --------------------------
+
+    def _specs(self) -> list[IconListItem]:
+        """Current rows as `IconListItem`s, so an insert/remove can rebuild through one code path."""
+        return [
+            IconListItem(
+                text=row.text,
+                icon=row.icon,
+                data=row.data_roles.get(int(Qt.ItemDataRole.UserRole)),
+                row_height=row.row_height,
+                selected_icon=row.selected_icon,
+            )
+            for row in self._rows
+        ]
+
+    def addItem(self, text: str) -> None:  # noqa: N802 - QListWidget spelling
+        """Append one text row (the call a migrated `QListWidget` makes)."""
+        self.add_item(str(text))
+
+    def insertItem(self, index: int, text: str) -> None:  # noqa: N802
+        """Insert a text row at `index`. Rebuilds the rows: `_append_row` wires each button with the row index it had
+        at build time, so inserting in place would leave every later click pointing one row off."""
+        specs = self._specs()
+        index = max(0, min(int(index), len(specs)))
+        specs.insert(index, IconListItem(text=str(text), row_height=self._row_height))
+        self.set_items(specs)
+
+    def takeItem(self, index: int) -> str | None:  # noqa: N802
+        """Remove the row at `index` and return its text (QListWidget returns the item; the text is what hosts use)."""
+        specs = self._specs()
+        if not 0 <= index < len(specs):
+            return None
+        removed = specs.pop(int(index))
+        self.set_items(specs)
+        return removed.text
 
     def clear(self) -> None:
         for row in self._rows:
