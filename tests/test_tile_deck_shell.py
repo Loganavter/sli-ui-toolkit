@@ -257,3 +257,17 @@ def test_a_narrow_column_gives_shorter_cards_not_tall_ones(qtbot):
     assert narrow_rect.width() < wide_rect.width()
     assert narrow_rect.height() < wide_rect.height(), "a narrow tile must not keep the wide tile's height"
     assert abs(narrow_rect.height() / narrow_rect.width() - 200 / 190) < 0.02, "the ratio stays the mockup's"
+
+
+def test_a_tile_reports_the_pointer_entering_and_leaving(qtbot):
+    """A host plays the card's artwork only while it is pointed at, so the tile must say when that starts and stops."""
+    from PySide6.QtCore import QEvent
+    from PySide6.QtWidgets import QApplication
+
+    deck = _deck(qtbot, 1, 600)
+    tile = deck.tile("t0")
+    seen: list[bool] = []
+    tile.hovered_changed.connect(seen.append)
+    QApplication.sendEvent(tile, QEvent(QEvent.Type.Enter))
+    QApplication.sendEvent(tile, QEvent(QEvent.Type.Leave))
+    assert seen == [True, False], "the tile must report both edges of the hover"

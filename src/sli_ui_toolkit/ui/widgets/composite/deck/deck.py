@@ -141,6 +141,9 @@ class DeckTile(QWidget):
     activated = Signal(str)
     #: Emitted when the panel's close button is pressed.
     closed = Signal(str)
+    #: The pointer entered/left the tile. A host that owns the face/header picture uses it to play the artwork only
+    #: while the card is pointed at (owner, 2026-12-04).
+    hovered_changed = Signal(bool)
 
     RADIUS = TILE_RADIUS
     MINI_RADIUS = 16
@@ -494,11 +497,13 @@ class DeckTile(QWidget):
     def enterEvent(self, event) -> None:  # noqa: N802 - Qt API
         self._hover = True
         self.update()
+        self.hovered_changed.emit(True)
         super().enterEvent(event)
 
     def leaveEvent(self, event) -> None:  # noqa: N802 - Qt API
         self._hover = False
         self.update()
+        self.hovered_changed.emit(False)
         super().leaveEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802 - Qt API
