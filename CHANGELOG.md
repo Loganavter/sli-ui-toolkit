@@ -37,6 +37,19 @@
   real `QContextMenuEvent`, the three labels, Copy disabled/enabled, clipboard, Clear, plus a non-console mixin
   consumer and the empty-entries fall-through).
 
+- **`TileDeck`'s frame motion, adopted from Qt's own practice** (`plan-tile-deck-motion-2026-12-04`, P1). The
+  geometry animation now uses the mockup's exact `QEasingCurve.fromCubicBezier(QPointF(.22, 1), QPointF(.36, 1))`
+  (`OutQuint` where PySide6 predates 6.12), and its duration is derived from `SH_Widget_Animation_Duration`
+  (the 200 ms desktop default maps to 360 ms, clamped to 320-400; a hint of 0 places in one pass). `DeckTile` gains a
+  `morph` Qt property: icon scale and label/header alpha are PAINTED from it, so content fades in with the frame
+  instead of popping, with no `QGraphicsOpacityEffect` offscreen pass. The stage panel is laid out once at its
+  FINAL box and clipped by the growing tile instead of being re-laid out at every intermediate width; the rail is a
+  sibling column beside the stage. Retargeting keeps `stop() -> setStartValue(current) -> start()` (a second click
+  mid-flight never jumps from the creation start). The face icon is now rasterized through
+  `normalized_icon_pixmap(..., dpr=painter_dpr(p))`, so a fractional-scaling window gets the device's ratio rather
+  than the application's. Tests: `tests/test_tile_deck.py` gains the curve/duration, morph, retarget, final-panel-box
+  and rail-column rows.
+
 ### Changed
 
 - **A combo dropdown row now continues its trigger button.** `ComboBox._item_height()` derives the row pitch from the

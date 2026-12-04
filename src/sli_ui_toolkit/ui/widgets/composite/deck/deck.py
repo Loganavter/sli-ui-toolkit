@@ -13,9 +13,10 @@ from the two things Qt does have:
 * **one state machine.** `grid` (all tiles, equal) → `open` (one stage + a mini rail) → `grid`. Nothing else exists,
   so there is no third "in between" state to get stuck in.
 
-What it deliberately does NOT do: morph a tile's CONTENT. The reference scales a DOM node; a Qt widget is painted at
-its own size, and scaling a form would scale its font hinting into mush. The content cross-fades while the frame
-grows, which reads as one motion at 220 ms and keeps every control legible at every moment.
+What it deliberately does NOT do: SCALE a tile's CONTENT. The reference scales a DOM node; a Qt widget is painted at
+its own size, and scaling a form would scale its font hinting into mush. Instead a `morph` property paints the face's
+icon scale and label alpha while the frame grows - the content fades in, it is never scaled or swapped, and every
+control stays legible at every moment. Painted alpha means no `QGraphicsOpacityEffect` offscreen pass per frame.
 
 API (a host builds tiles, then listens):
 
@@ -28,8 +29,8 @@ API (a host builds tiles, then listens):
 
 from __future__ import annotations
 
-from PySide6.QtCore import (QEasingCurve, QEvent, QObject, QParallelAnimationGroup, QPoint, QPropertyAnimation,
-                            QRect, QSize, Qt, Signal)
+from PySide6.QtCore import (Property, QEasingCurve, QPoint, QPointF, QPropertyAnimation, QRect, QSize, Qt,
+                            Signal)
 from PySide6.QtGui import QColor, QFontMetrics, QIcon, QPainter, QPen
 from PySide6.QtWidgets import QApplication, QStyle, QWidget
 
@@ -37,6 +38,8 @@ from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.ui_font import ui_font
 from sli_ui_toolkit.ui.managers.ui_metrics import connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
+from sli_ui_toolkit.ui.widgets.helpers.icon_pixmap import normalized_icon_pixmap
+from sli_ui_toolkit.ui.widgets.helpers.paint_device import painter_dpr
 
 # -- design geometry (multiplied through `scaled_px`, never cached at import) -----------------------------
 #: A tile in the grid: tall enough for an icon, a name and one detail line, and wide enough that five fit a
@@ -53,9 +56,23 @@ STAGE_MIN_HEIGHT = 176
 #: ... and never longer than this: a taller panel scrolls inside itself (the host does that), the deck does not grow
 #: without bound and push the page's other cards off screen.
 STAGE_MAX_HEIGHT = 420
-#: The whole interaction. The reference uses 520 ms for a browser morph; a desktop form does not need that long, and
-#: 220 ms is the figure the toolkit's own flyouts use.
-ANIM_MS = 220
+#: The style hint's 200 ms desktop default maps here. The LIVE duration is derived from
+#: `QStyle.SH_Widget_Animation_Duration` and clamped to 320-400 ms (plan-tile-deck-motion-2026-12-04, P1); this
+#: constant is the documented budget for hosts that quote it, not a hard-coded duration.
+ANIM_MS = 360
+MOTION_MIN_MS = 320
+MOTION_MAX_MS = 400
+
+
+def _motion_curve() -> QEasingCurve:
+    """The mockup's cubic-bezier(.22, 1, .36, 1); OutQuint where PySide6 predates 6.12.
+
+    The bezier's end point must stay exactly (1, 1) or Qt warns and falls back to linear.
+    """
+    if hasattr(QEasingCurve, "fromCubicBezier"):
+        # PySide6-stubs predates 6.12's static factory; the runtime has it (guarded by hasattr above).
+        return QEasingCurve.fromCubicBezier(QPointF(0.22, 1.0), QPointF(0.36, 1.0))  # type: ignore[attr-defined]
+    return QEasingCurve(QEasingCurve.Type.OutQuint)
 
 
 class DeckTile(QWidget):
@@ -82,6 +99,11 @@ class DeckTile(QWidget):
         self._accent: QColor | None = None
         self._state = "grid"            # grid | mini | open
         self._panel: QWidget | None = None
+        #: The box the deck is animating this tile toward. The panel is laid out against THIS (once), never
+        #: against an intermediate frame - otherwise a form re-wraps its text on every tick.
+        self._final_geometry: QRect | None = None
+        #: Painted content progress (0 = hidden, 1 = fully shown), animated alongside `geometry`.
+        self._morph = 1.0
         self._hover = False
         #: The stage header's close control: a real Button, so the stage can always be left without hunting for a key.
         from sli_ui_toolkit.ui.widgets.buttons import Button as _Button
@@ -152,6 +174,26 @@ class DeckTile(QWidget):
     def panel(self) -> QWidget | None:
         return self._panel
 
+    # -- morph ---------------------------------------------------------------------------------------
+
+    def _morph_value(self) -> float:
+        return self._morph
+
+    def setMorph(self, value: float) -> None:  # noqa: N802 - a Qt-style property setter
+        """Painted content progress, clamped to [0, 1].
+
+        It is a real Qt property so `QPropertyAnimation(tile, b"morph")` can drive it. No `QGraphicsOpacityEffect`:
+        that would render the whole panel subtree to an offscreen pixmap on every frame (Qt Creator and
+        KMessageWidget both paint opacity themselves for this reason).
+        """
+        value = max(0.0, min(1.0, float(value)))
+        if value == self._morph:
+            return
+        self._morph = value
+        self.update()
+
+    morph = Property(float, _morph_value, setMorph)
+
     # -- state ---------------------------------------------------------------------------------------
 
     def _set_state(self, state: str) -> None:
@@ -171,28 +213,43 @@ class DeckTile(QWidget):
     def header_height(self) -> int:
         return scaled_px(34)
 
+    def set_final_geometry(self, rect: QRect) -> None:
+        """The box this tile is heading for; called once per transition by the deck, before the animation.
+
+        The panel and the close control are positioned against THIS box. While the frame grows, Qt clips the panel
+        to the tile, so the content is REVEALED instead of re-laid out at every intermediate width.
+        """
+        self._final_geometry = QRect(rect)
+        self._place_panel()
+        self._place_close()
+        self.update()
+
     def _place_close(self) -> None:
         pad = scaled_px(6)
         size = self._close.width() or scaled_px(24)
-        self._close.move(max(pad, self.width() - size - pad),
+        width = self._final_geometry.width() if self._final_geometry is not None else self.width()
+        self._close.move(max(pad, width - size - pad),
                          max(0, (self.header_height() - size) // 2))
 
     def _place_panel(self) -> None:
-        """Give the stage widget the tile's body rect - ALSO while the tile is closed.
+        """Give the stage widget its FINAL body rect - also while the tile is closed.
 
         A hidden widget still runs its layout, and its children keep the DEFAULT 640x480 they were built with: a
         host's fit rules read those widths (measured 2026-12-03: a label inside a closed stage reported 520 px in a
-        470 px column). Placing it on every state change costs nothing - the panel is not visible to paint.
+        470 px column). Using the final box (not the live `self.width()`) means the form is laid out ONCE; the
+        growing frame merely clips it, which is what the reference's panel reveal reads like.
         """
         if self._panel is None:
             return
+        box = self._final_geometry if self._final_geometry is not None else self.geometry()
         pad = scaled_px(GAP) // 2
         top = self.header_height()
-        self._panel.setGeometry(pad, top, max(0, self.width() - 2 * pad), max(0, self.height() - top - pad))
+        self._panel.setGeometry(pad, top, max(0, box.width() - 2 * pad), max(0, box.height() - top - pad))
 
     def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API
         super().resizeEvent(event)
-        self._place_panel()
+        # NOT `_place_panel()`: an animation frame is a resize, and the panel must keep its final box through it.
+        # The deck calls `set_final_geometry` for the real targets (including an outside resize of the deck).
         self._place_close()
 
     # -- input ---------------------------------------------------------------------------------------
@@ -253,34 +310,45 @@ class DeckTile(QWidget):
         accent = self._accent or self._colour("accent", "#4aa3ff")
         icon_px = scaled_px(20 if mini else 26)
         centre_x = rect.center().x()
-        if self._icon is not None and not self._icon.isNull():
-            icon_rect = QRect(centre_x - icon_px // 2, rect.top() + (scaled_px(8) if mini else scaled_px(16)),
-                              icon_px, icon_px)
-            p.drawPixmap(icon_rect, self._icon.pixmap(QSize(icon_px, icon_px), self.devicePixelRatioF()))
-        elif accent is not None:
-            # No icon: an accent dot, so the tile still carries its colour.
-            r = scaled_px(5)
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(accent)
-            p.drawEllipse(QPoint(centre_x, rect.top() + scaled_px(20)), r, r)
+        p.save()
+        try:
+            # The face fades in with `morph`; its icon grows 0.7 -> 1.0. Painting alpha ourselves is what keeps
+            # this a single pass - a QGraphicsOpacityEffect would render the subtree offscreen on every tick.
+            p.setOpacity(self._morph)
+            drawn_px = max(1, int(icon_px * (0.7 + 0.3 * self._morph)))
+            if self._icon is not None and not self._icon.isNull():
+                icon_rect = QRect(centre_x - drawn_px // 2, rect.top() + (scaled_px(8) if mini else scaled_px(16)),
+                                  drawn_px, drawn_px)
+                # Rasterize at the PAINT DEVICE's ratio, not the application's (QIcon.pixmap's default):
+                # under fractional scaling those differ and thin strokes go ragged.
+                p.drawPixmap(icon_rect, normalized_icon_pixmap(self._icon, drawn_px, dpr=painter_dpr(p)))
+            elif accent is not None:
+                # No icon: an accent dot, so the tile still carries its colour.
+                r = scaled_px(5)
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(accent)
+                p.drawEllipse(QPoint(centre_x, rect.top() + scaled_px(20)), r, r)
 
-        title_font = self._header_font
-        detail_font = self._detail_font
-        p.setFont(title_font)
-        p.setPen(self._colour("dialog.text", "#e8ebf2"))
-        fm = QFontMetrics(title_font)
-        if mini:
-            return                      # a mini tile is its icon only; the header says the name when it opens
-        title_rect = QRect(scaled_px(8), rect.top() + scaled_px(50), rect.width() - scaled_px(16), fm.height())
-        p.drawText(title_rect, int(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter),
-                   fm.elidedText(self._title, Qt.TextElideMode.ElideRight, title_rect.width()))
-        if self._detail:
-            p.setFont(detail_font)
-            p.setPen(self._colour("label.text.muted", "#9aa3b2"))
-            dfm = QFontMetrics(detail_font)
-            detail_rect = QRect(scaled_px(8), title_rect.bottom() + scaled_px(2), self.width() - scaled_px(16), dfm.height())
-            p.drawText(detail_rect, int(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter),
-                       dfm.elidedText(self._detail, Qt.TextElideMode.ElideRight, detail_rect.width()))
+            title_font = self._header_font
+            detail_font = self._detail_font
+            p.setFont(title_font)
+            p.setPen(self._colour("dialog.text", "#e8ebf2"))
+            fm = QFontMetrics(title_font)
+            if mini:
+                return                  # a mini tile is its icon only; the header says the name when it opens
+            title_rect = QRect(scaled_px(8), rect.top() + scaled_px(50), rect.width() - scaled_px(16), fm.height())
+            p.drawText(title_rect, int(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter),
+                       fm.elidedText(self._title, Qt.TextElideMode.ElideRight, title_rect.width()))
+            if self._detail:
+                p.setFont(detail_font)
+                p.setPen(self._colour("label.text.muted", "#9aa3b2"))
+                dfm = QFontMetrics(detail_font)
+                detail_rect = QRect(scaled_px(8), title_rect.bottom() + scaled_px(2),
+                                    self.width() - scaled_px(16), dfm.height())
+                p.drawText(detail_rect, int(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter),
+                           dfm.elidedText(self._detail, Qt.TextElideMode.ElideRight, detail_rect.width()))
+        finally:
+            p.restore()
 
     def _paint_header(self, p: QPainter, rect: QRect, radius: int) -> None:
         height = self.header_height()
@@ -292,18 +360,25 @@ class DeckTile(QWidget):
         p.setBrush(self._colour("dialog.button.hover", "#343b47"))
         p.drawRoundedRect(rect, radius, radius)
         p.restore()
-        accent = self._accent or self._colour("accent", "#4aa3ff")
-        strip = QRect(rect.left() + scaled_px(GAP), header.center().y() - scaled_px(6), scaled_px(3), scaled_px(12))
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(accent)
-        p.drawRoundedRect(strip, scaled_px(2), scaled_px(2))
-        p.setFont(self._header_font)
-        p.setPen(self._colour("dialog.text", "#e8ebf2"))
-        fm = QFontMetrics(self._header_font)
-        text_rect = QRect(strip.right() + scaled_px(8), header.top(),
-                          max(0, header.width() - strip.right() - scaled_px(72)), header.height())
-        p.drawText(text_rect, int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-                   fm.elidedText(self._title, Qt.TextElideMode.ElideRight, text_rect.width()))
+        p.save()
+        try:
+            # The header's own content fades in on the same `morph` as the face - the shell is always there,
+            # but neither the accent strip nor the name pops into existence at frame 0.
+            p.setOpacity(self._morph)
+            accent = self._accent or self._colour("accent", "#4aa3ff")
+            strip = QRect(rect.left() + scaled_px(GAP), header.center().y() - scaled_px(6), scaled_px(3), scaled_px(12))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(accent)
+            p.drawRoundedRect(strip, scaled_px(2), scaled_px(2))
+            p.setFont(self._header_font)
+            p.setPen(self._colour("dialog.text", "#e8ebf2"))
+            fm = QFontMetrics(self._header_font)
+            text_rect = QRect(strip.right() + scaled_px(8), header.top(),
+                              max(0, header.width() - strip.right() - scaled_px(72)), header.height())
+            p.drawText(text_rect, int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+                       fm.elidedText(self._title, Qt.TextElideMode.ElideRight, text_rect.width()))
+        finally:
+            p.restore()
 
     # -- scale ---------------------------------------------------------------------------------------
 
@@ -319,7 +394,9 @@ class TileDeck(QWidget):
     """The grid, the rail and the stage: one open tile at a time, and the frames that move between them.
 
     The deck owns the geometry; the host owns the CONTENT (each tile's `set_panel`). Nothing here reads a form's
-    values - a host listens to `opened`/`closed` if it needs to refresh something when a stage comes up.
+    values - a host listens to `opened`/`closed` if it needs to refresh something when a stage comes up. The rail is
+    a fixed column of mini tiles BESIDE the stage (`target_rects`), not an overlay on it - Qt has no `position: sticky`,
+    and a sibling column is the surveyed Qt pattern.
     """
 
     #: A tile was opened (its id).
@@ -338,6 +415,8 @@ class TileDeck(QWidget):
         #: `setFixedHeight` inside the relayout fired `resizeEvent`, which re-entered the layout and cleared the group
         #: while it was starting. Nothing here is ever deleted mid-flight, so that class of warning cannot happen.
         self._tile_anims: dict[str, QPropertyAnimation] = {}
+        #: The face's content progress, one `morph` animation per tile, started with its geometry animation.
+        self._morph_anims: dict[str, QPropertyAnimation] = {}
         #: Re-entrancy guard: a geometry change asks the deck's layout to re-run while it already IS running.
         self._place_guard = False
         connect_ui_metrics(self, lambda _axes=None: self._relayout(animate=False))
@@ -378,6 +457,9 @@ class TileDeck(QWidget):
     def set_animated(self, animated: bool) -> None:
         """Turn the frames off (tests, and a host that must rebuild geometry in one pass)."""
         self._animated = bool(animated)
+        if not self._animated:
+            # Settle any in-flight frame AND its morph: a tile must not be left half-faded.
+            self._relayout(animate=False)
 
     # -- state ---------------------------------------------------------------------------------------
 
@@ -484,6 +566,12 @@ class TileDeck(QWidget):
         self._place_guard = True
         try:
             targets = self.target_rects()
+            # Give every tile its FINAL box BEFORE a frame is drawn: the panel is laid out against that box once,
+            # not re-laid out at each width the geometry animation passes through.
+            for tile in self._tiles:
+                target = targets.get(tile.tile_id())
+                if target is not None:
+                    tile.set_final_geometry(target)
             for tile in self._tiles:
                 if tile.tile_id() == self._open:
                     tile._set_state("open")
@@ -497,14 +585,17 @@ class TileDeck(QWidget):
                 if target is None:
                     continue
                 anim = self._tile_anims.get(tile.tile_id())
+                morph_anim = self._morph_anims.get(tile.tile_id())
                 if not moving or tile.geometry().isEmpty() or tile.geometry() == target:
                     if anim is not None:
                         anim.stop()
-                        tile.setGeometry(target)
-                    else:
-                        tile.setGeometry(target)
+                    if morph_anim is not None:
+                        morph_anim.stop()
+                    tile.setGeometry(target)
+                    tile.setMorph(1.0)          # a settled tile shows all its content
                     continue
                 anim = anim or self._tile_animation(tile)
+                morph_anim = morph_anim or self._morph_animation(tile)
                 if anim.state() == QPropertyAnimation.State.Running and anim.endValue() == target:
                     # ALREADY HEADING THERE (`QWidgetAnimator`'s own dedupe): restarting a running animation to the
                     # same end value is what makes a second click flash the frame.
@@ -512,11 +603,21 @@ class TileDeck(QWidget):
                 # RETARGET: a resize or a second click mid-flight continues from where the tile IS. `start()` on a
                 # running animation is a NO-OP in Qt - the clock keeps its fraction and the tile jumps - so the stop
                 # is not politeness, it is the correctness (verified against Qt 6.12 and lxqt-panel/flameshot, which
-                # both retarget exactly this way).
+                # both retarget exactly this way). An unset start value is the one from CREATION (`setEndValue` alone
+                # re-interpolates from it and jumps), so `setStartValue(current)` is load-bearing.
                 anim.stop()
                 anim.setStartValue(tile.geometry())
                 anim.setEndValue(target)
                 anim.start()
+                # The face fades in on the SAME clock: fresh transition starts at 0 (set explicitly, so frame 0 is
+                # blank rather than the old full-opacity face), a retarget continues from the morph's current value.
+                was_morphing = morph_anim.state() == QPropertyAnimation.State.Running
+                morph_anim.stop()
+                morph_anim.setStartValue(tile.morph if was_morphing else 0.0)
+                morph_anim.setEndValue(1.0)
+                if not was_morphing:
+                    tile.setMorph(0.0)
+                morph_anim.start()
             tile = self.tile(self._open) if self._open is not None else None
             if tile is not None:
                 self._fade_panel(tile, animate=moving)
@@ -530,25 +631,39 @@ class TileDeck(QWidget):
         if anim is None:
             anim = QPropertyAnimation(tile, b"geometry", self)
             anim.setDuration(self._duration_ms())
-            anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+            anim.setEasingCurve(_motion_curve())
             self._tile_anims[tile.tile_id()] = anim
+        return anim
+
+    def _morph_animation(self, tile: DeckTile) -> QPropertyAnimation:
+        """The face's paint-progress animation: same duration and curve as the frame it rides on."""
+        anim = self._morph_anims.get(tile.tile_id())
+        if anim is None:
+            anim = QPropertyAnimation(tile, b"morph", self)
+            anim.setDuration(self._duration_ms())
+            anim.setEasingCurve(_motion_curve())
+            self._morph_anims[tile.tile_id()] = anim
         return anim
 
     @staticmethod
     def _duration_ms() -> int:
-        """The style's own widget-animation budget (`SH_Widget_Animation_Duration`, 200 ms in Qt's styles).
+        """Derive the morph budget from `SH_Widget_Animation_Duration`, then clamp it to 320-400 ms.
 
-        A style hint of 0 means "animations disabled" (a reduced-motion desktop, or a platform that wants none): the
-        deck then places in one pass, exactly as `set_animated(False)` does.
+        The hint is 200 in Qt's desktop styles; the mockup's 520 ms is a web convention, so the desktop budget is
+        scaled (200 -> 360) and the reference's RATIOS are kept. A hint of 0 means "animations disabled" (a
+        reduced-motion desktop or a platform that wants none): return 0 so `_relayout` places in one pass.
         """
         try:
-            hint = QApplication.style().styleHint(QStyle.StyleHint.SH_Widget_Animation_Duration)
-        except Exception:  # pragma: no cover - a style that cannot answer
-            hint = 0
-        return int(hint) if hint and hint > 0 else ANIM_MS
+            hint = int(QApplication.style().styleHint(QStyle.StyleHint.SH_Widget_Animation_Duration))
+        except Exception:  # pragma: no cover - a style that cannot answer: assume the desktop default
+            hint = 200
+        if hint <= 0:
+            return 0
+        return max(MOTION_MIN_MS, min(MOTION_MAX_MS, int(hint * ANIM_MS / 200.0 + 0.5)))
 
     def isAnimating(self) -> bool:  # noqa: N802 - the toolkit's camelCase for a query
-        return any(anim.state() == QPropertyAnimation.State.Running for anim in self._tile_anims.values())
+        return any(anim.state() == QPropertyAnimation.State.Running
+                   for anim in (*self._tile_anims.values(), *self._morph_anims.values()))
 
     def _fade_panel(self, tile: DeckTile, *, animate: bool) -> None:
         """Reveal the stage's content - by CLIPPING, not by fading it.
