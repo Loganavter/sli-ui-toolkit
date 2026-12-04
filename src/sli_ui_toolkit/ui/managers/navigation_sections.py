@@ -71,7 +71,7 @@ from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QWidget
 
-from sli_ui_toolkit.ui.managers.nav_rows import group_visual_rows
+from sli_ui_toolkit.ui.managers.nav_rows import accepts_keyboard_focus, group_visual_rows
 from sli_ui_toolkit.ui.managers.navigation_debug import nav_debug, nav_debug_enabled
 from sli_ui_toolkit.ui.managers.navigation_manager import NavigationSection, widget_label
 
@@ -169,8 +169,9 @@ class ToolbarRowsSection:
     default (tab bars, spin boxes, ...) — this section opts back in via
     ``extra_keys`` so arrow navigation is symmetric: Down/Up cross rows,
     Left/Right move within the current row's focusable buttons, skipping
-    disabled/hidden ones by construction (``_focusable`` already filters
-    them out, so stepping to index ± 1 in that list can never land on one).
+    disabled/hidden ones and pointer-only (``ClickFocus``/``NoFocus``)
+    controls by construction (``_focusable`` already filters them out, so
+    stepping to index ± 1 in that list can never land on one).
 
     A host's canvas/sliders (or anything else that already binds arrows to
     its own behavior, e.g. pan or value-adjustment) must be excluded from
@@ -398,13 +399,7 @@ class ToolbarRowsSection:
         # sit anywhere in the QObject child list regardless of where it
         # actually renders, which would make Left/Right jump to a screen
         # position that doesn't match the arrow direction.
-        items = [
-            c for c in row.findChildren(QWidget)
-            if (
-                c.focusPolicy() == Qt.FocusPolicy.StrongFocus
-                and c.isVisible() and c.isEnabled()
-            )
-        ]
+        items = [c for c in row.findChildren(QWidget) if accepts_keyboard_focus(c)]
         return sorted(items, key=lambda w: w.mapToGlobal(w.rect().center()).x())
 
     @staticmethod
@@ -787,9 +782,9 @@ class IconListNavSection:
 class AutoNavigationSection:
     """Zero-config navigation for any container — no manual rows.
 
-    Находит все StrongFocus листы внутри owner, кластеризует по y в ряды,
-    внутри ряда сортирует по x. Up/Down ходят между рядами, Left/Right внутри
-    ряда, Up/Down с side="above/below" — во флайаут. Заменяет
+    Находит все доступные для клавиатуры листы (TabFocus) внутри owner,
+    кластеризует по y в ряды, внутри ряда сортирует по x. Up/Down ходят между
+    рядами, Left/Right внутри ряда, Up/Down с side="above/below" — во флайаут. Заменяет
     calendar_manager / checkbox_manager и т.д. — один класс вместо 100.
 
     The row banding is the shared one
@@ -853,9 +848,7 @@ class AutoNavigationSection:
                 w
                 for w in self._owner.findChildren(QWidget)
                 if shiboken6.isValid(w)  # type: ignore[attr-defined]
-                and w.focusPolicy() == Qt.FocusPolicy.StrongFocus
-                and w.isVisible()
-                and w.isEnabled()
+                and accepts_keyboard_focus(w)
                 and w is not self._owner
             ]
         except Exception:

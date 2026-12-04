@@ -33,6 +33,7 @@ from sli_ui_toolkit.ui.in_window_surface import (
     surface_anchor_rect,
     surface_available_rect,
 )
+from sli_ui_toolkit.ui.managers.nav_rows import accepts_keyboard_focus
 
 from .animation import resolve_flyout_animation
 from .debug import _flyout_debug, _flyout_debug_enabled
@@ -74,23 +75,18 @@ class _FlyoutPlacementApi:
 
     @staticmethod
     def _has_navigable_content(root: QWidget) -> bool:
-        """True when *root* holds an enabled ``StrongFocus`` descendant.
+        """True when *root* holds a keyboard-focusable descendant.
 
         Drives the preview-mode registration default in :meth:`show_aligned`:
         a flyout with real controls must stay keyboard-reachable even when it
         must not grab focus, while a content-free informational pill keeps
-        staying out of arrow-key routing. Visibility is deliberately not
-        checked — this runs before the flyout is shown, when every child still
-        reports hidden — matching ``_first_focusable``'s own filter.
+        staying out of arrow-key routing. The shared predicate tests
+        ``isHidden()`` rather than ``isVisible()`` on purpose: this runs before
+        the flyout is shown, when every child reports not-visible but has not
+        been hidden, so those children still count as navigable content —
+        matching ``_first_focusable``'s own filter.
         """
-        for child in root.findChildren(QWidget):
-            try:
-                if child.focusPolicy() == Qt.FocusPolicy.StrongFocus and child.isEnabled():
-                    return True
-            except RuntimeError:
-                # Child's C++ side already gone (host teardown race).
-                continue
-        return False
+        return any(accepts_keyboard_focus(child) for child in root.findChildren(QWidget))
 
     def _ensure_overlay_parent(self, anchor_widget: QWidget):
         if anchor_widget is None:

@@ -35,6 +35,8 @@ from PySide6.QtWidgets import QApplication, QWidget
 import traceback
 from typing import Any, Callable, cast
 
+from sli_ui_toolkit.ui.managers.nav_rows import accepts_keyboard_focus
+
 from .debug import _flyout_debug, _flyout_debug_enabled
 
 
@@ -401,15 +403,12 @@ class _FlyoutLifecycleApi:
 
     @staticmethod
     def _nearest_focusable(widget: QWidget, ref_x: float | None = None) -> QWidget | None:
-        """Nearest StrongFocus leaf to ref_x (anchor center), else center of flyout."""
+        """Nearest keyboard-focusable leaf to ref_x (anchor center), else center of flyout."""
         children = [
             c for c in widget.findChildren(QWidget)
-            if c.focusPolicy() == Qt.FocusPolicy.StrongFocus
-            and c.isVisible()
-            and c.isEnabled()
+            if accepts_keyboard_focus(c)
             and not any(
-                ch.focusPolicy() == Qt.FocusPolicy.StrongFocus
-                for ch in c.findChildren(QWidget)
+                accepts_keyboard_focus(ch) for ch in c.findChildren(QWidget)
             )
         ]
         if not children:
@@ -443,7 +442,7 @@ class _FlyoutLifecycleApi:
         Saves the previously focused widget so :meth:`_finish_hide` can
         restore focus to it.
 
-        Focuses the first focusable child (StrongFocus descendant)
+        Focuses the first focusable child (keyboard-focusable descendant)
         directly instead of the flyout container itself, skipping the
         extra navigation step.  Falls back to ``self.setFocus()`` when
         no focusable child is found.
@@ -509,23 +508,23 @@ class _FlyoutLifecycleApi:
 
     @staticmethod
     def _first_focusable(widget: QWidget, *, reverse: bool = False) -> QWidget | None:
-        """Return the first (or, with ``reverse=True``, last) leaf
-        StrongFocus descendant in layout order, or ``None``.
+        """Return the first (or, with ``reverse=True``, last)
+        keyboard-focusable leaf descendant in layout order, or ``None``.
 
-        A "leaf" is a StrongFocus widget that has no StrongFocus children —
-        this skips containers like QScrollArea and finds the actual
-        interactive buttons/rows.
+        A "leaf" is a focusable widget with no focusable children — this
+        skips containers like QScrollArea and finds the actual interactive
+        buttons/rows. Both halves use the shared predicate so the leaf rule
+        means the same thing as every other navigation candidate filter.
         """
         children = widget.findChildren(QWidget)
         if reverse:
             children = list(reversed(children))
         for child in children:
-            if child.focusPolicy() == Qt.FocusPolicy.StrongFocus:
-                has_strong_child = any(
-                    c.focusPolicy() == Qt.FocusPolicy.StrongFocus
-                    for c in child.findChildren(QWidget)
+            if accepts_keyboard_focus(child):
+                has_focusable_child = any(
+                    accepts_keyboard_focus(c) for c in child.findChildren(QWidget)
                 )
-                if not has_strong_child:
+                if not has_focusable_child:
                     return child
         return None
 

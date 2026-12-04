@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtWidgets import QApplication, QWidget
 
+from .nav_rows import accepts_keyboard_focus
 from .navigation_debug import nav_debug, nav_debug_enabled
 from .navigation_debug import widget_label
 
@@ -96,12 +97,7 @@ class ClickRealignCoordinator:
         # handles keys (e.g. WorkspaceTabStrip vs. its real tab_bar
         # child) -- focus_nearest()/focus_first() are the section's own
         # idea of the right entry point instead.
-        if (
-            clicked is not owner
-            and clicked.focusPolicy() == Qt.FocusPolicy.StrongFocus
-            and clicked.isVisible()
-            and clicked.isEnabled()
-        ):
+        if clicked is not owner and accepts_keyboard_focus(clicked):
             try:
                 from sli_ui_toolkit.ui.managers.nav_graph import focus_reason as _nav_focus_reason
 
@@ -180,13 +176,7 @@ class ClickRealignCoordinator:
         local_pos = owner.mapFromGlobal(pos)
         local_y = local_pos.y()
         candidates = [
-            w
-            for w in owner.findChildren(QWidget)
-            if (
-                w.focusPolicy() != Qt.FocusPolicy.NoFocus
-                and w.isVisible()
-                and w.isEnabled()
-            )
+            w for w in owner.findChildren(QWidget) if accepts_keyboard_focus(w)
         ]
         if not candidates:
             return None

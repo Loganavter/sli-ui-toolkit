@@ -222,6 +222,17 @@
 
 ### Fixed
 
+- **Keyboard navigation accepts every focus policy that carries `TabFocus`, not just `StrongFocus`.** Recon
+  2026-12-04: the row sections, click-realign and the flyout leaf filters all compared `focusPolicy() ==
+  StrongFocus`, so a control that legitimately opted into `TabFocus` alone was invisible to arrow navigation
+  and to realign; realign's generic fallback also accepted `ClickFocus`. One shared predicate
+  (`nav_rows.accepts_keyboard_focus`) now owns the rule — enabled, not hidden, `TabFocus` bit set — and is used
+  by every candidate filter on those paths, including the leaf check that keeps container widgets out.
+  `WheelFocus` joins `StrongFocus` as navigable; `ClickFocus`/`NoFocus` stay pointer-only. Arrow routing, the
+  value-edit gate and TrialDispatch are untouched, and the title-bar helper keeps its own policy. Tests:
+  `tests/test_nav_tabfocus_policy.py` (new, real Left/Right/nearest walks through a row section, an auto
+  section, realign and the flyout filters; red-before 4 failed on base).
+
 - **The ripple is clipped to the shape the background fills, not to the region's rect.** Owner report (2026-12-02):
   on the row's "..." region — a rounded plate with its own `corner_radii` — the wave painted the region's square
   corners, so the ripple was not "equal to the button's actual area". `RippleLayer` clipped to the widget's uniform
