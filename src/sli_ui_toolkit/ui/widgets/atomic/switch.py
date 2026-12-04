@@ -389,10 +389,17 @@ class Switch(QWidget, TokenOverrideMixin):
             self.setHoverActive(True)
 
     def _animate_hover(self, on: bool):
-        self._hover_anim.stop()
-        self._hover_anim.setStartValue(self._hover)
-        self._hover_anim.setEndValue(1.0 if on else 0.0)
-        self._hover_anim.start()
+        animation = getattr(self, "_hover_anim", None)
+        if animation is None:
+            # A hover sweep can reach the control between its registration in `Button.__init__` and the line that builds
+            # the animation: a window deactivate during construction then raised AttributeError out of an app-wide event
+            # filter, and pytest-qt reported the whole test as a CALL ERROR (measured 2026-12-04, full suite only).
+            self.set_hover(1.0 if on else 0.0)
+            return
+        animation.stop()
+        animation.setStartValue(self._hover)
+        animation.setEndValue(1.0 if on else 0.0)
+        animation.start()
 
 Switch.inspect_spec = InspectSpec(
     family="Switch",
