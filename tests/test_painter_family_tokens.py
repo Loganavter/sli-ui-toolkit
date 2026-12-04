@@ -39,6 +39,7 @@ from sli_ui_toolkit.ui.widgets.text.engine.text_index import build_text_index
 from sli_ui_toolkit.widgets import (
     BaseFlyout,
     CalendarWidget,
+    ComboBox,
     CustomGroupWidget,
     ProgressBar,
 )
@@ -235,6 +236,44 @@ def test_progress_trough_falls_back_to_the_neutral_hairline(qapp, theme):
     image = _render(bar)
     assert _count(image, _OWNED) > 0, f"{theme}: the trough falls back to `separator.color`"
     assert _count(image, _BORROWED) == 0, f"{theme}: it does not fall back to `dialog.border`"
+
+
+# ------------------------------------------------------ disabled controls
+
+
+@pytest.mark.parametrize("theme", ["light", "dark"])
+def test_a_disabled_field_paints_disabled_chrome(qapp, theme):
+    """A disabled ComboBox says so through its OWN plate and hairline.
+
+    Dimming the value's ink was the wrong lever (owner, 2026-12-04: "Надо было чинить контроллы, а не текст"): the
+    value is the host's design surface, the field is the control. Before this the field painted `input.background` and
+    `input.border.thin` in every state, so a disabled field was pixel-identical to a live one.
+    """
+    _register(
+        qapp,
+        theme,
+        **{
+            "input.background": _NEUTRAL,
+            "input.background.disabled": _OWNED,
+            "input.border.thin": _NEUTRAL,
+            "input.border.thin.disabled": _BORROWED,
+        },
+    )
+    live = ComboBox()
+    live.resize(260, live.height())
+    live.addItems(["Best quality"])
+    live_image = _render(live)
+    assert _count(live_image, _NEUTRAL) > 0, f"{theme}: an enabled field paints `input.background`"
+    assert _count(live_image, _OWNED) == 0, f"{theme}: an enabled field is not the disabled plate"
+
+    off = ComboBox()
+    off.resize(260, live.height())
+    off.addItems(["Best quality"])
+    off.setEnabled(False)
+    off_image = _render(off)
+    assert _count(off_image, _OWNED) > 0, f"{theme}: a disabled field paints `input.background.disabled`"
+    assert _count(off_image, _NEUTRAL) < _count(live_image, _NEUTRAL), \
+        f"{theme}: the enabled plate is gone once the field is disabled"
 
 
 # ------------------------------------------------------------ text engine

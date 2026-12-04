@@ -72,6 +72,13 @@
 
 ### Changed
 
+- **A disabled ComboBox field reads disabled through its own plate and hairline.** `input.background.disabled` and
+  `input.border.thin.disabled` join both palettes (light `#f2f2f2` / `#1A000000`, dark `#262626` / `#24FFFFFF`) and
+  `_ComboFieldBgLayer` answers them under `ButtonState.DISABLED`; the chevron now paints the same ink as the value
+  instead of `input.text` at full strength. Dimming the value's ink was the wrong lever: the label belongs to the host
+  design, so a disabled control is expressed on the control's chrome (owner, 2026-12-04: "Надо было чинить контроллы, а
+  не текст"). Test: `tests/test_painter_family_tokens.py::test_a_disabled_control_paints_disabled_chrome`.
+
 - **Scroll edge fades start at the first clipped pixel, and the ramp cannot overstate what is hidden.**
   `OverlayScrollArea.edge_fade_sides()` used to require `HEIGHT - 1` = 23 px of hidden content, so 10-20 px of clipped
   text showed no cue at all (owner, 2026-12-04). The gate is now `_EDGE_FADE_MIN_OVERFLOW` = 4 px: 1-2 px is panel

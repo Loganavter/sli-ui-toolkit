@@ -69,6 +69,11 @@ FLUENT_LIGHT = {
     #: text-selection wash (an alpha overlay, like `button.default.background` — it composites over the field).
     "input.background": QColor("#ffffff"),
     "input.background.hover": QColor("#f5f5f5"),
+    #: A disabled field reads disabled through its OWN plate and line, not through a dimmer text: the field is drawn
+    #: with a recessed plate and a washed hairline while the value keeps the family's disabled ink (owner, 2026-12-04:
+    #: "Надо было чинить контроллы, а не текст").
+    "input.background.disabled": QColor("#f2f2f2"),
+    "input.border.thin.disabled": QColor("#1A000000"),
     "input.border": QColor("#8c8c8c"),
     "input.text": QColor("#1f1f1f"),
     "input.text.disabled": QColor("#9e9e9e"),
@@ -221,6 +226,9 @@ FLUENT_DARK = {
     #: See FLUENT_LIGHT - the field plate matches `surface.background`; the disabled line is dimmer than the idle one.
     "input.background": QColor("#2b2b2b"),
     "input.background.hover": QColor("#333333"),
+    #: See FLUENT_LIGHT - the disabled plate sinks toward the surface instead of standing out of it.
+    "input.background.disabled": QColor("#262626"),
+    "input.border.thin.disabled": QColor("#24FFFFFF"),
     "input.border": QColor("#8a8a8a"),
     "input.text": QColor("#dfdfdf"),
     "input.text.disabled": QColor("#7a7a7a"),

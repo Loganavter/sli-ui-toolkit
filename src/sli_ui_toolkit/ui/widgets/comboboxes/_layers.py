@@ -37,7 +37,11 @@ class _ComboFieldBgLayer(Layer):
         border = float(widget.FIELD_BORDER_WIDTH)
         half = border * 0.5
         rectf = QRectF(widget.field_rect()).adjusted(half, half, -half, -half)
-        if ButtonState.PRESSED in states or widget._expanded:
+        if ButtonState.DISABLED in states:
+            # A disabled field reads disabled through its OWN plate and hairline - never by dimming the value's ink,
+            # which is the host's design surface (owner, 2026-12-04: "Надо было чинить контроллы, а не текст").
+            bg_color = QColor(tm.get_color("input.background.disabled"))
+        elif ButtonState.PRESSED in states or widget._expanded:
             # Still the input plate: an open dropdown is the field's own pressed state, not a second surface.
             bg_color = QColor(tm.get_color("input.background"))
         elif ButtonState.HOVERED in states:
@@ -50,7 +54,12 @@ class _ComboFieldBgLayer(Layer):
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QBrush(bg_color))
         p.drawRoundedRect(rectf, radius, radius)
-        pen_border = QPen(QColor(tm.get_color("input.border.thin")))
+        border_token = (
+            "input.border.thin.disabled"
+            if ButtonState.DISABLED in states
+            else "input.border.thin"
+        )
+        pen_border = QPen(QColor(tm.get_color(border_token)))
         pen_border.setWidthF(border)
         p.setPen(pen_border)
         p.setBrush(Qt.BrushStyle.NoBrush)
@@ -107,7 +116,9 @@ class _ComboFieldContentLayer(Layer):
         from PySide6.QtCore import QPoint
         from PySide6.QtGui import QPolygon
 
-        p.setPen(QPen(QColor(tm.get_color("input.text")), 1.5))
+        # The chevron is part of the field's chrome: it answers the same ink the value does, so a disabled field's
+        # affordance is not left at full strength.
+        p.setPen(QPen(QColor(text_color), 1.5))
         center_x = field.x() + field.width() - pad_x
         center_y = field.center().y()
         p.drawPolyline(QPolygon([
