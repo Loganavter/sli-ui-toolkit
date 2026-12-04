@@ -833,6 +833,14 @@ class TileDeck(QWidget):
 
     # -- state ---------------------------------------------------------------------------------------
 
+    def nav_contain(self) -> bool:
+        """May an arrow leave the deck horizontally right now?
+
+        While a stage is open the panel is the surface: its own controls end at its edge, and leaving there is Escape's
+        or the close button's job, not an arrow's. Answering true makes the nested section consume the edge move.
+        """
+        return self._open is not None
+
     def nav_rows(self):
         """The deck's walkable rows RIGHT NOW: the open stage's panel, or the tiles.
 
