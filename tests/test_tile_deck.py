@@ -432,3 +432,47 @@ def test_keyboard_focus_uses_the_toolkit_resolver(qtbot):
         "focus modality is resolved centrally, not by a literal in the tile")
     tile.focusOutEvent(QFocusEvent(QEvent.Type.FocusOut))
     assert tile._keyboard_focus is False
+
+
+def test_a_keyboard_focused_tile_paints_the_accent_ring(qtbot):
+    """The deck paints its own ring (`paint_focus_ring`) because a tile is not a Button.
+
+    Offscreen, the live capture cannot prove the ring: on a session without a window manager the window is not active,
+    so `hasFocus()` is false and the gate correctly suppresses it. This row forces the same state the toolkit's button
+    ring test uses and samples the painted edge.
+    """
+    from PySide6.QtGui import QColor, QImage, QPainter
+    from sli_ui_toolkit.theme import ThemeManager
+
+    tm = ThemeManager.get_instance()
+    from sli_ui_toolkit import FLUENT_DARK, FLUENT_LIGHT
+
+    tm.register_palettes(FLUENT_LIGHT, FLUENT_DARK)
+    tm.set_theme("light")
+
+    deck = TileDeck()
+    deck.resize(300, 240)
+    deck.show()
+    tile = deck.add_tile("ring", title="Ring")
+    deck._relayout(animate=False)
+    qtbot.waitExposed(deck)
+    tile.setFocus(Qt.FocusReason.OtherFocusReason)
+    qtbot.wait(20)
+    tile._keyboard_focus = True
+
+    image = tile.grab().toImage()
+
+    # `accent` is not in the FLUENT palettes the ring test binds; the widget falls back to #4aa3ff.
+    try:
+        accent = QColor(tm.get_color("accent"))
+    except Exception:
+        accent = QColor("#4aa3ff")
+    if not accent.isValid():
+        accent = QColor("#4aa3ff")
+    matches = 0
+    for y in range(6, tile.height() - 6):
+        for x in range(0, 4):
+            c = image.pixelColor(x, y)
+            if abs(c.red() - accent.red()) < 45 and abs(c.blue() - accent.blue()) < 45:
+                matches += 1
+    assert matches > 5, "a keyboard-focused tile must paint the accent ring on its edge"
