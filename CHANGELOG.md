@@ -72,6 +72,13 @@
 
 ### Changed
 
+- **The keyboard focus ring has its own colour token, so a host's `accent` cannot whiten it.** `focus.ring` joins both
+  palettes (`#0078D4` light, `#0096FF` dark - each theme's blue) and `paint_focus_ring` reads it before `accent`. REAL
+  Video Enhancer pins `accent` to pure white in its dark theme, which turned every keyboard ring into a white outline
+  that vanished on a pale card face (owner, 2026-12-04: "нужно использовать акцентный голубой цвет ибо на белом не
+  видно что выбрано"). `accent` stays the fallback for a palette that has no `focus.ring`. Test:
+  `tests/test_focus_ring_token.py` (the white-accent case and the fallback).
+
 - **The deck's close control is a circular icon button with no tooltip.** `DeckTile`'s close control now draws the
   bundled `close` SVG (added to `resources/assets/icons/{light,dark}/close.svg`) at 18 px inside a 36 px plate whose
   radius is half its size, and it carries no tooltip - a cross in a bordered circle is its own label, while the "Close"
