@@ -399,6 +399,17 @@ class MinimalistScrollBar(QScrollBar):
         self.update()
         self._restart_idle_timer()
 
+    def scrub_report(self) -> dict:
+        """The bar's own paint/hover state, for the control channel's `state:` verb."""
+        return {
+            "alpha": round(float(self._anim_alpha), 3),
+            "hovered": bool(self._hovered),
+            "available": bool(self._available),
+            "auto_hide": self._auto_hide_seconds,
+            "dragging": bool(self._is_dragging),
+            "suppressed": bool(self._suppressed),
+        }
+
     def set_auto_hide(self, seconds: float | None) -> None:
         """Hide the bar after ``seconds`` without scroll activity.
 
@@ -618,6 +629,10 @@ class OverlayScrollArea(QScrollArea):
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.custom_v_scrollbar = MinimalistScrollBar(Qt.Orientation.Vertical, self)
         self.custom_h_scrollbar = MinimalistScrollBar(Qt.Orientation.Horizontal, self)
+        # Names the control channel can address: the bars are auto-hiding children with no other handle, and
+        # "the bar came back on hover" is a claim a probe has to be able to read instead of guessing from a capture.
+        self.custom_v_scrollbar.setObjectName("overlayVScrollBar")
+        self.custom_h_scrollbar.setObjectName("overlayHScrollBar")
         # Edge fades are opt-in: a host enables them (RVE does it for every area in one walk) and states the colour the
         # content sits on, because the fade has to end in that colour, not in a guess.
         self._edge_fade_enabled = False
