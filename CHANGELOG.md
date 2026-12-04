@@ -4,6 +4,13 @@
 
 ### Added
 
+- **`TileDeck` tiles are keyboard-navigable.** Left/Right walk a visual row, Up/Down land on the x-nearest tile of
+  the row above/below (`group_visual_rows`), Home/End reach the first/last tile, and a move with no target inside
+  the deck is explicitly `ignore()`d so `NavigationManager` can route it to a neighbouring section. With a stage
+  open, Up/Down walk the mini rail, Left enters the stage and Right returns to the rail's focused mini; Escape
+  still closes it and restores focus to the opener. Arrows move focus only — never activation — and each tile
+  exposes the key map as its accessible description. Focus uses the shared reason policy and the shared focus-ring
+  helper; tests: `tests/test_tile_deck.py`.
 - **Font roles on `UiFont`, and `ButtonRow.family`.** `UiFont.register_role(name, family)` names a face once per
   process and validates it at registration (`QFontInfo.exactMatch`, optional `fixedPitch`), so a missing face is
   loud in the one place it is named instead of resolving silently to the proportional UI face; `ui_font(family=)`
