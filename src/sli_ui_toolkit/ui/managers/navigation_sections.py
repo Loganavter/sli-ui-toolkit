@@ -86,6 +86,11 @@ if TYPE_CHECKING:
     from sli_ui_toolkit.ui.widgets.composite.sidebar_nav_list import IconListWidget
 
 
+_ARROW_KEYS = frozenset(
+    {Qt.Key.Key_Up, Qt.Key.Key_Down, Qt.Key.Key_Left, Qt.Key.Key_Right}
+)
+
+
 def _focus_reason() -> Qt.FocusReason:
     """Reason that respects mouse vs keyboard modality for new-tab bootstrap.
 
@@ -148,6 +153,53 @@ def _usable_widget(widget: QWidget) -> bool:
         return False
 
 
+def _row_member_index(row: list[Any], widget: QWidget) -> int | None:
+    """Index in *row* the keyboard is on: the active sub-target, else the widget.
+
+    Qt focus never leaves the owner when a sub-target is active (that is what
+    keeps a composite control one stop), so the owner's index alone would make
+    the first Left from the gutter walk past the field.
+    """
+    for idx, member in enumerate(row):
+        if isinstance(member, NavSubTarget) and member.owner is widget and member.is_active():
+            return idx
+    for idx, member in enumerate(row):
+        if member is widget:
+            return idx
+    return None
+
+
+def _clear_sub_target_at(row: list[Any], idx: int) -> None:
+    if 0 <= idx < len(row) and isinstance(row[idx], NavSubTarget):
+        row[idx].clear()
+
+
+def _deactivate_sub_target(row: list[Any], widget: QWidget) -> None:
+    idx = _row_member_index(row, widget)
+    if idx is not None:
+        _clear_sub_target_at(row, idx)
+
+
+def sub_target_handles_key(widget, key: int) -> bool:
+    """Whether *widget*'s ACTIVE nav sub-target owns *key* right now.
+
+    A ``NavSubTarget`` has no focus widget of its own (that is what keeps the
+    control one stop), so the section cannot trial-dispatch the key to it. The
+    owner answers through ``nav_sub_target_handles_key(key)``; only an active
+    region returns True, so the idle typed-field contract is unchanged. Must
+    run BEFORE the widget's own trial dispatch: a typed field accepts Right as
+    caret movement, and the section must not mistake that for "handled" and
+    then walk off the active region.
+    """
+    handler = getattr(widget, "nav_sub_target_handles_key", None)
+    if not callable(handler):
+        return False
+    try:
+        return bool(handler(key))
+    except Exception:
+        return False
+
+
 def _ensure_visible(widget: QWidget) -> None:
     """Make *widget* visible inside its parent QScrollArea, if any.
 
@@ -173,6 +225,68 @@ def _ensure_visible(widget: QWidget) -> None:
             area = area.parentWidget()
     except Exception:
         pass
+
+
+class NavSubTarget:
+    """A landing INSIDE a control that is not a focus stop of its own.
+
+    A row normally names ``QWidget`` members that take focus. Some composite
+    controls own a region keyboard navigation must reach while that region must
+    never become a Tab stop or a fresh arrow-scan landing: the ▲/▼ step gutter
+    is one surface, and giving its buttons ``TabFocus`` (or a second focusable
+    child) is exactly what split the control into stops again.
+
+    Such a control returns a ``NavSubTarget`` from ``nav_sub_targets()``. The
+    section inserts it next to its owner in the owner's row, so **Left/Right**
+    reach it and Up/Down from the owner still leave the control as one stop.
+    Qt focus stays on the owner (``focus()`` only activates the region inside
+    it), the arrows keep ``NoFocus``, and the owner answers the arrows through
+    ``nav_sub_target_handles_key(key)`` because no second widget receives them.
+
+    Fields are duck-typed but this class is the one shape the toolkit ships:
+    ``owner`` (the row member that holds Qt focus), ``name`` (stable label for
+    tests/debug), ``focus(reason)``, ``clear()`` and ``is_active()``.
+    """
+
+    def __init__(
+        self,
+        owner: QWidget,
+        name: str,
+        *,
+        focus: Callable[..., bool],
+        clear: Callable[[], None],
+        is_active: Callable[[], bool],
+    ) -> None:
+        self.owner = owner
+        self.name = name
+        self._focus = focus
+        self._clear = clear
+        self._is_active = is_active
+
+    def focus(self, reason: Qt.FocusReason = Qt.FocusReason.OtherFocusReason) -> bool:
+        try:
+            return bool(self._focus(reason))
+        except Exception:
+            return False
+
+    def clear(self) -> None:
+        try:
+            self._clear()
+        except Exception:
+            pass
+
+    def is_active(self) -> bool:
+        try:
+            return bool(self._is_active())
+        except Exception:
+            return False
+
+    def is_usable(self) -> bool:
+        """Same predicate the row walk uses for a widget: alive, visible, enabled."""
+        try:
+            return self.owner.isVisible() and self.owner.isEnabled()
+        except RuntimeError:
+            return False
 
 
 class ToolbarRowsSection:
@@ -458,8 +572,7 @@ class ToolbarRowsSection:
             return True
         return False
 
-    @staticmethod
-    def _focusable(row: QWidget) -> list[QWidget]:
+    def _focusable(self, row: QWidget) -> list[Any]:
         # Sorted by on-screen x, not findChildren()'s construction/reparent
         # order -- a widget added to the row's layout late (e.g. grouped
         # into a sub-container after other buttons were already built) can
@@ -483,7 +596,17 @@ class ToolbarRowsSection:
         # page state). A bar is a stop only when it has nothing inside it.
         if accepts_keyboard_focus(row) and row not in items and not items:
             items.append(row)
-        return sorted(items, key=lambda w: w.mapToGlobal(w.rect().center()).x())
+        items.sort(key=lambda w: w.mapToGlobal(w.rect().center()).x())
+        # A control's own regions (a step gutter) are row members named by the
+        # control, not focus stops a scan can find; keep each next to its owner so
+        # Left/Right reach it while Up/Down still see ONE control.
+        expanded: list[Any] = []
+        for item in items:
+            expanded.append(item)
+            expanded.extend(
+                target for target in AutoNavigationSection._sub_targets(item) if target.is_usable()
+            )
+        return expanded
 
     @staticmethod
     def _widget_handles(key: int, widget: QWidget) -> bool:
@@ -535,7 +658,7 @@ class ToolbarRowsSection:
             return pos >= end
         return False
 
-    def _row_focusables(self, row: QWidget) -> list[QWidget]:
+    def _row_focusables(self, row: QWidget) -> list[Any]:
         """The row's focusables MINUS the ones a nested island owns.
 
         A nested sub-section's owner lives inside its row's widget, so `_focusable(row)` sees the island's controls as
@@ -556,11 +679,17 @@ class ToolbarRowsSection:
         owners = [owner for owner in owners if owner is not None]
         if not owners:
             return items
-        return [widget for widget in items
-                if not any(owner is widget or owner.isAncestorOf(widget) for owner in owners)]
+        return [item for item in items
+                if isinstance(item, NavSubTarget)
+                or not any(
+                    owner is not None and (owner is item or owner.isAncestorOf(item))
+                    for owner in owners
+                )]
 
     def _focus_first_in(self, row: QWidget, reason: Qt.FocusReason) -> bool:
-        items = self._row_focusables(row)
+        # Cross-row landings enter at a CONTROL, never inside a sub-target: a
+        # vertical move lands on the field, and Right is what reaches the gutter.
+        items = [item for item in self._row_focusables(row) if isinstance(item, QWidget)]
         if not items:
             return False
         items[0].setFocus(reason)
@@ -592,6 +721,11 @@ class ToolbarRowsSection:
             return self._navigate_nested(walk, slot, sub, key, widget, reason)
         if row is None:
             return False
+        # An ACTIVE sub-target (a step gutter entered with Right) owns the arrows
+        # while it holds the keyboard: Qt focus is still on the owner, so the key
+        # cannot be dispatched to a second widget.
+        if key in _ARROW_KEYS and sub_target_handles_key(widget, key):
+            return True
         idx = slot
         if nav_debug_enabled():
             items = self._focusable(row)
@@ -664,15 +798,22 @@ class ToolbarRowsSection:
                 if not self._caret_at_boundary(key, widget):
                     return True
             items = self._row_focusables(row)
-            if widget not in items:
+            cur = _row_member_index(items, widget)
+            if cur is None:
                 return False
-            cur = items.index(widget)
             step = 1 if key == Qt.Key.Key_Right else -1
             target = cur + step
             if 0 <= target < len(items):
-                items[target].setFocus(reason)
-                _ensure_visible(items[target])
-                return True
+                member = items[target]
+                if isinstance(member, NavSubTarget):
+                    if member.focus(reason):
+                        return True
+                else:
+                    _clear_sub_target_at(items, cur)
+                    member.setFocus(reason)
+                    _ensure_visible(member)
+                    return True
+            _clear_sub_target_at(items, cur)
             if key == Qt.Key.Key_Left and self._on_exit_left is not None:
                 try:
                     if self._on_exit_left(reason=reason):
@@ -729,7 +870,7 @@ class ToolbarRowsSection:
         return self._focus_first_in(row, reason)
 
     def _focus_near_x(self, row: QWidget, ref_x: float, reason: Qt.FocusReason) -> bool:
-        items = self._row_focusables(row)
+        items = [item for item in self._row_focusables(row) if isinstance(item, QWidget)]
         if not items:
             return False
         target = min(
@@ -956,7 +1097,7 @@ class AutoNavigationSection:
     # Row discovery
     # ------------------------------------------------------------------
 
-    def _visual_rows(self) -> list[list[QWidget]]:
+    def _visual_rows(self) -> list[list[Any]]:
         """Rows from the owner's own declaration when it has one, else a rescan of its focusable leaves.
 
         `owner.nav_rows()` is the host's statement of WHICH rows exist right now - a dock whose open panel replaces the
@@ -979,7 +1120,7 @@ class AutoNavigationSection:
                 if isinstance(widget, (list, tuple)):
                     members = [w for w in widget if w is not None and _usable_widget(w)]
                     if members:
-                        rows.append(members)
+                        rows.append(self._expand_members(members))
                     continue
                 if widget is None or not widget.isVisible():
                     continue
@@ -987,18 +1128,46 @@ class AutoNavigationSection:
                 # whole stage panel back into a single row, and Down then left the card after the first control inside it
                 # (measured 2026-12-04). Only a container that cannot take focus is expanded.
                 if accepts_keyboard_focus(widget):
-                    rows.append([widget])
+                    rows.append(self._expand_members([widget]))
                     continue
                 members = [w for w in widget.findChildren(QWidget)
                            if accepts_keyboard_focus(w) and w.isVisible() and not is_scroll_pane(w)]
                 if members:
-                    rows.append(members)
+                    rows.append(self._expand_members(members))
             if rows:
                 return rows
 
         return self._scan_rows()
 
-    def _scan_rows(self) -> list[list[QWidget]]:
+    @staticmethod
+    def _sub_targets(widget: QWidget) -> list[NavSubTarget]:
+        """The owner's navigable regions that are not focus stops (``nav_sub_targets()``)."""
+        provider = getattr(widget, "nav_sub_targets", None)
+        if not callable(provider):
+            return []
+        try:
+            return [target for target in (provider() or []) if isinstance(target, NavSubTarget)]
+        except Exception:
+            return []
+
+    def _expand_members(self, members: list[QWidget]) -> list[Any]:
+        """Insert each member's sub-targets right after it in the same row.
+
+        A control's own region (a step gutter) is named by the control, never
+        found by a focus scan — that is the point of it not being a focus stop.
+        Keeping it next to its owner makes Left/Right walk into it while the row
+        still reads as ONE control for Up/Down and cross-row landings.
+        """
+        expanded: list[Any] = []
+        for member in members:
+            expanded.append(member)
+            if isinstance(member, QWidget):
+                expanded.extend(
+                    target for target in self._sub_targets(member) if target.is_usable()
+                )
+        return expanded
+
+    def _scan_rows(self) -> list[list[Any]]:
         """Always a fresh scan: dialogs and help hubs rebuild their content
         between key presses, so a cached row could hold a deleted widget or
         miss new ones. ``group_visual_rows`` drops dead widgets, orders rows by
@@ -1015,10 +1184,10 @@ class AutoNavigationSection:
             ]
         except Exception:
             return []
-        return group_visual_rows(candidates)
+        return [self._expand_members(row) for row in group_visual_rows(candidates)]
 
     @staticmethod
-    def _row_index(rows: list[list[QWidget]], widget: QWidget) -> int | None:
+    def _row_index(rows: list[list[Any]], widget: QWidget) -> int | None:
         for idx, row in enumerate(rows):
             if widget in row:
                 return idx
@@ -1056,6 +1225,8 @@ class AutoNavigationSection:
             # non-row descendant: the first arrow ENTERS the rows instead of
             # being dropped (the "dialog arrow walk does nothing at all").
             return self._bootstrap(key)
+        if key in _ARROW_KEYS and sub_target_handles_key(widget, key):
+            return True
         if nav_debug_enabled():
             items = rows[row_index]
             col = items.index(widget) if widget in items else -1
@@ -1077,6 +1248,7 @@ class AutoNavigationSection:
                 if extension.focus_first_child():
                     return True
             if row_index < len(rows) - 1:
+                _deactivate_sub_target(rows[row_index], widget)
                 return self._focus_near_in_row(rows[row_index + 1], widget, reason)
             if self._yield_at_edges:
                 if nav_debug_enabled():
@@ -1100,6 +1272,7 @@ class AutoNavigationSection:
                 if ext_up.focus_first_child():
                     return True
             if row_index > 0:
+                _deactivate_sub_target(rows[row_index], widget)
                 return self._focus_near_in_row(rows[row_index - 1], widget, reason)
             if self._tag == "help-sidebar" or self._yield_at_edges:
                 # Help search+list column: Up at its top yields so the manager
@@ -1132,15 +1305,24 @@ class AutoNavigationSection:
                 if not ToolbarRowsSection._caret_at_boundary(key, widget):
                     return True
             row = rows[row_index]
-            if widget not in row:
+            cur = _row_member_index(row, widget)
+            if cur is None:
                 return False
-            cur = row.index(widget)
             step = 1 if key == Qt.Key.Key_Right else -1
             nxt = cur + step
             if 0 <= nxt < len(row):
-                row[nxt].setFocus(reason)
-                _ensure_visible(row[nxt])
-                return True
+                member = row[nxt]
+                if isinstance(member, NavSubTarget):
+                    # The region is INSIDE the focused control: activate it and
+                    # keep Qt focus on the owner, so the row stays one stop.
+                    if member.focus(reason):
+                        return True
+                else:
+                    _clear_sub_target_at(row, cur)
+                    member.setFocus(reason)
+                    _ensure_visible(member)
+                    return True
+            _clear_sub_target_at(row, cur)
             if key == Qt.Key.Key_Left and self._on_exit_left is not None:
                 return self._invoke_exit(self._on_exit_left, reason)
             if key == Qt.Key.Key_Right and self._on_exit_right is not None:
@@ -1192,11 +1374,14 @@ class AutoNavigationSection:
     # Internal helpers
     # ------------------------------------------------------------------
 
-    def _focus_in_row(self, row: list[QWidget], ref_x: float | None, reason: Qt.FocusReason) -> bool:
+    def _focus_in_row(self, row: list[Any], ref_x: float | None, reason: Qt.FocusReason) -> bool:
+        # Cross-row / click landings ignore sub-targets: a vertical move enters
+        # the row at its CONTROL, never inside a region that Left/Right reaches.
         row = [
             w
             for w in row
-            if shiboken6.isValid(w)  # type: ignore[attr-defined]
+            if isinstance(w, QWidget)
+            and shiboken6.isValid(w)  # type: ignore[attr-defined]
             and w.isVisible()
             and w.isEnabled()
         ]
@@ -1210,7 +1395,7 @@ class AutoNavigationSection:
         _ensure_visible(target)
         return True
 
-    def _focus_near_in_row(self, row: list[QWidget], reference: QWidget, reason: Qt.FocusReason) -> bool:
+    def _focus_near_in_row(self, row: list[Any], reference: QWidget, reason: Qt.FocusReason) -> bool:
         """Land on the row member horizontally closest to *reference*.
 
         The standard 2D directional-navigation rule (tvOS Focus Engine,
@@ -1228,7 +1413,7 @@ class AutoNavigationSection:
             return 0.0
 
     @staticmethod
-    def _row_center_y(row: list[QWidget]) -> float:
+    def _row_center_y(row: list[Any]) -> float:
         if not row:
             return 0.0
         try:
@@ -1252,4 +1437,4 @@ class AutoNavigationSection:
         return frozenset({Qt.Key.Key_Left, Qt.Key.Key_Right})
 
 
-__all__ = ["AutoNavigationSection", "IconListNavSection", "ToolbarRowsSection"]
+__all__ = ["AutoNavigationSection", "IconListNavSection", "NavSubTarget", "ToolbarRowsSection"]

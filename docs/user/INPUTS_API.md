@@ -356,8 +356,13 @@ The gutter is part of ONE control, not a row of little ones (owner report
   raised anywhere; ask with `stepFieldLit()`. A click may still focus the field
   by Qt's own ancestor rule, with `MouseFocusReason`;
 - ▲/▼ are `NoFocus`: not in the tab chain, invisible to every row scanner, and
-  `nav_rows()` reports the control as one row. Up/Down therefore leave it, and
-  keyboard stepping stays PageUp/PageDown (`docs/dev/NAVIGATION.md` §1.1).
+  `nav_rows()` reports the control as one row, so Up/Down from the field leave
+  it. The gutter is still reachable by going **Right** at the field's caret
+  edge (a `NavSubTarget`, not a focus stop): Up/Down there step the value, Left
+  returns to the field, and PageUp/PageDown keep working
+  (`docs/dev/NAVIGATION.md` §1.1). Ask with `stepGutterFocused()` whether the
+  keyboard is in the gutter, distinct from the pointer light
+  (`stepFieldLit()`).
 
 `Switch(parent=None)` takes no constructor config beyond `parent` — state
 text and its visibility are runtime setters:

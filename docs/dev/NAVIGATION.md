@@ -87,6 +87,21 @@ the user enters it, arrows navigate the ring.
   or this typed-field one) and register it in
   `tests/value_controls_allowlist.py`.
 
+**The step gutter is a sub-target of the typed field, not a stop.** The ▲/▼
+gutter on `SpinBox`/`Stepper`/`TimeLineEdit` must be reachable by going
+**Right** (owner, 2026-12-04: "на стрелки должно быть возможным попасть только
+если направиться направо, а не вниз-вверх"). A control names such a region
+with `nav_sub_targets()` returning a `NavSubTarget`; the row sections insert it
+next to the control in the control's own row, so Right at the caret edge enters
+it, Up/Down there step through the control's own `_step`, and Left returns to
+the field (a further Left at the caret edge leaves the control as usual). The
+region is **not** a `QWidget` focus stop: the arrows stay `NoFocus`,
+`nav_rows()` still answers one row, and Qt focus never leaves the field — the
+owner answers the arrows through `nav_sub_target_handles_key(key)`.
+`tests/test_step_gutter_right_entry.py` is the worked example; Up/Down from the
+field still leave the whole control, and a mouse press does not acquire the
+keyboard target.
+
 **Negative example (fixed, kept here as the cautionary case):** `SpinBox`
 used to unconditionally `setValue()` + `event.accept()` on Up/Down, with no
 comment explaining why — unlike `Slider` two files over, which named the
@@ -345,6 +360,12 @@ Semantics (the rationale is the `navigation_sections` module docstring's
       Up/Down walk INTO the control instead of past it. Report the control's own
       answer with `nav_rows()` (`StepButtonsMixin` is the worked example) and
       keep the keyboard path on keys nothing else claims (PageUp/PageDown).
+- [ ] A region inside the control that Right **must** reach is a
+      `NavSubTarget` named by `nav_sub_targets()`, not a focusable child and not
+      a second `nav_rows()` row: the row sections insert it beside the owner,
+      Left/Right walk into it, Up/Down keep the control as one row, and
+      `nav_sub_target_handles_key(key)` answers its arrows
+      (`tests/test_step_gutter_right_entry.py`).
 
 **Adding a new navigable page/toolbar:**
 

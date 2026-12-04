@@ -300,6 +300,21 @@
   and its clearing, and real `AutoNavigationSection` walks over the deck-style leaf scan);
   `tests/test_time_line_edit.py` states the sibling focus its wheel-policy test relied on, now that activation
   focus lands on the field instead of a step arrow.
+- **The ▲/▼ gutter is reachable by going RIGHT, as one target inside the field's stop.** Owner request
+  (2026-12-04, the deck's "Upscale Scale" row, REAL Video Enhancer: "на стрелки должно быть возможным попасть
+  только если направиться направо, а не вниз-вверх") after the one-stop fix made the arrows unreachable
+  entirely. A control can now name a region inside itself that is not a focus stop: `nav_sub_targets()` returns
+  a `NavSubTarget` (`ui/managers/navigation_sections.py`), and `AutoNavigationSection`/`ToolbarRowsSection`
+  insert it next to the owner in the owner's row. `StepButtonsMixin` names the gutter once, so Right at the
+  field's caret edge lands on the gutter, Up/Down there step through the same `_step` the buttons call (the
+  host's own step size; a held key repeats), Left returns to the field, and a further Left at the caret edge
+  leaves the control. Qt focus never moves — the arrows stay `NoFocus`, `nav_rows()` still answers one row,
+  Up/Down from the field still leave it, and a mouse press keeps the pointer light (`stepFieldLit`) instead of
+  acquiring the keyboard target (`stepGutterFocused`). PageUp/PageDown, Home/End keep their existing answers.
+  `Stepper` and `SpinBox(show_step_buttons=True)` share it through the mixin. Tests:
+  `tests/test_step_gutter_right_entry.py` (new — real key events through a registered section for both layouts,
+  the row's named target, stepping, Left return/exit, cross-row leaves, the mouse case, and the ToolbarRowsSection
+  row shape).
 
 - **Keyboard navigation accepts every focus policy that carries `TabFocus`, not just `StrongFocus`.** Recon
   2026-12-04: the row sections, click-realign and the flyout leaf filters all compared `focusPolicy() ==
