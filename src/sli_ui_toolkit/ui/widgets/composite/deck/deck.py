@@ -756,6 +756,8 @@ class TileDeck(QWidget):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self._escape = None
+        self._watched: list = []
         self._tiles: list[DeckTile] = []
         self._columns = 5
         self._open: str | None = None
@@ -835,6 +837,7 @@ class TileDeck(QWidget):
         if self.tile(tile_id) is None or self._open == str(tile_id):
             return
         self._open = str(tile_id)
+        self._watch_panel(self._open)
         rail = [tile for tile in self._tiles if tile.tile_id() != self._open]
         self._rail_focus = rail[0].tile_id() if rail else None
         self._relayout(animate=True)
@@ -861,6 +864,7 @@ class TileDeck(QWidget):
             return
         previous = self._open
         self._open = None
+        self._watch_panel(None)
         self._relayout(animate=True)
         self.closed.emit(previous)
 
@@ -1171,6 +1175,71 @@ class TileDeck(QWidget):
         if self._open is not None and target.state() == "mini":
             self._rail_focus = target.tile_id()
         return True
+
+    def _escape_shortcut(self) -> None:
+        """Escape closes the open stage from ANY descendant.
+
+        `keyPressEvent` below runs only while the DECK holds focus; with focus inside the open panel - a checkbox, the
+        model combo, a spin field - Escape went to that child and the panel stayed open, which the audit reported as
+        `no_escape` on all five stages (measured 2026-12-04). A `WidgetWithChildrenShortcut` reaches the deck from its
+        own subtree, which is exactly the TV rule: a surface closes from anywhere inside it.
+        """
+        from PySide6.QtGui import QKeySequence, QShortcut
+
+        if getattr(self, "_escape", None) is not None:
+            return
+        shortcut = QShortcut(QKeySequence("Escape"), self)
+        shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        shortcut.activated.connect(self._close_from_anywhere)
+        self._escape = shortcut
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802 - Qt API
+        """Escape from ANY descendant closes the open stage.
+
+        A `QShortcut` was the first attempt and it never fired, neither offscreen nor on a leased instance (measured
+        2026-12-04: the panel stayed visible after Escape with focus on its checkbox) - the panel's widgets are not in
+        the shortcut's widget chain. A filter installed on them when the stage opens is the mechanism that does not
+        depend on where the panel is parented.
+        """
+        from PySide6.QtCore import QEvent, Qt
+
+        if self._open is not None and event.type() == QEvent.Type.KeyPress and event.key() == Qt.Key.Key_Escape:
+            self._close_from_anywhere()
+            return True
+        return super().eventFilter(watched, event)
+
+    def _watch_panel(self, tile_id: str | None) -> None:
+        """Install/uninstall the Escape filter on the open panel's descendants."""
+        from PySide6.QtWidgets import QWidget
+
+        if self._watched:
+            for widget in self._watched:
+                try:
+                    widget.removeEventFilter(self)
+                except RuntimeError:
+                    pass
+            self._watched = []
+        if tile_id is None:
+            return
+        tile = self.tile(tile_id)
+        panel = tile.panel() if tile is not None else None
+        if panel is None:
+            return
+        for widget in [panel, *panel.findChildren(QWidget)]:
+            widget.installEventFilter(self)
+            self._watched.append(widget)
+
+    def _close_from_anywhere(self) -> None:
+        """Close the open stage and give focus back to the tile that opened it (the opener rule)."""
+        if self._open is None:
+            return
+        previous = self._open
+        self.close()
+        opener = self.tile(previous)
+        if opener is not None and not opener.hasFocus():
+            from sli_ui_toolkit.ui.managers.nav_graph import focus_reason
+
+            opener.setFocus(focus_reason())
 
     def keyPressEvent(self, event) -> None:  # noqa: N802 - Qt API
         if event.key() == Qt.Key.Key_Escape and self._open is not None:

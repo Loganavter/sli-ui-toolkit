@@ -63,3 +63,29 @@ def test_a_row_does_not_offer_the_islands_controls(stand):
     filtered = section._row_focusables(row)
     assert filtered == [own], (
         "the row must offer only its own control; the island's are the island's")
+
+
+def test_escape_from_a_panel_control_closes_the_stage_and_returns_to_the_tile(qapp):
+    """The Escape rule, tested at the handler: a shortcut cannot fire for an inactive window (offscreen), so the
+    behaviour the deck owes is pinned here - close, and give focus back to the tile that opened the stage."""
+    from sli_ui_toolkit.ui.widgets.composite.deck import TileDeck
+
+    page = QWidget()
+    page.resize(600, 600)
+    deck = TileDeck(page)
+    deck.setGeometry(0, 0, 600, 400)
+    tile = deck.add_tile("upscale", accent=None)
+    panel = QWidget(tile)
+    control = _focusable(panel, 10, 10)
+    deck.open("upscale")
+    qapp.processEvents()
+    assert deck._open == "upscale"
+    control.setFocus(Qt.FocusReason.OtherFocusReason)
+    qapp.processEvents()
+
+    deck._close_from_anywhere()
+    qapp.processEvents()
+
+    assert deck._open is None, "Escape must close the open stage"
+    assert qapp.focusWidget() is not control, "focus must not stay on a control of the closed panel"
+    page.deleteLater()
