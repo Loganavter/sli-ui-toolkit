@@ -160,11 +160,17 @@ def _ensure_visible(widget: QWidget) -> None:
     try:
         from PySide6.QtWidgets import QScrollArea
 
+        # EVERY ancestor scroll area, innermost first - not only the nearest one. A widget can be inside its own pane
+        # and that pane still be outside the page: the studio-style nesting (a card's scroll pane inside the page's
+        # scroller) has an inner range of 0, so the inner call does nothing and the walk never reaches the outer one.
+        # The focus then sits below the window's edge while the harness says the move succeeded (measured 2026-12-04:
+        # the deck's 359 px stage panel at a 700 px window - the first Down landed outside the viewport and a person saw
+        # nothing change).
         area: QWidget | None = widget.parentWidget()
-        while area is not None and not isinstance(area, QScrollArea):
+        while area is not None:
+            if isinstance(area, QScrollArea):
+                area.ensureWidgetVisible(widget, 0, 40)
             area = area.parentWidget()
-        if isinstance(area, QScrollArea):
-            area.ensureWidgetVisible(widget, 0, 40)
     except Exception:
         pass
 
