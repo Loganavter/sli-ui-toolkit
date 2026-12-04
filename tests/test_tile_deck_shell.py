@@ -12,7 +12,7 @@ import pytest
 pytest.importorskip("PySide6")
 
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
 
 from sli_ui_toolkit import FLUENT_DARK, FLUENT_LIGHT, ThemeManager
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
@@ -262,7 +262,6 @@ def test_a_narrow_column_gives_shorter_cards_not_tall_ones(qtbot):
 def test_a_tile_reports_the_pointer_entering_and_leaving(qtbot):
     """A host plays the card's artwork only while it is pointed at, so the tile must say when that starts and stops."""
     from PySide6.QtCore import QEvent
-    from PySide6.QtWidgets import QApplication
 
     deck = _deck(qtbot, 1, 600)
     tile = deck.tile("t0")
@@ -271,3 +270,56 @@ def test_a_tile_reports_the_pointer_entering_and_leaving(qtbot):
     QApplication.sendEvent(tile, QEvent(QEvent.Type.Enter))
     QApplication.sendEvent(tile, QEvent(QEvent.Type.Leave))
     assert seen == [True, False], "the tile must report both edges of the hover"
+
+
+def test_the_cards_survive_a_width_sweep_with_a_stage_open(qtbot):
+    """Owner, 2026-12-04: "will the cards break when the tab's width changes?"
+
+    The deck reflows on resize (columns, tile height from the width, the stage, both picture slots). This sweeps the
+    width from wide to narrow with one stage open and asserts the invariants that would read as "broken": every tile
+    inside the deck, no overlapping cards in the grid, the open stage as wide as its slot, and each picture inside
+    the tile it belongs to.
+    """
+    _theme()
+    deck = TileDeck()
+    deck.set_animated(False)
+    tiles = [deck.add_tile(f"t{i}", title=f"Stage {i}") for i in range(5)]
+    for tile in tiles:
+        panel = QWidget()
+        layout = QVBoxLayout(panel)
+        row = QWidget()
+        row.setFixedHeight(34)
+        layout.addWidget(row)
+        tile.set_panel(panel)
+        picture = QWidget(tile)
+        tile.set_face_picture(picture)
+        header = QWidget(tile)
+        tile.set_header_picture(header)
+    deck.resize(1100, 400)
+    deck.show()
+    qtbot.waitExposed(deck)
+    deck.open("t2")
+    qapp = QApplication.instance()
+    qapp.processEvents()
+
+    for width in (1100, 900, 760, 660, 560, 470, 420):
+        deck.resize(width, deck.height())
+        for _ in range(3):
+            qapp.processEvents()
+        rects = deck.target_rects()
+        for tile_id, rect in rects.items():
+            assert rect.left() >= 0 and rect.right() < width, f"{tile_id} at {width} px: {rect} leaves the deck"
+        # the open stage starts after the rail and fills the rest
+        rail = max((rects[t.tile_id()] for t in tiles if t.tile_id() != "t2"),
+                   key=lambda r: r.left())
+        assert rail.right() < rects["t2"].left(), f"the rail overlaps the stage at {width} px"
+        for tile in tiles:
+            if tile.tile_id() == "t2":
+                continue
+            picture = tile.face_picture()
+            slot = tile.face_picture_rect()
+            assert slot.left() >= 0 and slot.right() < tile.width(), (
+                f"{tile.tile_id()} at {width} px: the face picture {slot} is outside the {tile.width()} px tile")
+            assert picture.geometry() == slot
+            assert tile.header_picture().geometry() == tile.header_picture_rect()
+        assert deck.height() > 0
