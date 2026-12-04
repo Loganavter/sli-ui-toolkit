@@ -323,8 +323,12 @@ class MinimalistScrollBar(QScrollBar):
         if self._is_dragging or self._hovered:
             self._restart_idle_timer()
             return
+        # FADE OUT, do not unmap. A hidden widget cannot be hovered, and the gutter is exactly where a reader reaches
+        # for after the bar has gone - measured: with the bar unmapped, entering the strip that should hold it did
+        # nothing, because `enterEvent` never arrived (owner, 2026-12-04: "after scrolling it disappears and hovering
+        # where it should be does not bring it back"). The bar stays mapped, paints nothing at alpha 0, and its own
+        # `enterEvent` pokes it back.
         self._anim_alpha = 0.0
-        super().setVisible(False)
         self.update()
 
     def _on_activity(self, *_args) -> None:

@@ -143,7 +143,8 @@ def test_h_bar_autohides_and_reshows_on_scroll(qtbot):
     bar._poke()
     assert bar.isVisible()
     bar.set_auto_hide(0.15)
-    qtbot.waitUntil(lambda: not bar.isVisible(), timeout=2000)
+    qtbot.waitUntil(lambda: bar._anim_alpha == 0.0, timeout=2000)
+    assert bar.isVisible(), "the horizontal bar fades but stays mapped for hover too"
     area.horizontalScrollBar().setValue(50)  # scroll activity re-shows
     bar._poke()
     assert bar.isVisible()
