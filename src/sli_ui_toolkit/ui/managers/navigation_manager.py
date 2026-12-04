@@ -932,6 +932,24 @@ class NavigationManager(QObject):
         if app is not None:
             app.installEventFilter(self)
             self._event_filter_installed = True
+            if not getattr(self, "_focus_scroll_connected", False):
+                # The contract's Visible-focus rule: EVERY focus change scrolls the panes that can bring the control into
+                # view. Arrow moves already do it through `_ensure_visible`; a Tab/Backtab move is Qt's own focus chain and
+                # calls nothing, so focus reached a control the page had not scrolled to (measured 2026-12-04: the queue
+                # card's pin, pane range 113, path Backtab/Backtab/Down/Backtab, `not-scrolled`).
+                app.focusChanged.connect(self._scroll_focus_into_view)
+                self._focus_scroll_connected = True
+
+    def _scroll_focus_into_view(self, _old, new) -> None:
+        """Bring the newly focused control into view in every ancestor pane that can scroll (contract §5)."""
+        if new is None:
+            return
+        try:
+            from sli_ui_toolkit.ui.managers.navigation_sections import _ensure_visible
+
+            _ensure_visible(new)
+        except Exception:
+            return
 
     def _uninstall_event_filter(self) -> None:
         if not self._event_filter_installed:
@@ -939,6 +957,12 @@ class NavigationManager(QObject):
         app = QApplication.instance()
         if app is not None:
             app.removeEventFilter(self)
+            if getattr(self, "_focus_scroll_connected", False):
+                try:
+                    app.focusChanged.disconnect(self._scroll_focus_into_view)
+                except Exception:
+                    pass
+                self._focus_scroll_connected = False
         self._event_filter_installed = False
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802
