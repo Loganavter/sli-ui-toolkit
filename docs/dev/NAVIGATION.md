@@ -342,3 +342,26 @@ Semantics (the rationale is the `navigation_sections` module docstring's
       focus-reclaim has somewhere to go.
 - [ ] Register it so anything that must stay reachable above it (a flyout
       opened from inside) is registered *after* it.
+
+## 18. Widget key maps (2026-12-04)
+
+Every widget below is a leaf of the same graph: arrows are the manager's unless the widget has a documented mode,
+activation is Space/Return/Enter only, and arrival is never activation. The ring is the shared `FocusLayer` /
+`paint_focus_ring`, painted for keyboard focus only.
+
+| widget | arrows | other keys | notes |
+|---|---|---|---|
+| `Button` + subclasses (`CheckBox`, `RadioButton`, tab buttons, menu rows) | — (yield) | Space / Return / Enter activate; auto-repeat suppressed | `buttons/events.py` |
+| `DeckTile` / `TileDeck` | Left/Right inside a row, Up/Down to the x-nearest tile of the next row, Home/End; rail Up/Down, Left into the stage, Right back | Space/Return/Enter open; Escape closes | `composite/deck/deck.py` |
+| `TextListWidget` | Up/Down (+Shift extends), Home/End, PageUp/PageDown by a visible page; Up ignored at the first row | Ctrl+A, Escape | `composite/text_list_widget.py` |
+| `ContextMenu` | Up/Down (wrap), Home/End, PageUp/PageDown | Enter activates, Escape closes, first-letter type-ahead (600 ms two-letter prefix) | `composite/context_menu/menu.py` |
+| `TopTabBar` | Left/Right move the cursor without activating, Home/End | Return/Enter/Space activate, Delete/Backspace request close | `composite/top_tab_bar/` |
+| `CalendarWidget` | arrows by day, PageUp/PageDown by month, Home/End to the week edge | Enter/Space select | `composite/calendar_widget/` |
+| `ListPanel` | Up/Down/Home/End/PageUp/PageDown over focusable host rows; ignored when there are none | Enter/Space activate through the click path | `composite/list_panel/` |
+| `DropZoneLabel` | — | Enter/Space emit `activated` | `atomic/drop_zone_label.py` |
+| `CustomerTitleBar` window controls | Left/Right via the title bar | Enter/Space activate | `windows/custom_title_bar/` |
+| `Slider` / `Switch` / `SpinBox` / `ComboBox` / `Timeline` | see §1.1 and their own docs | Enter enters edit mode where one exists | unchanged |
+
+Discovery rule: `nav_rows.accepts_keyboard_focus(widget)` — enabled, not explicitly hidden, and
+`focusPolicy() & TabFocus` — is the single predicate used by the row/auto/icon sections, click realign, the
+flyout's leaf filters and its own internal arrow walk. `ClickFocus` and `NoFocus` stay out of the arrow ring.
