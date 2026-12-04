@@ -282,6 +282,24 @@
   `header_picture_radius()` - the same numbers `_paint_face`/`_paint_header` fill, and the same hook that re-places
   the slots on a `UiScale` change rebuilds the mask. Tests: `tests/test_deck_card_fit.py` (mask shape, slot bounds,
   a real `grab()` where the child does not paint the corner, and the mask following a factor change).
+- **The ▲/▼ step gutter is one control, not three stops.** Owner report (2026-12-04, the deck's "Upscale Scale"
+  row, REAL Video Enhancer): the field's bottom underline ran under the gutter, a step press changed the number
+  but left the field looking unfocused, and Up/Down from the field walked INTO the two arrows because row scans
+  saw ▲ above ▼ as a vertical stack of two stops. `CustomLineEdit` gains `_underline_trim_right()` (how much of
+  the right edge the bottom line must stay out of) and `_underline_active()` (whether it paints the FOCUSED
+  underline), both defaulting to today's behaviour; `StepButtonsMixin` answers them with
+  `_step_gutter_width()` and "focus OR a step press lit it". The line is CLIPPED at the gutter's left edge rather
+  than re-shaped, so the widget keeps its rect, its rounded left cap and its border, and the disabled branch trims
+  identically. A press on ▲/▼ calls `_set_step_lit(True)` (the field's own active look, cleared on Leave and on
+  disable; ask with `stepFieldLit()`) — it paints the field's own focused underline and does NOT take keyboard
+  focus, so no ring is raised and mouse focus keeps `MouseFocusReason`. The two `StepButton`s are `NoFocus` — not
+  in the tab chain, invisible to `accepts_keyboard_focus` — and the mixin reports `nav_rows() == [[self]]`: one
+  row/stop, so Up/Down leave the control and keyboard stepping stays PageUp/PageDown (§1.1). `Stepper` keeps its
+  wide gauge, step size, PageUp/PageDown and wheel; hold-to-repeat and the pressed overlay are untouched. Tests:
+  `tests/test_step_gutter.py` (new — painted pixel proofs for both layouts and both enabled states, the lit state
+  and its clearing, and real `AutoNavigationSection` walks over the deck-style leaf scan);
+  `tests/test_time_line_edit.py` states the sibling focus its wheel-policy test relied on, now that activation
+  focus lands on the field instead of a step arrow.
 
 - **Keyboard navigation accepts every focus policy that carries `TabFocus`, not just `StrongFocus`.** Recon
   2026-12-04: the row sections, click-realign and the flyout leaf filters all compared `focusPolicy() ==

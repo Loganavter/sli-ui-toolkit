@@ -24,6 +24,7 @@ from __future__ import annotations
 import pytest
 from PySide6.QtCore import QEvent, QPoint, QPointF, QTime, Qt
 from PySide6.QtGui import QFocusEvent, QKeyEvent, QWheelEvent
+from PySide6.QtWidgets import QPushButton, QVBoxLayout, QWidget
 
 from sli_ui_toolkit.widgets import TimeLineEdit
 
@@ -246,11 +247,23 @@ def test_wheel_steps_and_takes_focus_by_default(field, qapp):
 def test_wheel_is_ignored_while_unfocused_when_it_requires_focus(qapp):
     edit = TimeLineEdit(wheel_requires_focus=True)
     edit.resize(160, 32)
-    edit.show()
+    # A sibling holds the focus on purpose: ``clearFocus()`` leaves the window
+    # with NO focus widget, and the activation focus that lands right after it
+    # is then handed to the first focusable control - which is the field itself
+    # now that its step arrows are pointer-only (they used to absorb it). The
+    # question here is "an unfocused field ignores the wheel", so the focus is
+    # stated instead of left to activation timing.
+    container = QWidget()
+    layout = QVBoxLayout(container)
+    holder = QPushButton("holder")
+    layout.addWidget(holder)
+    layout.addWidget(edit)
+    container.show()
     try:
-        assert edit.wheelRequiresFocus() is True
-        edit.clearFocus()
+        holder.setFocus(Qt.FocusReason.OtherFocusReason)
         qapp.processEvents()
+        assert edit.wheelRequiresFocus() is True
+        assert edit.hasFocus() is False
         edit.setText("10:20")
 
         event = _wheel_event(120)
@@ -260,6 +273,7 @@ def test_wheel_is_ignored_while_unfocused_when_it_requires_focus(qapp):
         assert event.isAccepted() is False
         assert edit.hasFocus() is False
     finally:
+        container.close()
         edit.close()
 
 
