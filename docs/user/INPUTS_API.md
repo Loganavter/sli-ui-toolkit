@@ -343,6 +343,22 @@ still edited by hand) and an arrow over the ▲/▼ gutter and its edges, decide
 by region on hover, so the pointer stops switching within the non-text part of
 the field.
 
+The gutter is part of ONE control, not a row of little ones (owner report
+2026-12-04, the deck's "Upscale Scale" row):
+
+- the bottom underline stops at the gutter's left edge — the same
+  `_step_gutter_width()` the text margins use, clipped rather than re-shaped,
+  so both layouts (and a disabled field's dimmer line) end at the same place
+  and the widget keeps its rect;
+- a step press lights the field with its own focused underline
+  (`input.underline.focused`) while the pointer is on the control and clears on
+  Leave / disable. The light does not take keyboard focus, so no focus ring is
+  raised anywhere; ask with `stepFieldLit()`. A click may still focus the field
+  by Qt's own ancestor rule, with `MouseFocusReason`;
+- ▲/▼ are `NoFocus`: not in the tab chain, invisible to every row scanner, and
+  `nav_rows()` reports the control as one row. Up/Down therefore leave it, and
+  keyboard stepping stays PageUp/PageDown (`docs/dev/NAVIGATION.md` §1.1).
+
 `Switch(parent=None)` takes no constructor config beyond `parent` — state
 text and its visibility are runtime setters:
 

@@ -21,8 +21,17 @@ Two gutters exist, and a host picks one with ``STEP_LAYOUT``: ``"horizontal"``
 ``QSpinBox`` has). The paint, the repeat timers and the pressed overlay are the
 same code in both.
 
+One control, one stop. The arrows are pointer-only (``NoFocus``): no row scanner
+can land on them, and ``nav_rows()`` answers one row, so Up/Down from the field
+leave the whole control instead of walking into ▲ then ▼ (either layout — a
+vertical pair used to read as a vertical composition). The gutter is also where
+the field's bottom underline ends (``_underline_trim_right``), and a step press
+lights the field's own active look (``stepFieldLit``) without claiming keyboard
+focus.
+
 The host keeps ownership of its own text/validation; this module only owns the
-buttons, their layout, the repeat behaviour and the gutter paint.
+buttons, their layout, the repeat behaviour, the gutter paint and those three
+contract answers.
 """
 
 from __future__ import annotations
@@ -116,10 +125,66 @@ class StepButtonsMixin(_StepMixinBase):
         """
         return True
 
+    # -- navigation / active look ------------------------------------------
+
+    def nav_rows(self) -> list[list[QWidget]]:
+        """The step gutter belongs to the FIELD's single keyboard stop.
+
+        ▲/▼ are pointer-only (``NoFocus``): not in the tab chain and never a
+        landing target for a row scanner, so the control answers navigation as
+        ONE row. Without this a ``"vertical"`` gutter was two rows of its own —
+        ▲ above ▼ — and Up/Down from the field walked INTO the arrows instead
+        of leaving the control (owner, 2026-12-04: "навигация не считает этот
+        за единый контрол... мапинг думает что это композиция по вертикали").
+
+        Keyboard stepping is PageUp/PageDown: this is a typed field, so
+        Left/Right stay caret movement (``docs/dev/NAVIGATION.md`` §1.1) and
+        the gutter is a mouse affordance inside the one stop, not a stop of its
+        own. Declared as an explicit band so a container reading this widget's
+        rows gets one row whether or not the field currently takes focus.
+        """
+        return [[self]]
+
+    def _underline_trim_right(self) -> int:
+        """The field's line stops where the gutter starts — one width, both layouts.
+
+        ``_step_gutter_width()`` is the same number the text margins and the
+        button rects use, so ``"vertical"`` (one narrow column) and
+        ``"horizontal"`` (two square buttons) both trim exactly to the gutter's
+        left edge, and a disabled field's dimmer line trims the same way.
+        """
+        return self._step_gutter_width()
+
+    def _underline_active(self) -> bool:
+        """Active = keyboard focus OR a step press lighting the field.
+
+        The *look* is the focused underline (the input family's own focused
+        token/thickness), never ``hasFocus()`` itself: a step press must not
+        pretend the field owns keyboard focus, so the field stays out of the
+        keyboard-focus tracking that drives the ring on other widgets.
+        """
+        return self.hasFocus() or self.stepFieldLit()
+
+    def stepFieldLit(self) -> bool:
+        """Whether a step press is lighting the field's own active look."""
+        return bool(getattr(self, "_step_lit", False))
+
+    def step_field_lit(self) -> bool:
+        return self.stepFieldLit()
+
+    def _set_step_lit(self, lit: bool) -> None:
+        if bool(getattr(self, "_step_lit", False)) == bool(lit):
+            return
+        self._step_lit = bool(lit)
+        self.update()
+
     # -- lifecycle ----------------------------------------------------------
 
     def _init_step_gutter(self, visible: bool) -> None:
         self._show_step_buttons = bool(visible)
+        #: True while a step press keeps the field in its "active" look (see
+        #: ``_set_step_lit``). Pointer-scoped: the Leave handlers clear it.
+        self._step_lit = False
         self._step_repeat_delta = 0
         self._repeat_start_timer = QTimer(self)
         self._repeat_start_timer.setSingleShot(True)
@@ -138,6 +203,7 @@ class StepButtonsMixin(_StepMixinBase):
         if not self._show_step_buttons:
             self.unsetCursor()
             self._stop_repeat()
+        self._set_step_lit(False)
         self._sync_text_margins()
         self._sync_step_buttons()
         self.updateGeometry()
@@ -217,6 +283,10 @@ class StepButtonsMixin(_StepMixinBase):
 
     def setEnabled(self, enabled: bool) -> None:
         super().setEnabled(enabled)
+        if not enabled:
+            # A disabled field cannot be "active": a lit underline would read as
+            # focus on a control that refuses input.
+            self._set_step_lit(False)
         if getattr(self, "_up_button", None) is not None:
             self._sync_step_buttons()
 
@@ -263,6 +333,13 @@ class StepButtonsMixin(_StepMixinBase):
         )
         button.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         button.setAutoFillBackground(False)
+        # Pointer-only child, the same rule the toolkit's tab close buttons and
+        # sidebar row buttons follow: the affordance inside a control is not a
+        # keyboard stop of its own. This is what makes the gutter disappear from
+        # every row scanner (``accepts_keyboard_focus`` needs ``TabFocus``), so
+        # Up/Down from the field leave the whole control and ▲/▼ never become
+        # two stops (see ``nav_rows``).
+        button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         font = QFont(button.font())
         font.setPixelSize(self.STEP_ARROW_SIZE)
         button.setFont(font)
@@ -273,7 +350,13 @@ class StepButtonsMixin(_StepMixinBase):
         return button
 
     def _start_step_hold(self, delta: int) -> None:
+        # Ask BEFORE the step: at the last reachable value the press itself
+        # disables that arrow, and the light must still show for the press that
+        # actually changed the number.
+        can_step = self._step_button_enabled(delta)
         self._step(delta)
+        if can_step:
+            self._set_step_lit(True)
         self._step_repeat_delta = delta
         self._repeat_start_timer.start()
 
@@ -292,10 +375,17 @@ class StepButtonsMixin(_StepMixinBase):
 
     # -- events -------------------------------------------------------------
 
+    def leaveEvent(self, event):
+        """The active look a step press lit is pointer-scoped: leaving ends it."""
+        self._set_step_lit(False)
+        super().leaveEvent(event)
+
     def eventFilter(self, obj, event):
         if obj in {getattr(self, "_up_button", None), getattr(self, "_down_button", None)} and event.type() in {
             QEvent.Type.Leave,
             QEvent.Type.MouseButtonRelease,
         }:
             self._stop_repeat()
+            if event.type() == QEvent.Type.Leave:
+                self._set_step_lit(False)
         return super().eventFilter(obj, event)

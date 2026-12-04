@@ -339,6 +339,12 @@ Semantics (the rationale is the `navigation_sections` module docstring's
       declare the shape in `tests/value_controls_allowlist.py`
       (`VALUE_CONTROLS` for edit mode, `KEYBOARD_STEP_CONTROLS` for
       PageUp/PageDown) — the AST scan fails until you do.
+- [ ] Inner affordances are `NoFocus`, never stops of their own: a composite
+      control is ONE row. A focusable child (a step gutter's ▲/▼, a row's close
+      button) becomes a separate landing target in the deck/grid leaf scans, so
+      Up/Down walk INTO the control instead of past it. Report the control's own
+      answer with `nav_rows()` (`StepButtonsMixin` is the worked example) and
+      keep the keyboard path on keys nothing else claims (PageUp/PageDown).
 
 **Adding a new navigable page/toolbar:**
 

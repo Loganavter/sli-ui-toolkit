@@ -606,6 +606,32 @@ class CustomLineEdit(QWidget, TokenOverrideMixin):
         y = (self.height() - size) // 2
         return QRect(x, y, size, size)
 
+    def _underline_trim_right(self) -> int:
+        """How many px of the widget's right edge the bottom underline must stay out of.
+
+        A field whose right-hand part is NOT text (``StepButtonsMixin``'s ▲/▼ gut-
+        ter) reports that width here: the underline ends where the field ends and
+        the gutter begins, as if the line were cut off, instead of running under a
+        control it does not describe (owner, 2026-12-04: "сделать подчеркивание
+        снизу вплоть до начала кнопки, то есть немного справа обрезать").
+
+        The line is CLIPPED, not re-shaped: the widget keeps its rect and its
+        border, and the left corner still wraps the widget's own radius. Every
+        underline branch (plain, focused, disabled) honours it because the clip
+        wraps the single paint call.
+        """
+        return 0
+
+    def _underline_active(self) -> bool:
+        """Whether the field paints its FOCUSED underline right now.
+
+        Keyboard focus is the default answer; a host widget that can be "active"
+        without holding focus (a step press lighting a numeric field) overrides
+        it. Keeping this a separate question from ``hasFocus()`` is what lets that
+        host light the field without claiming keyboard focus it does not have.
+        """
+        return self.hasFocus()
+
     # -- paint --------------------------------------------------------------
 
     def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802
@@ -648,7 +674,7 @@ class CustomLineEdit(QWidget, TokenOverrideMixin):
         # faking "dimmer" with transparency over a still-bright hue. Without
         # the token each branch keeps the exact pre-token pixels; only then
         # does the family prefix below have to fall back to the button colour.
-        focused = self.hasFocus()
+        focused = self._underline_active()
         # ``line_alpha is None`` means "the token owns its alpha"; every
         # fallback keeps the pre-token fade.
         line_color: QColor | None
@@ -708,6 +734,14 @@ class CustomLineEdit(QWidget, TokenOverrideMixin):
             arc_radius=float(self.RADIUS),
             vertical_offset=0.0,
         )
+        trim = max(0, int(self._underline_trim_right()))
+        if trim:
+            # A right-hand non-text region (the step gutter) ends the field's
+            # line with a hard cut at its left edge. Clipping rather than
+            # painting a narrower rect keeps the rounded left cap and never
+            # lets the band's tip fade bleed into the gutter.
+            painter.save()
+            painter.setClipRect(QRect(rect.left(), rect.top(), max(1, rect.width() - trim), rect.height()))
         draw_bottom_underline(
             painter,
             rect,
@@ -715,6 +749,8 @@ class CustomLineEdit(QWidget, TokenOverrideMixin):
             cfg,
             token_prefix=line_prefix,
         )
+        if trim:
+            painter.restore()
         painter.end()
 
     def _paint_selection(self, painter: QPainter, rect: QRect) -> None:
