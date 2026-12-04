@@ -22,15 +22,22 @@ API (a host builds tiles, then listens):
 
     deck = TileDeck(parent)
     deck.add_tile("upscale", title="Upscale", detail="2x", icon=icon, accent=QColor("#0ea5e9"))
-    deck.tile("upscale").set_panel(form_widget)      # the real controls, reparented
+    deck.tile("upscale").set_panel(form_widget)      # the real controls, reparented into the body scroller
+    deck.tile("upscale").set_face_picture(preview)   # host-owned preview, placed by the deck
+    deck.tile("upscale").set_header_picture(preview) # ... and its mate in the open stage's header
     deck.opened.connect(on_opened)                    # tile id
     deck.open("upscale") / deck.close() / deck.toggle("upscale")
+
+The mockup (`tiles(1).html`) supplies the geometry: 200 px grid tiles, 96x88 mini tiles, 24/16 px radii, a
+picture slot above a bottom-centred name block, a 128x80 stage-header slot, and 20 px of body padding. The deck
+strokes ONE 1 px border last, after every fill, so all four edges read the same width; and a panel taller than
+the stage cap scrolls inside a frame-less `OverlayScrollArea` instead of being clipped at the bottom.
 """
 
 from __future__ import annotations
 
-from PySide6.QtCore import (Property, QEasingCurve, QPoint, QPointF, QPropertyAnimation, QRect, QSize, Qt,
-                            Signal)
+from PySide6.QtCore import (Property, QEasingCurve, QLineF, QPointF, QPropertyAnimation, QRect, QRectF,
+                            QSize, Qt, Signal)
 from PySide6.QtGui import QColor, QFontMetrics, QIcon, QPainter, QPen
 from PySide6.QtWidgets import QApplication, QStyle, QWidget
 
@@ -38,23 +45,49 @@ from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.ui_font import ui_font
 from sli_ui_toolkit.ui.managers.ui_metrics import connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
+from sli_ui_toolkit.ui.widgets.atomic.minimalist_scrollbar import OverlayScrollArea
 from sli_ui_toolkit.ui.widgets.helpers.icon_pixmap import normalized_icon_pixmap
 from sli_ui_toolkit.ui.widgets.helpers.paint_device import painter_dpr
 
-# -- design geometry (multiplied through `scaled_px`, never cached at import) -----------------------------
-#: A tile in the grid: tall enough for an icon, a name and one detail line, and wide enough that five fit a
-#: full-width settings column at 1.0.
-TILE_HEIGHT = 104
+# -- design geometry (design px, multiplied through `scaled_px`, never cached at import) -----------------
+#: The mockup's grid tile: 200 high, 24 radius. Tall enough for a picture slot above a name/detail block.
+TILE_HEIGHT = 200
 #: The rail's width while one tile is open: a mini tile plus the deck's own padding.
-RAIL_WIDTH = 72
-#: A mini tile in the rail - square, so the icon stays centred and the label is elided, never wrapped.
-MINI_SIZE = 60
+RAIL_WIDTH = 112
+#: A mini tile in the rail - 96x88, not square: the picture slot keeps the mockup's aspect.
+MINI_SIZE = 96
+MINI_HEIGHT = 88
 #: Between tiles, and around the deck.
-GAP = 12
+GAP = 16
+#: Corner radii, all design px (mockup `tiles(1).html`).
+TILE_RADIUS = 24
+MINI_RADIUS = 16
+FACE_PICTURE_RADIUS = 16
+HEADER_PICTURE_RADIUS = 12
+BODY_CARD_RADIUS = 16
+#: Face: 8 px sides, 8 px top, 10 px bottom, 8 px between the picture slot and the name block.
+FACE_PAD_X = 8
+FACE_PAD_TOP = 8
+FACE_PAD_BOTTOM = 10
+FACE_GAP = 8
+#: Stage header: `padding: 18px 20px` (vertical/horizontal), 14 px gaps, a 128x80 picture, a 22 px title and a
+#: 40 px circular close control on a surface plate.
+HEADER_PAD_X = 20
+HEADER_PAD_Y = 18
+HEADER_GAP = 14
+HEADER_PICTURE_W = 128
+HEADER_PICTURE_H = 80
+HEADER_TITLE_PX = 22
+CLOSE_SIZE = 40
+#: Stage body padding; cards inside it own a 16 px radius and their own plate (see BODY_CARD_RADIUS).
+BODY_PAD = 20
+#: Accent wash over the surface: 8 % for a hovered face, 12 % for the header band.
+FACE_HOVER_ACCENT = 0.08
+HEADER_ACCENT = 0.12
 #: The stage never renders shorter than this even when a panel's hint is tiny (a form with one row would collapse).
 STAGE_MIN_HEIGHT = 176
-#: ... and never longer than this: a taller panel scrolls inside itself (the host does that), the deck does not grow
-#: without bound and push the page's other cards off screen.
+#: ... and never longer than this: a taller panel scrolls inside itself (the deck does that now, in an
+#: internal overlay scroll area), the deck does not grow without bound and push the page off screen.
 STAGE_MAX_HEIGHT = 420
 #: The style hint's 200 ms desktop default maps here. The LIVE duration is derived from
 #: `QStyle.SH_Widget_Animation_Duration` and clamped to 320-400 ms (plan-tile-deck-motion-2026-12-04, P1); this
@@ -75,12 +108,27 @@ def _motion_curve() -> QEasingCurve:
     return QEasingCurve(QEasingCurve.Type.OutQuint)
 
 
+def _tint(surface: QColor, accent: QColor, fraction: float) -> QColor:
+    """The mockup's wash: *fraction* of `accent` over an opaque `surface`.
+
+    Both tokens are opaque, so a plain channel lerp IS the composite - there is no transparency to resolve. Alpha
+    stays 255: a translucent fill would let the page behind the tile change the wash between themes.
+    """
+    amount = max(0.0, min(1.0, float(fraction)))
+    return QColor(
+        int(round(surface.red() + (accent.red() - surface.red()) * amount)),
+        int(round(surface.green() + (accent.green() - surface.green()) * amount)),
+        int(round(surface.blue() + (accent.blue() - surface.blue()) * amount)),
+    )
+
+
 class DeckTile(QWidget):
     """ONE tile: a face that opens it, and the panel it opens into.
 
-    The tile paints its own shell (surface, 1 px border, rounded) and its face (icon, name, detail). When it opens, a
-    real child widget - the host's form - is placed under a header with the name and a close button. The tile never
-    reaches into that widget: it is reparented, and every signal the host already connected keeps working.
+    The tile paints its own shell (surface, one 1 px stroke LAST, rounded) and its face (picture slot, bottom-centred
+    name and detail). When it opens, the host's form is placed in a frame-less scroller under a header with a picture
+    slot, a title and a close button. The tile never reaches into that form: it is reparented, and every signal the
+    host already connected keeps working.
     """
 
     #: Emitted when the face is activated (a click, Space or Return). The deck answers by opening this tile.
@@ -88,7 +136,8 @@ class DeckTile(QWidget):
     #: Emitted when the panel's close button is pressed.
     closed = Signal(str)
 
-    RADIUS = 16
+    RADIUS = TILE_RADIUS
+    MINI_RADIUS = 16
 
     def __init__(self, tile_id: str, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -99,6 +148,12 @@ class DeckTile(QWidget):
         self._accent: QColor | None = None
         self._state = "grid"            # grid | mini | open
         self._panel: QWidget | None = None
+        #: The host panel lives inside this frame-less, transparent scroll area. The DECK positions it against the
+        #: final box; the AREA only provides scrolling when the panel is taller than the stage body.
+        self._scroll: OverlayScrollArea | None = None
+        #: Preview widgets are the host's; the deck parents and positions them, never paints or animates them.
+        self._face_picture: QWidget | None = None
+        self._header_picture: QWidget | None = None
         #: The box the deck is animating this tile toward. The panel is laid out against THIS (once), never
         #: against an intermediate frame - otherwise a form re-wraps its text on every tick.
         self._final_geometry: QRect | None = None
@@ -108,13 +163,15 @@ class DeckTile(QWidget):
         #: The stage header's close control: a real Button, so the stage can always be left without hunting for a key.
         from sli_ui_toolkit.ui.widgets.buttons import Button as _Button
 
-        self._close = _Button(text="\u00d7", parent=self, variant="ghost", size=(24, 24))
+        self._close = _Button(text="\u00d7", parent=self, variant="ghost",
+                              size=(CLOSE_SIZE, CLOSE_SIZE), corner_radius=CLOSE_SIZE // 2)
         self._close.setObjectName(f"deckClose_{tile_id}")
         self._close.setToolTip("Close")
         self._close.clicked.connect(lambda _checked=False: self.closed.emit(self._id))
         self._close.hide()
-        self._header_font = ui_font(pixel_size=11, bold=True)
-        self._detail_font = ui_font(pixel_size=10)
+        self._name_font = ui_font(pixel_size=15, weight=600)
+        self._detail_font = ui_font(pixel_size=11)
+        self._header_font = ui_font(pixel_size=HEADER_TITLE_PX, weight=600)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -161,18 +218,92 @@ class DeckTile(QWidget):
         self.update()
 
     def set_panel(self, panel: QWidget | None) -> None:
-        """Hand the stage widget over. It is reparented to the tile and only shown while the tile is open."""
+        """Hand the stage widget over; it is reparented into the internal scroll area, identity preserved.
+
+        `QScrollArea.setWidget` deletes the previous widget, so take it back first: a host that swaps a panel must
+        still own the old one. The scroll area is frame-less and transparent, so visually the panel is still a
+        child of the tile - it just scrolls instead of being cut when it is taller than the stage body.
+        """
         if self._panel is not None and self._panel is not panel:
+            if self._scroll is not None and self._scroll.widget() is self._panel:
+                self._scroll.takeWidget()
             self._panel.setParent(None)
         self._panel = panel
         if panel is not None:
-            panel.setParent(self)
+            scroll = self._ensure_scroll()
+            if scroll.widget() is not panel:
+                scroll.takeWidget()     # never let Qt destroy the host's previous widget
+                scroll.setWidget(panel)
             panel.setVisible(self._state == "open")
             self._place_panel()
+        elif self._scroll is not None:
+            self._scroll.hide()
         self.updateGeometry()
 
     def panel(self) -> QWidget | None:
+        """The EXACT widget the host passed in - reparenting into the scroll area does not wrap its identity."""
         return self._panel
+
+    def scroll_area(self) -> OverlayScrollArea | None:
+        """The internal body scroller (exposed so a host/test can inspect the overflow without guessing)."""
+        return self._scroll
+
+    def _ensure_scroll(self) -> OverlayScrollArea:
+        if self._scroll is None:
+            scroll = OverlayScrollArea(self, widget_resizable=False,
+                                       reserve_scrollbar_space=False, corner_radius=0)
+            scroll.setObjectName(f"deckScroll_{self._id}")
+            scroll.setAutoFillBackground(False)
+            scroll.hide()
+            self._scroll = scroll
+        return self._scroll
+
+    # -- picture slots -------------------------------------------------------------------------------
+
+    def set_face_picture(self, widget: QWidget | None) -> None:
+        """Host-owned preview for the face slot; the deck parents and positions it, never paints it."""
+        if widget is self._face_picture:
+            return
+        if self._face_picture is not None:
+            self._face_picture.setParent(None)
+        self._face_picture = widget
+        if widget is not None:
+            widget.setParent(self)
+            # A click anywhere on the face must still activate the tile - the preview is decoration, not a target.
+            widget.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+            widget.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
+            widget.show()
+        self._place_face_picture()
+        self._sync_picture_visibility()
+        self.update()
+
+    def face_picture(self) -> QWidget | None:
+        return self._face_picture
+
+    def set_header_picture(self, widget: QWidget | None) -> None:
+        """Host-owned preview for the stage header's 128x80 slot; shown only while the tile is open."""
+        if widget is self._header_picture:
+            return
+        if self._header_picture is not None:
+            self._header_picture.setParent(None)
+        self._header_picture = widget
+        if widget is not None:
+            widget.setParent(self)
+            widget.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
+            widget.raise_()
+        self._place_header_picture()
+        self._sync_picture_visibility()
+        self.update()
+
+    def header_picture(self) -> QWidget | None:
+        return self._header_picture
+
+    def _sync_picture_visibility(self) -> None:
+        opened = self._state == "open"
+        if self._face_picture is not None:
+            self._face_picture.setVisible(not opened)
+        if self._header_picture is not None:
+            self._header_picture.setVisible(opened)
 
     # -- morph ---------------------------------------------------------------------------------------
 
@@ -203,54 +334,122 @@ class DeckTile(QWidget):
         self.setCursor(Qt.CursorShape.PointingHandCursor if state != "open" else Qt.CursorShape.ArrowCursor)
         if self._panel is not None:
             self._panel.setVisible(state == "open")
-            self._place_panel()
+        if self._scroll is not None:
+            self._scroll.setVisible(state == "open")
         self._close.setVisible(state == "open")
         self._place_close()
+        self._place_face_picture()
+        self._place_header_picture()
+        self._sync_picture_visibility()
+        self._place_panel()
         self.update()
 
     # -- geometry ------------------------------------------------------------------------------------
 
     def header_height(self) -> int:
-        return scaled_px(34)
+        """The mockup's band: 80 px picture + 18 px padding above and below."""
+        return scaled_px(HEADER_PICTURE_H) + 2 * scaled_px(HEADER_PAD_Y)
+
+    def face_picture_rect(self) -> QRect:
+        """The picture slot on a face, in tile coordinates (name/detail own the strip below it)."""
+        return self._face_parts(self._box())[0]
+
+    def face_name_rect(self) -> QRect:
+        """The bottom name strip - the mockup puts the caption under the picture, not over it."""
+        return self._face_parts(self._box())[1]
+
+    def header_picture_rect(self) -> QRect:
+        """The 128x80 preview slot inside the stage header, in tile coordinates."""
+        return QRect(scaled_px(HEADER_PAD_X), scaled_px(HEADER_PAD_Y),
+                     scaled_px(HEADER_PICTURE_W), scaled_px(HEADER_PICTURE_H))
+
+    def body_rect(self) -> QRect:
+        """The stage body box (20 px padding on every side), in tile coordinates."""
+        box = self._box()
+        pad = scaled_px(BODY_PAD)
+        top = self.header_height()
+        return QRect(pad, top + pad,
+                     max(0, box.width() - 2 * pad),
+                     max(0, box.height() - top - 2 * pad))
+
+    def _box(self) -> QRect:
+        """The final box when animating, else the live one - all slots are sized once against this."""
+        return QRect(self._final_geometry) if self._final_geometry is not None else QRect(self.geometry())
+
+    def _face_parts(self, box: QRect) -> tuple[QRect, QRect, QRect]:
+        """(picture slot, name strip, detail strip) for the face at *box*."""
+        px, pt = scaled_px(FACE_PAD_X), scaled_px(FACE_PAD_TOP)
+        if self._state == "mini":
+            slot = QRect(box.left() + px, box.top() + pt,
+                         max(0, box.width() - 2 * px), max(0, box.height() - 2 * pt))
+            return slot, QRect(), QRect()
+        pb, gap = scaled_px(FACE_PAD_BOTTOM), scaled_px(FACE_GAP)
+        name_h = QFontMetrics(self._name_font).height()
+        dfm = QFontMetrics(self._detail_font)
+        detail_h = dfm.height() if self._detail else 0
+        line_gap = scaled_px(2)
+        block_h = name_h + (line_gap + detail_h if detail_h else 0)
+        block_top = max(box.top() + pt, box.bottom() - pb - block_h)
+        name_rect = QRect(box.left() + px, block_top, max(0, box.width() - 2 * px), name_h)
+        detail_rect = (QRect(name_rect.left(), name_rect.bottom() + line_gap, name_rect.width(), detail_h)
+                       if detail_h else QRect())
+        slot_bottom = name_rect.top() - gap
+        slot = QRect(box.left() + px, box.top() + pt,
+                     max(0, box.width() - 2 * px), max(0, slot_bottom - (box.top() + pt)))
+        return slot, name_rect, detail_rect
 
     def set_final_geometry(self, rect: QRect) -> None:
         """The box this tile is heading for; called once per transition by the deck, before the animation.
 
-        The panel and the close control are positioned against THIS box. While the frame grows, Qt clips the panel
+        The panel and the picture slots are positioned against THIS box. While the frame grows, Qt clips the panel
         to the tile, so the content is REVEALED instead of re-laid out at every intermediate width.
         """
         self._final_geometry = QRect(rect)
         self._place_panel()
         self._place_close()
+        self._place_face_picture()
+        self._place_header_picture()
         self.update()
 
     def _place_close(self) -> None:
-        pad = scaled_px(6)
-        size = self._close.width() or scaled_px(24)
+        pad = scaled_px(HEADER_PAD_X)
+        size = self._close.width() or scaled_px(CLOSE_SIZE)
         width = self._final_geometry.width() if self._final_geometry is not None else self.width()
         self._close.move(max(pad, width - size - pad),
                          max(0, (self.header_height() - size) // 2))
 
+    def _place_face_picture(self) -> None:
+        if self._face_picture is not None:
+            self._face_picture.setGeometry(self.face_picture_rect())
+
+    def _place_header_picture(self) -> None:
+        if self._header_picture is not None:
+            self._header_picture.setGeometry(self.header_picture_rect())
+            self._header_picture.raise_()
+
     def _place_panel(self) -> None:
-        """Give the stage widget its FINAL body rect - also while the tile is closed.
+        """Give the host panel its FINAL width and natural height inside the body scroller.
 
         A hidden widget still runs its layout, and its children keep the DEFAULT 640x480 they were built with: a
         host's fit rules read those widths (measured 2026-12-03: a label inside a closed stage reported 520 px in a
         470 px column). Using the final box (not the live `self.width()`) means the form is laid out ONCE; the
-        growing frame merely clips it, which is what the reference's panel reveal reads like.
+        growing frame merely clips it. With `widgetResizable=False` the panel keeps its own height, so a panel that
+        outgrows the body becomes scrollable instead of losing its bottom rows.
         """
-        if self._panel is None:
+        if self._panel is None or self._scroll is None:
             return
-        box = self._final_geometry if self._final_geometry is not None else self.geometry()
-        pad = scaled_px(GAP) // 2
-        top = self.header_height()
-        self._panel.setGeometry(pad, top, max(0, box.width() - 2 * pad), max(0, box.height() - top - pad))
+        body = self.body_rect()
+        self._scroll.setGeometry(body)
+        width = max(1, body.width())
+        self._panel.resize(width, max(1, self._panel.sizeHint().height()))
 
     def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API
         super().resizeEvent(event)
         # NOT `_place_panel()`: an animation frame is a resize, and the panel must keep its final box through it.
         # The deck calls `set_final_geometry` for the real targets (including an outside resize of the deck).
         self._place_close()
+        self._place_face_picture()
+        self._place_header_picture()
 
     # -- input ---------------------------------------------------------------------------------------
 
@@ -288,93 +487,127 @@ class DeckTile(QWidget):
     def paintEvent(self, event) -> None:  # noqa: N802 - Qt API
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        rect = self.rect().adjusted(0, 0, -1, -1)
-        radius = scaled_px(self.RADIUS)
+        width, height = self.width(), self.height()
+        # Half-pixel inset: a 1 px stroke centred on this rect covers exactly the outer pixel row/column. Drawing
+        # the stroke on the widget edge would clip it to half width and read as a 0 px edge on two sides.
+        shell = QRectF(0.5, 0.5, max(0, width - 1), max(0, height - 1))
+        radius = scaled_px(self.MINI_RADIUS if self._state == "mini" else self.RADIUS)
+        # The OPEN stage keeps the same surface token as a grid tile. Using `surface.page` here made the card
+        # blend into the page (owner, 2026-12-04: "no contrast at all"); the hierarchy comes from the tinted
+        # header band and the cards' own plates inside the body, not from a dimmer shell.
         surface = self._colour("surface.background", "#2c313c")
-        border = self._colour("dialog.border", "#3a4150")
-        if self._state == "open":
-            surface = self._colour("surface.page", "#252a33")
-        elif self._hover:
-            surface = self._colour("button.toggle.background.hover", "#343b47")
-        p.setPen(QPen(border, 1))
-        p.setBrush(surface)
-        p.drawRoundedRect(rect, radius, radius)
-
-        if self._state == "open":
-            self._paint_header(p, rect, radius)
-            return
-        self._paint_face(p, rect)
-
-    def _paint_face(self, p: QPainter, rect: QRect) -> None:
-        mini = self._state == "mini"
         accent = self._accent or self._colour("accent", "#4aa3ff")
-        icon_px = scaled_px(20 if mini else 26)
-        centre_x = rect.center().x()
+        border = self._colour("dialog.border", "#3a4150")
+
+        # FILLS FIRST. The old version stroked the border here and then painted the header band over it, so the
+        # top edge read 0 px while the sides read 1 px. Every fill below is inset from - and drawn before - the
+        # one stroke at the end.
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(surface)
+        p.drawRoundedRect(shell, radius, radius)
+        if self._state == "open":
+            band = QRectF(shell.left() + 1, shell.top() + 1,
+                          max(0, shell.width() - 2), max(0, self.header_height() - 1))
+            p.save()
+            p.setClipRect(band)
+            p.setBrush(_tint(surface, accent, HEADER_ACCENT))
+            p.drawRoundedRect(shell, radius, radius)
+            p.restore()
+            # One pixel separator under the band - the contrast edge between the stage head and its body.
+            separator_y = self.header_height() - 0.5
+            p.setPen(QPen(self._colour("separator.color", "#c0c0c0"), 1))
+            p.drawLine(QLineF(1.0, separator_y, max(1.0, width - 1.0), separator_y))
+        elif self._hover:
+            p.setBrush(_tint(surface, accent, FACE_HOVER_ACCENT))
+            p.drawRoundedRect(shell, radius, radius)
+
+        if self._state == "open":
+            self._paint_header(p, self.rect(), accent)
+        else:
+            self._paint_face(p, self.rect(), accent)
+
+        # STROKE LAST. No fill, tint, plate or text can cover any of the four edges now.
+        p.setPen(QPen(border, 1))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawRoundedRect(shell, radius, radius)
+        p.end()
+
+    def _draw_picture_placeholder(self, p: QPainter, slot: QRect, accent: QColor, base_px: int,
+                                  *, has_picture: bool) -> None:
+        """When the host supplies no preview, the reserved slot still carries the tile's icon or accent dot."""
+        if has_picture:
+            return
+        if self._icon is not None and not self._icon.isNull():
+            drawn = max(1, min(int(base_px * (0.7 + 0.3 * self._morph)), slot.width(), slot.height()))
+            icon_rect = QRect(slot.center().x() - drawn // 2, slot.center().y() - drawn // 2, drawn, drawn)
+            # Rasterize at the PAINT DEVICE's ratio, not the application's (QIcon.pixmap's default).
+            p.drawPixmap(icon_rect, normalized_icon_pixmap(self._icon, drawn, dpr=painter_dpr(p)))
+        else:
+            dot = scaled_px(5)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(accent)
+            p.drawEllipse(slot.center(), dot, dot)
+
+    def _paint_face(self, p: QPainter, rect: QRect, accent: QColor) -> None:
+        mini = self._state == "mini"
+        slot, name_rect, detail_rect = self._face_parts(rect)
         p.save()
         try:
             # The face fades in with `morph`; its icon grows 0.7 -> 1.0. Painting alpha ourselves is what keeps
             # this a single pass - a QGraphicsOpacityEffect would render the subtree offscreen on every tick.
             p.setOpacity(self._morph)
-            drawn_px = max(1, int(icon_px * (0.7 + 0.3 * self._morph)))
-            if self._icon is not None and not self._icon.isNull():
-                icon_rect = QRect(centre_x - drawn_px // 2, rect.top() + (scaled_px(8) if mini else scaled_px(16)),
-                                  drawn_px, drawn_px)
-                # Rasterize at the PAINT DEVICE's ratio, not the application's (QIcon.pixmap's default):
-                # under fractional scaling those differ and thin strokes go ragged.
-                p.drawPixmap(icon_rect, normalized_icon_pixmap(self._icon, drawn_px, dpr=painter_dpr(p)))
-            elif accent is not None:
-                # No icon: an accent dot, so the tile still carries its colour.
-                r = scaled_px(5)
-                p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(accent)
-                p.drawEllipse(QPoint(centre_x, rect.top() + scaled_px(20)), r, r)
-
-            title_font = self._header_font
-            detail_font = self._detail_font
-            p.setFont(title_font)
-            p.setPen(self._colour("dialog.text", "#e8ebf2"))
-            fm = QFontMetrics(title_font)
+            # The mockup's plate: a rounded slot that fills the face above the name block. The host's preview is
+            # a CHILD placed here by `_place_face_picture`; the deck owns only this painted back plate.
+            radius = scaled_px(FACE_PICTURE_RADIUS)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(self._colour("label.image.background", "#161922"))
+            p.drawRoundedRect(QRectF(slot), radius, radius)
+            self._draw_picture_placeholder(p, slot, accent, 20 if mini else 26,
+                                           has_picture=self._face_picture is not None)
             if mini:
-                return                  # a mini tile is its icon only; the header says the name when it opens
-            title_rect = QRect(scaled_px(8), rect.top() + scaled_px(50), rect.width() - scaled_px(16), fm.height())
-            p.drawText(title_rect, int(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter),
-                       fm.elidedText(self._title, Qt.TextElideMode.ElideRight, title_rect.width()))
-            if self._detail:
-                p.setFont(detail_font)
+                return                  # a mini tile is its picture only; the header names it when it opens
+            p.setFont(self._name_font)
+            p.setPen(self._colour("dialog.text", "#e8ebf2"))
+            fm = QFontMetrics(self._name_font)
+            p.drawText(name_rect, int(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter),
+                       fm.elidedText(self._title, Qt.TextElideMode.ElideRight, name_rect.width()))
+            if self._detail and not detail_rect.isEmpty():
+                p.setFont(self._detail_font)
                 p.setPen(self._colour("label.text.muted", "#9aa3b2"))
-                dfm = QFontMetrics(detail_font)
-                detail_rect = QRect(scaled_px(8), title_rect.bottom() + scaled_px(2),
-                                    self.width() - scaled_px(16), dfm.height())
+                dfm = QFontMetrics(self._detail_font)
                 p.drawText(detail_rect, int(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter),
                            dfm.elidedText(self._detail, Qt.TextElideMode.ElideRight, detail_rect.width()))
         finally:
             p.restore()
 
-    def _paint_header(self, p: QPainter, rect: QRect, radius: int) -> None:
+    def _paint_header(self, p: QPainter, rect: QRect, accent: QColor) -> None:
         height = self.header_height()
-        header = QRect(rect.left(), rect.top(), rect.width(), height)
-        p.save()
-        # The header is a band of the tile's own shell: a slightly raised fill, clipped to the tile's top corners.
-        p.setClipRect(header)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(self._colour("dialog.button.hover", "#343b47"))
-        p.drawRoundedRect(rect, radius, radius)
-        p.restore()
         p.save()
         try:
-            # The header's own content fades in on the same `morph` as the face - the shell is always there,
-            # but neither the accent strip nor the name pops into existence at frame 0.
+            # The header's content fades in on the same `morph` as the face; the tinted band itself is painted in
+            # `paintEvent` before this, so neither the plate nor the title can ever sit on top of the border.
             p.setOpacity(self._morph)
-            accent = self._accent or self._colour("accent", "#4aa3ff")
-            strip = QRect(rect.left() + scaled_px(GAP), header.center().y() - scaled_px(6), scaled_px(3), scaled_px(12))
+            slot = self.header_picture_rect()
+            radius = scaled_px(HEADER_PICTURE_RADIUS)
             p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(accent)
-            p.drawRoundedRect(strip, scaled_px(2), scaled_px(2))
+            p.setBrush(self._colour("label.image.background", "#161922"))
+            p.drawRoundedRect(QRectF(slot), radius, radius)
+            self._draw_picture_placeholder(p, slot, accent, 26,
+                                           has_picture=self._header_picture is not None)
+
+            # The close control sits on a circular surface plate at the band's right edge.
+            close_centre = self._close.geometry().center()
+            close_radius = (self._close.width() or scaled_px(CLOSE_SIZE)) // 2
+            p.setBrush(self._colour("surface.background", "#2c313c"))
+            p.drawEllipse(close_centre, close_radius, close_radius)
+
+            gap = scaled_px(HEADER_GAP)
+            text_x = slot.right() + gap
+            text_right = max(text_x + 1, self._close.geometry().left() - gap)
+            text_rect = QRect(text_x, rect.top(), text_right - text_x, height)
             p.setFont(self._header_font)
             p.setPen(self._colour("dialog.text", "#e8ebf2"))
             fm = QFontMetrics(self._header_font)
-            text_rect = QRect(strip.right() + scaled_px(8), header.top(),
-                              max(0, header.width() - strip.right() - scaled_px(72)), header.height())
             p.drawText(text_rect, int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
                        fm.elidedText(self._title, Qt.TextElideMode.ElideRight, text_rect.width()))
         finally:
@@ -383,9 +616,12 @@ class DeckTile(QWidget):
     # -- scale ---------------------------------------------------------------------------------------
 
     def _metrics_changed(self, _axes=None) -> None:
-        self._header_font = ui_font(pixel_size=11, bold=True)
-        self._detail_font = ui_font(pixel_size=10)
+        self._name_font = ui_font(pixel_size=15, weight=600)
+        self._detail_font = ui_font(pixel_size=11)
+        self._header_font = ui_font(pixel_size=HEADER_TITLE_PX, weight=600)
         self._place_panel()
+        self._place_face_picture()
+        self._place_header_picture()
         self.updateGeometry()
         self.update()
 
@@ -410,6 +646,8 @@ class TileDeck(QWidget):
         self._columns = 5
         self._open: str | None = None
         self._animated = True
+        #: Optional host override of the stage cap, in WIDGET px (no design scaling - it is an override).
+        self._stage_max: int | None = None
         #: ONE animation per tile, created once and RETARGETED. A parallel group that is `clear()`ed and refilled was
         #: the first version and it is what produced `QAnimationGroup::animationAt: index is out of bounds`: a
         #: `setFixedHeight` inside the relayout fired `resizeEvent`, which re-entered the layout and cleared the group
@@ -461,6 +699,19 @@ class TileDeck(QWidget):
             # Settle any in-flight frame AND its morph: a tile must not be left half-faded.
             self._relayout(animate=False)
 
+    def set_stage_max_height(self, px: int | None) -> None:
+        """Override the stage cap in widget pixels; `None` restores the design cap.
+
+        A panel taller than the cap scrolls in the tile's internal overlay area, it is never clipped.
+        """
+        self._stage_max = None if px is None else max(scaled_px(STAGE_MIN_HEIGHT), int(px))
+        if self._open is not None:
+            self._relayout(animate=False)
+
+    def stage_max_height(self) -> int:
+        """The live cap in widget pixels (the design cap scaled, or the host's override)."""
+        return self._stage_max if self._stage_max is not None else scaled_px(STAGE_MAX_HEIGHT)
+
     # -- state ---------------------------------------------------------------------------------------
 
     def open(self, tile_id: str) -> None:
@@ -504,12 +755,18 @@ class TileDeck(QWidget):
         return width, scaled_px(TILE_HEIGHT)
 
     def _stage_height(self) -> int:
+        """Header + the panel's content hint + the body's 20 px padding on both sides, clamped to the cap.
+
+        The panel is not cut when it outgrows this: `DeckTile` wraps it in a frame-less overlay scroll area, so
+        the extra rows live inside the stage body instead of under the tile edge.
+        """
         tile = self.tile(self._open) if self._open is not None else None
         panel = tile.panel() if tile is not None else None
         hint = 0
         if panel is not None:
-            hint = panel.sizeHint().height() + tile.header_height() + scaled_px(GAP) // 2
-        return max(scaled_px(STAGE_MIN_HEIGHT), min(scaled_px(STAGE_MAX_HEIGHT), max(hint, scaled_px(STAGE_MIN_HEIGHT))))
+            hint = (panel.sizeHint().height() + tile.header_height() + 2 * scaled_px(BODY_PAD))
+        minimum = scaled_px(STAGE_MIN_HEIGHT)
+        return max(minimum, min(self.stage_max_height(), max(hint, minimum)))
 
     def target_rects(self) -> dict[str, QRect]:
         """Where every tile belongs RIGHT NOW, in the deck's own coordinates (`resizeEvent` and `_relayout` use it;
@@ -525,6 +782,7 @@ class TileDeck(QWidget):
             return rects
         rail = scaled_px(RAIL_WIDTH)
         mini = scaled_px(MINI_SIZE)
+        mini_height = scaled_px(MINI_HEIGHT)
         stage_left = rail + gap
         stage_width = max(scaled_px(180), self.width() - stage_left)
         height = self._stage_height()
@@ -534,7 +792,7 @@ class TileDeck(QWidget):
             if tile.tile_id() == self._open:
                 rects[tile.tile_id()] = QRect(stage_left, 0, stage_width, height)
             else:
-                rects[tile.tile_id()] = QRect((rail - mini) // 2, rail_index * (mini + gap), mini, mini)
+                rects[tile.tile_id()] = QRect((rail - mini) // 2, rail_index * (mini_height + gap), mini, mini_height)
                 rail_index += 1
         return rects
 

@@ -1,0 +1,186 @@
+"""The deck's shell, face and stage follow the mockup's geometry and contrast.
+
+Offscreen rows only: the live browser mockup needs a real window, but every number and every painted edge here is
+sampled from the widget's own paint device. The two red-before rows are `border` and `scroll` - revert deck.py to
+its base commit and they fail, restore it and they pass.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+pytest.importorskip("PySide6")
+
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import QWidget
+
+from sli_ui_toolkit import FLUENT_DARK, FLUENT_LIGHT, ThemeManager
+from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
+from sli_ui_toolkit.ui.widgets.composite.deck import TileDeck
+
+
+def _theme() -> None:
+    tm = ThemeManager.get_instance()
+    tm.register_palettes(FLUENT_LIGHT, FLUENT_DARK)
+    tm.set_theme("light")
+
+
+def _deck(qtbot, count: int = 3, width: int = 900) -> TileDeck:
+    _theme()
+    deck = TileDeck()
+    qtbot.addWidget(deck)
+    deck.set_animated(False)
+    for index in range(count):
+        deck.add_tile(f"t{index}", title=f"Tile {index}", detail=f"{index + 1}x")
+    deck.resize(width, deck.sizeHint().height())
+    deck.show()
+    qtbot.waitExposed(deck)
+    qtbot.wait(10)
+    return deck
+
+
+def _image(widget):
+    return widget.grab().toImage()
+
+
+def _close_enough(colour: QColor, expected: QColor, tolerance: int = 24) -> bool:
+    return all(abs(getattr(colour, channel)() - getattr(expected, channel)()) <= tolerance
+               for channel in ("red", "green", "blue"))
+
+
+def _contrasts(a: QColor, b: QColor, minimum: int = 16) -> bool:
+    return sum(abs(getattr(a, channel)() - getattr(b, channel)())
+               for channel in ("red", "green", "blue")) >= minimum
+
+
+def test_the_open_tile_strokes_one_border_pixel_on_all_four_edges(qtbot):
+    """RED-BEFORE: the base paints the top border, then fills the header band over it (0 px top, 1 px sides)."""
+    deck = _deck(qtbot)
+    deck.open("t0")
+    tile = deck.tile("t0")
+    qtbot.wait(10)
+
+    border = ThemeManager.get_instance().get_color("dialog.border")
+    image = _image(tile)
+    width, height = image.width(), image.height()
+    edges = {"top": (width // 2, 0), "bottom": (width // 2, height - 1),
+             "left": (0, height // 2), "right": (width - 1, height // 2)}
+    for name, (x, y) in edges.items():
+        assert _close_enough(QColor(image.pixelColor(x, y)), border), f"{name} edge is not the border colour"
+    # One pixel, not a band: a few px inward is the body fill again.
+    assert not _close_enough(QColor(image.pixelColor(3, height // 2)), border, 12), "the border is thicker than 1 px"
+
+
+def test_the_header_band_contrasts_with_the_body_fill(qtbot):
+    deck = _deck(qtbot)
+    deck.open("t0")
+    tile = deck.tile("t0")
+    qtbot.wait(10)
+
+    image = _image(tile)
+    header = QColor(image.pixelColor(10, 10))
+    body = QColor(image.pixelColor(10, tile.header_height() + 10))
+    assert _contrasts(header, body), "the stage head and body must not read as one flat fill"
+    expected_body = QColor(ThemeManager.get_instance().get_color("surface.background"))
+    assert _close_enough(body, expected_body, 8), "the open stage keeps the tile's own surface token"
+    assert not _close_enough(header, expected_body, 8), "the header is an accent wash, not the plain surface"
+
+
+def test_the_face_and_header_pictures_have_boxes_only_in_their_own_state(qtbot):
+    deck = _deck(qtbot)
+    tile = deck.tile("t0")
+    face, header = QWidget(), QWidget()
+    tile.set_face_picture(face)
+    tile.set_header_picture(header)
+    qtbot.wait(10)
+
+    assert face.parent() is tile and header.parent() is tile
+    assert not face.geometry().isEmpty() and face.isVisible(), "the face owns a picture slot while closed"
+    assert not header.isVisible(), "the header picture is hidden while closed"
+
+    deck.open("t0")
+    qtbot.wait(10)
+    assert not face.isVisible(), "the face picture is hidden while the tile is open"
+    assert header.isVisible() and not header.geometry().isEmpty()
+    assert header.geometry().top() < tile.header_height(), "the header picture lives in the header band"
+    if hasattr(tile, "face_picture_rect"):
+        assert not tile.face_picture_rect().isEmpty()
+    if hasattr(tile, "header_picture_rect"):
+        assert header.geometry() == tile.header_picture_rect()
+
+    deck.close()
+    qtbot.wait(10)
+    assert face.isVisible() and not header.isVisible(), "the slots swap back on close"
+
+
+def test_the_face_caption_sits_below_the_picture_slot(qtbot):
+    deck = _deck(qtbot)
+    tile = deck.tile("t0")
+    name = tile.face_name_rect()
+    slot = tile.face_picture_rect()
+    assert not name.isEmpty() and not slot.isEmpty()
+    assert name.top() >= slot.bottom(), "the caption never collides with the host's preview"
+    assert name.bottom() <= tile.height() - scaled_px(10) + 1, "the caption hugs the mockup's 10 px bottom pad"
+    assert name.top() > tile.height() // 2, "the name block is at the BOTTOM of the tile"
+
+
+def test_the_stage_body_keeps_twenty_px_of_padding(qtbot):
+    deck = _deck(qtbot)
+    panel = QWidget()
+    deck.tile("t0").set_panel(panel)
+    deck.open("t0")
+    tile = deck.tile("t0")
+    scroll = tile.scroll_area()
+    assert scroll is not None, "the body is a scroller, not a raw panel set against the tile"
+
+    pad = scaled_px(20)
+    assert scroll.x() == pad and scroll.width() == tile.width() - 2 * pad
+    assert scroll.y() == tile.header_height() + pad
+    assert scroll.height() == tile.height() - tile.header_height() - 2 * pad
+
+
+def test_a_panel_taller_than_the_cap_scrolls_instead_of_being_clipped(qtbot):
+    """RED-BEFORE: the base sets the panel's geometry to the body box, cutting every row past the stage bottom."""
+    deck = _deck(qtbot)
+    panel = QWidget()
+    panel.setFixedHeight(600)
+    deck.tile("t0").set_panel(panel)
+    deck.open("t0")
+    tile = deck.tile("t0")
+    qtbot.wait(20)
+
+    assert deck.tile("t0").panel() is panel, "set_panel preserves the host's object"
+    scroll = tile.scroll_area()
+    assert scroll is not None and scroll.widget() is panel
+    assert panel.height() > scroll.viewport().height(), "the panel keeps its full height inside the body"
+    assert scroll.verticalScrollBar().maximum() > scroll.verticalScrollBar().minimum(), "the extra rows are reachable"
+    cap = deck.stage_max_height() if hasattr(deck, "stage_max_height") else scaled_px(420)
+    assert tile.height() <= cap, "the stage itself stays capped"
+
+
+def test_the_mockup_geometry_is_applied_to_the_tiles_and_the_band(qtbot):
+    deck = _deck(qtbot, 5, 900)
+    rects = deck.target_rects()
+    first, second = rects["t0"], rects["t1"]
+
+    assert first.height() == scaled_px(200), "a grid tile is 200 design px tall"
+    assert second.left() - (first.left() + first.width()) == scaled_px(16), "the grid gap is 16 design px"
+    tile = deck.tile("t0")
+    assert tile.header_height() == scaled_px(80) + 2 * scaled_px(18), "the band fits the 80 px picture + 18 px pads"
+
+    deck.open("t0")
+    mini = deck.target_rects()["t1"]
+    assert mini.width() == scaled_px(96) and mini.height() == scaled_px(88), "a mini tile is 96x88, not square"
+
+
+def test_the_stage_cap_can_be_overridden_by_the_host(qtbot):
+    deck = _deck(qtbot)
+    panel = QWidget()
+    panel.setFixedHeight(600)
+    deck.tile("t0").set_panel(panel)
+    deck.set_stage_max_height(250)
+    deck.open("t0")
+    assert deck.tile("t0").height() <= 250
+
+    deck.set_stage_max_height(None)
+    assert deck.tile("t0").height() <= scaled_px(420), "None restores the design cap"

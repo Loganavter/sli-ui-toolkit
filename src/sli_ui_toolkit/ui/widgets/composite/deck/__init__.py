@@ -1,5 +1,65 @@
-from sli_ui_toolkit.ui.widgets.composite.deck.deck import (ANIM_MS, GAP, MINI_SIZE, RAIL_WIDTH, STAGE_MAX_HEIGHT,
-                                                           STAGE_MIN_HEIGHT, TILE_HEIGHT, DeckTile, TileDeck)
+"""The tile deck: a grid of tiles that opens one into a rail and a stage.
 
-__all__ = ["ANIM_MS", "DeckTile", "GAP", "MINI_SIZE", "RAIL_WIDTH", "STAGE_MAX_HEIGHT", "STAGE_MIN_HEIGHT",
-           "TILE_HEIGHT", "TileDeck"]
+Geometry constants are DESIGN px; multiply through `sli_ui_toolkit.ui_scale.scaled_px` before using them in
+widget coordinates (the deck does this internally).
+"""
+
+from sli_ui_toolkit.ui.widgets.composite.deck.deck import (
+    ANIM_MS,
+    BODY_CARD_RADIUS,
+    BODY_PAD,
+    CLOSE_SIZE,
+    FACE_GAP,
+    FACE_PAD_BOTTOM,
+    FACE_PAD_TOP,
+    FACE_PAD_X,
+    FACE_PICTURE_RADIUS,
+    GAP,
+    HEADER_GAP,
+    HEADER_PAD_X,
+    HEADER_PAD_Y,
+    HEADER_PICTURE_H,
+    HEADER_PICTURE_RADIUS,
+    HEADER_PICTURE_W,
+    HEADER_TITLE_PX,
+    MINI_HEIGHT,
+    MINI_RADIUS,
+    MINI_SIZE,
+    RAIL_WIDTH,
+    STAGE_MAX_HEIGHT,
+    STAGE_MIN_HEIGHT,
+    TILE_HEIGHT,
+    TILE_RADIUS,
+    DeckTile,
+    TileDeck,
+)
+
+__all__ = [
+    "ANIM_MS",
+    "BODY_CARD_RADIUS",
+    "BODY_PAD",
+    "CLOSE_SIZE",
+    "FACE_GAP",
+    "FACE_PAD_BOTTOM",
+    "FACE_PAD_TOP",
+    "FACE_PAD_X",
+    "FACE_PICTURE_RADIUS",
+    "GAP",
+    "HEADER_GAP",
+    "HEADER_PAD_X",
+    "HEADER_PAD_Y",
+    "HEADER_PICTURE_H",
+    "HEADER_PICTURE_RADIUS",
+    "HEADER_PICTURE_W",
+    "HEADER_TITLE_PX",
+    "MINI_HEIGHT",
+    "MINI_RADIUS",
+    "MINI_SIZE",
+    "RAIL_WIDTH",
+    "STAGE_MAX_HEIGHT",
+    "STAGE_MIN_HEIGHT",
+    "TILE_HEIGHT",
+    "TILE_RADIUS",
+    "DeckTile",
+    "TileDeck",
+]
