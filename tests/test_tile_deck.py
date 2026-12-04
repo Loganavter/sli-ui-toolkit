@@ -45,7 +45,9 @@ def _deck(qtbot, count: int = 5, width: int = 900) -> TileDeck:
 
 
 def test_a_closed_deck_is_a_grid_of_equal_tiles(qtbot):
-    deck = _deck(qtbot, 5, 900)
+    # 1100 px holds all five 190 px cards in one row; a 900 px deck wraps the fifth (columns follow the width,
+    # the card does not - see tests/test_deck_card_fit.py).
+    deck = _deck(qtbot, 5, 1100)
     rects = deck.target_rects()
 
     assert len(rects) == 5
@@ -339,9 +341,11 @@ def test_down_lands_on_the_tile_nearest_the_departing_x(qtbot):
     """RED-BEFORE: at the base commit the arrow does nothing at all, so focus stays on the departing tile."""
     deck = _deck(qtbot, 6, 460)
     rects = deck.target_rects()
-    top = min(rect.top() for rect in rects.values())
-    bottom = max(rect.top() for rect in rects.values())
-    assert bottom > top, "the grid must have a second row for the x-nearest rule to mean anything"
+    # Two ADJACENT rows: the six cards stand two-across at this width, so the second row is the neighbour Down
+    # reaches (using top/bottom rows worked only while five-across fit, which the fixed card box retired).
+    rows = sorted({rect.top() for rect in rects.values()})
+    assert len(rows) >= 2, "the grid must have a second row for the x-nearest rule to mean anything"
+    top, bottom = rows[0], rows[1]
     upper, lower = _row_ids(deck, top), _row_ids(deck, bottom)
     assert len(upper) >= 2 and len(lower) >= 2
 

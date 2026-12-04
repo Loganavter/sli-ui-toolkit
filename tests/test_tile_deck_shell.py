@@ -16,7 +16,7 @@ from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
 
 from sli_ui_toolkit import FLUENT_DARK, FLUENT_LIGHT, ThemeManager
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
-from sli_ui_toolkit.ui.widgets.composite.deck import TileDeck
+from sli_ui_toolkit.ui.widgets.composite.deck import TILE_HEIGHT, TILE_WIDTH, TileDeck
 
 
 def _theme() -> None:
@@ -163,8 +163,8 @@ def test_the_mockup_geometry_is_applied_to_the_tiles_and_the_band(qtbot):
     rects = deck.target_rects()
     first, second = rects["t0"], rects["t1"]
 
-    expected = min(scaled_px(200), max(scaled_px(132), round(first.width() * 200 / 190)))
-    assert first.height() == expected, "a grid tile keeps the mockup's 200:190 height-to-width ratio, capped at 200"
+    assert (first.width(), first.height()) == (scaled_px(TILE_WIDTH), scaled_px(TILE_HEIGHT)), (
+        "a grid card is the mockup's fixed 190x200 design slot, whatever the deck's width")
     assert second.left() - (first.left() + first.width()) == scaled_px(16), "the grid gap is 16 design px"
     tile = deck.tile("t0")
     assert tile.header_height() == scaled_px(80) + 2 * scaled_px(18), "the band fits the 80 px picture + 18 px pads"
@@ -172,6 +172,22 @@ def test_the_mockup_geometry_is_applied_to_the_tiles_and_the_band(qtbot):
     deck.open("t0")
     mini = deck.target_rects()["t1"]
     assert mini.width() == scaled_px(96) and mini.height() == scaled_px(88), "a mini tile is 96x88, not square"
+
+
+def test_the_card_box_follows_the_ui_factor_not_the_column_width(qtbot):
+    """Owner, 2026-12-04: the cards must not scale with the window - only the UI factor may resize them.
+
+    Replaces the previous row, which pinned the retired behaviour (a narrow column gave shorter cards by scaling
+    HEIGHT with the width). The card is one fixed design box now; the column width only decides how many of them
+    fit and how much margin is left.
+    """
+    wide = _deck(qtbot, 5, 1200)
+    narrow = _deck(qtbot, 5, 620)
+    wide_rect = wide.target_rects()["t0"]
+    narrow_rect = narrow.target_rects()["t0"]
+    assert wide_rect.size() == narrow_rect.size(), "a window resize must not resize a card"
+    assert wide_rect.width() == scaled_px(TILE_WIDTH) and wide_rect.height() == scaled_px(TILE_HEIGHT)
+    assert wide._grid_columns() > narrow._grid_columns(), "the width decides the COLUMN COUNT, not the card"
 
 
 def test_the_stage_cap_can_be_overridden_by_the_host(qtbot):
@@ -245,18 +261,6 @@ def test_a_host_that_fills_its_panel_on_opened_gets_a_tall_enough_stage(qapp):
 
     assert tile.height() >= tile.header_height() + panel.sizeHint().height(), (
         "the stage must cover the panel the host filled on `opened`")
-
-
-def test_a_narrow_column_gives_shorter_cards_not_tall_ones(qtbot):
-    """Owner, 2026-12-04: the cards were extremely tall. The mockup's tile is 200 high at a 190 px column; a narrow
-    settings column must scale the HEIGHT with the width instead of stacking five 200 px cards."""
-    wide = _deck(qtbot, 5, 1200)
-    narrow = _deck(qtbot, 5, 620)
-    wide_rect = wide.target_rects()["t0"]
-    narrow_rect = narrow.target_rects()["t0"]
-    assert narrow_rect.width() < wide_rect.width()
-    assert narrow_rect.height() < wide_rect.height(), "a narrow tile must not keep the wide tile's height"
-    assert abs(narrow_rect.height() / narrow_rect.width() - 200 / 190) < 0.02, "the ratio stays the mockup's"
 
 
 def test_a_tile_reports_the_pointer_entering_and_leaving(qtbot):
