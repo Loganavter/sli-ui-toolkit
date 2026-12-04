@@ -41,7 +41,7 @@ from sli_ui_toolkit.ui.in_window_surface import (
     create_shadow_surface,
 )
 from sli_ui_toolkit.ui.inspector.spec import InspectSpec, SpecField
-from sli_ui_toolkit.ui.managers.nav_rows import group_visual_rows
+from sli_ui_toolkit.ui.managers.nav_rows import accepts_keyboard_focus, group_visual_rows
 from sli_ui_toolkit.ui.widgets.composite.gpu_fill.widget import FlyoutGpuFillWidget
 from sli_ui_toolkit.ui.widgets.helpers.rounded_clip import RoundedClipEffect
 
@@ -371,15 +371,11 @@ class BaseFlyout(
         flyout and the ``NavigationSection`` path that drives toolbars and
         dialogs group rows the same way.
         """
-        children = [
-            c
-            for c in self.findChildren(QWidget)
-            if (
-                c.focusPolicy() == Qt.FocusPolicy.StrongFocus
-                and c.isVisible()
-                and c.isEnabled()
-            )
-        ]
+        # ONE rule for "navigable" (the same predicate the sections, the realign and the flyout leaf filters use):
+        # `StrongFocus` and `WheelFocus` both carry `TabFocus`, `ClickFocus`/`NoFocus` do not. The old
+        # `== StrongFocus` here made a TabFocus-only control invisible to a flyout's OWN arrow walk even after the
+        # shared filters learned about it (recon 2026-12-04).
+        children = [c for c in self.findChildren(QWidget) if accepts_keyboard_focus(c) and c.isVisible()]
         return group_visual_rows(children)
 
     def _navigate_focusable(self, key: int) -> bool:

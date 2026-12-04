@@ -231,3 +231,30 @@ def test_accepts_keyboard_focus_policy_table(qapp):
     widget.setEnabled(True)
     widget.hide()
     assert accepts_keyboard_focus(widget) is False
+
+
+def test_a_flyouts_own_arrow_walk_sees_a_tabfocus_child(qapp):
+    """The flyout's internal walk kept `== StrongFocus` after the shared filters learned about TabFocus.
+
+    A flyout walks its OWN children (`BaseFlyout._navigable_rows`) before any section sees the key; a TabFocus-only
+    control was therefore unreachable inside a flyout even though the section filters now accept it.
+    """
+    from sli_ui_toolkit.ui.widgets.composite.base_flyout.widget import BaseFlyout
+
+    window = QWidget()
+    window.resize(400, 300)
+    window.show()
+    QApplication.processEvents()
+    flyout = BaseFlyout(window)
+    flyout.resize(240, 160)
+    first = _Cell("first", flyout, Qt.FocusPolicy.StrongFocus)
+    first.setGeometry(10, 10, 200, 24)
+    tab_only = _Cell("tab-only", flyout, Qt.FocusPolicy.TabFocus)
+    tab_only.setGeometry(10, 60, 200, 24)
+    flyout.show()
+    QApplication.processEvents()
+    rows = flyout._navigable_rows()
+    flat = [child for row in rows for child in row]
+    assert tab_only in flat, "a TabFocus-only child must be part of the flyout's arrow walk"
+    assert first in flat
+    flyout.close()
