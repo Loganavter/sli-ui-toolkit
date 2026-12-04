@@ -163,7 +163,8 @@ def test_the_mockup_geometry_is_applied_to_the_tiles_and_the_band(qtbot):
     rects = deck.target_rects()
     first, second = rects["t0"], rects["t1"]
 
-    assert first.height() == scaled_px(200), "a grid tile is 200 design px tall"
+    expected = min(scaled_px(200), max(scaled_px(132), round(first.width() * 200 / 190)))
+    assert first.height() == expected, "a grid tile keeps the mockup's 200:190 height-to-width ratio, capped at 200"
     assert second.left() - (first.left() + first.width()) == scaled_px(16), "the grid gap is 16 design px"
     tile = deck.tile("t0")
     assert tile.header_height() == scaled_px(80) + 2 * scaled_px(18), "the band fits the 80 px picture + 18 px pads"
@@ -244,3 +245,15 @@ def test_a_host_that_fills_its_panel_on_opened_gets_a_tall_enough_stage(qapp):
 
     assert tile.height() >= tile.header_height() + panel.sizeHint().height(), (
         "the stage must cover the panel the host filled on `opened`")
+
+
+def test_a_narrow_column_gives_shorter_cards_not_tall_ones(qtbot):
+    """Owner, 2026-12-04: the cards were extremely tall. The mockup's tile is 200 high at a 190 px column; a narrow
+    settings column must scale the HEIGHT with the width instead of stacking five 200 px cards."""
+    wide = _deck(qtbot, 5, 1200)
+    narrow = _deck(qtbot, 5, 620)
+    wide_rect = wide.target_rects()["t0"]
+    narrow_rect = narrow.target_rects()["t0"]
+    assert narrow_rect.width() < wide_rect.width()
+    assert narrow_rect.height() < wide_rect.height(), "a narrow tile must not keep the wide tile's height"
+    assert abs(narrow_rect.height() / narrow_rect.width() - 200 / 190) < 0.02, "the ratio stays the mockup's"

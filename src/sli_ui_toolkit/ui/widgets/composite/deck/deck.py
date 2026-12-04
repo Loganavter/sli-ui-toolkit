@@ -38,7 +38,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import (Property, QEasingCurve, QLineF, QPointF, QPropertyAnimation, QRect, QRectF,
                             QSize, Qt, QTimer, Signal)
-from PySide6.QtGui import QColor, QFontMetrics, QIcon, QPainter, QPen
+from PySide6.QtGui import QColor, QFontMetrics, QIcon, QLinearGradient, QPainter, QPen
 from PySide6.QtWidgets import QApplication, QStyle, QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
@@ -50,8 +50,12 @@ from sli_ui_toolkit.ui.widgets.helpers.icon_pixmap import normalized_icon_pixmap
 from sli_ui_toolkit.ui.widgets.helpers.paint_device import painter_dpr
 
 # -- design geometry (design px, multiplied through `scaled_px`, never cached at import) -----------------
-#: The mockup's grid tile: 200 high, 24 radius. Tall enough for a picture slot above a name/detail block.
+#: The mockup's grid tile: 200 high at its 190 px column, 24 radius - its HEIGHT follows its width, so five narrow
+#: columns give short cards instead of five tall ones (owner, 2026-12-04: "the cards are extremely tall"). The cap
+#: is the mockup's own 200; the floor keeps the name block legible in a very narrow column.
 TILE_HEIGHT = 200
+TILE_ASPECT = 200 / 190
+TILE_MIN_HEIGHT = 132
 #: The rail's width while one tile is open: a mini tile plus the deck's own padding.
 RAIL_WIDTH = 112
 #: A mini tile in the rail - 96x88, not square: the picture slot keeps the mockup's aspect.
@@ -81,7 +85,9 @@ HEADER_TITLE_PX = 22
 CLOSE_SIZE = 40
 #: Stage body padding; cards inside it own a 16 px radius and their own plate (see BODY_CARD_RADIUS).
 BODY_PAD = 20
-#: Accent wash over the surface: 8 % for a hovered face, 12 % for the header band.
+#: Accent wash over the surface: 10 % on a resting face (the mockup's gradient, which mostly shows in the name
+#: strip because the picture covers the slot), 8 % more on hover, 12 % for the header band.
+FACE_ACCENT = 0.10
 FACE_HOVER_ACCENT = 0.08
 HEADER_ACCENT = 0.12
 #: The stage never renders shorter than this even when a panel's hint is tiny (a form with one row would collapse).
@@ -546,6 +552,18 @@ class DeckTile(QWidget):
         elif self._hover:
             p.setBrush(_tint(surface, accent, FACE_HOVER_ACCENT))
             p.drawRoundedRect(shell, radius, radius)
+        else:
+            # The mockup's face wash: the accent at 10 % in the top-left corner, gone by 70 %. The picture covers
+            # the slot, so what a reader actually sees is the name strip and the 8 px margin taking the tile's
+            # colour - the one thing that told five stages apart before the artwork loaded (owner, 2026-12-04).
+            wash = QColor(accent)
+            wash.setAlphaF(FACE_ACCENT)
+            gradient = QLinearGradient(QPointF(shell.left(), shell.top()),
+                                       QPointF(shell.right(), shell.top() + shell.height() * 0.7))
+            gradient.setColorAt(0.0, wash)
+            gradient.setColorAt(0.7, QColor(0, 0, 0, 0))
+            p.setBrush(gradient)
+            p.drawRoundedRect(shell, radius, radius)
 
         if self._state == "open":
             self._paint_header(p, self.rect(), accent)
@@ -794,7 +812,8 @@ class TileDeck(QWidget):
         columns = self._grid_columns()
         gap = scaled_px(GAP)
         width = max(scaled_px(120), (self.width() - gap * (columns - 1)) // columns)
-        return width, scaled_px(TILE_HEIGHT)
+        height = max(scaled_px(TILE_MIN_HEIGHT), min(scaled_px(TILE_HEIGHT), round(width * TILE_ASPECT)))
+        return width, height
 
     def _stage_height(self) -> int:
         """Header + the panel's content hint + the body's 20 px padding on both sides, clamped to the cap.
