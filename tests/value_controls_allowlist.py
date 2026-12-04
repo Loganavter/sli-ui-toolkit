@@ -177,6 +177,13 @@ ALLOWLIST: dict[str, str] = {
         "text scroll host: is_editing() forwards to its hosted Text's "
         "text-edit mode, not a value control"
     ),
+    "ui.widgets.comboboxes.combo_box:ComboBox": (
+        "selection field: is_editing() reports the OPEN DROPDOWN, so a closed "
+        "combo yields the arrows to the ring (measured 2026-12-04: without the "
+        "gate a closed combo swallowed Down and the panel could not be walked "
+        "past it); the value is chosen from a list, not adjusted by arrows or "
+        "by typing a number"
+    ),
 }
 
 

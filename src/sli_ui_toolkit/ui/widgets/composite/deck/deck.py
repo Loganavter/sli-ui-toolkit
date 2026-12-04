@@ -877,7 +877,13 @@ class TileDeck(QWidget):
                 return [tile]
             if panel is not None and panel.isVisible():
                 return [panel]
-        return list(self._tiles)
+        # CLOSED: the tiles as VISUAL rows, not one row per tile. A row per tile made Down step the list index, so from
+        # the top-left tile it went to the tile beside it instead of the one below, and Left/Right did nothing at all
+        # (measured 2026-12-04 with the 3-column grid: `nav_rows()` -> 5 rows, one per tile).
+        from sli_ui_toolkit.ui.managers.nav_rows import group_visual_rows
+
+        tiles = [tile for tile in self._tiles if tile.isVisible()]
+        return group_visual_rows(tiles) or list(self._tiles)
 
     def open(self, tile_id: str) -> None:
         if self.tile(tile_id) is None or self._open == str(tile_id):

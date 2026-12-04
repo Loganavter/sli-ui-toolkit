@@ -44,6 +44,18 @@ def accepts_keyboard_focus(widget: QWidget) -> bool:
         return False
 
 
+def is_scroll_pane(widget: QWidget) -> bool:
+    """Whether *widget* is a scroll pane - a focus stop for Tab, never a landing target for an arrow.
+
+    A pane's arrows scroll it (that is what they are for), so a ring move that lands ON the pane traps the walk: the next
+    Down scrolls instead of moving, and every control inside can be reached only from the other side (measured on RVE's
+    encode tab, 2026-12-04: the page's Down from the tab strip landed on `scrollArea_6`, all four arrows stayed there,
+    and the encoder fields were unreachable from the top). Duck-typed so the toolkit stays generic: anything with a
+    `verticalScrollBar` callable is a pane.
+    """
+    return callable(getattr(widget, "verticalScrollBar", None))
+
+
 def group_visual_rows(
     widgets: Iterable[QWidget],
     *,

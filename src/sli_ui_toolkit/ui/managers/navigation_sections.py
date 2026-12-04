@@ -71,7 +71,7 @@ from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QWidget
 
-from sli_ui_toolkit.ui.managers.nav_rows import accepts_keyboard_focus, group_visual_rows
+from sli_ui_toolkit.ui.managers.nav_rows import accepts_keyboard_focus, group_visual_rows, is_scroll_pane
 from sli_ui_toolkit.ui.managers.navigation_debug import nav_debug, nav_debug_enabled
 from sli_ui_toolkit.ui.managers.navigation_manager import NavigationSection, widget_label
 
@@ -141,6 +141,13 @@ def arrow_gate_open(widget) -> bool:
 # opt-in nav flag at call time (off by default even under the host's
 # --debug) — host-app ``docs/dev/LOGGING.md`` unique-prefix convention, see
 # ``navigation_debug`` (``SLI_NAV_DEBUG``, legacy alias ``UI_NAV_DEBUG``).
+def _usable_widget(widget: QWidget) -> bool:
+    try:
+        return bool(widget.isVisible() and widget.isEnabled())
+    except RuntimeError:
+        return False
+
+
 def _ensure_visible(widget: QWidget) -> None:
     """Make *widget* visible inside its parent QScrollArea, if any.
 
@@ -208,6 +215,11 @@ class ToolbarRowsSection:
         # row index → section that walks that slot instead of one row; see
         # the module docstring's "Nested sub-sections" design note.
         self._sub_sections: dict[int, NavigationSection] = {}
+        # row WIDGET → section, the binding that survives a row list that changes between two reads. A host provider
+        # that adds or hides a row shifts every index after it; an island bound by index then walks the neighbouring
+        # row (measured 2026-12-04: the deck's island sat on `generalUpscaleContainer` while `_walk()` had the deck at
+        # the next index, so Down from the stage's close button left the card for the page behind it).
+        self._sub_sections_by_row: dict[int, tuple[QWidget, NavigationSection]] = {}
 
     def add_sub_section(self, row_index: int, section: NavigationSection) -> None:
         """Walk the row at *row_index* as *section* instead of as one row.
@@ -232,6 +244,20 @@ class ToolbarRowsSection:
         if row_index < 0:
             raise ValueError(f"sub-section row index must be >= 0, got {row_index}")
         self._sub_sections[row_index] = section
+
+    def set_row_sub_sections(self, pairs) -> None:
+        """Bind nested sections to ROW WIDGETS, replacing every previous binding.
+
+        The row list is a host provider, and a host may add or hide a row between two reads (`nav_rows()` re-reads
+        live state, by design). An index binding then points at a neighbour row. A widget binding cannot drift: the slot
+        is whatever row IS this widget in the list the walk is about to use. `pairs` is an iterable of
+        `(row_widget, section)`.
+        """
+        self._sub_sections.clear()
+        self._sub_sections_by_row = {}
+        for row, section in pairs:
+            if row is not None and section is not None:
+                self._sub_sections_by_row[id(row)] = (row, section)
 
     def _rows(self) -> list[QWidget]:
         """Visible rows in VISUAL order (top to bottom).
@@ -278,7 +304,7 @@ class ToolbarRowsSection:
     def owns(self, widget: QWidget) -> bool:
         if self._row_of(widget) is not None:
             return True
-        if not self._sub_sections:
+        if not self._sub_sections and not self._sub_sections_by_row:
             return False
         if self._is_above_rows(widget):
             # Ancestors of the rows are not inside any slot. Without this a
@@ -301,9 +327,17 @@ class ToolbarRowsSection:
         original behaviour for every existing host.
         """
         rows = self._rows()
-        if not self._sub_sections:
+        if not self._sub_sections and not self._sub_sections_by_row:
             return [(row, None) for row in rows]
-        return [(row, self._sub_sections.get(idx)) for idx, row in enumerate(rows)]
+        walk: list[tuple[QWidget | None, NavigationSection | None]] = []
+        for idx, row in enumerate(rows):
+            sub = self._sub_sections.get(idx)
+            if sub is None and self._sub_sections_by_row:
+                entry = self._sub_sections_by_row.get(id(row))
+                if entry is not None and entry[0] is row:
+                    sub = entry[1]
+            walk.append((row, sub))
+        return walk
 
     def _is_above_rows(self, widget: QWidget) -> bool:
         for row in self._rows():
@@ -313,6 +347,9 @@ class ToolbarRowsSection:
 
     def _owning_sub_section(self, widget: QWidget) -> NavigationSection | None:
         for sub in self._sub_sections.values():
+            if sub.owns(widget):
+                return sub
+        for _row, sub in self._sub_sections_by_row.values():
             if sub.owns(widget):
                 return sub
         return None
@@ -423,12 +460,22 @@ class ToolbarRowsSection:
         # sit anywhere in the QObject child list regardless of where it
         # actually renders, which would make Left/Right jump to a screen
         # position that doesn't match the arrow direction.
-        items = [c for c in row.findChildren(QWidget) if accepts_keyboard_focus(c)]
+        # A SCROLL PANE IS NOT A LANDING TARGET: its arrows scroll it, so a row move that lands on the pane traps the
+        # ring there (measured 2026-12-04 on RVE's encode tab: Down from the tab strip landed on `scrollArea_6`, all
+        # four arrows scrolled, and the encoder fields were unreachable from the top).
+        items = [c for c in row.findChildren(QWidget)
+                 if accepts_keyboard_focus(c) and not is_scroll_pane(c)]
         # A ROW MAY BE THE CONTROL ITSELF (app, 2026-12-04). Hosts declare rows as containers, but a text field's
         # row IS the field (``inputFileText``): ``findChildren()`` sees nothing inside it, ``_focus_in_row`` fails,
         # the section declines, and the manager jumps to the NEXT SECTION - Down from "Select file" skipped a whole
         # page and landed in the footer. When the row accepts keyboard focus it is a focusable member of its own row.
-        if accepts_keyboard_focus(row) and row not in items:
+        #
+        # BUT ONLY WHEN IT HAS NO FOCUSABLE CHILD. A container that is itself focusable AND holds the row's controls
+        # splits the row in two when it is also a member: the tab strip's bar sits between its own tab buttons in the x
+        # order, so Right from the second tab landed on the BAR and the bar's Right came back to the same tab - the
+        # third, fourth and fifth tabs were unreachable by arrows (measured 2026-12-04: three `unreachable` on every
+        # page state). A bar is a stop only when it has nothing inside it.
+        if accepts_keyboard_focus(row) and row not in items and not items:
             items.append(row)
         return sorted(items, key=lambda w: w.mapToGlobal(w.rect().center()).x())
 
@@ -738,6 +785,8 @@ class ToolbarRowsSection:
         keys: set[int] = {Qt.Key.Key_Left, Qt.Key.Key_Right}
         for sub in self._sub_sections.values():
             keys |= set(getattr(sub, "extra_keys", frozenset()))
+        for _row, sub in self._sub_sections_by_row.values():
+            keys |= set(getattr(sub, "extra_keys", frozenset()))
         return frozenset(keys)
 
 
@@ -917,6 +966,15 @@ class AutoNavigationSection:
                 declared = []
             rows = []
             for widget in declared:
+                # A DECLARED ROW MAY BE AN EXPLICIT BAND (a list of widgets): a grid's band is not one container - the
+                # tiles of two visual rows share their parent - so a host that knows its geometry hands the band itself
+                # (measured 2026-12-04: the closed deck's five tiles in a 3-column grid became five rows, and Down
+                # stepped the list index instead of the tile below).
+                if isinstance(widget, (list, tuple)):
+                    members = [w for w in widget if w is not None and _usable_widget(w)]
+                    if members:
+                        rows.append(members)
+                    continue
                 if widget is None or not widget.isVisible():
                     continue
                 # A declared row that is ITSELF focusable is a row of one: expanding it into its children merged the
@@ -925,7 +983,8 @@ class AutoNavigationSection:
                 if accepts_keyboard_focus(widget):
                     rows.append([widget])
                     continue
-                members = [w for w in widget.findChildren(QWidget) if accepts_keyboard_focus(w) and w.isVisible()]
+                members = [w for w in widget.findChildren(QWidget)
+                           if accepts_keyboard_focus(w) and w.isVisible() and not is_scroll_pane(w)]
                 if members:
                     rows.append(members)
             if rows:
@@ -946,6 +1005,7 @@ class AutoNavigationSection:
                 if shiboken6.isValid(w)  # type: ignore[attr-defined]
                 and accepts_keyboard_focus(w)
                 and w is not self._owner
+                and not is_scroll_pane(w)
             ]
         except Exception:
             return []
