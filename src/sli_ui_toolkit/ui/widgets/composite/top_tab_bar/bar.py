@@ -108,9 +108,18 @@ class TopTabBar(QWidget):
         self._close_size = max(12, min(int(close_zone), self._tab_height))
         self._tabs: list[TabSpec] = []
         self._current_index: int = -1
+        #: focus follows the same index the adaptive tab strip uses: arrows
+        #: move it WITHOUT activating, only the activation keys select.
+        self._focused_index: int = -1
         #: tab index under the cursor (the bar owns hover, adaptive-style:
         #: the close slots derive their background from it)
         self._hover_index: int = -1
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setAccessibleName("Tabs")
+        self.setAccessibleDescription(
+            "Left and Right move between tabs, Home and End jump to the ends, "
+            "Enter or Space selects the focused tab, Delete closes it."
+        )
         self.setMouseTracking(True)
 
         # Fixed-width strip inside a stretchable host: QHBoxLayout must never
@@ -189,6 +198,17 @@ class TopTabBar(QWidget):
             )
         if hasattr(button, "set_show_indicator"):
             button.set_show_indicator(self._show_indicator)
+        # Keyboard reachability: each tab is a real tab stop, so the Button's
+        # FocusLayer paints the ring (mouse focus stays ring-free) and its
+        # keyPressEvent handles Enter/Space activation. The bar handles the
+        # movement keys through its event filter on these buttons.
+        button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        button.setAccessibleName(text)
+        button.setAccessibleDescription(
+            "Left and Right move between tabs, Home and End jump to the ends, "
+            "Enter or Space selects this tab."
+            + (" Delete closes it." if closable else "")
+        )
         if self._tab_factory is None:
             # The built-in button is fixed to the strip's height; a host-built one states its own (that is the point).
             button.setFixedHeight(tab_height)
@@ -244,6 +264,7 @@ class TopTabBar(QWidget):
         self._tabs.clear()
         prev = self._current_index
         self._current_index = -1
+        self._focused_index = -1
         self._sync_strip_geometry()
         if prev != -1:
             self.currentChanged.emit(-1)
@@ -267,6 +288,8 @@ class TopTabBar(QWidget):
             return
         prev = self._current_index
         self._current_index = idx
+        if idx >= 0:
+            self._focused_index = idx
         for i, tab in enumerate(self._tabs):
             selected = i == idx
             # `set_selected` is the built-in button's spelling of "checked" plus its plate; a HOST-built button only has
@@ -283,6 +306,76 @@ class TopTabBar(QWidget):
 
     currentRow = currentIndex
     setCurrentRow = setCurrentIndex
+
+    # -- keyboard navigation (adaptive-tab contract) ------------------------
+
+    def _focusedTab(self) -> int:  # noqa: N802 - mirror the adaptive strip's name
+        if 0 <= self._focused_index < len(self._tabs):
+            return self._focused_index
+        return self._current_index
+
+    def _set_focused_index(self, index: int) -> None:
+        """Move the keyboard focus marker (never the selection)."""
+        count = len(self._tabs)
+        if count == 0:
+            return
+        self._focused_index = max(0, min(count - 1, index))
+        button = self._tabs[self._focused_index].button
+        if button.focusPolicy() != Qt.FocusPolicy.NoFocus:
+            button.setFocus(Qt.FocusReason.OtherFocusReason)
+
+    def _move_focus(self, delta: int) -> None:
+        base = self._focusedTab()
+        if base < 0:
+            base = 0
+        self._set_focused_index(base + delta)
+
+    def _activate_focused(self) -> bool:
+        index = self._focusedTab()
+        if 0 <= index < len(self._tabs) and index != self._current_index:
+            self.setCurrentIndex(index)
+            return True
+        return False
+
+    def _handle_tab_key(self, watched, event) -> bool:
+        """Consume the movement keys from a focused tab button.
+
+        Activation keys (Enter/Space) are deliberately absent: Button's own
+        keyPressEvent emits ``clicked``, which the bar already routes through
+        ``_on_tab_clicked`` — one activation path, not two.
+        """
+        key = event.key()
+        if key == Qt.Key.Key_Left:
+            self._move_focus(-1)
+        elif key == Qt.Key.Key_Right:
+            self._move_focus(1)
+        elif key == Qt.Key.Key_Home:
+            self._set_focused_index(0)
+        elif key == Qt.Key.Key_End:
+            self._set_focused_index(len(self._tabs) - 1)
+        elif key in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
+            index = next(
+                (i for i, tab in enumerate(self._tabs) if tab.button is watched),
+                self._focusedTab(),
+            )
+            if 0 <= index < len(self._tabs):
+                self.tabCloseRequested.emit(index)
+        else:
+            return False
+        return True
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802 - Qt API
+        """Substrip-level mirror of the same key map (bar-focused case)."""
+        if self._tabs and self._handle_tab_key(
+            self._tabs[self._focusedTab()].button, event
+        ):
+            event.accept()
+            return
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
+            if self._activate_focused():
+                event.accept()
+                return
+        super().keyPressEvent(event)
 
     # -- hover (bar-owned, adaptive-tab contract) ---------------------------
 
@@ -386,6 +479,19 @@ class TopTabBar(QWidget):
         elif watched is not self and event.type() == QEvent.Type.Leave:
             self._hovering = False
             self._sync_h_scroll()
+        elif watched is not self and event.type() == QEvent.Type.FocusIn:
+            # A tab can also receive focus directly (Tab key); keep the
+            # stripped index in sync so the next arrow starts from there.
+            for index, tab in enumerate(self._tabs):
+                if tab.button is watched:
+                    self._focused_index = index
+                    break
+        elif (
+            watched is not self
+            and event.type() == QEvent.Type.KeyPress
+            and self._handle_tab_key(watched, event)
+        ):
+            return True
         return super().eventFilter(watched, event)
 
     def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API

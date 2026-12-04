@@ -13,6 +13,7 @@ from sli_ui_toolkit.ui.managers.ui_metrics import (
     connect_ui_metrics,
 )
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
+from sli_ui_toolkit.ui.widgets.atomic.focus_ring import paint_focus_ring
 from sli_ui_toolkit.ui.widgets.atomic.text_labels import Label
 
 #: Design-px floor for a drop area — scaled at USE time (and re-derived on the
@@ -58,6 +59,9 @@ class DropZoneLabel(Label):
     file_dropped = Signal(str)
     drop_zone_drag_active = Signal(bool)
     drop_zone_hover_state_changed = Signal(bool)
+    #: Enter/Space on the focused zone — a host opens its file dialog here
+    #: without a pointer. The drag/drop path is untouched.
+    activated = Signal()
 
     def __init__(self, text: str = "", parent: QWidget | None = None):
         super().__init__(text, parent, variant="adaptive")
@@ -65,6 +69,14 @@ class DropZoneLabel(Label):
         self.setMouseTracking(False)
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.setMinimumHeight(scaled_px(_DROP_ZONE_MIN_HEIGHT))
+        # A drop target must be reachable without a mouse: StrongFocus makes
+        # it a tab stop; the ring is keyboard-only (see focusInEvent).
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self._keyboard_focus = False
+        self.setAccessibleName("File drop zone")
+        self.setAccessibleDescription(
+            "Drop files here, or press Enter or Space to choose files."
+        )
         self._drag_active = False
         self._hovered = False
         self._theme_manager = ThemeManager.get_instance()
@@ -115,6 +127,38 @@ class DropZoneLabel(Label):
         painter.end()
 
         super().paintEvent(event)
+        if self._keyboard_focus and self.hasFocus():
+            ring_painter = QPainter(self)
+            paint_focus_ring(self, ring_painter, self._theme_manager, corner_radius=10.0)
+            ring_painter.end()
+
+    def focusInEvent(self, event):  # noqa: N802
+        # Same modality contract as Button/Switch: input device is the source
+        # of truth, the focus reason is only a hint. A mouse focus must not
+        # paint a ring.
+        try:
+            from sli_ui_toolkit.ui.managers.navigation_manager import (
+                resolve_keyboard_focus,
+            )
+
+            self._keyboard_focus = resolve_keyboard_focus(event.reason())
+        except Exception:
+            self._keyboard_focus = False
+        super().focusInEvent(event)
+        self.update()
+
+    def focusOutEvent(self, event):  # noqa: N802
+        self._keyboard_focus = False
+        super().focusOutEvent(event)
+        self.update()
+
+    def keyPressEvent(self, event):  # noqa: N802
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
+            if not event.isAutoRepeat():
+                self.activated.emit()
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     def _accept_drag(self, event):
         if event.source() is not None:
