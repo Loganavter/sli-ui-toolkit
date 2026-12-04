@@ -685,7 +685,11 @@ class ToolbarRowsSection:
         )
         target.setFocus(reason)
         _ensure_visible(target)
-        return True
+        # VERIFY THE MOVE. `setFocus` is a request: a widget that is hidden, disabled or not yet shown ignores it, and the
+        # section then reported success after consuming the key - the keyboard stopped dead on a combo while the section
+        # believed it had moved (measured 2026-12-04: page.navigate(Down) returned True and focus did not change).
+        window = target.window()
+        return bool(window is not None and window.focusWidget() is target)
 
     def focus_nearest(self, pos, *, reason: Qt.FocusReason) -> bool:
         """Land on whichever focusable widget across *all* rows is
