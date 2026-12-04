@@ -770,6 +770,8 @@ class OverlayScrollArea(QScrollArea):
         vertical = self.custom_v_scrollbar
         horizontal = self.custom_h_scrollbar
         return {
+            "value": int(self.verticalScrollBar().value()),
+            "maximum": int(self.verticalScrollBar().maximum()),
             "v_bar": vertical.scrub_report(),
             "v_rect": [vertical.x(), vertical.y(), vertical.width(), vertical.height()],
             "v_visible": bool(vertical.isVisible()),
