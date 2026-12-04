@@ -866,8 +866,19 @@ class TileDeck(QWidget):
                 # The card's rows are its focusable LEAVES in visual order: the panel holds six controls stacked
                 # vertically, and declaring the panel as one row let Down leave the card after the first control inside
                 # it (measured 2026-12-04). A leaf per row walks the card top to bottom.
+                # THE SURFACE'S CHROME IS NOT THE ENTRY (contract §2.4, review 10.2): the tile's close button and its
+                # plate are focusable, and sorting by y put the close button first - entering the card landed on "close"
+                # instead of on the first control the card is made of (measured 2026-12-04 by the traversal's entry).
+                # They stay focusable for Tab, and Escape is the contract's way out; the ROWS start at the content.
+                chrome = set()
+                close_button = getattr(tile, "_close", None)
+                if close_button is not None:
+                    chrome.add(id(close_button))
+                plate = panel
                 leaves = [child for child in tile.findChildren(QWidget)
                           if accepts_keyboard_focus(child) and child.isVisible()
+                          and id(child) not in chrome
+                          and child is not plate
                           # A scroll pane is not a keyboard stop: its arrows scroll it, and as a row it swallowed Down
                           # and the card could not be walked past it (measured 2026-12-04).
                           and not callable(getattr(child, "verticalScrollBar", None))]
