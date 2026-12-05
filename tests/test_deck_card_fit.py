@@ -283,64 +283,99 @@ def test_the_picture_mask_follows_a_ui_scale_change(qtbot, ui_factor):
     assert picture.mask().boundingRect().size() != before, "the mask must follow the slot, not keep its old size"
 
 
-# -- the picture rides the morph (owner, 2026-12-05) -----------------------------------------------------
+# -- the hosted child is placed once, at the slot it will settle in (R20) -------------------------------
 
 
-def test_a_hosted_picture_rides_the_open_morph_and_lands_on_the_settled_slot(qtbot):
-    """Owner, 2026-12-05, screenshot of an open card: *"справа кропнуто, а слева нет... когда эти же карточки слева
-    расположены в столбец, такой проблемы нет"*.
+def test_a_hosted_picture_is_placed_once_at_the_slot_it_will_settle_in(qtbot):
+    """R20: the child follows the DESTINATION box, and the tile CLIPS it while the box moves.
 
-    The hosted picture was placed against the box the card was HEADING FOR (the open stage), so while the card grew
-    every frame it was narrower than its own preview: the card cut the picture's right/bottom edge while the 6 px pad
-    on the left stayed visible. The rail had no such defect because a closed deck animates nothing. The slot now
-    follows the frame the card has, and the settle re-slots (and re-masks) it one more time, so the child never
-    overhangs a growing card and the settled child rect is the slot exactly - pad included - for both pictures.
+    The reverted model re-placed the child from every animation frame's `resizeEvent` (measured: ~40
+    `_place_pictures` calls, ~115 `setGeometry` and ~165 `setMask` per open+close). The surveyed pattern is the
+    opposite - the layout is pinned to the target box and the CONTAINER clips its children
+    (`kcollapsiblegroupbox.cpp:284-291`) - so the slot is resolved from `_box()`, written once before the clock
+    and once at the settle, and never mid-flight. A closing card grows over the slot it is about to occupy, so
+    nothing jumps on landing either.
     """
     _theme()
     deck = TileDeck()                       # animated: the open path the app uses
     qtbot.addWidget(deck)
-    for index in range(3):
+    for index in range(4):
         deck.add_tile(f"t{index}", title=f"Tile {index}", detail=f"{index + 1}x")
-    tile = deck.tile("t1")
-    face, header = _SolidPreview(), _SolidPreview()
-    tile.set_face_picture(face)
-    tile.set_header_picture(header)
+    opened, neighbour = deck.tile("t1"), deck.tile("t2")
+    busy: list[str] = []
+
+    class _WatchedPreview(_SolidPreview):
+        """A host preview that reports every write made while the deck's clock is running."""
+
+        def setGeometry(self, *args):  # noqa: N802 - Qt API
+            if deck.isAnimating():
+                busy.append("setGeometry")
+            super().setGeometry(*args)
+
+        def setMask(self, region):  # noqa: N802 - Qt API
+            if deck.isAnimating():
+                busy.append("setMask")
+            super().setMask(region)
+
+    face, header, rail_face = _WatchedPreview(), _WatchedPreview(), _WatchedPreview()
+    opened.set_face_picture(face)
+    opened.set_header_picture(header)
+    neighbour.set_face_picture(rail_face)
+
+    class _WatchedPanel(QWidget):
+        """The host's form: it must not be re-laid out while the card is moving (its rescale is a child write)."""
+
+        def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API
+            if deck.isAnimating():
+                busy.append("panel.resize")
+            super().resizeEvent(event)
+
+    panel = _WatchedPanel()
+    opened.set_panel(panel)
     deck.resize(760, deck.sizeHint().height())
     deck.show()
     qtbot.waitExposed(deck)
     qtbot.wait(10)
 
-    start_width = tile.width()
-    QTest.mouseClick(tile, Qt.MouseButton.LeftButton, pos=tile.rect().center())
+    QTest.mouseClick(opened, Qt.MouseButton.LeftButton, pos=opened.rect().center())
     assert deck.current() == "t1", "a click on the face is how the app opens a card"
     target = deck.target_rects()["t1"]
+    mini_target = deck.target_rects()["t2"]
+    rail_slot = neighbour._face_parts(QRect(0, 0, mini_target.width(), mini_target.height()), 1.0)[0]
 
-    # Mid-morph, no resize of the deck: the card is between its grid box and the stage box, and it must never cut
-    # the picture it hosts. Red-before: the child was already the stage-sized slot here.
-    qtbot.waitUntil(lambda: start_width < tile.width() < target.width() - 8, timeout=1500)
-    assert face.geometry() == tile.face_picture_rect(), "the child is placed at the slot, never at a final box"
-    assert tile.rect().contains(face.geometry()), (
-        "a growing card cut the picture's right/bottom edge (owner: 'справа кропнуто, а слева нет')")
+    # Mid-flight, with the card still growing: every child is ALREADY at the slot of the box it will have.
+    qtbot.waitUntil(lambda: opened.width() < target.width() - 8, timeout=1500)
+    assert opened.width() > mini_target.width(), "the opened card is genuinely mid-flight"
+    assert header.geometry() == opened.header_picture_rect(), "the header slot is pinned to the destination"
+    assert rail_face.geometry() == rail_slot, "a rail tile's preview is the mini slot before the card is mini"
+    assert rail_face.geometry() == neighbour.face_picture_rect()
 
-    # The settle: one more placement pass, then the child rect IS the slot of the box the card actually has.
+    # The settle: the child rect IS the slot of the box the card actually has.
     qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=2000)
     qtbot.wait(20)
-    assert tile.geometry() == target, "the card settled on its target box"
+    assert busy == [], f"a hosted child was written while the clock ran: {busy}"
+    assert opened.geometry() == target, "the card settled on its target box"
     pad_x, pad_top = scaled_px(FACE_PAD_X), scaled_px(FACE_PAD_TOP)
-    slot = tile.face_picture_rect()
+    slot = opened.face_picture_rect()
     assert slot.left() == pad_x and slot.top() == pad_top, "the mockup's pad, both sides"
     assert slot.width() == slot.height(), "the face slot is square, so a 1:1 preview fits whole"
-    assert slot.width() <= tile.width() - 2 * pad_x, "the slot never overhangs the card's pads"
+    assert slot.width() <= opened.width() - 2 * pad_x, "the slot never overhangs the card's pads"
     assert face.geometry() == slot, "the face picture sits exactly in the settled slot"
-    assert header.geometry() == tile.header_picture_rect(), "the header picture does too"
+    assert header.geometry() == opened.header_picture_rect(), "the header picture does too"
     assert not face.mask().isEmpty() and not header.mask().isEmpty(), "the mask is rebuilt in the same pass"
     assert face.mask().boundingRect() == QRect(0, 0, slot.width(), slot.height())
+    assert rail_face.geometry() == rail_slot, "the neighbour's preview is the mini slot it settled in"
 
-    # Closing is the same contract in reverse: the child never lingers on the stage-sized slot.
+    # Closing is the same contract in reverse: the child is pinned at the GRID slot while the card grows over it.
+    grid_slot = neighbour._face_parts(QRect(0, 0, scaled_px(TILE_WIDTH), scaled_px(TILE_HEIGHT)), 0.0)[0]
     deck.close()
-    qtbot.waitUntil(lambda: tile.width() < target.width() - 8, timeout=1500)
-    assert tile.rect().contains(face.geometry()), "the shrinking card must not leave the picture overshooting it"
+    qtbot.waitUntil(lambda: neighbour.width() < grid_slot.width(), timeout=1500)
+    assert rail_face.geometry() == grid_slot, "a closing rail card grows over the slot it will occupy"
+    assert rail_face.geometry().right() > neighbour.rect().right(), (
+        "the child is wider than the shrinking card: the TILE clips it instead of the child being re-placed")
     qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=2000)
     qtbot.wait(20)
-    assert face.geometry() == tile.face_picture_rect()
+    assert busy == [], f"a hosted child was written while the clock ran: {busy}"
+    assert rail_face.geometry() == neighbour.face_picture_rect()
+    assert rail_face.geometry() == grid_slot
 
