@@ -392,11 +392,15 @@ def test_a_closing_card_sends_its_header_picture_into_the_face_slot(qtbot):
     start = QRect(tile.header_picture_rect())
     tile.setMorph(0.5)
     half = QRect(tile.header_picture_rect())
-    tile.setMorph(0.9)
-    almost = QRect(tile.header_picture_rect())
-    assert start.width() > half.width(), (start, half)
-    assert half == face_slot, f"the wide picture is in the face slot at HALF of the close: {half} vs {face_slot}"
-    assert almost.width() <= half.width()
+    tile.setMorph(0.75)
+    later = QRect(tile.header_picture_rect())
+    tile.setMorph(1.0)
+    end = QRect(tile.header_picture_rect())
+    # The travel belongs to the SECOND half of the close (owner, 2026-12-05: "не в первой половине ... а во второй"):
+    # the picture holds its stage size while the card is still mostly a stage, then lands on the face slot.
+    assert half == start, f"the picture still has its stage size at HALF of the close: {half} vs {start}"
+    assert later.width() < start.width(), "and it shrinks in the second half"
+    assert end == face_slot, f"the wide picture lands in the face slot at the END: {end} vs {face_slot}"
     assert tile.face_picture_rect() == face_slot, "and the face waits in the same slot it will take over"
 
 
@@ -483,11 +487,15 @@ def test_a_closing_card_sends_its_header_picture_into_the_face_slot(qtbot):
     start = QRect(tile.header_picture_rect())
     tile.setMorph(0.5)
     half = QRect(tile.header_picture_rect())
-    tile.setMorph(0.9)
-    almost = QRect(tile.header_picture_rect())
-    assert start.width() > half.width(), (start, half)
-    assert half == face_slot, f"the wide picture is in the face slot at HALF of the close: {half} vs {face_slot}"
-    assert almost.width() <= half.width()
+    tile.setMorph(0.75)
+    later = QRect(tile.header_picture_rect())
+    tile.setMorph(1.0)
+    end = QRect(tile.header_picture_rect())
+    # The travel belongs to the SECOND half of the close (owner, 2026-12-05: "не в первой половине ... а во второй"):
+    # the picture holds its stage size while the card is still mostly a stage, then lands on the face slot.
+    assert half == start, f"the picture still has its stage size at HALF of the close: {half} vs {start}"
+    assert later.width() < start.width(), "and it shrinks in the second half"
+    assert end == face_slot, f"the wide picture lands in the face slot at the END: {end} vs {face_slot}"
     assert tile.face_picture_rect() == face_slot, "and the face waits in the same slot it will take over"
 
 
@@ -1066,3 +1074,34 @@ def test_a_close_starts_on_the_stage_picture_and_hands_over_once(qtbot):
     qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=2500)
     qtbot.wait(200)
     assert face.isVisible() and not header.isVisible(), "and the close lands on the face"
+
+
+def test_both_pictures_share_one_rect_while_they_crossfade(qtbot):
+    """The handover overlays two pictures in the SAME rect - the outgoing one never re-slots under the fade.
+
+    Regression (owner, 2026-12-05): on the last frames of an open the outgoing face was re-placed into the card's own
+    face slot the moment the geometry clock ended - and on a settled stage that slot is nearly the whole card, so a
+    stage-sized ghost of the tile's button picture flashed over the body for the length of the fade. The two pictures
+    are pinned to the incoming one's rect for the ramp, and the settle must not move either of them.
+    """
+    deck = _animated_deck(qtbot, 2)
+    tile = deck.tile("t0")
+    face, header = _AlphaWidget(tile), _AlphaWidget(tile)
+    tile.set_face_picture(face)
+    tile.set_header_picture(header)
+
+    deck.open("t0")
+    # The fade starts just BEFORE the clock ends (HANDOVER_AT 0.97 of a ~360 ms frame), so the settle - the moment
+    # the deck stops calling the tile its transition - lands in the middle of the ramp.
+    qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=2500)
+    # The settle's placement pass is deferred to the first idle turn, so let it land BEFORE looking at the rects -
+    # that pass is exactly what re-slotted the outgoing face (the ghost).
+    qtbot.wait(40)
+    assert tile._pictures_ramping, "the fade outlives the geometry clock"
+    assert face.isVisible() and header.isVisible(), "the ramp is the overlap of the two"
+    assert face.geometry() == header.geometry(), "one rect while they crossfade"
+    assert face.geometry() == tile.header_picture_rect(), "the incoming picture's slot is where both of them sit"
+    assert face.geometry() != tile.face_picture_rect(), "never the card's own face slot - that is the ghost bug"
+
+    qtbot.waitUntil(lambda: not tile._pictures_ramping, timeout=2500)
+    assert header.isVisible() and not face.isVisible()

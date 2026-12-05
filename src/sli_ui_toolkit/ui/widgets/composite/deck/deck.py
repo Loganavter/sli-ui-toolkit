@@ -285,6 +285,9 @@ class DeckTile(QWidget):
         #: The hosted pictures' crossfade at the handover: one ramp at a time, the two overlap while it runs.
         self._pictures_ramping = False
         self._picture_ramp = None
+        #: The ONE rect both pictures occupy while they crossfade - pinned at the ramp's start.
+        self._handover_slot: QRect | None = None
+        self._handover_radius = 0
         self._morph = 1.0
         self._hover = False
         #: True while a press landed during a transition: its release is swallowed too, so a press-before/settle-
@@ -655,6 +658,12 @@ class DeckTile(QWidget):
             outgoing.setVisible(False)
             return
         self._pictures_ramping = True
+        # Pin BOTH pictures to the incoming one's rect before the first fade step: from here on they are one slot.
+        self._handover_slot = QRect(incoming.geometry())
+        self._handover_radius = (
+            self.face_picture_radius() if incoming is self._face_picture else self.header_picture_radius()
+        )
+        self._place_handover_pictures()
         set_in(0.0)
         if set_out is not None:
             set_out(1.0)
@@ -679,6 +688,9 @@ class DeckTile(QWidget):
     def _end_picture_ramp(self, keep: QWidget, drop: QWidget) -> None:
         self._pictures_ramping = False
         self._picture_ramp = None
+        self._handover_slot = None
+        self._handover_radius = 0
+        self._place_pictures()                   # the survivor returns to its own slot
         keep_setter = getattr(keep, "set_paint_alpha", None)
         drop_setter = getattr(drop, "set_paint_alpha", None)
         if keep_setter is not None:
@@ -853,9 +865,10 @@ class DeckTile(QWidget):
     def header_picture_rect(self) -> QRect:
         """The 128x80 preview slot inside the stage header, in tile coordinates.
 
-        While a card CLOSES the wide stage picture travels out of this slot into the card's own face slot, by the
-        same budget the opening picture uses to travel the other way (`PICTURE_TRAVEL`): at the end of the flight it
-        sits exactly where the face appears, so the handover is a content swap in place. An opening card's header
+        While a card CLOSES the wide stage picture travels out of this slot into the card's own face slot, but in the
+        SECOND half of the flight (owner, 2026-12-05): the picture keeps its stage size while the card is still
+        mostly a stage, then lands on the grid face slot, exactly where the face appears - a content swap in place.
+        Shrinking it in the first half snapped it small while the card was still large. An opening card's header
         stays put - it only appears at `HANDOVER_AT`.
         """
         slot = QRect(scaled_px(HEADER_PAD_X), scaled_px(HEADER_PAD_Y),
@@ -863,7 +876,9 @@ class DeckTile(QWidget):
         deck = self.parentWidget()
         if isinstance(deck, TileDeck) and deck._transition_tile == self._id and self._state != "open":
             target = self._face_parts(self.rect(), 0.0)[0]
-            fraction = max(0.0, min(1.0, self._morph / PICTURE_TRAVEL))
+            # The close travels in its SECOND half: 0 until half way, 1 at the end (`PICTURE_TRAVEL` is the share of
+            # the flight the travel itself takes, as it is for the opening picture).
+            fraction = max(0.0, min(1.0, (self._morph - (1.0 - PICTURE_TRAVEL)) / PICTURE_TRAVEL))
             slot = QRect(
                 round(slot.x() + (target.x() - slot.x()) * fraction),
                 round(slot.y() + (target.y() - slot.y()) * fraction),
@@ -1011,9 +1026,27 @@ class DeckTile(QWidget):
         per tile, not the panel: the panel and its layout are placed ONCE at the destination box and clipped
         (`_place_panel`), because re-fitting them every frame re-wraps the form. The mask is rebuilt in the same
         pass as the placement because a child masked to the previous slot paints square corners over the new one.
+
+        During the handover crossfade both pictures share ONE pinned rect (`_handover_slot`): the outgoing picture's
+        own slot is meaningless once the card has settled into its destination, and the face's slot on an open stage
+        is nearly the whole card - re-placed there, the fading face ballooned over the body for a frame (owner,
+        2026-12-05).
         """
+        if self._handover_slot is not None:
+            self._place_handover_pictures()
+            return
         self._place_face_picture()
         self._place_header_picture()
+
+    def _place_handover_pictures(self) -> None:
+        """Both pictures at the SAME rect and mask while they crossfade - the slot the incoming one landed in."""
+        slot = self._handover_slot
+        if slot is None:
+            return
+        for picture in (self._hosted(self._face_picture), self._hosted(self._header_picture)):
+            if picture is not None:
+                picture.setGeometry(slot)
+                self._clip_picture(picture, self._handover_radius)
 
     def _place_panel(self) -> None:
         """Give the host panel its FINAL width and natural height inside the body scroller.
@@ -1894,6 +1927,13 @@ class TileDeck(QWidget):
         wanted = int(self.sizeHint().height())
         if wanted > 0 and wanted != self.height():
             self.setFixedHeight(wanted)
+            # Move the host's column in the SAME event turn. `setFixedHeight` only posts a LayoutRequest, so a widget
+            # stacked under the deck (RVE's "Add to Render Queue" row) stayed where the GRID ended for the first
+            # frames of the flight, painting over the travelling cards and cropping them (owner, 2026-12-05).
+            parent = self.parentWidget()
+            layout = parent.layout() if parent is not None else None
+            if layout is not None:
+                layout.activate()
 
     def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API
         super().resizeEvent(event)
