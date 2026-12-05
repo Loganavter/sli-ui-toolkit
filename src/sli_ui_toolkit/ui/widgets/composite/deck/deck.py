@@ -1106,6 +1106,11 @@ class DeckTile(QWidget):
 
     def _paint_face(self, p: QPainter, rect: QRect, accent: QColor, form: _PaintForm) -> None:
         slot, name_rect, detail_rect = self._face_parts(rect, form.mini)
+        # The PLATE follows the HOSTED picture, not the face's resting slot: while the morphing card's picture
+        # travels into the stage header's slot, a plate left on the face slot showed as a dark ghost around and
+        # behind the artwork (owner, 2026-12-05: "виден полупрозрачный черный призрак чего? ... забыли про
+        # подложку для картинки?").
+        plate_slot = self.face_picture_rect() if self._face_picture is not None else slot
         p.save()
         try:
             # The face is painted at the blend's face alpha; its icon grows 0.7 -> 1.0 as the content settles.
@@ -1155,8 +1160,8 @@ class DeckTile(QWidget):
             # it is invisible, and the picture's rounded corner shows whatever the CARD shows there - now the accent
             # wash that covers the whole card (the mockup's `.fx` on `.tile__face`). A host may still state its own
             # plate (`set_picture_plate`) for artwork that needs a well.
-            p.drawRoundedRect(QRectF(slot), radius, radius)
-            self._draw_picture_placeholder(p, slot, accent, 26.0 - 6.0 * form.mini,
+            p.drawRoundedRect(QRectF(plate_slot), radius, radius)
+            self._draw_picture_placeholder(p, plate_slot, accent, 26.0 - 6.0 * form.mini,
                                            has_picture=self._face_picture is not None,
                                            scale=0.7 + 0.3 * form.face)
             if form.name <= 0.001:
