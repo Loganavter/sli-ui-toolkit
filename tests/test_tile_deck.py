@@ -637,7 +637,8 @@ def test_the_growing_card_clips_its_children_to_its_rounded_frame(qtbot):
     tile = deck.tile("t0")
     tile.set_panel(QWidget())
     deck.open("t0")
-    qtbot.waitUntil(lambda: 0.0 < tile.morph < 1.0, timeout=2000)
+    # past FACE_FADE: before it the body is hidden entirely (an empty mask), which the row below covers
+    qtbot.waitUntil(lambda: 0.4 < tile.morph < 0.95, timeout=2000)
     assert tile.mask().isEmpty(), "the card keeps its antialiased corners: no binary mask on the tile"
     assert not tile._scroll.mask().isEmpty(), "the scroller is clipped to the card's rounded frame"
     qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=2500)
@@ -1053,7 +1054,7 @@ def test_the_mid_flight_clip_stops_at_the_border_ring(qtbot):
     tile = deck.tile("t0")
     tile.set_panel(QWidget())
     deck.open("t0")
-    qtbot.waitUntil(lambda: 0.0 < tile.morph < 1.0, timeout=2000)
+    qtbot.waitUntil(lambda: 0.4 < tile.morph < 0.95, timeout=2000)
 
     assert tile.mask().isEmpty(), "the card itself is never masked - its corners stay antialiased"
     scroll = tile._scroll
@@ -1140,12 +1141,11 @@ def test_the_stage_content_fades_with_the_flight(qtbot):
 
     tile.setMorph(0.0)
     assert panel.isVisible(), "the host still focuses and measures it inside the flight"
-    assert tile._panel_hidden, "but it paints nothing while the card's face is on screen (an EMPTY mask)"
-    assert panel.mask().isEmpty(), "the empty mask is the hiding - an empty QRegion paints nothing"
+    assert tile._scroll.mask().isEmpty(), "but the body paints nothing while the card's face is on screen"
     assert tile.panel_veil_alpha() == pytest.approx(0.0)
 
     tile.setMorph(0.6)                       # half way through the fade window (0.35 .. 0.85)
-    assert not tile._panel_hidden, "the form is painted from the face handover on"
+    assert not tile._scroll.mask().isEmpty(), "the body is painted from the face handover on"
     assert tile.panel_veil_alpha() == pytest.approx(0.5), "and fades with the flight"
 
     tile.setMorph(0.85)
@@ -1157,8 +1157,8 @@ def test_the_stage_content_fades_with_the_flight(qtbot):
     for animation in deck._tile_anims.values():
         animation.stop()
     deck._transition_tile = "t0"
-    assert not tile._panel_hidden, "a close starts on the full stage: the form is on screen at once"
     tile.setMorph(0.0)
+    assert not tile._scroll.mask().isEmpty(), "a close starts on the full stage: the form is on screen at once"
     assert tile.panel_veil_alpha() == pytest.approx(0.0), "opaque content on the first frame of the close"
     tile.setMorph(0.425)
     assert tile.panel_veil_alpha() == pytest.approx(0.5), "and it fades out over the whole flight"

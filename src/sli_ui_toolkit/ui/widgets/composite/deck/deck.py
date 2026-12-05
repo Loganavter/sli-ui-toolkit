@@ -299,8 +299,6 @@ class DeckTile(QWidget):
         self._scroll: OverlayScrollArea | None = None
         #: The body's surface painted over the panel while a flight runs - the content fades without an effect.
         self._veil: _PanelVeil | None = None
-        #: True while the panel is masked out because the card's own face is still on screen.
-        self._panel_hidden = False
         #: Painted blend ticks and the wall clock of the first/last of them - `flight_report` reads them (a trace).
         self._morph_ticks = 0
         self._flight_t0: float | None = None
@@ -647,22 +645,11 @@ class DeckTile(QWidget):
         if not (is_card and animated) or self._morph >= 1.0:
             self._set_panel_veil(None)
             return
-        if self._state != "open" and self._panel_hidden:
-            panel.clearMask()             # a close starts on the stage: the form is on screen at once
-            self._panel_hidden = False
         if self._state == "open" and self._morph < FACE_FADE:
-            # The card's own face is still on screen (its picture and its name strip fade over the first 35 %), so
-            # the form must paint NOTHING yet: a white plate over the face is what the owner kept seeing as "the
-            # content's backing drawn opaque from the first frame" (2026-12-06). Masking the panel out keeps it
-            # visible (the host focuses and measures it inside the flight) while painting nothing.
+            # The card's face is still on screen; `_apply_blend_mask` keeps the whole body off the screen until it
+            # has gone, and the veil has nothing to do yet.
             self._set_panel_veil(None)
-            if panel.mask().isEmpty() is False or self._panel_hidden is False:
-                panel.setMask(QRegion())
-                self._panel_hidden = True
             return
-        if self._panel_hidden:
-            panel.clearMask()
-            self._panel_hidden = False
         if self._state == "open":
             # The form appears as the card becomes a stage: full veil at FACE_FADE, gone at BODY_HANDOVER_AT.
             span = max(1e-6, BODY_HANDOVER_AT - FACE_FADE)
@@ -674,12 +661,27 @@ class DeckTile(QWidget):
             # (an open's rule) left the form fully opaque until the middle and then cut it (owner, 2026-12-06).
             self._set_panel_veil(min(1.0, self._morph / BODY_HANDOVER_AT))
 
+    def _body_colour(self) -> QColor:
+        """The colour the body actually shows: the surface with the accent wash the card paints over it.
+
+        The veil must fade the form into THAT, not into the bare surface: a white veil over a tinted body read as an
+        opaque white square on a closing card (owner, 2026-12-06).
+        """
+        body = QColor(self._surface())
+        accent = QColor(self._accent or self._colour("accent", "#4aa3ff"))
+        blend = FACE_ACCENT
+        return QColor(
+            round(body.red() * (1 - blend) + accent.red() * blend),
+            round(body.green() * (1 - blend) + accent.green() * blend),
+            round(body.blue() * (1 - blend) + accent.blue() * blend),
+        )
+
     def _set_panel_veil(self, alpha: float | None) -> None:
         """Show/refresh/hide the veil; `None` clears it (a settled card paints nothing over its content)."""
         if self._veil is None and (alpha is None or alpha <= 0.0):
             return
         if alpha is None:
-            self._veil.set_veil(self._surface(), 0.0)
+            self._veil.set_veil(self._body_colour(), 0.0)
             self._veil.hide()
             return
         alpha = max(0.0, min(1.0, float(alpha)))
@@ -688,7 +690,7 @@ class DeckTile(QWidget):
         if self._veil is None:
             self._veil = _PanelVeil(self)
         self._veil.setGeometry(self.body_rect())
-        self._veil.set_veil(self._surface(), alpha)
+        self._veil.set_veil(self._body_colour(), alpha)
         if alpha <= 0.0:
             self._veil.hide()
             return
@@ -834,28 +836,35 @@ class DeckTile(QWidget):
     morph = Property(float, _morph_value, setMorph)
 
     def _apply_blend_mask(self) -> None:
-        """Clip the CHILD that can overflow, never the card itself, while the box is between two states.
+        """Clip the card's BODY children to the frame - or hide them entirely while the face is still on screen.
 
         A hosted panel is laid out ONCE at the destination box (R20), so mid-flight it is larger than the card and
-        Qt would cut it with a straight edge across the rounded frame. The overflowing child is the body scroller, so
-        IT carries the inner region (one pixel inside the frame, radius - 1). The card itself is NOT masked: a
-        `QWidget` mask is a 1-bit region, and masking the tile cut its antialiased shell corners into steps - what
-        the owner saw as "no antialiasing" on the cards (2026-12-05). BlinkTable rejects the binary mask for the
-        same reason (`ui/widgets/shelf/corner_cover.py`).
+        Qt would cut it with a straight edge across the rounded frame; the scroller and the fade's veil therefore
+        carry the frame's inner region (one pixel inside, radius - 1). The card itself is NOT masked - a QWidget mask
+        is a 1-bit region and would cut its antialiased corners into steps (owner, 2026-12-05/06).
+
+        An OPENING card paints nothing of its body until `FACE_FADE`: the face it still shows is the card's own, and
+        a white plate over it was exactly what the owner kept seeing (2026-12-06). The scroll area's viewport paints
+        white on its own, so hiding the PANEL is not enough - the scroller is masked to an EMPTY region.
         """
-        if 0.0 <= self._morph < 1.0:
+        children = [child for child in (self._scroll, self._veil) if child is not None]
+        if not children:
+            return
+        deck = self.parentWidget()
+        is_card = isinstance(deck, TileDeck) and deck._transition_tile == self._id
+        if is_card and 0.0 <= self._morph < 1.0:
+            if self._state == "open" and self._morph < FACE_FADE:
+                for child in children:
+                    child.setMask(QRegion())
+                return
             radius = int(round(self.painted_radius()))
             inner = self._rounded_region(self.rect().adjusted(1, 1, -1, -1), max(0, radius - 1))
-            # The scroller AND the fade's veil: both are the card's body content and both are larger than the card
-            # until the frame arrives (owner, 2026-12-06: the veil's square white plate poked through the rounded
-            # body on the first frames of an open).
-            for child in (self._scroll, self._veil):
-                if child is not None:
-                    child.setMask(inner.translated(-child.x(), -child.y()))
-        else:
-            for child in (self._scroll, self._veil):
-                if child is not None and child.mask() is not None:
-                    child.clearMask()
+            for child in children:
+                child.setMask(inner.translated(-child.x(), -child.y()))
+            return
+        for child in children:
+            if child.mask() is not None:
+                child.clearMask()
 
     def begin_paint_blend(self) -> None:
         """Freeze the look the tile has RIGHT NOW as the start of the next blend.
@@ -1077,12 +1086,12 @@ class DeckTile(QWidget):
             # panel to that box squeezed the form into a couple of rows (owner, 2026-12-05: "почти всё содержимое
             # карточки преждевременно теряет пространство ... остаётся виден только On").
             self._place_panel()
-            # The panel is larger than the card until the frame arrives, and the card is NOT masked (its corners stay
-            # antialiased): the overflowing scroller has to carry its clip and the fade from the FIRST painted frame,
-            # not from the first blend tick - otherwise the first frames show the form's square white plate over the
-            # card's rounded body (owner, 2026-12-06).
-            self._apply_blend_mask()
-            self._sync_panel_alpha()
+        # The panel is larger than the card until the frame arrives, and the card is NOT masked (its corners stay
+        # antialiased): the scroller has to carry its clip and the fade from the FIRST painted frame of EITHER
+        # gesture, not from the first blend tick - otherwise the first frames show the form's square white plate
+        # over the card's rounded body (owner, 2026-12-06).
+        self._apply_blend_mask()
+        self._sync_panel_alpha()
         self._place_close()
         if self._deck_is_animating():
             # A mid-flight retarget (the host filled its panel inside `opened`, so the stage box moved): the
