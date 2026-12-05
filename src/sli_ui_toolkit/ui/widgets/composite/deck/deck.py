@@ -11,18 +11,21 @@ from the two things Qt does have:
 * **absolute placement.** A `QLayout` cannot animate its children, so the deck places its tiles itself;
 * **one state machine.** `grid` (all tiles, equal) → `open` (one stage + a mini rail) → `grid`. Nothing else exists,
   so there is no third "in between" state to get stuck in;
-* **the transition animates a SNAPSHOT, not the live tree.** The reference (Telegram Desktop's `PanelAnimation` /
-  `PopupMenu`) grabs its settled content once, hides the live children, and paints one image per tick from a single
-  progress value. Here the deck grabs the settled `from` and `to` renderings once per transition, keeps the live
-  children hidden for the duration, and paints one composite frame per tick: the two layouts crossfade and the opened
-  card is a moving window (the destination card scaled into an interpolated box) between its old and new boxes. State
-  flags, the panel body and the deck's fixed height are resolved BEFORE the first frame, so no frame can flip a radius,
-  erase a name or open the stage at full size while the card is still small.
+* **the transition animates a SNAPSHOT painted over the live tree.** The reference (Telegram Desktop's
+  `PanelAnimation` / `PopupMenu`) grabs its settled content once and paints one image per tick from a single progress
+  value. Here the deck grabs the settled `from` and `to` renderings once per transition and paints one composite frame
+  per tick in a dedicated overlay child that is raised above every tile: the two layouts crossfade and the opened card
+  is a moving window (the destination card scaled into an interpolated box) between its old and new boxes. State flags,
+  the panel body and the deck's fixed height are resolved BEFORE the first frame, so no frame can flip a radius, erase
+  a name or open the stage at full size while the card is still small.
 
-What it deliberately does NOT keep live during a transition: the hosted pictures, the panel, its scroller and the close
-button are placed ONCE at their final boxes and hidden until the last frame - a hosted surface whose mask and geometry
-are rewritten per frame is exactly the tearing the previous model produced. The tile's own painting is suppressed while
-the snapshot is on screen (`DeckTile.paintEvent`), and input is gated by disabling the deck until settle.
+What stays LIVE during a transition, and why: the tiles, their hosted pictures and the open panel keep their real
+visibility, enabled state and focus. A host owns that contract - RVE's `general_settings._deck_opened` runs
+synchronously on `opened`, focuses the panel and measures it one event-loop turn later, and Qt refuses `setFocus` on a
+hidden or disabled widget (a hidden panel also measures 640x480). So the overlay is the input gate instead of the deck:
+it is mouse-opaque (`NoFocus`, so a click cannot move focus) and a `QApplication` event filter swallows
+key/shortcut events aimed at the deck's subtree while the clock runs. Disabling or hiding the deck is forbidden - it
+would break that synchronous open.
 
 API (a host builds tiles, then listens):
 
@@ -289,7 +292,7 @@ class DeckTile(QWidget):
             if scroll.widget() is not panel:
                 scroll.takeWidget()     # never let Qt destroy the host's previous widget
                 scroll.setWidget(panel)
-            panel.setVisible(self._state == "open" and not self._snapshot_hides_chrome())
+            panel.setVisible(self._state == "open")
             self._place_panel()
         elif self._scroll is not None:
             self._scroll.hide()
@@ -414,46 +417,17 @@ class DeckTile(QWidget):
         if widget.mask() != region:
             widget.setMask(region)
 
-    def _snapshot_hides_chrome(self) -> bool:
-        """True while this tile must not paint or show a host child: the deck's grabbed frame owns the screen.
-
-        The one exception is a `"live"` capture, which is exactly the synchronous moment the deck renders the settled
-        tree into the destination image - the children must be visible for that render.
-        """
-        deck = self.parentWidget()
-        return (isinstance(deck, TileDeck) and deck._transition_active
-                and deck._capture_mode != "live")
-
     def _sync_picture_visibility(self) -> None:
-        opened = self._state == "open"
-        hidden = self._snapshot_hides_chrome()
-        if self._face_picture is not None:
-            self._face_picture.setVisible(not opened and not hidden)
-        if self._header_picture is not None:
-            self._header_picture.setVisible(opened and not hidden)
+        """Show the one preview slot the state owns; the transition never hides either.
 
-    def _hide_live_chrome(self) -> None:
-        """Take every host-owned child off screen for the duration of a snapshot transition.
-
-        The deck paints the grabbed `from`/`to` images over the whole tree; a live child that keeps painting (a hosted
-        preview, the panel, its scroller, the close button) would draw its half-morphed state on top of that snapshot.
-        Geometry is NOT touched here: the children were placed once at their final boxes before this call, and
-        `_show_live_chrome` only turns them back on.
+        The deck's snapshot overlay paints ABOVE the live tree, so the children stay visible for the whole flight -
+        the host's `opened` handler focuses and measures the panel synchronously and would fail on a hidden widget.
         """
-        for widget in (self._face_picture, self._header_picture, self._panel, self._scroll):
-            if widget is not None:
-                widget.setVisible(False)
-        self._close.setVisible(False)
-
-    def _show_live_chrome(self) -> None:
-        """Restore the child visibility the tile's state asks for after a snapshot transition settles."""
         opened = self._state == "open"
-        if self._panel is not None:
-            self._panel.setVisible(opened)
-        if self._scroll is not None:
-            self._scroll.setVisible(opened)
-        self._close.setVisible(opened)
-        self._sync_picture_visibility()
+        if self._face_picture is not None:
+            self._face_picture.setVisible(not opened)
+        if self._header_picture is not None:
+            self._header_picture.setVisible(opened)
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802 - Qt API
         """A hosted picture's rounded mask follows the WIDGET's own size, not the slot it was placed in.
@@ -498,7 +472,7 @@ class DeckTile(QWidget):
             return
         self._state = state
         self.setCursor(Qt.CursorShape.PointingHandCursor if state != "open" else Qt.CursorShape.ArrowCursor)
-        opened = state == "open" and not self._snapshot_hides_chrome()
+        opened = state == "open"
         if self._panel is not None:
             self._panel.setVisible(opened)
         if self._scroll is not None:
@@ -549,7 +523,7 @@ class DeckTile(QWidget):
         """The final SIZE in TILE coordinates, for the one slot laid out ONCE against the target box.
 
         Only `body_rect()` (the host panel and its scroller) uses it: a form re-wraps its text at every intermediate
-        width, so the panel is measured at the box it will occupy and stays hidden behind the snapshot until settle.
+        width, so the panel is measured at the box it will occupy and placed there once, behind the overlay.
         The picture slots use the LIVE `rect()` instead - a preview placed against a box it did not have read as a
         crop (see `face_picture_rect`).
 
@@ -595,9 +569,9 @@ class DeckTile(QWidget):
         """The box this tile owns in the settled mode; called by the deck before a frame is painted.
 
         The PANEL is positioned against THIS box and never re-laid out at an intermediate width; during a transition
-        the frame does not actually grow (the snapshot paints the morph), so the panel is simply hidden with the rest
-        of the live chrome and shown at this box on settle. The picture slots are resolved against the box the card
-        has right now (`_place_pictures`), so a preview can never outrun its card.
+        the frame does not actually grow (the overlay paints the morph), so the panel is placed once at this box and
+        stays visible behind the overlay (a host focuses and measures it synchronously). The picture slots are
+        resolved against the box the card has right now (`_place_pictures`), so a preview can never outrun its card.
         """
         self._final_geometry = QRect(rect)
         self._place_panel()
@@ -640,8 +614,8 @@ class DeckTile(QWidget):
         """Slot every hosted picture against the card's box and rebuild its rounded mask.
 
         Called when the card actually CHANGES SIZE (a layout pass, a metrics change, an outside resize) and once by the
-        deck before a snapshot transition hides the children - never per animation frame: the transition paints a
-        grabbed image, so the live children do not move while it runs. Placement and mask are rebuilt in ONE pass -
+        deck before a snapshot transition's boundary - never per animation frame: the transition paints a grabbed image,
+        so the live children do not move while it runs. Placement and mask are rebuilt in ONE pass -
         `_clip_picture` is inside it - because a child masked to the previous slot paints square corners over the new
         one.
         """
@@ -654,7 +628,8 @@ class DeckTile(QWidget):
         A hidden widget still runs its layout, and its children keep the DEFAULT 640x480 they were built with: a
         host's fit rules read those widths (measured 2026-12-03: a label inside a closed stage reported 520 px in a
         470 px column). Using the final box (not the live `self.width()`) means the form is laid out ONCE; a
-        transition hides it until settle instead of clipping it per frame. With `widgetResizable=False` the panel
+        transition paints over it instead of clipping it per frame, and the panel stays visible (a host focuses and
+        measures it synchronously on `opened`). With `widgetResizable=False` the panel
         keeps its own height, so a panel that outgrows the body becomes scrollable instead of losing its bottom rows.
         """
         if self._panel is None or self._scroll is None:
@@ -747,11 +722,6 @@ class DeckTile(QWidget):
         return QColor(colour) if colour is not None else QColor(fallback)
 
     def paintEvent(self, event) -> None:  # noqa: N802 - Qt API
-        deck = self.parentWidget()
-        if isinstance(deck, TileDeck) and deck._live_paint_suppressed():
-            # A snapshot transition is on screen: the deck paints the grabbed frames across the whole tree, and a tile
-            # that kept painting its FINAL state (mini radius, no names, the stage shell) would show through it.
-            return
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         width, height = self.width(), self.height()
@@ -915,6 +885,50 @@ class DeckTile(QWidget):
         self.update()
 
 
+class _DeckTransitionOverlay(QWidget):
+    """The snapshot surface: the composite is painted here, above every tile, never into the deck itself.
+
+    A child widget is what lets the live tree stay visible and focusable underneath (a host's synchronous `opened`
+    handler focuses and measures the panel): the overlay simply covers it. Being a real widget also makes it the
+    input gate - it is mouse-opaque (every pointer event is accepted here, so no click reaches a tile) and `NoFocus`,
+    so a click cannot move focus away from the panel. Keys are swallowed by the deck's application event filter
+    while `_transition_active`; the deck itself is never disabled or hidden.
+    """
+
+    def __init__(self, deck: "TileDeck") -> None:
+        super().__init__(deck)
+        self._deck = deck
+        self.setObjectName("deckTransitionOverlay")
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        # The composite covers the whole rect with grabbed images: no system background fill and no erase before paint.
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
+        self.setMouseTracking(True)
+        self.hide()
+
+    def paintEvent(self, event) -> None:  # noqa: N802 - Qt API
+        self._deck._paint_composite(self)
+
+    # -- the input gate (never `setEnabled(False)`: it would drop the focus the host just moved into the panel) ------
+    def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt API
+        event.accept()
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802 - Qt API
+        event.accept()
+
+    def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802 - Qt API
+        event.accept()
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802 - Qt API
+        event.accept()
+
+    def wheelEvent(self, event) -> None:  # noqa: N802 - Qt API
+        event.accept()
+
+    def contextMenuEvent(self, event) -> None:  # noqa: N802 - Qt API
+        event.accept()
+
+
 class TileDeck(QWidget):
     """The grid, the rail and the stage: one open tile at a time, and the frames that move between them.
 
@@ -944,7 +958,7 @@ class TileDeck(QWidget):
         self._stage_max: int | None = None
         #: ONE animation for the whole deck. The old model owned a geometry animation and a morph animation PER TILE;
         #: that made the live tree the thing being animated and re-laid out five children sixty times a second. The
-        #: transition now animates one progress scalar and paints two grabbed frames (see `paintEvent`).
+        #: transition now animates one progress scalar and paints two grabbed frames in `_overlay`.
         self._transition = 0.0
         self._transition_anim: QPropertyAnimation | None = None
         #: The settled deck BEFORE the transition and the settled deck AFTER it, grabbed once each per transition.
@@ -966,14 +980,11 @@ class TileDeck(QWidget):
         #: True between the boundary (final state + height applied) and the first animated frame: one event-loop turn
         #: exists so the host's `opened` work and the panel's layout are inside the grabbed `to` image.
         self._start_pending = False
-        #: "live" while grabbing the live tree, "composite" while grabbing the frame currently on screen; None while a
-        #: normal paint must draw the snapshot. It is the one switch between "capture what is" and "paint what was".
-        self._capture_mode: str | None = None
-        #: The widget that had focus when the deck was disabled for the transition, re-focused on settle.
-        self._focus_before: QWidget | None = None
-        self._keyboard_focus_before = True
-        #: True only when THIS transition disabled the deck: a host that disabled it itself keeps it disabled.
-        self._gated = False
+        #: The snapshot surface, created once and raised above every tile while a transition paints. It is the input
+        #: gate (mouse-opaque, `NoFocus`) precisely so the live tree can stay visible, enabled and focusable.
+        self._overlay = _DeckTransitionOverlay(self)
+        #: The deck's application-wide event filter is installed (and only then) while a transition swallows keys.
+        self._key_gated = False
         #: Re-entrancy guard: a geometry change asks the deck's layout to re-run while it already IS running.
         self._place_guard = False
         connect_ui_metrics(self, lambda _axes=None: self._relayout(animate=False))
@@ -998,6 +1009,8 @@ class TileDeck(QWidget):
         tile.closed.connect(lambda _tile_id: self.close())
         tile.show()
         self._tiles.append(tile)
+        # A tile created after the overlay (a host building during `opened`) must not land above the snapshot.
+        self._overlay.raise_()
         self._relayout(animate=False)
         return tile
 
@@ -1276,7 +1289,9 @@ class TileDeck(QWidget):
         if value == self._transition:
             return
         self._transition = value
-        self.update()
+        # The composite lives in a child widget: only it repaints per tick. The live tree underneath does not change
+        # during the flight, so repainting the deck (and every tile with it) would be pure waste.
+        self._overlay.update()
 
     transition = Property(float, _transition_value, setTransition)
 
@@ -1294,22 +1309,22 @@ class TileDeck(QWidget):
             return 1.0
         return max(0.0, min(1.0, (self._transition - self._alpha_origin) / (1.0 - self._alpha_origin)))
 
-    def _live_paint_suppressed(self) -> bool:
-        """True while the deck paints a grabbed frame instead of the live tree (a tile must then paint nothing)."""
-        return self._transition_active and self._capture_mode != "live"
-
     def _capture_frame(self, mode: str) -> QPixmap:
-        """Grab the deck in one of its two capture modes; the mode is restored in `finally` even if `grab()` raises.
+        """Grab the deck in one of its two capture modes.
 
-        `"live"` renders the widget tree as it stands (children included); `"composite"` renders the frame currently
-        on screen, which is what a retarget must continue from.
+        `"live"` renders the widget tree as it stands (the overlay is hidden for the grab, so the frame is the real
+        tree); `"composite"` renders the frame currently on screen, i.e. the overlay itself, which is what a retarget
+        must continue from.
         """
-        previous = self._capture_mode
-        self._capture_mode = mode
+        overlay = self._overlay
+        restore = overlay.isVisible()
+        if mode == "live":
+            overlay.hide()
         try:
             return self.grab()
         finally:
-            self._capture_mode = previous
+            if mode == "live" and restore:
+                overlay.show()
 
     @staticmethod
     def _state_radius(tile: DeckTile | None) -> int:
@@ -1402,23 +1417,19 @@ class TileDeck(QWidget):
         self._card_id = card_id
         self._card_from = from_rect
         self._card_from_radius = from_radius
-        if not self._transition_active:
-            # Capture the focus entry point BEFORE hiding the chrome: hiding a focused panel control clears focus, and
-            # then there would be nothing to give back on settle.
-            self._focus_before = QApplication.focusWidget()
-            self._keyboard_focus_before = bool(getattr(self._focus_before, "_keyboard_focus", True))
         self._alpha_origin = self._transition if self._transition_active else 0.0
         if not self._transition_active:
             self._transition = 0.0
         self._transition_active = True
-        # The snapshot owns the screen from here on: hide the host-owned chrome BEFORE the boundary re-places it, so a
-        # `_set_state` in the apply (or a host that reacts to `opened`) cannot flash a live child over the `from` frame.
-        for tile in self._tiles:
-            tile._hide_live_chrome()
+        # The live tree is resolved to its settled layout here (state, boxes, panel body, height) and STAYS on screen:
+        # the overlay above it paints the composite, and it is the overlay - never a hidden/disabled deck - that gates
+        # input. The host's synchronous `opened` handler must see a visible, focusable panel at this point.
         self._apply_layout_state()
         targets = self.target_rects()
         self._card_to = QRect(targets[card_id]) if card_id is not None and card_id in targets else None
         self._card_to_radius = self._state_radius(self.tile(card_id) if card_id is not None else None)
+        self._show_overlay()
+        self._install_key_gate()
         self.update()
         self._request_transition_start()
 
@@ -1430,7 +1441,7 @@ class TileDeck(QWidget):
         QTimer.singleShot(0, self._start_transition)
 
     def _start_transition(self) -> None:
-        """Capture the settled destination, hide the live children, gate input and run the one clock."""
+        """Capture the settled destination and run the one clock; input is already gated by the overlay."""
         self._start_pending = False
         if not self._transition_active:
             return
@@ -1440,26 +1451,14 @@ class TileDeck(QWidget):
             tile = self.tile(self._open)
             if tile is not None:
                 tile.prepare_stage_measure()
-        # The destination render is the one moment the live children must be on: show them for this synchronous grab
-        # only (`_capture_mode == "live"` is what lets `_snapshot_hides_chrome` stop hiding), then take them away again.
-        previous_capture = self._capture_mode
-        self._capture_mode = "live"
-        try:
-            for tile in self._tiles:
-                tile._show_live_chrome()
-            self._to_image = self.grab()
-        finally:
-            self._capture_mode = previous_capture
-            for tile in self._tiles:
-                tile._hide_live_chrome()
+        # The destination frame is the settled LIVE tree, so the grab hides the overlay for its duration.
+        self._to_image = self._capture_frame("live")
         if self._card_id is not None:
             targets = self.target_rects()
             if self._card_id in targets:
                 self._card_to = QRect(targets[self._card_id])
             self._card_to_radius = self._state_radius(self.tile(self._card_id))
-        if self.isEnabled():
-            self._gated = True
-            self.setEnabled(False)
+        self._overlay.update()
         self.update()
         anim = self._transition_animation()
         anim.setDuration(self._duration_ms())
@@ -1493,7 +1492,11 @@ class TileDeck(QWidget):
         self.update()
 
     def _release_snapshot(self) -> None:
-        """One exit for both endings: the settled tree is the screen again, input and focus are restored."""
+        """One exit for both endings: the settled tree is the screen again and the input gate is gone.
+
+        Focus is NOT restored here: the host owns it (`opened`/`closed` handlers), and the live tree was never
+        disabled or hidden, so whatever the host focused is still focused.
+        """
         self._transition = 1.0
         self._transition_active = False
         self._start_pending = False
@@ -1501,31 +1504,52 @@ class TileDeck(QWidget):
         self._to_image = None
         self._card_from = None
         self._card_to = None
-        if self._gated:
-            self._gated = False
-            self.setEnabled(True)
-        for tile in self._tiles:
-            tile._show_live_chrome()
-        focus, self._focus_before = self._focus_before, None
-        if focus is not None and self.isAncestorOf(focus) and focus.isVisible():
-            reason = (Qt.FocusReason.OtherFocusReason if self._keyboard_focus_before
-                      else Qt.FocusReason.MouseFocusReason)
-            focus.setFocus(reason)
+        self._remove_key_gate()
+        self._overlay.hide()
 
-    def paintEvent(self, event) -> None:  # noqa: N802 - Qt API
-        """Paint the transition composite: the two frames crossfade, and the card is a moving window between them.
+    def _show_overlay(self) -> None:
+        """Put the composite above every tile at the deck's current size; called at each boundary."""
+        self._overlay.setGeometry(self.rect())
+        self._overlay.raise_()
+        self._overlay.show()
+
+    def _install_key_gate(self) -> None:
+        """Swallow keys aimed at the deck's subtree for the duration; the live tree stays enabled and focusable."""
+        if self._key_gated:
+            return
+        app = QApplication.instance()
+        if app is not None:
+            app.installEventFilter(self)
+            self._key_gated = True
+
+    def _remove_key_gate(self) -> None:
+        if not self._key_gated:
+            return
+        self._key_gated = False
+        app = QApplication.instance()
+        if app is not None:
+            app.removeEventFilter(self)
+
+    def _paint_composite(self, target: QWidget) -> None:
+        """Paint the transition composite into *target* (the overlay): the two frames crossfade, the card is a window.
 
         At t = 0 the `from` frame covers the deck exactly; at t = 1 the `to` frame does. In between, the destination
         layout is crossfaded everywhere EXCEPT the card window, and inside the window the source card and the
         destination card are scaled into one interpolated box. That is the tdesktop mechanism: one image, one scalar,
         an interpolated rect - the rail and the other cards come from the images, so no frame can flip a radius or
         erase a name.
+
+        The target is filled with the deck's window colour first: an opening transition makes the deck TALLER at the
+        boundary, so the `from` image is shorter than the overlay, and the live settled stage must not show through
+        that strip. The colour is exactly what `grab()` fills unpainted areas with, so it matches the snapshot's own
+        background.
         """
-        if self._capture_mode == "live" or not self._transition_active or self._from_image is None:
+        if not self._transition_active or self._from_image is None:
             return
         t = self._alpha()
-        p = QPainter(self)
+        p = QPainter(target)
         try:
+            p.fillRect(target.rect(), self.palette().window())
             p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
             if self._to_image is None or t <= 0.0:
                 p.drawPixmap(0, 0, self._from_image)
@@ -1553,7 +1577,7 @@ class TileDeck(QWidget):
             # A - the rest of the deck: both settled layouts crossfade (the rail and the other cards come from the
             # images, so their names dissolve instead of vanishing and no radius flips).
             p.save()
-            p.setClipRegion(QRegion(self.rect()).subtracted(settled))
+            p.setClipRegion(QRegion(target.rect()).subtracted(settled))
             p.drawPixmap(0, 0, self._from_image)
             p.setOpacity(t)
             p.drawPixmap(0, 0, self._to_image)
@@ -1610,6 +1634,8 @@ class TileDeck(QWidget):
 
     def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API
         super().resizeEvent(event)
+        # The snapshot surface covers the deck exactly; it is a child, so it never resizes with the deck by itself.
+        self._overlay.setGeometry(self.rect())
         # The guard is what breaks the `setFixedHeight -> resizeEvent -> relayout` cycle: the boundary's own height
         # change must not re-enter the layout. An outside resize mid-flight recaptures the composite at the new size
         # and keeps the clock running instead of snapping.
@@ -1716,16 +1742,27 @@ class TileDeck(QWidget):
         self._escape = shortcut
 
     def eventFilter(self, watched, event) -> bool:  # noqa: N802 - Qt API
-        """Escape from ANY descendant closes the open stage.
+        """Two jobs: gate input during a transition, and close the stage on Escape from any descendant.
 
-        A `QShortcut` was the first attempt and it never fired, neither offscreen nor on a leased instance (measured
-        2026-12-04: the panel stayed visible after Escape with focus on its checkbox) - the panel's widgets are not in
-        the shortcut's widget chain. A filter installed on them when the stage opens is the mechanism that does not
-        depend on where the panel is parented.
+        While `_transition_active` the overlay owns the screen, so keys aimed at the deck's subtree (its tiles, the
+        open panel's controls and the deck itself) are swallowed here - the live tree stays enabled and focused, which
+        is what a host's synchronous `opened` handler needs. This runs as an application filter (`_install_key_gate`)
+        and, for the panel's children, as the Escape filter below; swallowing before the Escape branch is deliberate:
+        Escape must not close a stage mid-flight.
+
+        The Escape branch exists because a `QShortcut` never fired for the panel's controls (measured 2026-12-04):
+        the panel's widgets are not in the shortcut's widget chain, so a filter installed on them when the stage opens
+        is the mechanism that does not depend on where the panel is parented.
         """
         from PySide6.QtCore import QEvent, Qt
 
-        if self._open is not None and event.type() == QEvent.Type.KeyPress and event.key() == Qt.Key.Key_Escape:
+        kind = event.type()
+        if self._transition_active and kind in (
+                QEvent.Type.KeyPress, QEvent.Type.KeyRelease,
+                QEvent.Type.ShortcutOverride, QEvent.Type.Shortcut):
+            if watched is self or (isinstance(watched, QWidget) and self.isAncestorOf(watched)):
+                return True
+        if self._open is not None and kind == QEvent.Type.KeyPress and event.key() == Qt.Key.Key_Escape:
             self._close_from_anywhere()
             return True
         return super().eventFilter(watched, event)

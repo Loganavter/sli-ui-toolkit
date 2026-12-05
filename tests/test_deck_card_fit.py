@@ -286,13 +286,14 @@ def test_the_picture_mask_follows_a_ui_scale_change(qtbot, ui_factor):
 # -- the picture is a snapshot child, not a per-frame follower (owner, 2026-12-05) -----------------------
 
 
-def test_a_hosted_picture_is_placed_once_and_hidden_through_the_transition(qtbot):
+def test_a_hosted_picture_is_placed_once_and_stays_live_through_the_transition(qtbot):
     """Owner, 2026-12-05: *"в 1 шаг анимации происходит столько огромных скачков"*.
 
     The previous model re-placed and re-masked every hosted preview on every animation frame (~200 writes for one
-    open+close). The transition now paints grabbed snapshots, so the live children are placed ONCE at their final
-    boxes and hidden until the last frame; mid-flight the child is not on screen at all, and at settle its rect is the
-    slot of the box the card actually has.
+    open+close). The transition now paints grabbed snapshots in an overlay ABOVE the live tree, so a hosted preview is
+    placed ONCE at its final box and keeps the visibility its state asks for the whole flight (a host focuses and
+    measures the panel synchronously on `opened`; hiding the tree would break that). At settle its rect is the slot of
+    the box the card actually has.
     """
     _theme()
     deck = TileDeck()                       # animated: the open path the app uses
@@ -312,10 +313,10 @@ def test_a_hosted_picture_is_placed_once_and_hidden_through_the_transition(qtbot
     assert deck.current() == "t1", "a click on the face is how the app opens a card"
     target = deck.target_rects()["t1"]
 
-    # The card is already at its final box (the composite paints the morph); the live preview is off screen.
+    # The card is already at its final box (the overlay paints the morph); the live preview keeps its state visibility.
     qtbot.waitUntil(deck.isAnimating, timeout=1500)
     assert tile.geometry() == target, "the live tree is resolved before the first frame"
-    assert not face.isVisible() and not header.isVisible(), "the snapshot owns the screen while it runs"
+    assert header.isVisible() and not face.isVisible(), "the open stage's header preview is live under the snapshot"
     assert face.geometry() == tile.face_picture_rect(), "the picture was placed once, at its final slot"
 
     qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=2000)
@@ -324,16 +325,16 @@ def test_a_hosted_picture_is_placed_once_and_hidden_through_the_transition(qtbot
     slot = tile.face_picture_rect()
     assert slot.left() == pad_x and slot.top() == pad_top, "the mockup's pad, both sides"
     assert slot.width() == slot.height(), "the face slot is square, so a 1:1 preview fits whole"
-    assert header.isVisible() and not face.isVisible(), "the real children come back on settle, per state"
+    assert header.isVisible() and not face.isVisible(), "the same state visibility holds on settle"
     assert face.geometry() == slot
     assert header.geometry() == tile.header_picture_rect()
     assert not face.mask().isEmpty() and not header.mask().isEmpty(), "the mask is rebuilt in the same pass"
     assert face.mask().boundingRect() == QRect(0, 0, slot.width(), slot.height())
 
-    # Closing is the same contract in reverse: hidden for the duration, exact on settle.
+    # Closing keeps the live tree on screen in reverse: the face comes back at once, the header goes.
     deck.close()
     qtbot.waitUntil(deck.isAnimating, timeout=1500)
-    assert not face.isVisible(), "the closing snapshot owns the screen too"
+    assert face.isVisible() and not header.isVisible(), "the closing card's face is live under the snapshot too"
     qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=2000)
     qtbot.wait(20)
     assert face.geometry() == tile.face_picture_rect()
