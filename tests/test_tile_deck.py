@@ -399,6 +399,31 @@ def test_easing_depends_on_the_direction(qtbot):
         f"a close that eases OUT reads as if the card were still opening: {closing}")
 
 
+def test_a_resize_during_the_flight_retargets_instead_of_snapping(qtbot):
+    """The page reflows while a card opens (its own height change, and on some widths the scrollbar).
+
+    That resize used to call `_relayout(animate=False)`, which placed every tile at its target: the FIRST open of a
+    card arrived with no animation at all while every later open played (owner, 2026-12-05). A resize that lands
+    while the clock runs retargets from where the tiles are.
+    """
+    deck = _animated_deck(qtbot, 3)
+    deck.resize(760, deck.sizeHint().height())
+    deck.show()
+    qtbot.waitExposed(deck)
+    deck.open("t0")
+    qtbot.waitUntil(deck.isAnimating, timeout=1500)
+    tile = deck.tile("t0")
+    assert tile.geometry() != deck.target_rects()["t0"], "the card is genuinely mid-flight"
+
+    deck.resize(deck.width() - 40, deck.height())      # an outside resize, as the page's reflow does
+    qtbot.wait(20)
+    assert deck.isAnimating(), "a resize must retarget a running transition, not end it"
+    assert tile.geometry() != deck.target_rects()["t0"], "the card snapped to its target on the resize"
+
+    qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=2500)
+    assert tile.geometry() == deck.target_rects()["t0"], "the retarget still lands on the new box"
+
+
 def test_the_growing_card_clips_its_children_to_its_rounded_frame(qtbot):
     """A hosted panel is laid out at the destination box, so mid-flight it is larger than the card.
 
