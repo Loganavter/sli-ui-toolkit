@@ -399,6 +399,24 @@ def test_easing_depends_on_the_direction(qtbot):
         f"a close that eases OUT reads as if the card were still opening: {closing}")
 
 
+def test_the_growing_card_clips_its_children_to_its_rounded_frame(qtbot):
+    """A hosted panel is laid out at the destination box, so mid-flight it is larger than the card.
+
+    Qt clips a child to its parent's RECTANGLE - a straight cut across the rounded border (owner, 2026-12-05:
+    "справа-снизу прямоугольный угол, а в остальных местах перекрывает обводку"). The tile masks itself to the
+    rounded region of its CURRENT box for the flight and drops the mask when it settles.
+    """
+    deck = _animated_deck(qtbot, 3)
+    deck.open("t0")
+    tile = deck.tile("t0")
+    qtbot.waitUntil(lambda: 0.0 < tile.morph < 1.0, timeout=2000)
+    mask = tile.mask()
+    assert not mask.isEmpty(), "a card between two boxes masks itself: its children do not fit it yet"
+    assert mask.boundingRect() == tile.rect(), "the mask follows the card's CURRENT box, not the destination"
+    qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=2500)
+    assert tile.mask().isEmpty(), "a settled card carries no mask (its children fit it)"
+
+
 def test_the_open_stage_is_the_topmost_tile(qtbot):
     """A travelling neighbour must pass BEHIND the stage, not across its body (seen live 2026-12-05)."""
     deck = _animated_deck(qtbot, 3)

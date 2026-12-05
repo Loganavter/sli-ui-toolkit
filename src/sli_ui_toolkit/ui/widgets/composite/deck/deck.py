@@ -505,9 +505,24 @@ class DeckTile(QWidget):
         if value == self._morph:
             return
         self._morph = value
+        self._apply_blend_mask()
         self.update()
 
     morph = Property(float, _morph_value, setMorph)
+
+    def _apply_blend_mask(self) -> None:
+        """Clip the tile's CHILDREN to the card's rounded frame while the box is between two states.
+
+        A hosted panel is laid out ONCE at the destination box (R20), so mid-flight it is larger than the card. Qt
+        clips a child to its parent's RECTANGLE, which leaves a straight cut across the rounded border - the owner
+        saw it on 2026-12-05 ("справа-снизу прямоугольный угол, а в остальных местах перекрывает обводку"). A child
+        is clipped by the parent's MASK as well, so the card masks itself to the rounded region of its CURRENT box
+        for the duration of the blend and drops the mask when it settles (a settled card's children fit it).
+        """
+        if 0.0 < self._morph < 1.0:
+            self.setMask(self._rounded_region(self.rect(), int(round(self.painted_radius()))))
+        elif self.mask() is not None:
+            self.clearMask()
 
     def begin_paint_blend(self) -> None:
         """Freeze the look the tile has RIGHT NOW as the start of the next blend.
@@ -752,7 +767,9 @@ class DeckTile(QWidget):
         super().resizeEvent(event)
         # An animation frame IS a resize, and NOTHING is re-placed here (R20): the panel, the close control and
         # the hosted previews are pinned to the destination box once per transition, and this growing/shrinking
-        # tile clips them (the KDE pattern). Re-placing from here was the per-frame child write storm.
+        # tile clips them (the KDE pattern). Re-placing from here was the per-frame child write storm. The clip is
+        # the tile's own rounded mask: its children are larger than the card until the box has arrived.
+        self._apply_blend_mask()
 
     # -- input ---------------------------------------------------------------------------------------
 
