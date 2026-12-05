@@ -1177,7 +1177,11 @@ class TileDeck(QWidget):
         """
         self._stage_max = None if px is None else max(scaled_px(STAGE_MIN_HEIGHT), int(px))
         if self._open is not None:
-            self._relayout(animate=False)
+            # A host re-states this cap to force a re-measure after it changed a panel (RVE's custom-model row does
+            # it right after `opened`), so it can land MID-FLIGHT. Placing at once there killed the transition 41 ms
+            # after it started - measured live 2026-12-05: `open()` at .129 animated, this call at .170 with
+            # `animate=False`, then a 17-tick wave on the remaining 87 px. A cap change is a retarget, not a snap.
+            self._relayout(animate=self.isAnimating())
 
     def stage_max_height(self) -> int:
         """The live cap in widget pixels (the design cap scaled, or the host's override)."""

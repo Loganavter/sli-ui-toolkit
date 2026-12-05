@@ -399,6 +399,34 @@ def test_easing_depends_on_the_direction(qtbot):
         f"a close that eases OUT reads as if the card were still opening: {closing}")
 
 
+def test_restating_the_stage_cap_mid_flight_retargets_instead_of_snapping(qtbot):
+    """A host re-states the cap right after `opened` to force a re-measure; it lands 41 ms into the flight.
+
+    Measured live 2026-12-05: `open()` started the clock, the host's refresh called `set_stage_max_height` 41 ms
+    later, and that call placed every tile at its target with `animate=False` - the first open of a card arrived with
+    no animation while every later open played (the refresh only fires when the panel's arrangement changed).
+    """
+    deck = _animated_deck(qtbot, 3)
+    deck.resize(760, deck.sizeHint().height())
+    deck.show()
+    qtbot.waitExposed(deck)
+    deck.open("t0")
+    qtbot.waitUntil(lambda: deck._tile_anims["t0"].currentTime() > 0, timeout=1500)
+    tile = deck.tile("t0")
+    deck.set_stage_max_height(scaled_px(640))
+    qtbot.wait(10)
+    assert deck.isAnimating(), "restating the cap must retarget a running transition, not end it"
+    assert tile.geometry() != deck.target_rects()["t0"], "the card snapped to its target"
+    qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=2500)
+    assert tile.geometry() == deck.target_rects()["t0"]
+
+    # While idle the same call still places at once (a programmatic cap change is not a transition).
+    deck.set_stage_max_height(scaled_px(600))
+    qtbot.wait(10)
+    assert not deck.isAnimating()
+    assert tile.geometry() == deck.target_rects()["t0"]
+
+
 def test_a_resize_before_the_first_frame_retargets_instead_of_killing_the_transition(qtbot):
     """The page reflows in the same event turn as the open (its own height change, and on some widths the scrollbar).
 
