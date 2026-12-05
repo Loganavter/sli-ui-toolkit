@@ -1081,8 +1081,10 @@ class DeckTile(QWidget):
                 # measured 234 -> 252 across one strip). Same colour, the mockup's direction.
                 lean = (wash_rect.height() * 0.34) / 2.0      # sin(20 deg): the mockup's 160 deg lean
                 centre = wash_rect.center().x()
-                gradient = QLinearGradient(QPointF(centre + lean, wash_rect.top()),
-                                           QPointF(centre - lean, wash_rect.bottom()))
+                # The accent sits at the BOTTOM of the card and fades upward (owner, 2026-12-05: "градиент
+                # отзеркален - он начинается сверху, а заканчивается белым снизу").
+                gradient = QLinearGradient(QPointF(centre - lean, wash_rect.bottom()),
+                                           QPointF(centre + lean, wash_rect.top()))
                 gradient.setColorAt(0.0, wash)
                 gradient.setColorAt(1.0, QColor(0, 0, 0, 0))
                 p.setPen(Qt.PenStyle.NoPen)
