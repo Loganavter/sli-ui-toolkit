@@ -378,6 +378,39 @@ def test_a_click_mid_flight_changes_nothing_and_keys_still_navigate(qtbot):
     assert deck.current() == "t1", "once the deck has settled, the pointer opens the clicked card"
 
 
+def test_the_picture_and_the_body_swap_at_the_end_of_the_flight(qtbot):
+    """A closing card keeps its stage picture and its body almost to the end (owner, 2026-12-05).
+
+    The face and the header are different widgets, so one is shown and the other hidden; the swap is the LAST thing
+    the flight does (`HANDOVER_AT`), not the first (it used to happen on frame 0) and not the middle.
+    """
+    deck = _animated_deck(qtbot, 2)
+    tile = deck.tile("t0")
+    face, header = QWidget(tile), QWidget(tile)
+    panel = QWidget()
+    tile.set_face_picture(face)
+    tile.set_header_picture(header)
+    tile.set_panel(panel)
+    deck.open("t0")
+    # Mid-open the FACE is still the picture; only near the arrival does the header take over.
+    tile.setMorph(0.5)
+    assert face.isVisible() and not header.isVisible(), "an opening card keeps its face at half way"
+    tile.setMorph(0.9)
+    assert header.isVisible() and not face.isVisible(), "the header arrives at the end of the open"
+
+    deck.close()
+    qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=2500)
+    deck.open("t0")
+    qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=2500)
+    deck.close()
+    tile.setMorph(0.5)
+    assert header.isVisible() and not face.isVisible(), "a closing card keeps its stage picture at half way"
+    assert panel.isVisible(), "and its body"
+    tile.setMorph(0.92)
+    assert face.isVisible() and not header.isVisible(), "the face arrives at the very end of the close"
+    assert not panel.isVisible(), "the body goes with the band"
+
+
 def test_the_card_waits_for_its_neighbours_and_leads_them_on_close(qtbot):
     """The four cards must not travel UNDER the card that is opening (owner, 2026-12-05).
 

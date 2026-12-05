@@ -125,6 +125,10 @@ STAGE_MAX_HEIGHT = 420
 #: `QStyle.SH_Widget_Animation_Duration` and clamped to 320-400 ms (plan-tile-deck-motion-2026-12-04, P1); this
 #: constant is the documented budget for hosts that quote it, not a hard-coded duration.
 ANIM_MS = 360
+#: The point of a flight at which the hosted face and the stage header swap (and a closing card drops its
+#: body). Near the end on purpose: the wide stage picture/body stays until the card has almost arrived, and
+#: an opening card keeps its face until it has almost become the stage (owner, 2026-12-05).
+HANDOVER_AT = 0.85
 MOTION_MIN_MS = 320
 MOTION_MAX_MS = 400
 
@@ -491,21 +495,28 @@ class DeckTile(QWidget):
         """
         if self._state == "open":
             return                       # the open path owns its own visibility (the host focuses the panel)
-        shown = self.painted().header >= 0.5
+        shown = self._morph < HANDOVER_AT
         if self._panel is not None and self._panel.isVisible() != shown:
             self._panel.setVisible(shown)
         if self._scroll is not None and self._scroll.isVisible() != shown:
             self._scroll.setVisible(shown)
 
-    def _sync_picture_visibility(self) -> None:
-        """Which hosted picture is on screen - decided by the BLEND, not by the state.
+    def _handover_shows_header(self) -> bool:
+        """True while the STAGE header is the picture on screen, for the current direction.
 
-        The face and the stage header are different widgets, so they cannot fade into each other; they swap at the
-        middle of the blend instead of on frame 0. Decided by `_state` the swap happened instantly, which read as
-        "on close the picture turns into a button in the first frame" (owner, 2026-12-05); the band is painted with
-        `painted().header`, so the picture follows the same rule at the halfway point.
+        The face and the stage header are different widgets, so they cannot fade into each other - one is shown and
+        the other hidden. The swap happens at the very END of the flight, in both directions (owner, 2026-12-05:
+        first "not on frame 0, somewhere in the middle", then "лучше всё же подмену не на середине а под самый
+        конец"): a closing card keeps its wide stage picture until it has almost arrived, and an opening card keeps
+        its face until it has almost become the stage.
         """
-        header_shown = self.painted().header >= 0.5
+        if self._state == "open":
+            return self._morph >= HANDOVER_AT
+        return self._morph < HANDOVER_AT
+
+    def _sync_picture_visibility(self) -> None:
+        """One of the two hosted pictures is on screen; the swap is the last thing the flight does."""
+        header_shown = self._handover_shows_header()
         if self._face_picture is not None:
             self._face_picture.setVisible(not header_shown)
         if self._header_picture is not None:
