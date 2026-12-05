@@ -579,7 +579,18 @@ class DeckTile(QWidget):
         return QRegion(path.toFillPolygon().toPolygon())
 
     def _clip_picture(self, widget: QWidget, radius: int) -> None:
-        """Cut *widget* to its own rounded slot; called wherever the slot is re-placed or the scale changes."""
+        """Cut *widget* to its own rounded slot; called wherever the slot is re-placed or the scale changes.
+
+        A `QWidget` mask is a 1-BIT region: it cuts the arc into hard steps. A host preview that paints its own
+        rounded plate with an antialiased path (`paints_own_corners`) keeps that edge - masking it again threw the
+        antialiasing away and the owner saw jagged corners on every preview (2026-12-05). BlinkTable's shelf solved
+        the same problem the same way (`ui/widgets/shelf/corner_cover.py`: "no binary mask"). A host widget that
+        does not paint its own corners still gets the mask.
+        """
+        if getattr(widget, "paints_own_corners", False):
+            if not widget.mask().isEmpty():
+                widget.clearMask()
+            return
         region = self._rounded_region(widget.rect(), radius)
         if widget.mask() != region:
             widget.setMask(region)
@@ -797,39 +808,22 @@ class DeckTile(QWidget):
     morph = Property(float, _morph_value, setMorph)
 
     def _apply_blend_mask(self) -> None:
-        """Clip the tile's CHILDREN to the card's rounded frame while the box is between two states.
+        """Clip the CHILD that can overflow, never the card itself, while the box is between two states.
 
-        A hosted panel is laid out ONCE at the destination box (R20), so mid-flight it is larger than the card. Qt
-        clips a child to its parent's RECTANGLE, which leaves a straight cut across the rounded border - the owner
-        saw it on 2026-12-05 ("справа-снизу прямоугольный угол, а в остальных местах перекрывает обводку"). A child
-        is clipped by the parent's MASK as well, so the card masks itself to the rounded region of its CURRENT box
-        for the duration of the blend and drops the mask when it settles (a settled card's children fit it).
+        A hosted panel is laid out ONCE at the destination box (R20), so mid-flight it is larger than the card and
+        Qt would cut it with a straight edge across the rounded frame. The overflowing child is the body scroller, so
+        IT carries the inner region (one pixel inside the frame, radius - 1). The card itself is NOT masked: a
+        `QWidget` mask is a 1-bit region, and masking the tile cut its antialiased shell corners into steps - what
+        the owner saw as "no antialiasing" on the cards (2026-12-05). BlinkTable rejects the binary mask for the
+        same reason (`ui/widgets/shelf/corner_cover.py`).
         """
         if 0.0 < self._morph < 1.0:
-            radius = int(round(self.painted_radius()))
-            self.setMask(self._rounded_region(self.rect(), radius))
-            # The ring is ONE pixel inside the outer path (`paintEvent`), and the widget's own mask cannot exclude
-            # it without clipping the ring itself. The overflowing child is the body scroller (the host panel is
-            # laid out at its FINAL box, larger than the card mid-flight), so it gets the INNER region: clipped to
-            # the outer one it painted over the border until the animation ended (owner, 2026-12-05).
             if self._scroll is not None:
+                radius = int(round(self.painted_radius()))
                 inner = self._rounded_region(self.rect().adjusted(1, 1, -1, -1), max(0, radius - 1))
                 self._scroll.setMask(inner.translated(-self._scroll.x(), -self._scroll.y()))
-        else:
-            if self.mask() is not None:
-                self.clearMask()
-            if self._scroll is not None and self._scroll.mask() is not None:
-                self._scroll.clearMask()
-
-    def flight_report(self) -> tuple[int, float]:
-        """(blend ticks painted, wall milliseconds between the first and the last of them) - for a host's trace.
-
-        A 60 Hz frame ticks every ~16.7 ms: 18 ticks over ~300 ms is a smooth flight, 10 ticks over the same 300 ms
-        is the same duration with a third of the frames painted (the eye reads that as "faster" or "skipping").
-        """
-        if self._flight_t0 is None or self._flight_last is None:
-            return self._morph_ticks, 0.0
-        return self._morph_ticks, (self._flight_last - self._flight_t0) * 1000.0
+        elif self._scroll is not None and self._scroll.mask() is not None:
+            self._scroll.clearMask()
 
     def begin_paint_blend(self) -> None:
         """Freeze the look the tile has RIGHT NOW as the start of the next blend.

@@ -629,19 +629,19 @@ def test_a_resize_after_the_flight_started_places_at_once(qtbot):
 def test_the_growing_card_clips_its_children_to_its_rounded_frame(qtbot):
     """A hosted panel is laid out at the destination box, so mid-flight it is larger than the card.
 
-    Qt clips a child to its parent's RECTANGLE - a straight cut across the rounded border (owner, 2026-12-05:
-    "справа-снизу прямоугольный угол, а в остальных местах перекрывает обводку"). The tile masks itself to the
-    rounded region of its CURRENT box for the flight and drops the mask when it settles.
+    The CARD is not masked: a QWidget mask is a 1-bit region and cut its antialiased shell corners into steps
+    (owner, 2026-12-05). The overflowing child - the body scroller - carries the rounded region instead, and drops
+    it when the card settles.
     """
     deck = _animated_deck(qtbot, 3)
-    deck.open("t0")
     tile = deck.tile("t0")
+    tile.set_panel(QWidget())
+    deck.open("t0")
     qtbot.waitUntil(lambda: 0.0 < tile.morph < 1.0, timeout=2000)
-    mask = tile.mask()
-    assert not mask.isEmpty(), "a card between two boxes masks itself: its children do not fit it yet"
-    assert mask.boundingRect() == tile.rect(), "the mask follows the card's CURRENT box, not the destination"
+    assert tile.mask().isEmpty(), "the card keeps its antialiased corners: no binary mask on the tile"
+    assert not tile._scroll.mask().isEmpty(), "the scroller is clipped to the card's rounded frame"
     qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=2500)
-    assert tile.mask().isEmpty(), "a settled card carries no mask (its children fit it)"
+    assert tile._scroll.mask().isEmpty(), "a settled card carries no mask (its children fit it)"
 
 
 def test_the_open_stage_is_the_topmost_tile(qtbot):
@@ -1055,7 +1055,7 @@ def test_the_mid_flight_clip_stops_at_the_border_ring(qtbot):
     deck.open("t0")
     qtbot.waitUntil(lambda: 0.0 < tile.morph < 1.0, timeout=2000)
 
-    assert not tile.mask().isEmpty(), "the card masks its own rounded frame"
+    assert tile.mask().isEmpty(), "the card itself is never masked - its corners stay antialiased"
     scroll = tile._scroll
     assert scroll is not None, "a card with a panel owns a body scroller"
     assert not scroll.mask().isEmpty(), "and the scroller is clipped too - the ring is one pixel wide"
