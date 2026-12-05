@@ -399,29 +399,43 @@ def test_easing_depends_on_the_direction(qtbot):
         f"a close that eases OUT reads as if the card were still opening: {closing}")
 
 
-def test_a_resize_during_the_flight_retargets_instead_of_snapping(qtbot):
-    """The page reflows while a card opens (its own height change, and on some widths the scrollbar).
+def test_a_resize_before_the_first_frame_retargets_instead_of_killing_the_transition(qtbot):
+    """The page reflows in the same event turn as the open (its own height change, and on some widths the scrollbar).
 
     That resize used to call `_relayout(animate=False)`, which placed every tile at its target: the FIRST open of a
-    card arrived with no animation at all while every later open played (owner, 2026-12-05). A resize that lands
-    while the clock runs retargets from where the tiles are.
+    card arrived with no animation at all while every later open played (owner, 2026-12-05). Before the flight has
+    drawn a frame there is nothing to snap, so the deck retargets; a later, interactive resize (a splitter drag)
+    still places at once, because the layout must follow the pointer.
     """
     deck = _animated_deck(qtbot, 3)
     deck.resize(760, deck.sizeHint().height())
     deck.show()
     qtbot.waitExposed(deck)
     deck.open("t0")
-    qtbot.waitUntil(deck.isAnimating, timeout=1500)
     tile = deck.tile("t0")
-    assert tile.geometry() != deck.target_rects()["t0"], "the card is genuinely mid-flight"
+    assert deck.isAnimating(), "the open started a clock"
+    assert tile.geometry() != deck.target_rects()["t0"], "the card is still at its grid box: no frame drawn yet"
 
-    deck.resize(deck.width() - 40, deck.height())      # an outside resize, as the page's reflow does
+    deck.resize(deck.width() - 40, deck.height())      # the page reflow, delivered before the first tick
     qtbot.wait(20)
-    assert deck.isAnimating(), "a resize must retarget a running transition, not end it"
-    assert tile.geometry() != deck.target_rects()["t0"], "the card snapped to its target on the resize"
-
+    assert deck.isAnimating(), "a resize before the first frame must retarget, not end the transition"
     qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=2500)
-    assert tile.geometry() == deck.target_rects()["t0"], "the retarget still lands on the new box"
+    assert tile.geometry() == deck.target_rects()["t0"], "the retarget lands on the box the deck has now"
+
+
+def test_a_resize_after_the_flight_started_places_at_once(qtbot):
+    """An interactive resize (a splitter drag) must move the cards WITH the pointer, not animate behind it."""
+    deck = _animated_deck(qtbot, 3)
+    deck.resize(760, deck.sizeHint().height())
+    deck.show()
+    qtbot.waitExposed(deck)
+    deck.open("t0")
+    tile = deck.tile("t0")
+    qtbot.waitUntil(lambda: deck._tile_anims["t0"].currentTime() > 0, timeout=1500)
+    deck.resize(deck.width() - 40, deck.height())
+    qtbot.wait(10)
+    assert not deck.isAnimating(), "a resize after the first frame places at once"
+    assert tile.geometry() == deck.target_rects()["t0"]
 
 
 def test_the_growing_card_clips_its_children_to_its_rounded_frame(qtbot):

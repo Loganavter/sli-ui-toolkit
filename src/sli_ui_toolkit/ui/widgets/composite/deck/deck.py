@@ -1572,15 +1572,17 @@ class TileDeck(QWidget):
 
     def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API
         super().resizeEvent(event)
-        # An IDLE resize is not a transition: place everything at its target, no frames. A resize that lands while
-        # the cards are still flying (the page reflowed when the deck's own height changed - the first open of a card
-        # does exactly that, and on some window widths it also toggles the page's scrollbar and the deck's width)
-        # must RETARGET from where the tiles are, never snap: snapping here was why the first open of a card
-        # sometimes arrived with no animation at all while every later open played (owner, 2026-12-05). The guard
-        # still breaks the `setFixedHeight -> resizeEvent -> relayout` cycle.
+        # A resize is placed at once (no frames): the layout must follow the pointer, and an idle resize has no
+        # transition to keep. ONE case is the exception: a resize that lands BEFORE the flight has drawn a single
+        # frame. The deck's own height change at the first open of a card reflows the page, and on some window widths
+        # that toggles the page's scrollbar and the deck's width - that resize arrived in the same event turn as
+        # `open()`, and placing at once killed the transition before its first frame, which is why the FIRST open of
+        # a card sometimes arrived with no animation while every later open played (owner, 2026-12-05). Before the
+        # first frame there is nothing to snap: retarget from where the tiles are.
         if self._place_guard:
             return
-        self._relayout(animate=self.isAnimating())
+        running = [a for a in self._tile_anims.values() if a.state() == QPropertyAnimation.State.Running]
+        self._relayout(animate=bool(running) and all(a.currentTime() == 0 for a in running))
 
     # -- input during the flight ----------------------------------------------------------------------
 
