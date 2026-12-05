@@ -209,7 +209,8 @@ def _animated_deck(qtbot, count: int = 3, width: int = 900) -> TileDeck:
 def test_the_motion_uses_the_reference_curve_and_a_clamped_duration(qtbot):
     deck = _animated_deck(qtbot, 3)
     deck.open("t0")
-    anim = deck._tile_anims["t0"]
+    qtbot.waitUntil(deck.isAnimating, timeout=1500)
+    anim = deck._transition_anim
 
     if hasattr(QEasingCurve, "fromCubicBezier"):
         reference = QEasingCurve.fromCubicBezier(QPointF(0.22, 1), QPointF(0.36, 1))
@@ -252,32 +253,32 @@ def test_morph_is_a_painted_float_property(qtbot):
     assert blank != full, "morph changes what the tile paints, not just a stored number"
 
 
-def test_morph_is_animated_alongside_the_geometry(qtbot):
+def test_the_transition_animates_one_deck_scalar(qtbot):
+    """The deck owns ONE clock: the paint progress. Tiles never animate their own geometry or morph."""
     deck = _animated_deck(qtbot, 3)
     deck.open("t0")
-    tile = deck.tile("t0")
 
-    qtbot.waitUntil(lambda: 0.0 < tile.morph < 1.0, timeout=1500)
-    assert deck.isAnimating(), "the frame animation is still running"
-    qtbot.wait(400)
-    assert tile.morph == pytest.approx(1.0), "a settled tile shows all its content"
+    qtbot.waitUntil(lambda: 0.0 < deck.transitionProgress() < 1.0, timeout=1500)
+    assert deck.isAnimating(), "the transition's clock is still running"
+    assert all(tile.morph == pytest.approx(1.0) for tile in deck.tiles()), (
+        "the live tree is always settled; the transition paints a grabbed snapshot")
+    qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=2000)
+    assert deck.transitionProgress() == pytest.approx(1.0)
 
 
-def test_a_mid_flight_retarget_starts_from_the_current_geometry(qtbot):
-    """`setEndValue` alone re-interpolates from creation's start and jumps; stop + start=current does not."""
+def test_a_mid_flight_retarget_continues_the_progress_scalar(qtbot):
+    """A second click mid-flight is `change(to)`: the scalar continues, it never restarts from 0."""
     deck = _animated_deck(qtbot, 3)
     deck.open("t0")
-    tile = deck.tile("t0")
-    anim = deck._tile_anims["t0"]
-    original_start = anim.startValue()
-    assert original_start is not None, "the tile's animation carries an explicit 'start = current' value"
+    qtbot.waitUntil(lambda: deck.transitionProgress() > 0.15, timeout=1500)
+    current = deck.transitionProgress()
 
-    qtbot.waitUntil(lambda: tile.geometry() != original_start, timeout=1500)
-    current = QRect(tile.geometry())
-    assert current != QRect(original_start), "the tile is genuinely mid-flight"
-    deck.open("t1")                       # retargets t0 from the stage toward the rail
+    deck.open("t1")
 
-    assert QRect(anim.startValue()) == current, "the retarget continues from where the tile IS"
+    assert deck.transitionProgress() >= current, "the retarget never resets progress to 0"
+    qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=2000)
+    assert deck.current() == "t1"
+    assert deck.tile("t1").geometry() == deck.target_rects()["t1"]
 
 
 def test_the_panel_keeps_its_final_box_while_the_frame_grows(qtbot):
