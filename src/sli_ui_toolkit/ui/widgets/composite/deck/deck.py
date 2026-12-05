@@ -14,9 +14,14 @@ from the two things Qt does have:
   so there is no third "in between" state to get stuck in.
 
 What it deliberately does NOT do: SCALE a tile's CONTENT. The reference scales a DOM node; a Qt widget is painted at
-its own size, and scaling a form would scale its font hinting into mush. Instead a `morph` property paints the face's
-icon scale and label alpha while the frame grows - the content fades in, it is never scaled or swapped, and every
-control stays legible at every moment. Painted alpha means no `QGraphicsOpacityEffect` offscreen pass per frame.
+its own size, and scaling a form would scale its font hinting into mush. Instead ONE scalar - the tile's `morph` -
+paints the face's icon scale, the name block's alpha, the plate radius and the stage band while the box grows: the
+content fades and re-corners in place, it is never scaled or swapped, and every control stays legible at every
+moment. Painted alpha means no `QGraphicsOpacityEffect` offscreen pass per frame. `morph` is derived from the tile's
+own geometry animation, so a tile has exactly one clock and frame 0 paints exactly what the frame before it painted.
+
+Hosted children (a preview, the stage panel) are placed ONCE per transition, at the box they will occupy when the
+frame arrives; the moving card clips them (`kcollapsiblegroupbox.cpp` pins the layout to the target height and clips).
 
 API (a host builds tiles, then listens):
 
@@ -40,7 +45,7 @@ the stage cap scrolls inside a frame-less `OverlayScrollArea` instead of being c
 
 from __future__ import annotations
 
-from typing import cast
+from typing import NamedTuple, cast
 
 from PySide6.QtCore import (Property, QEasingCurve, QEvent, QLineF, QPointF, QPropertyAnimation, QRect, QRectF,
                             QSize, Qt, QTimer, Signal)
@@ -124,15 +129,66 @@ MOTION_MIN_MS = 320
 MOTION_MAX_MS = 400
 
 
-def _motion_curve() -> QEasingCurve:
-    """The mockup's cubic-bezier(.22, 1, .36, 1); OutQuint where PySide6 predates 6.12.
+def _motion_curve(*, opening: bool = True) -> QEasingCurve:
+    """The curve for one direction: the mockup's cubic-bezier(.22, 1, .36, 1) growing, `InCubic` shrinking.
 
-    The bezier's end point must stay exactly (1, 1) or Qt warns and falls back to linear.
+    Direction-dependent easing is a deliberate choice, not one curve for both ways (R11, Plasma `panelview.cpp`
+    1756-1759): an opening card decelerates into place, a closing one accelerates out of the stage and stops
+    dead on the grid - the same read a `QStateMachine` back-out gives without overshooting the target box.
+
+    The bezier's end point must stay exactly (1, 1) or Qt warns and falls back to linear. `OutQuint` where
+    PySide6 predates 6.12's static factory.
     """
+    if not opening:
+        return QEasingCurve(QEasingCurve.Type.InCubic)
     if hasattr(QEasingCurve, "fromCubicBezier"):
         # PySide6-stubs predates 6.12's static factory; the runtime has it (guarded by hasattr above).
         return QEasingCurve.fromCubicBezier(QPointF(0.22, 1.0), QPointF(0.36, 1.0))  # type: ignore[attr-defined]
     return QEasingCurve(QEasingCurve.Type.OutQuint)
+
+
+class _PaintForm(NamedTuple):
+    """One tile's painted state as SCALARS - the painter never reads a `_state` flag (R7, R12).
+
+    `morph` blends two of these (the look the tile had when the transition started, and the form of its
+    destination state), so every painted number is a function of the one scalar: the frame moves and the
+    radius, the name block, the face content, the stage band and the mini layout move with it.
+
+    * `name`   - name/detail block alpha (1 on a grid card, 0 on a mini and on the stage)
+    * `face`   - face content alpha (plate, picture placeholder, accent wash)
+    * `header` - stage band + header content alpha
+    * `mini`   - 0 = grid card layout, 1 = rail mini layout (the face slot fills the box, no name strip)
+    """
+
+    name: float
+    face: float
+    header: float
+    mini: float
+
+
+#: The painted form of each resting state. `open` keeps the grid radius (a stage is a 24 px card, not a mini).
+_GRID_FORM = _PaintForm(name=1.0, face=1.0, header=0.0, mini=0.0)
+_MINI_FORM = _PaintForm(name=0.0, face=1.0, header=0.0, mini=1.0)
+_OPEN_FORM = _PaintForm(name=0.0, face=0.0, header=1.0, mini=0.0)
+_FORM_BY_STATE = {"grid": _GRID_FORM, "mini": _MINI_FORM, "open": _OPEN_FORM}
+#: A tile nothing has been shown on yet: morph 0 paints this, so `morph` still gates content on a fresh tile.
+_BLANK_FORM = _PaintForm(name=0.0, face=0.0, header=0.0, mini=0.0)
+
+
+def _blend_form(start: _PaintForm, end: _PaintForm, fraction: float) -> _PaintForm:
+    """`start` -> `end` at *fraction*, clamped; the one place a painted scalar is derived from `morph`."""
+    f = max(0.0, min(1.0, float(fraction)))
+    return _PaintForm(*(a + (b - a) * f for a, b in zip(start, end)))
+
+
+def _blend_rect(start: QRect, end: QRect, fraction: float) -> QRect:
+    """Both corners blend, so a slot grows/shrinks toward the box it will occupy instead of jumping."""
+    f = max(0.0, min(1.0, float(fraction)))
+    left = int(round(start.left() + (end.left() - start.left()) * f))
+    top = int(round(start.top() + (end.top() - start.top()) * f))
+    width = int(round(start.width() + (end.width() - start.width()) * f))
+    height = int(round(start.height() + (end.height() - start.height()) * f))
+    return QRect(left, top, max(0, width), max(0, height))
 
 
 def _tint(surface: QColor, accent: QColor, fraction: float) -> QColor:
@@ -166,9 +222,6 @@ class DeckTile(QWidget):
     #: while the card is pointed at (owner, 2026-12-04).
     hovered_changed = Signal(bool)
 
-    RADIUS = TILE_RADIUS
-    MINI_RADIUS = 16
-
     def __init__(self, tile_id: str, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._id = str(tile_id)
@@ -187,9 +240,14 @@ class DeckTile(QWidget):
         #: The box the deck is animating this tile toward. The panel is laid out against THIS (once), never
         #: against an intermediate frame - otherwise a form re-wraps its text on every tick.
         self._final_geometry: QRect | None = None
-        #: Painted content progress (0 = hidden, 1 = fully shown), animated alongside `geometry`.
+        #: The look the tile has when a transition starts; `morph` blends from it to `_state`'s own form. Painted
+        #: state is therefore a function of ONE scalar, and frame 0 paints exactly what frame -1 painted (R12).
+        self._paint_from: _PaintForm = _BLANK_FORM
         self._morph = 1.0
         self._hover = False
+        #: True while a press landed during a transition: its release is swallowed too, so a press-before/settle-
+        #: after pair cannot activate a tile the pointer started on mid-flight (R21).
+        self._press_gated = False
         #: Ring modality: set by focusInEvent through the shared resolver, never by a literal (mouse focus must not
         #: light a ring on a card). The tile paints its own ring with `paint_focus_ring`, the same helper Slider and
         #: Switch use — there is no second ring implementation here.
@@ -435,11 +493,13 @@ class DeckTile(QWidget):
         return self._morph
 
     def setMorph(self, value: float) -> None:  # noqa: N802 - a Qt-style property setter
-        """Painted content progress, clamped to [0, 1].
+        """Blend progress toward the destination form, clamped to [0, 1].
 
-        It is a real Qt property so `QPropertyAnimation(tile, b"morph")` can drive it. No `QGraphicsOpacityEffect`:
-        that would render the whole panel subtree to an offscreen pixmap on every frame (Qt Creator and
-        KMessageWidget both paint opacity themselves for this reason).
+        It is a real Qt property (a host or a test may drive it) but the DECK derives it from the geometry
+        animation's own clock, so there is one running animation per tile (R1, R8): the box and everything
+        painted inside it are the same scalar. No `QGraphicsOpacityEffect`: that would render the whole panel
+        subtree to an offscreen pixmap on every frame (Qt Creator and KMessageWidget both paint opacity
+        themselves for this reason).
         """
         value = max(0.0, min(1.0, float(value)))
         if value == self._morph:
@@ -449,9 +509,52 @@ class DeckTile(QWidget):
 
     morph = Property(float, _morph_value, setMorph)
 
+    def begin_paint_blend(self) -> None:
+        """Freeze the look the tile has RIGHT NOW as the start of the next blend.
+
+        Called by the deck once per transition, before the state flips. Nothing discrete happens at t = 0
+        (R12): the frame, the radius, the name block and the face content are all still the old form on the
+        first frame, because `morph` restarts at 0 pointing at that very look. A retarget captures the
+        MID-flight blend, so a second click continues from what is on screen instead of snapping back to the
+        previous resting form.
+        """
+        self._paint_from = self.painted()
+        self._morph = 0.0
+
+    def painted(self) -> _PaintForm:
+        """The scalars the painter uses: `_paint_from` blended toward `_state`'s form by `morph` (R7)."""
+        return _blend_form(self._paint_from, _FORM_BY_STATE[self._state], self._morph)
+
+    def painted_radius(self) -> float:
+        """The corner radius actually painted, in widget px: the grid plate shrunk to the mini plate (R7/R12).
+
+        A state flag used to pick 24 or 16 at frame 0, so a tile that was still a full card painted a mini
+        corner while its box had not moved yet (owner: "огромные скачки интерфейса"). The radius now rides the
+        same blend as the box, so it is 24 on the first frame and reaches 16 only when the tile HAS arrived at
+        the rail.
+        """
+        grid, mini = float(scaled_px(TILE_RADIUS)), float(scaled_px(MINI_RADIUS))
+        return grid + (mini - grid) * self.painted().mini
+
+    def name_alpha(self) -> float:
+        """The name/detail block's alpha - 1 on a grid card, 0 on a mini and on the stage, blended in between.
+
+        Painted for EVERY state instead of dropped when the tile stops being a grid card: a neighbour that
+        becomes a mini dissolves its name while it shrinks, and the card being closed brings it back on the
+        inverse path, so no name disappears on frame 0.
+        """
+        return self.painted().name
+
     # -- state ---------------------------------------------------------------------------------------
 
     def _set_state(self, state: str) -> None:
+        """Flip the tile's HIT-TEST/NAVIGATION state; it never decides what the tile paints (R7, R12).
+
+        `_state` still means what it always meant - `mouseReleaseEvent`, `nav_rows`, the picture slots' visible
+        member - but every painted number comes from `painted()`/`painted_radius()`. Placement is NOT done
+        here: `set_final_geometry` follows on the same pass and places the hosted children once, against the
+        destination box (R20).
+        """
         if state == self._state:
             return
         self._state = state
@@ -461,10 +564,7 @@ class DeckTile(QWidget):
         if self._scroll is not None:
             self._scroll.setVisible(state == "open")
         self._close.setVisible(state == "open")
-        self._place_close()
-        self._place_pictures()
         self._sync_picture_visibility()
-        self._place_panel()
         self.update()
 
     # -- geometry ------------------------------------------------------------------------------------
@@ -474,19 +574,19 @@ class DeckTile(QWidget):
         return scaled_px(HEADER_PICTURE_H) + 2 * scaled_px(HEADER_PAD_Y)
 
     def face_picture_rect(self) -> QRect:
-        """The picture slot on a face, in tile coordinates (name/detail own the strip below it).
+        """The picture slot on a face, in tile coordinates, at the box the card is HEADING FOR.
 
-        Resolved against the LIVE `rect()`, the same box `paintEvent` draws the slot plate in: a hosted picture must
-        ride the frame it lives in. Placing it against the FINAL (open) box instead left the child wider than an
-        animating card, so the card cut the picture's right/bottom edge while the left pad stayed visible (owner,
-        2026-12-05: "справа кропнуто, а слева нет" on a freshly opened card; the rail cards were exact because a
-        closed deck animates nothing).
+        Resolved against the destination box (`_box()`) and the destination layout, not the live `rect()`: a
+        hosted preview is placed ONCE per transition, at the slot it will occupy when the frame arrives (R20). A
+        tile that grows therefore grows over a preview that is already the incoming layout, and a tile that
+        shrinks closes onto the mini slot it will have, so the child never has to be re-placed mid-flight - the
+        per-frame `setGeometry`/`setMask` storm was exactly the cost this replaces.
         """
-        return self._face_parts(self.rect())[0]
+        return self._face_parts(self._box(), _FORM_BY_STATE[self._state].mini)[0]
 
     def face_name_rect(self) -> QRect:
         """The bottom name strip - the mockup puts the caption under the picture, not over it."""
-        return self._face_parts(self.rect())[1]
+        return self._face_parts(self.rect(), self.painted().mini)[1]
 
     def header_picture_rect(self) -> QRect:
         """The 128x80 preview slot inside the stage header, in tile coordinates."""
@@ -503,12 +603,12 @@ class DeckTile(QWidget):
                      max(0, box.height() - top - 2 * pad))
 
     def _box(self) -> QRect:
-        """The final SIZE in TILE coordinates, for the one slot laid out ONCE against the target box.
+        """The final SIZE in TILE coordinates, for every slot laid out ONCE against the target box.
 
-        Only `body_rect()` (the host panel and its scroller) uses it: a form re-wraps its text at every intermediate
-        width, so the panel is measured at the box it will occupy and the growing frame merely clips it. The picture
-        slots use the LIVE `rect()` instead - a preview that outran a shrinking frame read as a crop (see
-        `face_picture_rect`).
+        The host panel and its scroller use it (a form re-wraps its text at every intermediate width, so it is
+        measured at the box it will occupy and the growing frame merely clips it), and so do the hosted picture
+        slots (`face_picture_rect`): a preview placed at the box the card is heading for needs no per-frame
+        placement, and the moving card clips it (R20).
 
         NOT the deck-space `_final_geometry`: the slot it produces is handed to `setGeometry` on CHILD widgets,
         whose coordinates are local to this tile. Returning the deck-space box put every tile's preview at its
@@ -519,20 +619,20 @@ class DeckTile(QWidget):
             return QRect(0, 0, self._final_geometry.width(), self._final_geometry.height())
         return QRect(self.rect())
 
-    def _face_parts(self, box: QRect) -> tuple[QRect, QRect, QRect]:
-        """(picture slot, name strip, detail strip) for the face at *box*.
+    def _face_parts(self, box: QRect, mini: float = 0.0) -> tuple[QRect, QRect, QRect]:
+        """(picture slot, name strip, detail strip) for the face at *box*, blended to the mini layout by *mini*.
 
         The slot is SQUARE and its side is the face's inner width, unless the box is too short to hold the slot and
         the name strip - then the height is the limit and the square shrinks with it. Anchoring the name block below
         the slot (instead of growing the slot up from the card's bottom) is what keeps a 1:1 preview whole: the old
         bottom-anchored name strip left a 174x156 slot, and a square loop covered it with ~10 px cut off each edge
         (owner, 2026-12-05: "по высоте немного квадратные гифки не влазят, где-то на пикселей 8 обрезается").
+
+        `mini` is the painted blend's mini-ness (0 = grid card, 1 = rail mini): a tile entering the rail grows its
+        slot onto the whole plate while the name block shrinks away, and the same path runs backwards when the
+        deck closes. It comes from `painted()`, never from `_state` (R7).
         """
         px, pt = scaled_px(FACE_PAD_X), scaled_px(FACE_PAD_TOP)
-        if self._state == "mini":
-            slot = QRect(box.left() + px, box.top() + pt,
-                         max(0, box.width() - 2 * px), max(0, box.height() - 2 * pt))
-            return slot, QRect(), QRect()
         pb, gap = scaled_px(FACE_PAD_BOTTOM), scaled_px(FACE_GAP)
         name_h = QFontMetrics(self._name_font).height()
         dfm = QFontMetrics(self._detail_font)
@@ -546,20 +646,48 @@ class DeckTile(QWidget):
         name_rect = QRect(box.left() + px, block_top, side, name_h)
         detail_rect = (QRect(name_rect.left(), name_rect.bottom() + 1 + line_gap, name_rect.width(), detail_h)
                        if detail_h else QRect())
-        return slot, name_rect, detail_rect
+        if mini <= 0.0:
+            return slot, name_rect, detail_rect
+        # A mini's picture fills its plate; there is no name strip to reserve a bottom band.
+        full = QRect(box.left() + px, box.top() + pt,
+                     max(0, box.width() - 2 * px), max(0, box.height() - 2 * pt))
+        if mini >= 1.0:
+            return full, QRect(), QRect()
+        shrink = 1.0 - mini
+        faded_detail = (QRect(detail_rect.left(), detail_rect.top(), detail_rect.width(),
+                              int(round(detail_rect.height() * shrink)))
+                        if not detail_rect.isEmpty() else QRect())
+        return (_blend_rect(slot, full, mini),
+                QRect(name_rect.left(), name_rect.top(), name_rect.width(),
+                      int(round(name_rect.height() * shrink))),
+                faded_detail)
 
     def set_final_geometry(self, rect: QRect) -> None:
-        """The box this tile is heading for; called once per transition by the deck, before the animation.
+        """The box this tile is heading for; called once per transition by the deck, before the clock starts.
 
-        The PANEL is positioned against THIS box: while the frame grows, Qt clips the panel to the tile, so the form
-        is REVEALED instead of re-laid out at every intermediate width. The picture slots are re-placed against the
-        box the frame has right now (`_place_pictures`), so a preview can never outrun its card.
+        Everything hosted is positioned against THIS box, once: the panel at the final body, the close control at
+        the final header edge, the previews at the slots they will occupy when the frame arrives. The growing (or
+        shrinking) tile then simply CLIPS them - the KDE pattern (`kcollapsiblegroupbox.cpp:284-291` pins the
+        layout to the target height and lets the container clip). Nothing is re-placed on an intermediate frame
+        (R20), which is what made every tick of the old model write ~3 child geometries and ~4 masks.
         """
         self._final_geometry = QRect(rect)
         self._place_panel()
         self._place_close()
-        self._place_pictures()
+        if self._deck_is_animating():
+            # A mid-flight retarget (the host filled its panel inside `opened`, so the stage box moved): the
+            # destination changed, but a hosted child is still never written while the clock runs (R20). The idle
+            # pass after the wave slots it at the box that landed.
+            deck = self.parentWidget()
+            if isinstance(deck, TileDeck):
+                deck._place_when_idle()
+        else:
+            self._place_pictures()
         self.update()
+
+    def final_geometry(self) -> QRect | None:
+        """The box this tile is heading for (None before the first transition), in the DECK's coordinates."""
+        return QRect(self._final_geometry) if self._final_geometry is not None else None
 
     def _place_close(self) -> None:
         pad = scaled_px(HEADER_PAD_X)
@@ -593,14 +721,13 @@ class DeckTile(QWidget):
         return widget
 
     def _place_pictures(self) -> None:
-        """Slot every hosted picture against the card's CURRENT box and rebuild its rounded mask.
+        """Slot every hosted picture at its DESTINATION slot and rebuild its rounded mask.
 
-        Runs on every resize (each animation frame), on `set_final_geometry`, on a metrics change, and again when the
-        geometry SETTLES - the deck's animation `finished` and the deferred stage re-measure both call it. The settle
-        pass is the load-bearing one: a card that ends somewhere other than the box it was first placed for (a
-        re-measured panel, a retarget, a host that fills its panel in `opened`) must not leave the picture behind on
-        the old slot. Placement and mask are rebuilt in ONE pass - `_clip_picture` is inside it - because a child
-        masked to the previous slot paints square corners over the new one.
+        Runs on a real box change only: the deck's `set_final_geometry` (once, before the clock), the animation's
+        `finished` (the settle), a metrics change, and when a host hands a new preview over. An intermediate
+        animation frame never calls it - `resizeEvent` does not - so the `resizeEvent` cascade that used to write
+        ~40 `setGeometry` and ~165 `setMask` calls per transition is gone (R20). The mask is rebuilt in the same
+        pass as the placement because a child masked to the previous slot paints square corners over the new one.
         """
         self._place_face_picture()
         self._place_header_picture()
@@ -623,12 +750,9 @@ class DeckTile(QWidget):
 
     def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API
         super().resizeEvent(event)
-        # NOT `_place_panel()`: an animation frame is a resize, and the panel must keep its final box through it.
-        # The deck calls `set_final_geometry` for the real targets (including an outside resize of the deck).
-        # The PICTURES do follow the frame: a hosted preview is placed against the box the card has right now, so a
-        # card that is still growing never cuts its picture's right/bottom edge.
-        self._place_close()
-        self._place_pictures()
+        # An animation frame IS a resize, and NOTHING is re-placed here (R20): the panel, the close control and
+        # the hosted previews are pinned to the destination box once per transition, and this growing/shrinking
+        # tile clips them (the KDE pattern). Re-placing from here was the per-frame child write storm.
 
     # -- input ---------------------------------------------------------------------------------------
 
@@ -671,10 +795,37 @@ class DeckTile(QWidget):
         self.update()
         super().focusOutEvent(event)
 
+    def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt API
+        """The pointer is gated for the flight, the keyboard is not (R21, R22).
+
+        A press during a transition is swallowed here, at the animated surface itself: the deck stays enabled
+        and focusable, so a host that focuses and measures the panel inside its `opened` handler keeps working,
+        and a navigation key still moves focus exactly where it would after the flight. Only the pointer would
+        act on a frame that is not where it will be.
+        """
+        if event.button() == Qt.MouseButton.LeftButton and self._deck_is_animating():
+            self._press_gated = True
+            event.accept()
+            return
+        self._press_gated = False
+        super().mousePressEvent(event)
+
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802 - Qt API
+        gated, self._press_gated = self._press_gated, False
+        if event.button() == Qt.MouseButton.LeftButton and (gated or self._deck_is_animating()):
+            # A click mid-flight changes nothing: the frame is on its way somewhere, so acting on it would
+            # toggle a SECOND card from a rectangle that is already leaving (R14, R21). The release is swallowed
+            # even when the flight ended between press and release (`gated`), so a press that started mid-flight
+            # cannot activate on landing either.
+            event.accept()
+            return
         if event.button() == Qt.MouseButton.LeftButton and self._state != "open" and self.rect().contains(event.position().toPoint()):
             self.activated.emit(self._id)
         super().mouseReleaseEvent(event)
+
+    def _deck_is_animating(self) -> bool:
+        deck = self.parentWidget()
+        return isinstance(deck, TileDeck) and deck.isAnimating()
 
     def keyPressEvent(self, event) -> None:  # noqa: N802 - Qt API
         key = event.key()
@@ -708,7 +859,10 @@ class DeckTile(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         width, height = self.width(), self.height()
-        radius = scaled_px(self.MINI_RADIUS if self._state == "mini" else self.RADIUS)
+        # The ONE painted scalar (R7): radius, face content, name block, stage band and the mini layout all come
+        # from it, so no `_state` flag can change the look at t = 0 while the box is still moving (R12).
+        form = self.painted()
+        radius = self.painted_radius()
         # The OPEN stage keeps the same surface token as a grid tile. Using `surface.page` here made the card
         # blend into the page (owner, 2026-12-04: "no contrast at all"); the hierarchy comes from the tinted
         # header band and the cards' own plates inside the body, not from a dimmer shell.
@@ -723,7 +877,7 @@ class DeckTile(QWidget):
         # look like a narrower outline"); a ring is exactly one pixel wide everywhere, by construction.
         outer = QRectF(0.0, 0.0, max(0, width), max(0, height))
         inner = outer.adjusted(1.0, 1.0, -1.0, -1.0)
-        inner_radius = max(0, radius - 1)
+        inner_radius = max(0.0, radius - 1.0)
         inner_path = QPainterPath()
         inner_path.addRoundedRect(inner, inner_radius, inner_radius)
         p.setPen(Qt.PenStyle.NoPen)
@@ -735,9 +889,13 @@ class DeckTile(QWidget):
         p.setBrush(surface)
         p.drawRoundedRect(inner, inner_radius, inner_radius)
 
-        if self._state == "open":
-            # The band is the card's own tinted strip, clipped to the inner plate so the ring stays clean.
-            band = QRectF(inner.left(), inner.top(), inner.width(), max(0, self.header_height() - 1))
+        if form.header > 0.0:
+            # The band is the card's own tinted strip, clipped to the inner plate so the ring stays clean. It
+            # arrives on the same scalar as the card's growth, so an opening card does not wear a stage band in
+            # its first frame.
+            p.save()
+            p.setOpacity(form.header)
+            band = QRectF(inner.left(), inner.top(), inner.width(), max(0.0, self.header_height() - 1))
             p.save()
             p.setClipRect(band)
             p.setBrush(_tint(surface, accent, HEADER_ACCENT))
@@ -747,46 +905,31 @@ class DeckTile(QWidget):
             separator_y = self.header_height() - 0.5
             p.setPen(QPen(self._colour("separator.color", "#c0c0c0"), 1))
             p.drawLine(QLineF(inner.left(), separator_y, max(inner.left(), inner.right()), separator_y))
-            p.setPen(Qt.PenStyle.NoPen)
-        elif self._hover:
-            p.setBrush(_tint(surface, accent, FACE_HOVER_ACCENT))
-            p.drawRoundedRect(inner, inner_radius, inner_radius)
-        else:
-            # The accent lives in the NAME STRIP, not behind the picture. The mockup washes the whole face, but
-            # behind the rounded canvas that wash fills the corner wedge outside the picture's 16 px corner - with a
-            # blue/purple asset and its matching accent the picture then reads as having square corners (owner,
-            # 2026-12-04, circling exactly the Denoise tile). The strip keeps the colour identity; the slot keeps a
-            # neutral plate, so the picture's own corner is visible.
-            slot, name_rect, detail_rect = self._face_parts(self.rect())
-            if not name_rect.isEmpty():
-                top = max(inner.top(), name_rect.top() - scaled_px(FACE_GAP))
-                wash_rect = QRectF(inner.left(), top, inner.width(), inner.bottom() - top + 1)
-                wash = QColor(accent)
-                wash.setAlphaF(FACE_ACCENT)
-                gradient = QLinearGradient(QPointF(wash_rect.left(), wash_rect.top()),
-                                           QPointF(wash_rect.right(), wash_rect.bottom()))
-                gradient.setColorAt(0.0, wash)
-                gradient.setColorAt(1.0, QColor(0, 0, 0, 0))
-                p.setBrush(gradient)
-                p.drawRect(wash_rect)
+            p.restore()
 
-        if self._state == "open":
-            self._paint_header(p, self.rect(), accent)
-        else:
-            self._paint_face(p, self.rect(), accent)
+        if form.face > 0.0:
+            if self._hover:
+                p.save()
+                p.setOpacity(form.face)
+                p.setBrush(_tint(surface, accent, FACE_HOVER_ACCENT))
+                p.drawRoundedRect(inner, inner_radius, inner_radius)
+                p.restore()
+            self._paint_face(p, self.rect(), accent, form)
+        if form.header > 0.0:
+            self._paint_header(p, self.rect(), accent, form)
         p.restore()
         if self._keyboard_focus and self.hasFocus():
             # Outside the clipped inner plate: the ring wraps the card's own corner radius, matching FocusLayer.
             paint_focus_ring(self, p, corner_radius=float(radius))
         p.end()
 
-    def _draw_picture_placeholder(self, p: QPainter, slot: QRect, accent: QColor, base_px: int,
-                                  *, has_picture: bool) -> None:
+    def _draw_picture_placeholder(self, p: QPainter, slot: QRect, accent: QColor, base_px: float,
+                                  *, has_picture: bool, scale: float) -> None:
         """When the host supplies no preview, the reserved slot still carries the tile's icon or accent dot."""
         if has_picture:
             return
         if self._icon is not None and not self._icon.isNull():
-            drawn = max(1, min(int(base_px * (0.7 + 0.3 * self._morph)), slot.width(), slot.height()))
+            drawn = max(1, min(int(base_px * scale), slot.width(), slot.height()))
             icon_rect = QRect(slot.center().x() - drawn // 2, slot.center().y() - drawn // 2, drawn, drawn)
             # Rasterize at the PAINT DEVICE's ratio, not the application's (QIcon.pixmap's default).
             p.drawPixmap(icon_rect, normalized_icon_pixmap(self._icon, drawn, dpr=painter_dpr(p)))
@@ -796,14 +939,35 @@ class DeckTile(QWidget):
             p.setBrush(accent)
             p.drawEllipse(slot.center(), dot, dot)
 
-    def _paint_face(self, p: QPainter, rect: QRect, accent: QColor) -> None:
-        mini = self._state == "mini"
-        slot, name_rect, detail_rect = self._face_parts(rect)
+    def _paint_face(self, p: QPainter, rect: QRect, accent: QColor, form: _PaintForm) -> None:
+        slot, name_rect, detail_rect = self._face_parts(rect, form.mini)
         p.save()
         try:
-            # The face fades in with `morph`; its icon grows 0.7 -> 1.0. Painting alpha ourselves is what keeps
-            # this a single pass - a QGraphicsOpacityEffect would render the subtree offscreen on every tick.
-            p.setOpacity(self._morph)
+            # The face is painted at the blend's face alpha; its icon grows 0.7 -> 1.0 as the content settles.
+            # Painting alpha ourselves is what keeps this a single pass - a QGraphicsOpacityEffect would render
+            # the subtree offscreen on every tick.
+            p.setOpacity(form.face)
+            if form.name > 0.0 and not name_rect.isEmpty():
+                # The accent lives in the NAME STRIP, not behind the picture. The mockup washes the whole face,
+                # but behind the rounded canvas that wash fills the corner wedge outside the picture's 16 px
+                # corner - with a blue/purple asset and its matching accent the picture then reads as having
+                # square corners (owner, 2026-12-04, circling exactly the Denoise tile). The strip keeps the
+                # colour identity; the slot keeps a neutral plate, so the picture's own corner is visible.
+                p.save()
+                p.setOpacity(form.face * form.name)
+                top = max(rect.top(), name_rect.top() - scaled_px(FACE_GAP))
+                wash_rect = QRectF(rect.left() + 1.0, float(top), max(0.0, rect.width() - 2.0),
+                                   float(rect.bottom() - top + 1))
+                wash = QColor(accent)
+                wash.setAlphaF(FACE_ACCENT)
+                gradient = QLinearGradient(QPointF(wash_rect.left(), wash_rect.top()),
+                                           QPointF(wash_rect.right(), wash_rect.bottom()))
+                gradient.setColorAt(0.0, wash)
+                gradient.setColorAt(1.0, QColor(0, 0, 0, 0))
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(gradient)
+                p.drawRect(wash_rect)
+                p.restore()
             # The mockup's plate: a rounded slot that fills the face above the name block. The host's preview is
             # a CHILD placed here by `_place_face_picture` and masked to this same radius, so the plate's corner is
             # what shows through the picture's cut corner.
@@ -811,10 +975,12 @@ class DeckTile(QWidget):
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(self._colour("label.image.background", "#161922"))
             p.drawRoundedRect(QRectF(slot), radius, radius)
-            self._draw_picture_placeholder(p, slot, accent, 20 if mini else 26,
-                                           has_picture=self._face_picture is not None)
-            if mini:
+            self._draw_picture_placeholder(p, slot, accent, 26.0 - 6.0 * form.mini,
+                                           has_picture=self._face_picture is not None,
+                                           scale=0.7 + 0.3 * form.face)
+            if form.name <= 0.001:
                 return                  # a mini tile is its picture only; the header names it when it opens
+            p.setOpacity(form.face * form.name)
             p.setFont(self._name_font)
             p.setPen(self._colour("dialog.text", "#e8ebf2"))
             fm = QFontMetrics(self._name_font)
@@ -829,20 +995,21 @@ class DeckTile(QWidget):
         finally:
             p.restore()
 
-    def _paint_header(self, p: QPainter, rect: QRect, accent: QColor) -> None:
+    def _paint_header(self, p: QPainter, rect: QRect, accent: QColor, form: _PaintForm) -> None:
         height = self.header_height()
         p.save()
         try:
-            # The header's content fades in on the same `morph` as the face; the tinted band itself is painted in
-            # `paintEvent` before this, so neither the plate nor the title can ever sit on top of the border.
-            p.setOpacity(self._morph)
+            # The header's content fades in on the same blend as the face it replaces; the tinted band itself is
+            # painted in `paintEvent` before this, so neither the plate nor the title can ever sit on top of the
+            # border.
+            p.setOpacity(form.header)
             slot = self.header_picture_rect()
             radius = self.header_picture_radius()
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(self._colour("label.image.background", "#161922"))
             p.drawRoundedRect(QRectF(slot), radius, radius)
-            self._draw_picture_placeholder(p, slot, accent, 26,
-                                           has_picture=self._header_picture is not None)
+            self._draw_picture_placeholder(p, slot, accent, 26.0,
+                                           has_picture=self._header_picture is not None, scale=1.0)
 
             gap = scaled_px(HEADER_GAP)
             text_x = slot.right() + gap
@@ -895,15 +1062,23 @@ class TileDeck(QWidget):
         self._animated = True
         #: Optional host override of the stage cap, in WIDGET px (no design scaling - it is an override).
         self._stage_max: int | None = None
-        #: ONE animation per tile, created once and RETARGETED. A parallel group that is `clear()`ed and refilled was
-        #: the first version and it is what produced `QAnimationGroup::animationAt: index is out of bounds`: a
-        #: `setFixedHeight` inside the relayout fired `resizeEvent`, which re-entered the layout and cleared the group
-        #: while it was starting. Nothing here is ever deleted mid-flight, so that class of warning cannot happen.
+        #: ONE animation per tile - a `QPropertyAnimation` on `geometry`, created once and RETARGETED. A parallel
+        #: group that is `clear()`ed and refilled was the first version and it is what produced
+        #: `QAnimationGroup::animationAt: index is out of bounds`: a `setFixedHeight` inside the relayout fired
+        #: `resizeEvent`, which re-entered the layout and cleared the group while it was starting. Nothing here is
+        #: ever deleted mid-flight, so that class of warning cannot happen. The painted blend is DERIVED from this
+        #: one clock (`_drive_morph`), never from a second animation (R1, R8).
         self._tile_anims: dict[str, QPropertyAnimation] = {}
-        #: The face's content progress, one `morph` animation per tile, started with its geometry animation.
-        self._morph_anims: dict[str, QPropertyAnimation] = {}
         #: Re-entrancy guard: a geometry change asks the deck's layout to re-run while it already IS running.
         self._place_guard = False
+        #: One placement pass is queued for the settled wave (see `_place_when_idle`). A child QTimer, so a deck
+        #: destroyed between the last frame and the pass takes the callback with it instead of firing into a
+        #: deleted C++ object.
+        self._place_queued = False
+        self._place_timer = QTimer(self)
+        self._place_timer.setSingleShot(True)
+        self._place_timer.setInterval(0)
+        self._place_timer.timeout.connect(self._place_settled)
         connect_ui_metrics(self, lambda _axes=None: self._relayout(animate=False))
 
     # -- composition ---------------------------------------------------------------------------------
@@ -1036,8 +1211,11 @@ class TileDeck(QWidget):
         self.opened.emit(self._open)
         # ONE deferred re-measure. A host fills its panel in `opened` (a card's rows, a preview's picture) and that
         # work lands AFTER the measure above, so the stage can be a face too short until something else resizes it.
-        # One turn later the panel answers its real hint; the retarget continues the running frame instead of
-        # snapping, and this never re-schedules itself.
+        # The settle runs once NOW (the host's work is synchronous, and the frame has not been ticked yet, so the
+        # stage height and the destination are corrected before the first painted frame) and once more on the next
+        # turn for a host that fills its panel from a zero timer. Retarget continues the running frame instead of
+        # snapping, and neither call re-schedules itself.
+        self._settle_open_stage()
         QTimer.singleShot(0, self._settle_open_stage)
 
     def _settle_open_stage(self) -> None:
@@ -1047,8 +1225,9 @@ class TileDeck(QWidget):
         `open()` ran, so a filter installed there covered a panel with no children yet (measured 2026-12-04: five
         `no_escape` findings offscreen while the running app closed the stage).
 
-        The settle is also a PLACEMENT boundary: the pictures are re-slotted here even when the target did not move,
-        because the box this card now has is the one its hosted preview must sit in (owner, 2026-12-05).
+        A re-measure that lands on the SAME destination box does nothing: a retarget mid-flight restarts the curve,
+        which reads as a hitch at the start of the flight, and the hosted children must not be re-placed while the
+        clock runs (R20). Only a genuinely different stage box retargets.
         """
         if self._open is not None:
             self._watch_panel(self._open)
@@ -1058,9 +1237,8 @@ class TileDeck(QWidget):
         if tile is None:
             return
         target = self.target_rects().get(self._open)
-        if target is not None and tile.geometry() != target:
+        if target is not None and tile.final_geometry() != target:
             self._relayout(animate=bool(self._animated and self.isVisible()))
-        tile._place_pictures()
 
     def close(self) -> None:
         if self._open is None:
@@ -1180,6 +1358,12 @@ class TileDeck(QWidget):
     def _relayout(self, *, animate: bool) -> None:
         """Place every tile at its target - through its own geometry animation, or in one pass.
 
+        The order is the contract (R16, R20): freeze each tile's current look, stop the frames that are landing,
+        flip the states, place the hosted children ONCE at the destination box, set the deck's height for the
+        destination BEFORE the clock starts, and only then start the geometry animations. `setFixedHeight` used
+        to be the last statement of this method - i.e. inside the clock - and the page reflowed twice per
+        transition because of it.
+
         The guard covers the HEIGHT change too: `setFixedHeight` resizes this widget, `resizeEvent` asks for a layout,
         and a layout started from inside a layout used to clear a running animation group (the `animationAt` warning,
         measured 2026-12-03). One pass, one owner.
@@ -1189,12 +1373,27 @@ class TileDeck(QWidget):
         self._place_guard = True
         try:
             targets = self.target_rects()
-            # Give every tile its FINAL box BEFORE a frame is drawn: the panel is laid out against that box once,
-            # not re-laid out at each width the geometry animation passes through.
+            moving = bool(self._animated and animate and self.isVisible() and self._duration_ms() > 0)
+            # Pass 1: freeze the look every tile has RIGHT NOW and stop the frames that are landing. A tile that is
+            # already heading for the same box keeps its running frame (and its blend) untouched - restarting a
+            # running animation to the same end value is what makes a second click flash the frame.
+            heading: set[str] = set()
             for tile in self._tiles:
                 target = targets.get(tile.tile_id())
-                if target is not None:
-                    tile.set_final_geometry(target)
+                if target is None:
+                    continue
+                anim = self._tile_anims.get(tile.tile_id())
+                if (moving and not tile.geometry().isEmpty() and tile.geometry() != target
+                        and anim is not None and anim.state() == QPropertyAnimation.State.Running
+                        and anim.endValue() == target):
+                    heading.add(tile.tile_id())
+                    continue
+                tile.begin_paint_blend()
+                if anim is not None:
+                    anim.stop()
+            # Pass 2: the destination state, then the destination box. The flip comes FIRST because the hosted
+            # slot follows the layout the tile will have when it arrives; placement is one pass per tile, never
+            # per frame (R20).
             for tile in self._tiles:
                 if tile.tile_id() == self._open:
                     tile._set_state("open")
@@ -1202,75 +1401,100 @@ class TileDeck(QWidget):
                     tile._set_state("mini")
                 else:
                     tile._set_state("grid")
-            moving = bool(self._animated and animate and self.isVisible() and self._duration_ms() > 0)
             for tile in self._tiles:
                 target = targets.get(tile.tile_id())
+                if target is not None:
+                    tile.set_final_geometry(target)
+            # Pass 3: the deck's own height for the destination, ONCE, before any clock runs (R16). The probe
+            # asserts one change per transition with `isAnimating() == False` at that moment.
+            self._sync_height()
+            open_tile = self.tile(self._open) if self._open is not None else None
+            if open_tile is not None:
+                self._fade_panel(open_tile, animate=moving)
+            # Pass 4: the clock.
+            for deck_tile in self._tiles:
+                target = targets.get(deck_tile.tile_id())
                 if target is None:
                     continue
-                anim = self._tile_anims.get(tile.tile_id())
-                morph_anim = self._morph_anims.get(tile.tile_id())
-                if not moving or tile.geometry().isEmpty() or tile.geometry() == target:
-                    if anim is not None:
-                        anim.stop()
-                    if morph_anim is not None:
-                        morph_anim.stop()
-                    tile.setGeometry(target)
-                    tile.setMorph(1.0)          # a settled tile shows all its content
+                if deck_tile.tile_id() in heading:
                     continue
-                anim = anim or self._tile_animation(tile)
-                morph_anim = morph_anim or self._morph_animation(tile)
-                if anim.state() == QPropertyAnimation.State.Running and anim.endValue() == target:
-                    # ALREADY HEADING THERE (`QWidgetAnimator`'s own dedupe): restarting a running animation to the
-                    # same end value is what makes a second click flash the frame.
+                if not moving or deck_tile.geometry().isEmpty() or deck_tile.geometry() == target:
+                    deck_tile.setGeometry(target)
+                    deck_tile.setMorph(1.0)          # a settled tile shows all its content
                     continue
+                anim = self._tile_animation(deck_tile)
+                current = QRect(deck_tile.geometry())
                 # RETARGET: a resize or a second click mid-flight continues from where the tile IS. `start()` on a
                 # running animation is a NO-OP in Qt - the clock keeps its fraction and the tile jumps - so the stop
                 # is not politeness, it is the correctness (verified against Qt 6.12 and lxqt-panel/flameshot, which
                 # both retarget exactly this way). An unset start value is the one from CREATION (`setEndValue` alone
                 # re-interpolates from it and jumps), so `setStartValue(current)` is load-bearing.
                 anim.stop()
-                anim.setStartValue(tile.geometry())
+                # Direction-dependent easing (R11): the card decelerates into the stage, and accelerates out of it
+                # into the grid, because a close that eases out reads as if it were still opening.
+                anim.setEasingCurve(_motion_curve(
+                    opening=target.width() * target.height() >= current.width() * current.height()))
+                anim.setStartValue(current)
                 anim.setEndValue(target)
                 anim.start()
-                # The face fades in on the SAME clock: fresh transition starts at 0 (set explicitly, so frame 0 is
-                # blank rather than the old full-opacity face), a retarget continues from the morph's current value.
-                was_morphing = morph_anim.state() == QPropertyAnimation.State.Running
-                morph_anim.stop()
-                morph_anim.setStartValue(tile.morph if was_morphing else 0.0)
-                morph_anim.setEndValue(1.0)
-                if not was_morphing:
-                    tile.setMorph(0.0)
-                morph_anim.start()
-            tile = self.tile(self._open) if self._open is not None else None
-            if tile is not None:
-                self._fade_panel(tile, animate=moving)
-            self._sync_height()
         finally:
             self._place_guard = False
 
     def _tile_animation(self, tile: DeckTile) -> QPropertyAnimation:
-        """The tile's ONE geometry animation: parented to the deck, created on first use, retargeted for ever after."""
+        """The tile's ONE animation: a geometry animation, parented to the deck, retargeted for ever after.
+
+        There is no second `QPropertyAnimation` on `morph` (R1): the painted blend is DERIVED from this animation's
+        own clock in `_drive_morph`, so a tile cannot get two clocks that disagree, and a test can assert one
+        running animation object per tile. `finished` is the settle: the card has arrived, so the hosted pictures
+        are slotted at the box it actually has and the content is fully shown.
+        """
         anim = self._tile_anims.get(tile.tile_id())
         if anim is None:
             anim = QPropertyAnimation(tile, b"geometry", self)
             anim.setDuration(self._duration_ms())
             anim.setEasingCurve(_motion_curve())
-            # A finished frame is the card's SETTLED box: re-slot the hosted pictures against it and rebuild their
-            # masks. The last frame is usually already in place (every frame is a `resizeEvent`), and the pass is
-            # idempotent - it exists so a settle that changed no geometry cannot leave a preview behind.
-            anim.finished.connect(tile._place_pictures)
+            anim.valueChanged.connect(lambda _value, t=tile: self._drive_morph(t))
+            anim.finished.connect(lambda t=tile: self._settle_tile(t))
             self._tile_anims[tile.tile_id()] = anim
         return anim
 
-    def _morph_animation(self, tile: DeckTile) -> QPropertyAnimation:
-        """The face's paint-progress animation: same duration and curve as the frame it rides on."""
-        anim = self._morph_anims.get(tile.tile_id())
+    def _drive_morph(self, tile: DeckTile) -> None:
+        """Painted blend = the geometry clock's own eased progress: one animation, one scalar (R1, R7, R8)."""
+        anim = self._tile_anims.get(tile.tile_id())
         if anim is None:
-            anim = QPropertyAnimation(tile, b"morph", self)
-            anim.setDuration(self._duration_ms())
-            anim.setEasingCurve(_motion_curve())
-            self._morph_anims[tile.tile_id()] = anim
-        return anim
+            return
+        duration = int(anim.duration())
+        if duration <= 0:
+            tile.setMorph(1.0)
+            return
+        tile.setMorph(anim.easingCurve().valueForProgress(anim.currentTime() / float(duration)))
+
+    def _settle_tile(self, tile: DeckTile) -> None:
+        """The card has arrived: full content, and the placement pass is queued for when the whole wave is idle.
+
+        Per-tile `finished` is NOT a placement boundary: the other tiles of the same wave are still running for a
+        few more ticks, so placing here would write child geometry while `isAnimating()` is still true (R20's
+        acceptance). The pass is deferred to the first idle turn of the loop instead.
+        """
+        tile.setMorph(1.0)
+        self._place_when_idle()
+
+    def _place_when_idle(self) -> None:
+        """Queue ONE placement pass for the settled wave (idempotent; skipped if a new transition starts first)."""
+        if self._place_queued:
+            return
+        self._place_queued = True
+        self._place_timer.start()
+
+    def _place_settled(self) -> None:
+        """Slot every hosted child at the box the wave landed on - only once nothing is running."""
+        self._place_queued = False
+        if self.isAnimating():
+            # The wave was still flying when the timer fired: the last tile's `finished` re-arms this, so a
+            # mid-flight retarget still gets its placement on the box that landed.
+            return
+        for tile in self._tiles:
+            tile._place_pictures()
 
     @staticmethod
     def _duration_ms() -> int:
@@ -1289,8 +1513,8 @@ class TileDeck(QWidget):
         return max(MOTION_MIN_MS, min(MOTION_MAX_MS, int(hint * ANIM_MS / 200.0 + 0.5)))
 
     def isAnimating(self) -> bool:  # noqa: N802 - the toolkit's camelCase for a query
-        return any(anim.state() == QPropertyAnimation.State.Running
-                   for anim in (*self._tile_anims.values(), *self._morph_anims.values()))
+        """Is any tile's frame still running? One animation per tile, so this is the whole deck's clock."""
+        return any(anim.state() == QPropertyAnimation.State.Running for anim in self._tile_anims.values())
 
     def _fade_panel(self, tile: DeckTile, *, animate: bool) -> None:
         """Reveal the stage's content - by CLIPPING, not by fading it.
@@ -1321,6 +1545,28 @@ class TileDeck(QWidget):
         if self._place_guard:
             return
         self._relayout(animate=False)
+
+    # -- input during the flight ----------------------------------------------------------------------
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt API
+        """Swallow a left press on the deck's own surface while a transition runs (R21).
+
+        The gate lives at the animated surface and NOT in `setEnabled(False)`: the deck stays enabled and
+        focusable, because the host's `opened` handler focuses and measures the panel synchronously inside the
+        flight. Keys are deliberately not gated (R22) - a navigation key does exactly what it will do after the
+        flight, and RVE presses Right/Left the moment a card opens. A press on a child tile is gated in
+        `DeckTile.mousePressEvent`; this covers the deck's margins.
+        """
+        if event.button() == Qt.MouseButton.LeftButton and self.isAnimating():
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802 - Qt API
+        if event.button() == Qt.MouseButton.LeftButton and self.isAnimating():
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
 
     # -- keyboard navigation --------------------------------------------------------------------------
 

@@ -19,9 +19,8 @@ from sli_ui_toolkit import FLUENT_DARK, FLUENT_LIGHT, ThemeManager
 from sli_ui_toolkit.ui.managers.navigation_manager import resolve_keyboard_focus
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from tests._nav_contract import assert_yields_arrows_when_idle
-from sli_ui_toolkit.ui.widgets.composite.deck import (BODY_PAD, CLOSE_SIZE, GAP, MINI_HEIGHT, MINI_SIZE, RAIL_WIDTH,
-                                                      TILE_HEIGHT,
-                                                       TileDeck)
+from sli_ui_toolkit.ui.widgets.composite.deck import (BODY_PAD, CLOSE_SIZE, GAP, MINI_HEIGHT, MINI_RADIUS, MINI_SIZE,
+                                                      RAIL_WIDTH, TILE_HEIGHT, TILE_RADIUS, TileDeck)
 
 
 def _theme() -> None:
@@ -234,16 +233,16 @@ def test_duration_comes_from_the_style_hint_and_zero_means_no_animation(monkeypa
 
 
 def test_morph_is_a_painted_float_property(qtbot):
-    """Content progress is a painted property, not an offscreen opacity effect."""
-    deck = _deck(qtbot, 1, 900)
+    """Content progress is a painted property, not an offscreen opacity effect - and it is clamped."""
+    deck = _animated_deck(qtbot, 3)
+    deck.open("t0")
     tile = deck.tile("t0")
+    deck._tile_anims["t0"].pause()
 
-    assert tile.morph == pytest.approx(1.0)
     tile.setMorph(2.5)
     assert tile.morph == pytest.approx(1.0), "morph is clamped to [0, 1]"
     tile.setMorph(-1.0)
     assert tile.morph == pytest.approx(0.0)
-    tile.setMorph(0.0)
     qtbot.wait(10)
     blank = tile.grab().toImage()
     tile.setMorph(1.0)
@@ -261,6 +260,137 @@ def test_morph_is_animated_alongside_the_geometry(qtbot):
     assert deck.isAnimating(), "the frame animation is still running"
     qtbot.wait(400)
     assert tile.morph == pytest.approx(1.0), "a settled tile shows all its content"
+
+
+def test_a_tile_runs_exactly_one_animation_and_it_is_the_geometry(qtbot):
+    """R1/R8: the painted blend rides the geometry clock - there is no second `morph` animation object."""
+    from PySide6.QtCore import QPropertyAnimation
+
+    deck = _animated_deck(qtbot, 3)
+    deck.open("t0")
+
+    for tile in deck.tiles():
+        running = [anim for anim in deck.findChildren(QPropertyAnimation)
+                   if anim.state() == QPropertyAnimation.State.Running and anim.targetObject() is tile]
+        assert len(running) == 1, f"{tile.tile_id()} runs {len(running)} animations, not one"
+        assert running[0].propertyName() == b"geometry"
+    assert not [anim for anim in deck.findChildren(QPropertyAnimation) if anim.propertyName() == b"morph"], (
+        "morph is derived from the geometry animation, never animated by its own object")
+
+
+def test_the_painted_state_is_one_blend_of_the_morph(qtbot):
+    """R7/R12: the radius and the name block are functions of `morph`, never of the `_state` flag.
+
+    Opening a card flips every neighbour to `mini` in the same turn. A painter that reads `_state` gives a
+    neighbour a 16 px corner and drops its name on FRAME 0, while its box is still a full card - the owner's
+    "огромные скачки интерфейса". The samples below prove the intermediate frames are intermediate.
+    """
+    deck = _animated_deck(qtbot, 3)
+    deck.open("t0")
+    neighbour = deck.tile("t1")
+    assert neighbour.state() == "mini", "the neighbour's hit-test/navigation state flips immediately"
+    deck._tile_anims["t1"].pause()          # freeze its clock; a painted value is a pure function of morph
+
+    grid_radius, mini_radius = float(scaled_px(TILE_RADIUS)), float(scaled_px(MINI_RADIUS))
+    radii, alphas = {}, {}
+    for fraction in (0.25, 0.5, 0.75):
+        neighbour.setMorph(fraction)
+        radii[fraction] = neighbour.painted_radius()
+        alphas[fraction] = neighbour.name_alpha()
+
+    assert mini_radius < radii[0.75] < radii[0.5] < radii[0.25] < grid_radius, (
+        f"the painted radius must interpolate 24 -> 16, not flip: {radii}")
+    assert 0.0 < alphas[0.75] < alphas[0.5] < alphas[0.25] < 1.0, (
+        f"the name block must dissolve, not vanish on frame 0: {alphas}")
+
+
+def test_the_painted_corner_follows_the_morph_not_the_state(qtbot):
+    """The radius is not just reported by `painted_radius()` - it is what the tile actually paints.
+
+    Sampled on the top edge: as the corner arc tightens (24 px -> 16 px) the painted edge moves LEFT, so a pixel
+    that is bare at a near-grid morph is already painted at a near-mini one.
+    """
+    from PySide6.QtCore import QPoint
+
+    deck = _animated_deck(qtbot, 3)
+    deck.open("t0")
+    neighbour = deck.tile("t1")
+    deck._tile_anims["t1"].pause()
+
+    samples = {}
+    for fraction in (0.25, 0.5, 0.75):
+        neighbour.setMorph(fraction)
+        qtbot.wait(10)                      # let the tile's own update land before the grab
+        samples[fraction] = neighbour.grab().toImage().pixelColor(QPoint(11, 1)).alpha()
+
+    assert samples[0.25] == 0, "a 22 px corner does not reach x = 11 on the top edge"
+    assert samples[0.25] <= samples[0.5] < samples[0.75], (
+        f"the painted corner must follow the blend, not a state flag: {samples}")
+
+
+def test_the_deck_height_changes_once_per_transition_and_before_the_clock(qtbot):
+    """R16: the destination height is set once, BEFORE any animation runs - never inside a tick."""
+    deck = _animated_deck(qtbot, 3)
+    changes: list[tuple[int, bool]] = []
+    original = deck._sync_height
+
+    def spy() -> None:
+        before = deck.height()
+        running = deck.isAnimating()
+        original()
+        if deck.height() != before:
+            changes.append((deck.height(), running))
+
+    deck._sync_height = spy             # type: ignore[method-assign] - the probe hooks it the same way
+
+    deck.open("t0")
+    assert len(changes) == 1, f"opening must step the page height once, got {changes}"
+    assert changes[0][1] is False, "the height is set BEFORE the clock starts"
+    qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=2000)
+
+    deck.close()
+    assert len(changes) == 2, f"closing must step the page height once, got {changes}"
+    assert changes[1][1] is False, "the way back is set before the clock too"
+    qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=2000)
+
+
+def test_a_click_mid_flight_changes_nothing_and_keys_still_navigate(qtbot):
+    """R21/R22: the pointer is gated at the surface for the flight; the keyboard is not gated at all.
+
+    The app focuses and measures the open panel synchronously inside `opened`, and its fast-tier rows press
+    Right/Left the moment a card opens, so disabling the deck (or swallowing keys) is not an option.
+    """
+    deck = _animated_deck(qtbot, 3)
+    deck.open("t0")
+    stage, neighbour = deck.tile("t0"), deck.tile("t1")
+    assert deck.isAnimating()
+
+    QTest.mouseClick(neighbour, Qt.MouseButton.LeftButton, pos=neighbour.rect().center())
+    assert deck.current() == "t0", "a click mid-flight must not toggle a second card"
+
+    stage.setFocus()
+    QTest.keyClick(stage, Qt.Key.Key_Right)
+    assert QApplication.focusWidget() is neighbour, "a key does exactly what it will do after the flight"
+
+    qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=2000)
+    QTest.mouseClick(neighbour, Qt.MouseButton.LeftButton, pos=neighbour.rect().center())
+    assert deck.current() == "t1", "once the deck has settled, the pointer opens the clicked card"
+
+
+def test_easing_depends_on_the_direction(qtbot):
+    """R11: opening decelerates into the stage, closing accelerates out of it."""
+    deck = _animated_deck(qtbot, 3)
+    deck.open("t0")
+    opening = deck._tile_anims["t0"].easingCurve().type()
+    if hasattr(QEasingCurve, "fromCubicBezier"):
+        assert opening == QEasingCurve.Type.BezierSpline
+    else:                                   # PySide6 < 6.12: the documented OutQuint fallback
+        assert opening == QEasingCurve.Type.OutQuint
+
+    qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=2000)
+    deck.close()
+    assert deck._tile_anims["t0"].easingCurve().type() == QEasingCurve.Type.InCubic, (
+        "a close that eases OUT reads as if the card were still opening")
 
 
 def test_a_mid_flight_retarget_starts_from_the_current_geometry(qtbot):

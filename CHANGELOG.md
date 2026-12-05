@@ -72,6 +72,31 @@
 
 ### Changed
 
+- **The deck's transition is one painted scalar per tile, and it rides the one geometry animation** (rules
+  R1/R7/R8/R11/R12/R16/R20/R21/R22 of `qt-widget-motion-rules-2026-12-05`; supersedes both reverted models). `DeckTile`
+  now paints from a single blend: `morph` interpolates the grid plate's 24 px corner to the 16 px rail plate,
+  dissolves the name/detail block, hands the face content over to the stage band and grows the face slot onto the mini
+  plate. A neighbour that is already `mini` for hit tests and navigation therefore still paints a full card on frame
+  0, and nothing discrete (radius, names, band) changes while the box is still moving. `morph` is DERIVED from the
+  tile's one `geometry` animation in its `valueChanged` - the separate `morph` `QPropertyAnimation` is gone, so a tile
+  cannot run two clocks - and the curve is direction-dependent (`InCubic` closing, the mockup's bezier opening). The
+  deck's height for the destination is set ONCE, BEFORE the clock starts (it used to be the last statement of
+  `_relayout`, i.e. inside the flight, and the page reflowed twice per transition). Hosted previews and the panel are
+  placed once per transition at the box they will occupy, and the moving card clips them: `resizeEvent` no longer
+  re-places anything, and the settle placement runs on the first idle turn after the wave, never inside it. A left
+  press/release on the deck during a transition is swallowed at the surface while keys stay live (the app focuses and
+  measures the panel inside `opened`, and its fast-tier rows press Right/Left the moment a card opens - the deck is
+  never disabled). `DeckTile.RADIUS`/`MINI_RADIUS` (the class aliases the state-based radius read used) are gone with that
+  branch; the exported design numbers are `TILE_RADIUS`/`MINI_RADIUS`. Measured with `.agent/refs/probe_deck_race.py`
+  (5 tiles, one open + one close): `_place_pictures` **4 per tile** (was 39-47), child `setGeometry` **6-10 per tile**
+  (was 42-54) and `setMask` **3 per tile** (was 35-56), hosted child writes while `isAnimating()` **0**, deck height
+  changes **2** - one per transition, both with `isAnimating() == False` (was 2, both inside the clock). Tests:
+  `tests/test_tile_deck.py` (painted radius and name alpha at `morph` 0.25/0.5/0.75 strictly between the end states,
+  the painted corner following the blend, one running animation per tile, one height step per transition before the
+  clock, a click mid-flight changing nothing while Right still navigates, direction easing) and
+  `tests/test_deck_card_fit.py` (the hosted child placed once at its destination slot, zero child writes during the
+  flight).
+
 - **A deck card is one design box; only the interface scale resizes it.** `TileDeck` derived every card's width (and
   from it the height) from its own width, so the cards grew and shrank with the settings column (owner, 2026-12-04:
   "нужно убрать скейлинг по ширине и высоте у этих карточек за исключением изменения размера всего интерфейса UI").
@@ -295,21 +320,21 @@
   Tests: `tests/test_deck_card_fit.py` (square slot and derived height, five cards in one row, and the four-corner
   mask probe for a face and a header preview that resize themselves).
 
-- **A hosted picture rides the card's morph instead of being cut by it.** Owner report (2026-12-05, screenshot of the
+- **A hosted preview is placed once, at the slot it will settle in.** Owner report (2026-12-05, screenshot of the
   open Deblur card: "справа кропнуто, а слева нет... когда эти же карточки слева расположены в столбец, такой
-  проблемы нет"). The face/header slot was resolved against the box the card was HEADING FOR, so while an opening card
-  grew, its hosted picture was already the stage-sized slot: the card cut the picture's right/bottom edge while the
-  6 px pad on the left stayed visible, and the rail had no such defect because a closed deck animates nothing.
-  `DeckTile.face_picture_rect()`/`face_name_rect()` now resolve against the LIVE `rect()` - the box `paintEvent`
-  draws the plate in - and `_place_pictures()` re-slots both pictures and rebuilds their rounded mask in one pass on
-  every frame (`resizeEvent`), on `set_final_geometry`, on a metrics change, and again when the geometry SETTLES (the
-  deck's animation `finished` and the deferred `_settle_open_stage`, which also re-measures a panel the host filled in
-  `opened`). A host that takes its preview back (reparents it elsewhere) is no longer fought over: the tile places
-  only widgets that are still its children. The panel keeps its laid-out-once final box - a form revealed by a
-  growing frame is not a crop. Tests: `tests/test_deck_card_fit.py`
-  (`test_a_hosted_picture_rides_the_open_morph_and_lands_on_the_settled_slot` - a click opens the card, the picture
-  never overhangs a mid-morph frame, and the settled child rect is the slot exactly, pad included, for face and
-  header, on open and on close; red before the fix).
+  проблемы нет"). The first fix made the slot follow the LIVE frame, which re-placed and re-masked the child on
+  every animation frame; the final model places it ONCE per transition, at the slot of the box the card is heading
+  for (`DeckTile.face_picture_rect()`/`header_picture_rect()` resolve against `_box()`), and the moving card CLIPS
+  it - the KDE pattern (`kcollapsiblegroupbox.cpp:284-291` pins the layout to the target height and lets the
+  container clip). `_place_pictures()` runs on a real box change only: `set_final_geometry` (before the clock), the
+  first idle turn after the wave, a metrics change and a new preview - never from an intermediate frame's
+  `resizeEvent`, because a child widget never overhangs its growing card and no child is written to mid-flight. A
+  host that takes its preview back (reparents it elsewhere) is still not fought over: the tile places only widgets
+  that are still its children. The panel keeps its laid-out-once final box - a form revealed by a growing frame is
+  not a crop. Tests: `tests/test_deck_card_fit.py`
+  (`test_a_hosted_picture_is_placed_once_at_the_slot_it_will_settle_in` - a click opens the card, every child is
+  already at its destination slot mid-flight with zero writes while the clock runs, the closing card grows over the
+  slot it is about to occupy, and the settled child rect is the slot exactly, pad included, for face and header).
 - **A hosted preview is clipped to its rounded picture slot from the first paint.** The face and stage-header slots
   are 16/12 px rounded plates, but the host's preview is a CHILD widget that paints itself after the tile's
   `paintEvent` returns, and nothing clipped it - so the first frame showed square top-left corners over the plate and
