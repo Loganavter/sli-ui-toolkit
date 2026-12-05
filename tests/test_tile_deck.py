@@ -380,6 +380,26 @@ def test_a_click_mid_flight_changes_nothing_and_keys_still_navigate(qtbot):
     assert deck.current() == "t1", "once the deck has settled, the pointer opens the clicked card"
 
 
+def test_a_closing_card_sends_its_header_picture_into_the_face_slot(qtbot):
+    """Mirror of the open (owner, 2026-12-05: "в обратную сторону всё по другим правилам касательно шапки")."""
+    deck = _animated_deck(qtbot, 2)
+    tile = deck.tile("t0")
+    deck.open("t0")
+    qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=2500)
+    deck.close()
+    face_slot = tile._face_parts(tile.rect(), 0.0)[0]
+    tile.setMorph(0.0)
+    start = QRect(tile.header_picture_rect())
+    tile.setMorph(0.5)
+    half = QRect(tile.header_picture_rect())
+    tile.setMorph(0.9)
+    almost = QRect(tile.header_picture_rect())
+    assert start.width() > half.width(), (start, half)
+    assert half == face_slot, f"the wide picture is in the face slot at HALF of the close: {half} vs {face_slot}"
+    assert almost.width() <= half.width()
+    assert tile.face_picture_rect() == face_slot, "and the face waits in the same slot it will take over"
+
+
 def test_the_opening_picture_travels_into_the_stage_header_slot(qtbot):
     """The GIF is not scaled to the whole card: it flies into the header's 128x80 slot and swaps there.
 

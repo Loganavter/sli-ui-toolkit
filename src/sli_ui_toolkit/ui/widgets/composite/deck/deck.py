@@ -730,7 +730,7 @@ class DeckTile(QWidget):
             # ресайзить ... под размер и позицию гифки сверху-слева у карточки"). On a close the same path runs
             # backwards.
             target = self.header_picture_rect()
-            progress = self._morph if self._state == "open" else 1.0 - self._morph
+            progress = self._morph      # an opening card only; a closing one's header does the travelling
             # The picture ARRIVES at the header slot by the HALF of the flight and waits there: an interpolation
             # over the whole duration kept it growing until the very end, which read as slow (owner, 2026-12-05:
             # "ресайзить заметно быстрее ... уже на половине размеры сошлись с шапкой").
@@ -748,9 +748,26 @@ class DeckTile(QWidget):
         return self._face_parts(self.rect(), self.painted().mini)[1]
 
     def header_picture_rect(self) -> QRect:
-        """The 128x80 preview slot inside the stage header, in tile coordinates."""
-        return QRect(scaled_px(HEADER_PAD_X), scaled_px(HEADER_PAD_Y),
+        """The 128x80 preview slot inside the stage header, in tile coordinates.
+
+        While a card CLOSES the wide stage picture travels out of this slot into the card's own face slot, by the
+        same budget the opening picture uses to travel the other way (`PICTURE_TRAVEL`): at the end of the flight it
+        sits exactly where the face appears, so the handover is a content swap in place. An opening card's header
+        stays put - it only appears at `HANDOVER_AT`.
+        """
+        slot = QRect(scaled_px(HEADER_PAD_X), scaled_px(HEADER_PAD_Y),
                      scaled_px(HEADER_PICTURE_W), scaled_px(HEADER_PICTURE_H))
+        deck = self.parentWidget()
+        if isinstance(deck, TileDeck) and deck._transition_tile == self._id and self._state != "open":
+            target = self._face_parts(self.rect(), 0.0)[0]
+            fraction = max(0.0, min(1.0, self._morph / PICTURE_TRAVEL))
+            slot = QRect(
+                round(slot.x() + (target.x() - slot.x()) * fraction),
+                round(slot.y() + (target.y() - slot.y()) * fraction),
+                max(0, round(slot.width() + (target.width() - slot.width()) * fraction)),
+                max(0, round(slot.height() + (target.height() - slot.height()) * fraction)),
+            )
+        return slot
 
     def body_rect(self) -> QRect:
         """The stage body box (20 px padding on every side), in tile coordinates."""
