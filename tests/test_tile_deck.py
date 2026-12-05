@@ -399,6 +399,18 @@ def test_easing_depends_on_the_direction(qtbot):
         f"a close that eases OUT reads as if the card were still opening: {closing}")
 
 
+def test_the_open_stage_is_the_topmost_tile(qtbot):
+    """A travelling neighbour must pass BEHIND the stage, not across its body (seen live 2026-12-05)."""
+    deck = _animated_deck(qtbot, 3)
+    deck.open("t0")
+    order = [widget for widget in deck.children() if isinstance(widget, type(deck.tile("t0")))]
+    assert order[-1] is deck.tile("t0"), "the open stage sits above every other tile"
+    deck.close()
+    qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=2000)
+    # A closed deck has no stage to keep on top; the grid order is not required to change.
+    assert deck.tile("t0").isVisible()
+
+
 def test_a_mid_flight_retarget_starts_from_the_current_geometry(qtbot):
     """`setEndValue` alone re-interpolates from creation's start and jumps; stop + start=current does not."""
     deck = _animated_deck(qtbot, 3)

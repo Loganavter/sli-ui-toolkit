@@ -1401,6 +1401,14 @@ class TileDeck(QWidget):
                     tile._set_state("mini")
                 else:
                     tile._set_state("grid")
+            # The stage is the TOPMOST tile: its neighbours travel from their grid slots to the rail across the
+            # area the stage now occupies, and a sibling that is later in the child list paints over it (seen live
+            # 2026-12-05: the Denoise card floated across the open stage's body). Raising the open tile once per
+            # layout puts every travelling card behind the stage, which is where the rail lives anyway.
+            if self._open is not None:
+                open_tile = self.tile(self._open)
+                if open_tile is not None:
+                    open_tile.raise_()
             for tile in self._tiles:
                 target = targets.get(tile.tile_id())
                 if target is not None:
