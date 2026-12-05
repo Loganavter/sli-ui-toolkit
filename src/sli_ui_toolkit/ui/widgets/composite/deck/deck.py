@@ -261,6 +261,9 @@ class DeckTile(QWidget):
         #: The look the tile has when a transition starts; `morph` blends from it to `_state`'s own form. Painted
         #: state is therefore a function of ONE scalar, and frame 0 paints exactly what frame -1 painted (R12).
         self._paint_from: _PaintForm = _BLANK_FORM
+        #: A host override for the plate behind the hosted pictures (`label.image.background` otherwise). A loop with
+        #: cut corners reads against a white plate as a halo; a host may state the colour the artwork expects.
+        self._plate_colour: QColor | None = None
         #: The tile whose card is morphing right now (open: the tile opening, close: the one leaving). Its frame
         #: waits for its neighbours on open and leads them on close, so the others' path is never under the card.
         self._transition_tile: str | None = None
@@ -342,6 +345,14 @@ class DeckTile(QWidget):
             return
         self._detail = detail
         self.update()
+
+    def set_picture_plate(self, colour) -> None:
+        """State the colour behind this tile's hosted pictures (`None` restores the theme token)."""
+        self._plate_colour = QColor(colour) if colour is not None else None
+        self.update()
+
+    def _plate(self) -> QColor:
+        return self._plate_colour or self._colour("label.image.background", "#161922")
 
     def set_panel(self, panel: QWidget | None) -> None:
         """Hand the stage widget over; it is reparented into the internal scroll area, identity preserved.
@@ -1050,8 +1061,14 @@ class DeckTile(QWidget):
             # what shows through the picture's cut corner.
             radius = self.face_picture_radius()
             p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(self._colour("label.image.background", "#161922"))
-            p.drawRoundedRect(QRectF(slot), radius, radius)
+            p.setBrush(self._plate())
+            if self._plate_colour is not None:
+                # A host that states a plate colour wants the artwork to SIT on it: the picture is masked to its
+                # rounded slot, so a rounded plate would be hidden underneath and the card's surface would show in
+                # the four corners. Fill the slot's square box instead, one pixel out (the mask's antialias edge).
+                p.drawRect(QRectF(slot).adjusted(-1.0, -1.0, 1.0, 1.0))
+            else:
+                p.drawRoundedRect(QRectF(slot), radius, radius)
             self._draw_picture_placeholder(p, slot, accent, 26.0 - 6.0 * form.mini,
                                            has_picture=self._face_picture is not None,
                                            scale=0.7 + 0.3 * form.face)
@@ -1083,8 +1100,11 @@ class DeckTile(QWidget):
             slot = self.header_picture_rect()
             radius = self.header_picture_radius()
             p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(self._colour("label.image.background", "#161922"))
-            p.drawRoundedRect(QRectF(slot), radius, radius)
+            p.setBrush(self._plate())
+            if self._plate_colour is not None:
+                p.drawRect(QRectF(slot).adjusted(-1.0, -1.0, 1.0, 1.0))
+            else:
+                p.drawRoundedRect(QRectF(slot), radius, radius)
             self._draw_picture_placeholder(p, slot, accent, 26.0,
                                            has_picture=self._header_picture is not None, scale=1.0)
 
