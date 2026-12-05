@@ -299,6 +299,8 @@ class DeckTile(QWidget):
         self._scroll: OverlayScrollArea | None = None
         #: The body's surface painted over the panel while a flight runs - the content fades without an effect.
         self._veil: _PanelVeil | None = None
+        #: True while the panel is masked out because the card's own face is still on screen.
+        self._panel_hidden = False
         #: Painted blend ticks and the wall clock of the first/last of them - `flight_report` reads them (a trace).
         self._morph_ticks = 0
         self._flight_t0: float | None = None
@@ -645,7 +647,22 @@ class DeckTile(QWidget):
         if not (is_card and animated) or self._morph >= 1.0:
             self._set_panel_veil(None)
             return
-        progress = max(0.0, min(1.0, self._morph / BODY_HANDOVER_AT))
+        if self._state == "open" and self._morph < FACE_FADE:
+            # The card's own face is still on screen (its picture and its name strip fade over the first 35 %), so
+            # the form must paint NOTHING yet: a white plate over the face is what the owner kept seeing as "the
+            # content's backing drawn opaque from the first frame" (2026-12-06). Masking the panel out keeps it
+            # visible (the host focuses and measures it inside the flight) while painting nothing.
+            self._set_panel_veil(None)
+            if panel.mask().isEmpty() is False or self._panel_hidden is False:
+                panel.setMask(QRegion())
+                self._panel_hidden = True
+            return
+        if self._panel_hidden:
+            panel.clearMask()
+            self._panel_hidden = False
+        # The form appears as the card becomes a stage: full veil at FACE_FADE, gone at BODY_HANDOVER_AT.
+        span = max(1e-6, BODY_HANDOVER_AT - FACE_FADE)
+        progress = max(0.0, min(1.0, (self._morph - FACE_FADE) / span))
         alpha = 1.0 - progress if self._state == "open" else progress
         self._set_panel_veil(alpha)
 
@@ -670,6 +687,7 @@ class DeckTile(QWidget):
         if not self._veil.isVisible():
             self._veil.show()
         self._veil.raise_()
+        self._apply_blend_mask()
 
     def panel_veil_alpha(self) -> float:
         """The fade's current veil alpha (0 = the content is fully visible) - a host trace reads it."""
@@ -818,12 +836,18 @@ class DeckTile(QWidget):
         same reason (`ui/widgets/shelf/corner_cover.py`).
         """
         if 0.0 <= self._morph < 1.0:
-            if self._scroll is not None:
-                radius = int(round(self.painted_radius()))
-                inner = self._rounded_region(self.rect().adjusted(1, 1, -1, -1), max(0, radius - 1))
-                self._scroll.setMask(inner.translated(-self._scroll.x(), -self._scroll.y()))
-        elif self._scroll is not None and self._scroll.mask() is not None:
-            self._scroll.clearMask()
+            radius = int(round(self.painted_radius()))
+            inner = self._rounded_region(self.rect().adjusted(1, 1, -1, -1), max(0, radius - 1))
+            # The scroller AND the fade's veil: both are the card's body content and both are larger than the card
+            # until the frame arrives (owner, 2026-12-06: the veil's square white plate poked through the rounded
+            # body on the first frames of an open).
+            for child in (self._scroll, self._veil):
+                if child is not None:
+                    child.setMask(inner.translated(-child.x(), -child.y()))
+        else:
+            for child in (self._scroll, self._veil):
+                if child is not None and child.mask() is not None:
+                    child.clearMask()
 
     def begin_paint_blend(self) -> None:
         """Freeze the look the tile has RIGHT NOW as the start of the next blend.
@@ -1157,6 +1181,9 @@ class DeckTile(QWidget):
 
     def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API
         super().resizeEvent(event)
+        # An animation frame IS a resize: the clip must follow the box in the SAME frame, or the panel and the veil
+        # poke a few pixels out of the rounded frame (owner, 2026-12-06).
+        self._apply_blend_mask()
         # An animation frame IS a resize. The PICTURES follow it (a GIF must scale with the card, not snap to its
         # rail size on frame 0); the PANEL does not - it is placed once at the destination box and clipped, because
         # re-fitting a form every frame re-wraps it (R20). During a flight the placement is left to the blend tick
