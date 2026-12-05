@@ -264,6 +264,9 @@ class DeckTile(QWidget):
         #: A host override for the plate behind the hosted pictures (`label.image.background` otherwise). A loop with
         #: cut corners reads against a white plate as a halo; a host may state the colour the artwork expects.
         self._plate_colour: QColor | None = None
+        #: A host override for the CARD's surface (the plate the face and the name strip sit on). A host that wants
+        #: its artwork on a black plate states it here; the name/detail ink flips to light on a dark surface.
+        self._surface_colour: QColor | None = None
         #: The tile whose card is morphing right now (open: the tile opening, close: the one leaving). Its frame
         #: waits for its neighbours on open and leads them on close, so the others' path is never under the card.
         self._transition_tile: str | None = None
@@ -350,6 +353,20 @@ class DeckTile(QWidget):
         """State the colour behind this tile's hosted pictures (`None` restores the theme token)."""
         self._plate_colour = QColor(colour) if colour is not None else None
         self.update()
+
+    def set_surface_colour(self, colour) -> None:
+        """State the card's own surface colour (`None` restores the theme token)."""
+        self._surface_colour = QColor(colour) if colour is not None else None
+        self.update()
+
+    def _surface(self) -> QColor:
+        return self._surface_colour or self._colour("surface.background", "#2c313c")
+
+    def _ink(self) -> QColor:
+        """The name/detail ink: the theme's dialog text, flipped to white on a host's dark surface."""
+        if self._surface_colour is not None and self._surface_colour.lightness() < 128:
+            return QColor("#ffffff")
+        return self._colour("dialog.text", "#e8ebf2")
 
     def _plate(self) -> QColor:
         return self._plate_colour or self._colour("label.image.background", "#161922")
@@ -954,7 +971,7 @@ class DeckTile(QWidget):
         # The OPEN stage keeps the same surface token as a grid tile. Using `surface.page` here made the card
         # blend into the page (owner, 2026-12-04: "no contrast at all"); the hierarchy comes from the tinted
         # header band and the cards' own plates inside the body, not from a dimmer shell.
-        surface = self._colour("surface.background", "#2c313c")
+        surface = self._surface()
         accent = self._accent or self._colour("accent", "#4aa3ff")
         border = self._colour("dialog.border", "#3a4150")
 
@@ -1076,7 +1093,7 @@ class DeckTile(QWidget):
                 return                  # a mini tile is its picture only; the header names it when it opens
             p.setOpacity(form.face * form.name)
             p.setFont(self._name_font)
-            p.setPen(self._colour("dialog.text", "#e8ebf2"))
+            p.setPen(self._ink())
             fm = QFontMetrics(self._name_font)
             p.drawText(name_rect, int(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter),
                        fm.elidedText(self._title, Qt.TextElideMode.ElideRight, name_rect.width()))
@@ -1113,7 +1130,7 @@ class DeckTile(QWidget):
             text_right = max(text_x + 1, self._close.geometry().left() - gap)
             text_rect = QRect(text_x, rect.top(), text_right - text_x, height)
             p.setFont(self._header_font)
-            p.setPen(self._colour("dialog.text", "#e8ebf2"))
+            p.setPen(self._ink())
             fm = QFontMetrics(self._header_font)
             p.drawText(text_rect, int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
                        fm.elidedText(self._title, Qt.TextElideMode.ElideRight, text_rect.width()))
