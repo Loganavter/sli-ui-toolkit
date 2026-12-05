@@ -700,9 +700,20 @@ class DeckTile(QWidget):
         for the duration of the blend and drops the mask when it settles (a settled card's children fit it).
         """
         if 0.0 < self._morph < 1.0:
-            self.setMask(self._rounded_region(self.rect(), int(round(self.painted_radius()))))
-        elif self.mask() is not None:
-            self.clearMask()
+            radius = int(round(self.painted_radius()))
+            self.setMask(self._rounded_region(self.rect(), radius))
+            # The ring is ONE pixel inside the outer path (`paintEvent`), and the widget's own mask cannot exclude
+            # it without clipping the ring itself. The overflowing child is the body scroller (the host panel is
+            # laid out at its FINAL box, larger than the card mid-flight), so it gets the INNER region: clipped to
+            # the outer one it painted over the border until the animation ended (owner, 2026-12-05).
+            if self._scroll is not None:
+                inner = self._rounded_region(self.rect().adjusted(1, 1, -1, -1), max(0, radius - 1))
+                self._scroll.setMask(inner.translated(-self._scroll.x(), -self._scroll.y()))
+        else:
+            if self.mask() is not None:
+                self.clearMask()
+            if self._scroll is not None and self._scroll.mask() is not None:
+                self._scroll.clearMask()
 
     def begin_paint_blend(self) -> None:
         """Freeze the look the tile has RIGHT NOW as the start of the next blend.

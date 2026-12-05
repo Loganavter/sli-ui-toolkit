@@ -1038,3 +1038,31 @@ def test_both_pictures_share_one_rect_while_they_dissolve(qtbot):
     assert face.geometry() != tile.header_picture_rect(), "early in the flight it is NOT yet the header's slot"
     tile.setMorph(1.0)
     assert not face.isVisible(), "and the outgoing picture is retired on the last frame"
+
+
+def test_the_mid_flight_clip_stops_at_the_border_ring(qtbot):
+    """Children are clipped to the ring's INNER edge, not the outer one - the border must stay unpainted over.
+
+    The ring is ONE pixel inside the outer path, and the card's own mask cannot exclude it without clipping the ring
+    itself. The overflowing child is the body scroller (the host panel is laid out at its final box, larger than the
+    card mid-flight), so it carries the inner region instead (owner, 2026-12-05: content laid over the border until
+    the animation ended).
+    """
+    deck = _animated_deck(qtbot, 3)
+    tile = deck.tile("t0")
+    tile.set_panel(QWidget())
+    deck.open("t0")
+    qtbot.waitUntil(lambda: 0.0 < tile.morph < 1.0, timeout=2000)
+
+    assert not tile.mask().isEmpty(), "the card masks its own rounded frame"
+    scroll = tile._scroll
+    assert scroll is not None, "a card with a panel owns a body scroller"
+    assert not scroll.mask().isEmpty(), "and the scroller is clipped too - the ring is one pixel wide"
+    bounds = scroll.mask().boundingRect()
+    assert bounds.width() == tile.width() - 2 and bounds.height() == tile.height() - 2, \
+        f"one pixel in from every edge: {bounds} in {tile.size()}"
+    assert bounds.x() == 1 - scroll.x() and bounds.y() == 1 - scroll.y(), \
+        "in the scroller's own coordinates, the inner region starts one pixel inside the card"
+
+    qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=2500)
+    assert scroll.mask().isEmpty(), "a settled card drops the scroller's mask"
