@@ -1157,5 +1157,8 @@ def test_the_stage_content_fades_with_the_flight(qtbot):
     for animation in deck._tile_anims.values():
         animation.stop()
     deck._transition_tile = "t0"
-    tile.setMorph(0.6)
-    assert tile.panel_veil_alpha() == pytest.approx(0.5), "and it fades back out on the close"
+    assert not tile._panel_hidden, "a close starts on the full stage: the form is on screen at once"
+    tile.setMorph(0.0)
+    assert tile.panel_veil_alpha() == pytest.approx(0.0), "opaque content on the first frame of the close"
+    tile.setMorph(0.425)
+    assert tile.panel_veil_alpha() == pytest.approx(0.5), "and it fades out over the whole flight"

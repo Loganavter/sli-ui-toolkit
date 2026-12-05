@@ -647,6 +647,9 @@ class DeckTile(QWidget):
         if not (is_card and animated) or self._morph >= 1.0:
             self._set_panel_veil(None)
             return
+        if self._state != "open" and self._panel_hidden:
+            panel.clearMask()             # a close starts on the stage: the form is on screen at once
+            self._panel_hidden = False
         if self._state == "open" and self._morph < FACE_FADE:
             # The card's own face is still on screen (its picture and its name strip fade over the first 35 %), so
             # the form must paint NOTHING yet: a white plate over the face is what the owner kept seeing as "the
@@ -660,11 +663,16 @@ class DeckTile(QWidget):
         if self._panel_hidden:
             panel.clearMask()
             self._panel_hidden = False
-        # The form appears as the card becomes a stage: full veil at FACE_FADE, gone at BODY_HANDOVER_AT.
-        span = max(1e-6, BODY_HANDOVER_AT - FACE_FADE)
-        progress = max(0.0, min(1.0, (self._morph - FACE_FADE) / span))
-        alpha = 1.0 - progress if self._state == "open" else progress
-        self._set_panel_veil(alpha)
+        if self._state == "open":
+            # The form appears as the card becomes a stage: full veil at FACE_FADE, gone at BODY_HANDOVER_AT.
+            span = max(1e-6, BODY_HANDOVER_AT - FACE_FADE)
+            progress = max(0.0, min(1.0, (self._morph - FACE_FADE) / span))
+            self._set_panel_veil(1.0 - progress)
+        else:
+            # A close starts on the FULL stage, so its content is opaque on the first frame and fades out over the
+            # whole flight - from 0 to BODY_HANDOVER_AT, where the body hides anyway. Starting the fade at FACE_FADE
+            # (an open's rule) left the form fully opaque until the middle and then cut it (owner, 2026-12-06).
+            self._set_panel_veil(min(1.0, self._morph / BODY_HANDOVER_AT))
 
     def _set_panel_veil(self, alpha: float | None) -> None:
         """Show/refresh/hide the veil; `None` clears it (a settled card paints nothing over its content)."""
