@@ -131,6 +131,8 @@ ANIM_MS = 360
 HANDOVER_AT = 0.97
 #: The face content's own fade, as the mockup states it: 35 % of the flight (`face.animate` 0..DURATION*.35).
 FACE_FADE = 0.35
+#: The hosted picture's travel into (or out of) the stage header's slot is done by this point of the flight.
+PICTURE_TRAVEL = 0.5
 #: The closing card's BODY (the panel) goes a little earlier than the face arrives: at 0.97 the card is
 #: already a grid tile, and a stage panel clipped by it read as a stray white box inside the card
 #: (measured live 2026-12-05: a lone "On" row over the dark plate at ~0.95).
@@ -728,8 +730,11 @@ class DeckTile(QWidget):
             # ресайзить ... под размер и позицию гифки сверху-слева у карточки"). On a close the same path runs
             # backwards.
             target = self.header_picture_rect()
-            fraction = self._morph if self._state == "open" else 1.0 - self._morph
-            fraction = max(0.0, min(1.0, fraction))
+            progress = self._morph if self._state == "open" else 1.0 - self._morph
+            # The picture ARRIVES at the header slot by the HALF of the flight and waits there: an interpolation
+            # over the whole duration kept it growing until the very end, which read as slow (owner, 2026-12-05:
+            # "ресайзить заметно быстрее ... уже на половине размеры сошлись с шапкой").
+            fraction = max(0.0, min(1.0, progress / PICTURE_TRAVEL))
             slot = QRect(
                 round(slot.x() + (target.x() - slot.x()) * fraction),
                 round(slot.y() + (target.y() - slot.y()) * fraction),

@@ -392,14 +392,16 @@ def test_the_opening_picture_travels_into_the_stage_header_slot(qtbot):
     header_slot = tile.header_picture_rect()
     tile.setMorph(0.0)
     start = QRect(tile.face_picture_rect())
-    tile.setMorph(0.5)
+    tile.setMorph(0.25)
     middle = QRect(tile.face_picture_rect())
+    tile.setMorph(0.5)
+    half = QRect(tile.face_picture_rect())
     tile.setMorph(1.0)
     end = QRect(tile.face_picture_rect())
     assert start.width() > header_slot.width(), "the face starts at its own (larger) slot"
-    assert end == header_slot, f"the picture lands exactly in the header slot: {end} vs {header_slot}"
-    assert start.width() > middle.width() > end.width(), (start, middle, end)
-    assert start.topLeft() != end.topLeft() or start.size() != end.size()
+    assert start.width() > middle.width() > half.width(), (start, middle, half)
+    assert half == header_slot, f"it must already be the header slot at HALF of the flight: {half} vs {header_slot}"
+    assert end == header_slot, f"and stay there: {end} vs {header_slot}"
 
 
 def test_the_face_content_fades_in_the_first_third_of_the_open(qtbot):
