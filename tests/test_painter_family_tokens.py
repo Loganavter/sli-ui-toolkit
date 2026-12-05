@@ -72,6 +72,12 @@ def _register(qapp, theme: str, *, drop: tuple[str, ...] = (), **overrides: str)
         palettes[name] = palette
     manager = ThemeManager.get_instance()
     manager.register_palettes(palettes["light"], palettes["dark"])
+    # `register_palettes` LAYERS a host palette over the bundled defaults, so leaving a key out of the host dict
+    # brings the bundle's value back and the compatibility fallback never runs. A fallback row needs the key
+    # ABSENT, so drop it after registration and before the theme is applied.
+    for key in drop:
+        manager._light_palette.pop(key, None)       # type: ignore[attr-defined]
+        manager._dark_palette.pop(key, None)        # type: ignore[attr-defined]
     manager.set_theme(theme, qapp, await_ripples=False)
     manager._flush_pending_theme()  # type: ignore[attr-defined]
     return manager
