@@ -817,7 +817,7 @@ class DeckTile(QWidget):
         the owner saw as "no antialiasing" on the cards (2026-12-05). BlinkTable rejects the binary mask for the
         same reason (`ui/widgets/shelf/corner_cover.py`).
         """
-        if 0.0 < self._morph < 1.0:
+        if 0.0 <= self._morph < 1.0:
             if self._scroll is not None:
                 radius = int(round(self.painted_radius()))
                 inner = self._rounded_region(self.rect().adjusted(1, 1, -1, -1), max(0, radius - 1))
@@ -1045,6 +1045,12 @@ class DeckTile(QWidget):
             # panel to that box squeezed the form into a couple of rows (owner, 2026-12-05: "почти всё содержимое
             # карточки преждевременно теряет пространство ... остаётся виден только On").
             self._place_panel()
+            # The panel is larger than the card until the frame arrives, and the card is NOT masked (its corners stay
+            # antialiased): the overflowing scroller has to carry its clip and the fade from the FIRST painted frame,
+            # not from the first blend tick - otherwise the first frames show the form's square white plate over the
+            # card's rounded body (owner, 2026-12-06).
+            self._apply_blend_mask()
+            self._sync_panel_alpha()
         self._place_close()
         if self._deck_is_animating():
             # A mid-flight retarget (the host filled its panel inside `opened`, so the stage box moved): the
