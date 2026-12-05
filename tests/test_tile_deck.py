@@ -380,6 +380,28 @@ def test_a_click_mid_flight_changes_nothing_and_keys_still_navigate(qtbot):
     assert deck.current() == "t1", "once the deck has settled, the pointer opens the clicked card"
 
 
+def test_the_opening_picture_travels_into_the_stage_header_slot(qtbot):
+    """The GIF is not scaled to the whole card: it flies into the header's 128x80 slot and swaps there.
+
+    Owner, 2026-12-05: "в идеале вообще ресайзить не просто на размер всей огромной карточки, а под размер и
+    позицию гифки сверху-слева у карточки".
+    """
+    deck = _animated_deck(qtbot, 2)
+    tile = deck.tile("t0")
+    deck.open("t0")
+    header_slot = tile.header_picture_rect()
+    tile.setMorph(0.0)
+    start = QRect(tile.face_picture_rect())
+    tile.setMorph(0.5)
+    middle = QRect(tile.face_picture_rect())
+    tile.setMorph(1.0)
+    end = QRect(tile.face_picture_rect())
+    assert start.width() > header_slot.width(), "the face starts at its own (larger) slot"
+    assert end == header_slot, f"the picture lands exactly in the header slot: {end} vs {header_slot}"
+    assert start.width() > middle.width() > end.width(), (start, middle, end)
+    assert start.topLeft() != end.topLeft() or start.size() != end.size()
+
+
 def test_the_face_content_fades_in_the_first_third_of_the_open(qtbot):
     """The mockup fades the face over DURATION*0.35; a linear fade kept a grey veil at half opacity mid-open."""
     deck = _animated_deck(qtbot, 2)

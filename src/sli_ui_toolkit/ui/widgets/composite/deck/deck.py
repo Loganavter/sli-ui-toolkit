@@ -719,7 +719,24 @@ class DeckTile(QWidget):
         blended mini-ness, and `resizeEvent` re-places the picture every frame - the panel and its layout are the
         things that must NOT follow the frame (they would re-wrap), and they are placed once at the destination.
         """
-        return self._face_parts(self.rect(), self.painted().mini)[0]
+        slot = self._face_parts(self.rect(), self.painted().mini)[0]
+        deck = self.parentWidget()
+        if isinstance(deck, TileDeck) and deck._transition_tile == self._id:
+            # The morphing card's picture TRAVELS into the stage header's slot (top-left, 128x80) instead of being
+            # scaled to the whole card: at t = 0 it is the face slot, at t = 1 it is exactly where the wide stage
+            # picture will appear, so the handover is a content swap in place (owner, 2026-12-05: "в идеале вообще
+            # ресайзить ... под размер и позицию гифки сверху-слева у карточки"). On a close the same path runs
+            # backwards.
+            target = self.header_picture_rect()
+            fraction = self._morph if self._state == "open" else 1.0 - self._morph
+            fraction = max(0.0, min(1.0, fraction))
+            slot = QRect(
+                round(slot.x() + (target.x() - slot.x()) * fraction),
+                round(slot.y() + (target.y() - slot.y()) * fraction),
+                max(0, round(slot.width() + (target.width() - slot.width()) * fraction)),
+                max(0, round(slot.height() + (target.height() - slot.height()) * fraction)),
+            )
+        return slot
 
     def face_name_rect(self) -> QRect:
         """The bottom name strip - the mockup puts the caption under the picture, not over it."""
