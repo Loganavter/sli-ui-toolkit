@@ -418,6 +418,13 @@ class DeckTile(QWidget):
             self._scroll.hide()
         self.updateGeometry()
 
+    def reset_panel_scroll(self) -> None:
+        """A stage opens at the TOP-LEFT of its form, whatever offset a previous stage or a focus scroll left."""
+        if self._scroll is None:
+            return
+        self._scroll.horizontalScrollBar().setValue(0)
+        self._scroll.verticalScrollBar().setValue(0)
+
     def panel(self) -> QWidget | None:
         """The EXACT widget the host passed in - reparenting into the scroll area does not wrap its identity."""
         return self._panel
@@ -1074,6 +1081,13 @@ class DeckTile(QWidget):
         self._scroll.setGeometry(body)
         width = max(1, body.width())
         self._panel.resize(width, max(1, self._panel.sizeHint().height()))
+        # Lay the form out AT THAT WIDTH now: `resize` only posts a LayoutRequest, so a panel that was laid out for
+        # another width (the grid's hint measured at build, a previous stage, a resized column) painted its rows at
+        # the OLD width until the next pass - the owner saw the card's content at the wrong coordinates and only
+        # settling after the animation (2026-12-05).
+        layout = self._panel.layout()
+        if layout is not None:
+            layout.activate()
 
     def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API
         super().resizeEvent(event)
@@ -1575,6 +1589,9 @@ class TileDeck(QWidget):
         self._rail_focus = rail[0].tile_id() if rail else None
         self._transition_tile = str(tile_id)
         self._relayout(animate=True)
+        opened = self.tile(self._open)
+        if opened is not None:
+            opened.reset_panel_scroll()      # a stage opens at the top of its form
         self.opened.emit(self._open)
         # ONE deferred re-measure. A host fills its panel in `opened` (a card's rows, a preview's picture) and that
         # work lands AFTER the measure above, so the stage can be a face too short until something else resizes it.

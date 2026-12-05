@@ -1160,3 +1160,28 @@ def test_the_stage_content_fades_with_the_flight(qtbot):
         "and it fades back out on the close"
     tile.setMorph(1.0)
     assert panel.graphicsEffect() is None
+
+
+def test_a_stage_opens_at_the_top_of_its_form(qtbot):
+    """Whatever offset the previous stage (or a focus scroll) left in the body scroller, a new stage starts at 0,0.
+
+    Regression (owner, 2026-12-05): the panel is one widget per host and its scroller survives a close, so a stage
+    could reopen scrolled by the offset the last one ended on - the form looked shifted until something scrolled it
+    back.
+    """
+    deck = _animated_deck(qtbot, 2)
+    tile = deck.tile("t0")
+    continue_panel = QWidget()
+    continue_panel.setMinimumHeight(1200)    # taller than the body, so the scroller really can scroll
+    tile.set_panel(continue_panel)
+
+    deck.open("t0")
+    qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=2500)
+    scroll = tile._scroll
+    scroll.verticalScrollBar().setValue(scroll.verticalScrollBar().maximum())
+    assert scroll.verticalScrollBar().value() > 0
+    deck.close()
+    qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=2500)
+
+    deck.open("t0")
+    assert tile._scroll.verticalScrollBar().value() == 0, "the reopened stage starts at the top of its form"
