@@ -57,25 +57,30 @@
   real `QContextMenuEvent`, the three labels, Copy disabled/enabled, clipboard, Clear, plus a non-console mixin
   consumer and the empty-entries fall-through).
 
-- **`TileDeck`'s open/close transition animates a SNAPSHOT, not the live tree** (owner, 2026-12-05: *"в 1 шаг
-  анимации происходит столько огромных скачков всего интерфейса"* - the names vanished, every card's radius flipped
+- **`TileDeck`'s open/close transition animates a SNAPSHOT painted over the live tree** (owner, 2026-12-05: *"в 1
+  шаг анимации происходит столько огромных скачков всего интерфейса"* - the names vanished, every card's radius flipped
   and the stage panel appeared at full size on the first frame). The old model applied the FINAL state on frame 0
   (tile state, radius, panel visibility and body) and then animated every tile's live `geometry`, so `resizeEvent`
   re-placed and re-masked the hosted pictures on every frame (~115 child `setGeometry` + ~82 `setMask` for one
   open+close) while the deck's fixed height stepped mid-flight. The reference is Telegram Desktop's `PopupMenu` /
-  `PanelAnimation`: grab the settled content once, hide the live children, paint one image per tick. The deck now
-  resolves both states before the first frame (targets, open id, panel body, rail), sets its fixed height ONCE at the
-  boundary, grabs the settled `from` and `to` renderings once each, places the hosted pictures / panel / scroller /
-  close button once at their final boxes and hides them for the duration, and paints one composite frame per tick
-  from ONE `transition` progress property (the mockup's cubic-bezier, `SH_Widget_Animation_Duration` mapped to
-  320-400 ms, 0 = a single settling pass): the two layouts crossfade and the opened card is a moving window (source
-  and destination card scaled into one interpolated box). Input is gated with `setEnabled(False)` for the duration
-  (focus restored on settle). A mid-flight retarget keeps the scalar running and re-normalizes its alpha
+  `PanelAnimation`: grab the settled content once, paint one image per tick. The deck now resolves both states before
+  the first frame (targets, open id, panel body, rail), sets its fixed height ONCE at the boundary, grabs the settled
+  `from` and `to` renderings once each, and paints one composite frame per tick from ONE `transition` progress
+  property (the mockup's cubic-bezier, `SH_Widget_Animation_Duration` mapped to 320-400 ms, 0 = a single settling
+  pass): the two layouts crossfade and the opened card is a moving window (source and destination card scaled into one
+  interpolated box). The frame is painted by a dedicated overlay child raised above every tile, NOT by the deck's own
+  `paintEvent`: **the live tree stays visible, enabled and focusable for the whole flight**, because a host's
+  synchronous `opened` handler focuses the panel and measures it one event-loop turn later, and Qt refuses `setFocus`
+  on a hidden or disabled widget (a hidden panel also measures 640x480). Input is gated without `setEnabled(False)`:
+  the overlay is mouse-opaque and `NoFocus`, and an application event filter swallows keys aimed at the deck's
+  subtree while `_transition_active`. A mid-flight retarget keeps the scalar running and re-normalizes its alpha
   (tdesktop's `change(to)`), never restarting from 0. `DeckTile` keeps its `morph` Qt property, and the face icon is
   still rasterized through `normalized_icon_pixmap(..., dpr=painter_dpr(p))`. No frame writes a hosted child's
-  `setGeometry`/`setMask`, and the settled tree is pixel-identical to `set_animated(False)` plus the same open.
-  Tests: `tests/test_deck_transition.py` (zero placements while the clock runs, one height step before progress > 0,
-  no state flip after progress > 0, pixel-identical settle, reduced motion, input/focus/signals, retarget continuity).
+  `setGeometry`/`setMask`, the overlay is absent at rest, and the settled tree is pixel-identical to
+  `set_animated(False)` plus the same open. Tests: `tests/test_deck_transition.py` (synchronous visible/focusable
+  panel with the settled width, overlay-above-tiles and mouse/key gating without disabling the deck, zero placements
+  while the clock runs, one height step before progress > 0, no state flip after progress > 0, pixel-identical settle,
+  reduced motion, signals, retarget continuity).
 
 ### Changed
 

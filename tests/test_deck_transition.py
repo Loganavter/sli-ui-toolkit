@@ -1,19 +1,26 @@
-"""The deck's open/close transition is a SNAPSHOT transition, not a live-tree animation.
+"""The deck's open/close transition is a SNAPSHOT painted over the live tree, not a live-tree animation.
 
 Owner report, 2026-12-05: *"в 1 шаг анимации происходит столько огромных скачков всего интерфейса"* - on the first frame
 the names vanished, every card's corner radius flipped, the stage panel appeared at full size while the card was still
 small, and the deck's own height stepped mid-flight. The reference is Telegram Desktop's `Ui::PopupMenu` /
-`PanelAnimation`: the settled content is grabbed once, the live children are hidden, and every frame paints one image
-at an interpolated rect from a single progress value.
+`PanelAnimation`: the settled content is grabbed once, and every frame paints one image at an interpolated rect from a
+single progress value.
+
+The snapshot lives in an overlay child raised above the tiles, so the live tree keeps its real visibility, enabled
+state and focus: a host's `opened` handler focuses and measures the panel SYNCHRONOUSLY and Qt refuses `setFocus` on a
+hidden or disabled widget. The overlay is the input gate (mouse-opaque, `NoFocus`) and an application event filter
+swallows keys while it is up.
 
 These rows pin the measurable invariants of that model:
 
+* after `open()` returns the panel is visible, focusable and laid out at the settled width (the host contract);
 * zero hosted-picture `setGeometry`/`setMask` while the clock runs;
 * the deck's fixed height changes exactly once, BEFORE progress leaves 0;
 * no tile state flip and no settling relayout after progress > 0;
 * the settled tree is identical to `set_animated(False)` + the same open (geometry AND pixels);
 * reduced motion (`SH_Widget_Animation_Duration == 0`) settles in one pass;
-* `opened`/`closed`, `nav_rows` and focus are unchanged, and a retarget continues the scalar.
+* the overlay is the only surface on screen during the flight and absent at rest;
+* `opened`/`closed`, `nav_rows` and the host's focus are unchanged, and a retarget continues the scalar.
 """
 
 from __future__ import annotations
@@ -23,6 +30,7 @@ import pytest
 pytest.importorskip("PySide6")
 
 from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
 
 from sli_ui_toolkit import FLUENT_DARK, FLUENT_LIGHT, ThemeManager
@@ -231,7 +239,42 @@ def test_reduced_motion_settles_in_one_pass(qtbot, monkeypatch):
     assert header.isVisible(), "the live children are on screen when there is no snapshot"
 
 
-def test_input_is_gated_for_the_duration_and_focus_comes_back(qtbot):
+def test_open_and_close_keep_the_live_panel_visible_and_focusable(qtbot):
+    """The host's `opened` handler runs SYNCHRONOUSLY and owns focus and measurement.
+
+    RVE's `general_settings._deck_opened` does `tile.panel().setFocus(...)` inside the signal, then measures the
+    panel one event-loop turn later. Qt refuses `setFocus` on a hidden or disabled widget, and a hidden panel
+    measures 640x480, so `open()` must leave the live tree visible, enabled and focusable the moment it returns.
+    """
+    deck, _probes = _build(qtbot, animated=True)
+    tile = deck.tile("t0")
+    panel = tile.panel()
+    face, header = tile.face_picture(), tile.header_picture()
+    assert not panel.isVisible()
+
+    deck.open("t0")
+
+    # `open()` has returned: the whole synchronous contract holds NOW, before the first captured frame.
+    assert tile.state() == "open"
+    assert panel.isVisible(), "the host focuses and measures the panel synchronously on `opened`"
+    assert header.isVisible() and not face.isVisible()
+    panel.setFocus(Qt.FocusReason.OtherFocusReason)
+    assert QApplication.focusWidget() is panel, "Qt refuses setFocus on a hidden widget"
+    assert panel.width() == tile.body_rect().width(), "the panel is laid out at the settled width, not 640"
+    assert deck.isEnabled(), "the deck is never disabled for a transition"
+    assert deck._overlay.isVisible() and deck.childAt(deck.rect().center()) is deck._overlay, (
+        "the composite surface is up and above every tile")
+
+    _settle(qtbot, deck)
+    assert QApplication.focusWidget() is panel, "settling never steals the host's focus"
+    assert not deck._overlay.isVisible(), "the snapshot surface is absent at rest"
+
+    deck.close()
+    assert not panel.isVisible()
+    assert face.isVisible() and not header.isVisible(), "after close the face is back and the header gone"
+
+
+def test_input_is_gated_by_the_overlay_not_by_disabling_the_deck(qtbot):
     deck, _probes = _build(qtbot, animated=True)
     seen: list[str] = []
     deck.opened.connect(seen.append)
@@ -242,12 +285,21 @@ def test_input_is_gated_for_the_duration_and_focus_comes_back(qtbot):
 
     deck.open("t1")
     qtbot.waitUntil(deck.isAnimating, timeout=1500)
-    assert not deck.isEnabled(), "no click or hover may land on a half-morphed tree"
+    assert deck.isEnabled(), "the gate is the overlay, not setEnabled(False): the host focuses the panel on opened"
+    assert deck._overlay.isVisible()
+    assert QApplication.focusWidget() is tile, "the gate never moves focus"
+    # A click lands on the mouse-opaque overlay, never on a tile behind it.
+    QTest.mouseClick(deck._overlay, Qt.MouseButton.LeftButton)
+    assert deck.current() == "t1", "a click during the flight is swallowed by the overlay"
+    # A key aimed at the deck's subtree is swallowed too: Escape must not close a stage mid-flight.
+    QTest.keyClick(deck._overlay, Qt.Key.Key_Escape)
+    assert deck.current() == "t1", "keys are gated while the composite is on screen"
+
     qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=2500)
     qtbot.wait(20)
 
-    assert deck.isEnabled(), "the gate is restored on settle"
-    assert QApplication.focusWidget() is tile, "the opener keeps the focus it had before the gate closed"
+    assert deck.isEnabled(), "nothing was ever gated at the widget level"
+    assert QApplication.focusWidget() is tile, "the focus the host chose survives the transition untouched"
     assert seen == ["t1"], "opened is emitted exactly once"
     rows = deck.nav_rows()
     assert rows and all(isinstance(row, list) for row in rows), "the card's rows are walkable on settle"
@@ -255,6 +307,12 @@ def test_input_is_gated_for_the_duration_and_focus_comes_back(qtbot):
     deck.close()
     qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=2500)
     assert seen == ["t1", "-t1"], "closed is emitted exactly once"
+
+    # ... and after settle the keyboard works again: Escape from the panel closes the reopened stage.
+    deck.open("t1")
+    _settle(qtbot, deck)
+    QTest.keyClick(deck.tile("t1").panel(), Qt.Key.Key_Escape)
+    assert deck.current() is None, "the Escape filter is back once the transition settles"
 
 
 def test_a_retarget_mid_flight_continues_progress_and_lands_on_the_new_stage(qtbot):
@@ -278,16 +336,19 @@ def test_a_retarget_mid_flight_continues_progress_and_lands_on_the_new_stage(qtb
         "a retarget must not go back to per-frame child placement either")
 
 
-def test_the_composite_is_the_screen_for_the_duration(qtbot):
+def test_the_overlay_is_the_screen_and_the_live_tree_stays_under_it(qtbot):
     deck, probes = _build(qtbot, animated=True)
     deck.open("t1")
     qtbot.waitUntil(deck.isAnimating, timeout=1500)
     qtbot.wait(30)
 
     assert deck._from_image is not None and deck._to_image is not None, "both frames were grabbed once"
-    assert deck._live_paint_suppressed(), "the tiles are behind the snapshot"
-    face = deck.tile("t1").face_picture()
-    assert not face.isVisible(), "the live hosted children are off screen"
+    assert deck._overlay.isVisible(), "the composite surface owns the screen"
+    assert deck._overlay.geometry() == deck.rect(), "the surface covers the deck exactly"
+    assert deck.childAt(deck.rect().center()) is deck._overlay, "the surface is raised above every tile"
+    face = deck.tile("t0").face_picture()
+    assert face.isVisible(), "a live hosted preview is never hidden by the transition"
+    assert deck.tile("t1").header_picture().isVisible(), "the open stage keeps its live children on screen"
     busy = [(progress, running) for probe in probes for progress, running in (*probe.places, *probe.masks)
             if running]
     assert busy == []
@@ -297,21 +358,24 @@ def test_the_composite_is_the_screen_for_the_duration(qtbot):
     settled = deck.grab().toImage()
     assert mid != settled, "the snapshot frame is not the settled frame"
     assert not mid.isNull()
+    assert not deck._overlay.isVisible(), "the surface is absent at rest"
 
 
-def test_turning_animation_off_mid_flight_settles_and_restores_the_gate(qtbot):
-    """`set_animated(False)` is the host's one-pass escape hatch; it must also release the snapshot and the input gate."""
+def test_turning_animation_off_mid_flight_settles_and_releases_the_overlay(qtbot):
+    """`set_animated(False)` is the host's one-pass escape hatch; it must also release the overlay and the key gate."""
     deck, _probes = _build(qtbot, animated=True)
     tile = deck.tile("t1")
     tile.setFocus(Qt.FocusReason.MouseFocusReason)
     deck.open("t1")
     qtbot.waitUntil(deck.isAnimating, timeout=1500)
-    assert not deck.isEnabled()
+    assert deck.isEnabled()
+    assert deck._overlay.isVisible()
 
     deck.set_animated(False)
 
     assert not deck.isAnimating()
-    assert deck.isEnabled(), "the input gate never outlives the transition"
+    assert deck.isEnabled(), "the deck was never gated at the widget level"
     assert deck.tile("t1").geometry() == deck.target_rects()["t1"]
-    assert QApplication.focusWidget() is tile, "the opener keeps its focus"
-    assert deck.tile("t1").header_picture().isVisible(), "the live children are back on screen"
+    assert QApplication.focusWidget() is tile, "the host's focus is untouched"
+    assert deck.tile("t1").header_picture().isVisible(), "the live children were on screen the whole time"
+    assert not deck._overlay.isVisible(), "the snapshot surface never outlives the transition"
