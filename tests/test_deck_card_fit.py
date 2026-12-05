@@ -28,7 +28,8 @@ from PySide6.QtWidgets import QWidget
 
 from sli_ui_toolkit import FLUENT_DARK, FLUENT_LIGHT, ThemeManager
 from sli_ui_toolkit.ui.managers.ui_scale import UiScale, scaled_px
-from sli_ui_toolkit.ui.widgets.composite.deck import (FACE_PAD_TOP, FACE_PAD_X, GAP, RAIL_WIDTH, STAGE_MIN_WIDTH,
+from sli_ui_toolkit.ui.widgets.composite.deck import (FACE_GAP, FACE_NAME_BLOCK, FACE_PAD_BOTTOM, FACE_PAD_TOP,
+                                                      FACE_PAD_X, FACE_SLOT, GAP, RAIL_WIDTH, STAGE_MIN_WIDTH,
                                                       TILE_HEIGHT, TILE_WIDTH, TileDeck)
 
 
@@ -120,6 +121,94 @@ def test_the_ui_scale_is_the_one_scaler_of_the_card_box(qtbot, ui_factor):
     assert after.width() == scaled_px(TILE_WIDTH) == round(TILE_WIDTH * 1.5)
     assert after.height() == scaled_px(TILE_HEIGHT) == round(TILE_HEIGHT * 1.5)
     assert deck.minimumSizeHint().width() == scaled_px(TILE_WIDTH), "the floor follows the same factor"
+
+
+# -- the face slot is square, so a 1:1 preview fits whole (owner, 2026-12-05) ----------------------------
+
+
+def test_the_face_slot_is_square_and_the_card_height_is_derived_from_it(qtbot):
+    """Owner, 2026-12-05, screenshot of the Decompress card: *"по высоте немного квадратные гифки не влазят,
+    где-то на пикселей 8 обрезается"*.
+
+    The face slot was 174x156 (the name strip was bottom-anchored, so the slot took whatever height was left), and
+    the deck plays a 1:1 loop COVERED into it: ~10 px cut top and bottom. The slot's side is now the card's inner
+    width, and the card's height is the sum of the square slot, the pads and the name strip - one derived number,
+    never a separate magic box.
+    """
+    deck = _deck(qtbot, 3, 900)
+    tile = deck.tile("t0")
+    slot, name = tile.face_picture_rect(), tile.face_name_rect()
+
+    assert slot.width() == slot.height() == scaled_px(FACE_SLOT), "a square loop must land in a square slot"
+    assert slot.width() == scaled_px(TILE_WIDTH) - 2 * scaled_px(FACE_PAD_X), "the side is the face's inner width"
+    assert name.top() > slot.bottom(), "the name strip stays whole BELOW the picture"
+    assert name.bottom() < tile.height(), "the name strip is inside the card"
+    assert TILE_HEIGHT == (FACE_PAD_TOP + FACE_SLOT + FACE_GAP + FACE_NAME_BLOCK + FACE_PAD_BOTTOM), (
+        "the card height is derived from the square slot, not a separate number")
+    assert deck.target_rects()["t0"].size() == QSize(scaled_px(TILE_WIDTH), scaled_px(TILE_HEIGHT))
+    assert tile.height() == scaled_px(TILE_HEIGHT)
+
+
+def test_five_190_wide_cards_still_stand_in_one_row(qtbot):
+    """The square slot grows the card DOWN; it does not narrow it, so five still fit one row."""
+    # Five 190 px cards plus four 16 px gaps need 1014 px (a literal 1000 px row is 14 px short of five).
+    width = 5 * scaled_px(TILE_WIDTH) + 4 * scaled_px(GAP)
+    deck = _deck(qtbot, 5, width)
+    rects = deck.target_rects()
+
+    assert len({rect.top() for rect in rects.values()}) == 1, "five cards share one visual row"
+    assert all(rect.width() == scaled_px(TILE_WIDTH) for rect in rects.values()), "the width did not shrink"
+    assert rects["t4"].right() <= width, "the fifth card is not clipped at the deck's edge"
+
+
+# -- a preview's rounded corners follow the WIDGET, not a stale slot (owner, 2026-12-05) -----------------
+
+
+def _assert_corners_follow_after_own_resize(qtbot, deck, tile, picture) -> None:
+    """Shrink the host preview on its own, as an aspect-fit surface / even-dimension decoder does, and probe.
+
+    Red before the fix: `_place_pictures` masks the child after placing it, but nothing rebuilt the mask when the
+    CHILD itself resized, so the old, larger `QRegion` stayed: the widget's right/bottom corners fell inside the
+    stale region's straight edges and painted the preview's square corner over the card (owner circled the bottom
+    two). The mask must equal the widget's own rect at every size.
+    """
+    reduced = QSize(picture.width() - 20, picture.height() - 20)
+    picture.resize(reduced)
+    picture.update()
+    tile.update()
+    qtbot.wait(20)
+
+    local = QRect(0, 0, reduced.width(), reduced.height())
+    assert picture.mask().boundingRect() == local, "the mask must be rebuilt for the widget's OWN rect"
+    for corner in (local.topLeft(), local.topRight(), local.bottomLeft(), local.bottomRight()):
+        assert not picture.mask().contains(corner), f"the {corner} corner must stay rounded"
+
+    geometry = picture.geometry()
+    image = tile.grab().toImage()
+    for corner in (geometry.topLeft(), geometry.topRight(), geometry.bottomLeft(), geometry.bottomRight()):
+        assert not _close_enough(image.pixelColor(corner), _SolidPreview.COLOUR), (
+            f"the preview paints its square corner at {corner} over the card")
+
+
+def test_a_face_preview_that_resizes_itself_keeps_all_four_rounded_corners(qtbot):
+    deck = _deck(qtbot, 2, 900)
+    tile = deck.tile("t0")
+    picture = _SolidPreview()
+    tile.set_face_picture(picture)
+    qtbot.wait(10)
+
+    _assert_corners_follow_after_own_resize(qtbot, deck, tile, picture)
+
+
+def test_a_header_preview_that_resizes_itself_keeps_all_four_rounded_corners(qtbot):
+    deck = _deck(qtbot, 2, 900)
+    tile = deck.tile("t0")
+    picture = _SolidPreview()
+    tile.set_header_picture(picture)
+    deck.open("t0")
+    qtbot.wait(20)
+
+    _assert_corners_follow_after_own_resize(qtbot, deck, tile, picture)
 
 
 # -- the hosted picture is cut to its slot from the first paint ----------------------------------------
@@ -240,7 +329,8 @@ def test_a_hosted_picture_rides_the_open_morph_and_lands_on_the_settled_slot(qtb
     pad_x, pad_top = scaled_px(FACE_PAD_X), scaled_px(FACE_PAD_TOP)
     slot = tile.face_picture_rect()
     assert slot.left() == pad_x and slot.top() == pad_top, "the mockup's pad, both sides"
-    assert slot.width() == tile.width() - 2 * pad_x, "the slot spans the card minus its pads"
+    assert slot.width() == slot.height(), "the face slot is square, so a 1:1 preview fits whole"
+    assert slot.width() <= tile.width() - 2 * pad_x, "the slot never overhangs the card's pads"
     assert face.geometry() == slot, "the face picture sits exactly in the settled slot"
     assert header.geometry() == tile.header_picture_rect(), "the header picture does too"
     assert not face.mask().isEmpty() and not header.mask().isEmpty(), "the mask is rebuilt in the same pass"

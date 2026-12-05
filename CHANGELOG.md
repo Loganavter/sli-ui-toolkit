@@ -273,6 +273,20 @@
 
 ### Fixed
 
+- **The deck's face slot is square, so a 1:1 preview fits whole.** Owner report (2026-12-05, screenshot of the
+  Decompress card: "по высоте немного квадратные гифки не влазят, где-то на пикселей 8 обрезается"). The face
+  picture slot was 174x156 - the name strip was bottom-anchored, so the slot took whatever height was left - and a
+  square loop COVERED into it lost ~10 px top and bottom. `DeckTile._face_parts` now places a SQUARE slot whose side
+  is the face's inner width (`FACE_SLOT = TILE_WIDTH - 2 * FACE_PAD_X = 174`) and anchors the name block BELOW it;
+  `TILE_HEIGHT` is derived from that side plus the pads and the reserved name strip (`8 + 174 + 8 + 38 + 10 = 238`),
+  so the slot cannot drift back out of square. `FACE_NAME_BLOCK` (38 px) reserves the 20 px name line, the 2 px gap
+  and the 15 px detail line at the default metrics plus one spare pixel. The 190 px width is untouched, so five
+  cards still stand in one row. A hosted preview's rounded mask also follows the WIDGET's own size now
+  (`DeckTile.eventFilter`): a preview that corrects its size after placement kept the old, larger `QRegion`, and its
+  bottom/right corners painted square over the card (owner circled the bottom two corners of the face picture).
+  Tests: `tests/test_deck_card_fit.py` (square slot and derived height, five cards in one row, and the four-corner
+  mask probe for a face and a header preview that resize themselves).
+
 - **A hosted picture rides the card's morph instead of being cut by it.** Owner report (2026-12-05, screenshot of the
   open Deblur card: "справа кропнуто, а слева нет... когда эти же карточки слева расположены в столбец, такой
   проблемы нет"). The face/header slot was resolved against the box the card was HEADING FOR, so while an opening card

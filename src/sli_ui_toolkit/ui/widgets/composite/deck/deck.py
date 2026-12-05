@@ -28,10 +28,11 @@ API (a host builds tiles, then listens):
     deck.opened.connect(on_opened)                    # tile id
     deck.open("upscale") / deck.close() / deck.toggle("upscale")
 
-The mockup (`tiles(1).html`) supplies the geometry: a 190x200 grid card at 24 px radius, 96x88 mini tiles, a
-picture slot above a bottom-centred name block, a 128x80 stage-header slot, and 20 px of body padding. The card is
-ONE design box resolved at the live `UiScale` factor: the deck's own width picks how many cards fit a row (and
-leaves the rest as margin), it never stretches or squashes one. Both picture slots are rounded 16/12 px plates, and
+The mockup (`tiles(1).html`) supplies the geometry: a 190 wide grid card at 24 px radius, 96x88 mini tiles, a
+SQUARE picture slot above a bottom-centred name block, a 128x80 stage-header slot, and 20 px of body padding. The
+card's height is derived from that square slot plus the pads and the name strip (`TILE_HEIGHT`), so a 1:1 preview
+fits whole. The card is ONE design box resolved at the live `UiScale` factor: the deck's own width picks how many
+cards fit a row (and leaves the rest as margin), it never stretches or squashes one. Both picture slots are rounded 16/12 px plates, and
 a hosted preview is masked to its slot so a child widget cannot paint square corners over the plate. The deck
 strokes ONE 1 px border last, after every fill, so all four edges read the same width; and a panel taller than
 the stage cap scrolls inside a frame-less `OverlayScrollArea` instead of being clipped at the bottom.
@@ -41,7 +42,7 @@ from __future__ import annotations
 
 from typing import cast
 
-from PySide6.QtCore import (Property, QEasingCurve, QLineF, QPointF, QPropertyAnimation, QRect, QRectF,
+from PySide6.QtCore import (Property, QEasingCurve, QEvent, QLineF, QPointF, QPropertyAnimation, QRect, QRectF,
                             QSize, Qt, QTimer, Signal)
 from PySide6.QtGui import (QColor, QFontMetrics, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QRegion)
 from PySide6.QtWidgets import QApplication, QStyle, QWidget
@@ -57,13 +58,12 @@ from sli_ui_toolkit.ui.widgets.helpers.icon_pixmap import normalized_icon_pixmap
 from sli_ui_toolkit.ui.widgets.helpers.paint_device import painter_dpr
 
 # -- design geometry (design px, multiplied through `scaled_px`, never cached at import) -----------------
-#: The mockup's grid slot (`tiles(1).html`): 190 wide by 200 tall at its own column, 24 radius. ONE card box for
-#: every tile of the deck, resolved through `scaled_px` at the live `UiScale` factor and NEVER from the deck's own
-#: width or height: a wider settings column changes how many cards stand in a row and leaves the excess as margin,
-#: while the card itself changes only when the UI factor does (owner, 2026-12-04: "нужно убрать скейлинг по ширине и
-#: высоте у этих карточек за исключением изменения размера всего интерфейса UI").
+#: The mockup's grid slot (`tiles(1).html`): 190 wide at its own column, 24 radius. ONE card box for every tile of
+#: the deck, resolved through `scaled_px` at the live `UiScale` factor and NEVER from the deck's own width or height:
+#: a wider settings column changes how many cards stand in a row and leaves the excess as margin, while the card
+#: itself changes only when the UI factor does (owner, 2026-12-04: "нужно убрать скейлинг по ширине и высоте у этих
+#: карточек за исключением изменения размера всего интерфейса UI").
 TILE_WIDTH = 190
-TILE_HEIGHT = 200
 #: The rail's width while one tile is open: a mini tile plus the deck's own padding.
 RAIL_WIDTH = 112
 #: A mini tile in the rail - 96x88, not square: the picture slot keeps the mockup's aspect.
@@ -77,11 +77,20 @@ MINI_RADIUS = 16
 FACE_PICTURE_RADIUS = 16
 HEADER_PICTURE_RADIUS = 12
 BODY_CARD_RADIUS = 16
-#: Face: 8 px sides, 8 px top, 10 px bottom, 8 px between the picture slot and the name block.
+#: Face: 8 px sides, 8 px top, 10 px bottom, 8 px between the picture slot and the name block, and a 38 px strip
+#: reserved for the name line, its 2 px gap and the detail line (20 + 2 + 15 at the default metrics, plus one spare
+#: pixel so a taller hinted face cannot push the detail baseline into the bottom pad).
 FACE_PAD_X = 8
 FACE_PAD_TOP = 8
 FACE_PAD_BOTTOM = 10
 FACE_GAP = 8
+FACE_NAME_BLOCK = 38
+#: The face's picture slot is SQUARE: its side is the card's inner width (`190 - 2 * 8 = 174`), so a 1:1 preview
+#: fits whole instead of being covered and cut top and bottom (owner, 2026-12-05: "по высоте немного квадратные
+#: гифки не влазят, где-то на пикселей 8 обрезается"). The card's height is DERIVED from that side plus the strip
+#: below it - never a separate magic number, so the slot can never drift back out of square.
+FACE_SLOT = TILE_WIDTH - 2 * FACE_PAD_X
+TILE_HEIGHT = FACE_PAD_TOP + FACE_SLOT + FACE_GAP + FACE_NAME_BLOCK + FACE_PAD_BOTTOM
 #: Stage header: `padding: 18px 20px` (vertical/horizontal), 14 px gaps, a 128x80 picture, a 22 px title and a
 #: 40 px circular close control on a surface plate.
 HEADER_PAD_X = 20
@@ -328,10 +337,12 @@ class DeckTile(QWidget):
         if widget is self._face_picture:
             return
         if self._face_picture is not None:
+            self._face_picture.removeEventFilter(self)
             self._face_picture.setParent(None)
         self._face_picture = widget
         if widget is not None:
             widget.setParent(self)
+            widget.installEventFilter(self)      # its OWN resize rebuilds the mask (`eventFilter`)
             # A click anywhere on the face must still activate the tile - the preview is decoration, not a target.
             widget.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
             widget.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
@@ -348,10 +359,12 @@ class DeckTile(QWidget):
         if widget is self._header_picture:
             return
         if self._header_picture is not None:
+            self._header_picture.removeEventFilter(self)
             self._header_picture.setParent(None)
         self._header_picture = widget
         if widget is not None:
             widget.setParent(self)
+            widget.installEventFilter(self)      # its OWN resize rebuilds the mask (`eventFilter`)
             widget.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
             widget.raise_()
         self._place_header_picture()
@@ -399,6 +412,22 @@ class DeckTile(QWidget):
             self._face_picture.setVisible(not opened)
         if self._header_picture is not None:
             self._header_picture.setVisible(opened)
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802 - Qt API
+        """A hosted picture's rounded mask follows the WIDGET's own size, not the slot it was placed in.
+
+        `_place_pictures` places and masks in one pass, so a tile-driven resize is always aligned. A host preview
+        that corrects its own size after placement (an aspect-fit surface, a decoder that rounds to even
+        dimensions) kept the OLD, larger mask: its right/bottom corners then fell inside the stale region's straight
+        edges and painted square over the card (owner, 2026-12-05, circled bottom corners of the face picture).
+        Rebuild the mask whenever the child itself resizes; never touch a widget the host has taken back.
+        """
+        if event.type() == QEvent.Type.Resize and obj.parentWidget() is self:
+            if obj is self._face_picture:
+                self._clip_picture(obj, self.face_picture_radius())
+            elif obj is self._header_picture:
+                self._clip_picture(obj, self.header_picture_radius())
+        return super().eventFilter(obj, event)
 
     # -- morph ---------------------------------------------------------------------------------------
 
@@ -491,7 +520,14 @@ class DeckTile(QWidget):
         return QRect(self.rect())
 
     def _face_parts(self, box: QRect) -> tuple[QRect, QRect, QRect]:
-        """(picture slot, name strip, detail strip) for the face at *box*."""
+        """(picture slot, name strip, detail strip) for the face at *box*.
+
+        The slot is SQUARE and its side is the face's inner width, unless the box is too short to hold the slot and
+        the name strip - then the height is the limit and the square shrinks with it. Anchoring the name block below
+        the slot (instead of growing the slot up from the card's bottom) is what keeps a 1:1 preview whole: the old
+        bottom-anchored name strip left a 174x156 slot, and a square loop covered it with ~10 px cut off each edge
+        (owner, 2026-12-05: "по высоте немного квадратные гифки не влазят, где-то на пикселей 8 обрезается").
+        """
         px, pt = scaled_px(FACE_PAD_X), scaled_px(FACE_PAD_TOP)
         if self._state == "mini":
             slot = QRect(box.left() + px, box.top() + pt,
@@ -503,13 +539,13 @@ class DeckTile(QWidget):
         detail_h = dfm.height() if self._detail else 0
         line_gap = scaled_px(2)
         block_h = name_h + (line_gap + detail_h if detail_h else 0)
-        block_top = max(box.top() + pt, box.bottom() - pb - block_h)
-        name_rect = QRect(box.left() + px, block_top, max(0, box.width() - 2 * px), name_h)
-        detail_rect = (QRect(name_rect.left(), name_rect.bottom() + line_gap, name_rect.width(), detail_h)
+        available = max(0, box.height() - pt - pb - gap - block_h)
+        side = min(max(0, box.width() - 2 * px), available)
+        slot = QRect(box.left() + px, box.top() + pt, side, side)
+        block_top = slot.bottom() + 1 + gap
+        name_rect = QRect(box.left() + px, block_top, side, name_h)
+        detail_rect = (QRect(name_rect.left(), name_rect.bottom() + 1 + line_gap, name_rect.width(), detail_h)
                        if detail_h else QRect())
-        slot_bottom = name_rect.top() - gap
-        slot = QRect(box.left() + px, box.top() + pt,
-                     max(0, box.width() - 2 * px), max(0, slot_bottom - (box.top() + pt)))
         return slot, name_rect, detail_rect
 
     def set_final_geometry(self, rect: QRect) -> None:
