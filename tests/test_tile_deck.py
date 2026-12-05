@@ -437,6 +437,97 @@ def test_the_face_content_fades_in_the_first_third_of_the_open(qtbot):
 
 
 def test_the_picture_and_the_body_swap_at_the_end_of_the_flight(qtbot):
+    """The face rides the open, the wide picture and the body hold the close; both hand over at the very end.
+
+    The blend is driven by hand (`_transition_tile` + `setMorph`) so no live clock can overwrite the steps: the two
+    pictures are plain widgets here, i.e. the instant swap a host without `set_paint_alpha` gets.
+    """
+    deck = _animated_deck(qtbot, 2)
+    deck.set_animated(False)                 # settle the state, drive the scalar ourselves
+    tile = deck.tile("t0")
+    face, header = QWidget(tile), QWidget(tile)
+    panel = QWidget()
+    tile.set_face_picture(face)
+    tile.set_header_picture(header)
+    tile.set_panel(panel)
+    deck.open("t0")
+    deck._transition_tile = "t0"
+
+    tile.setMorph(0.0)
+    assert face.isVisible() and not header.isVisible(), "an opening card keeps its face on frame 0"
+    tile.setMorph(0.5)
+    assert face.isVisible() and not header.isVisible(), "and all the way through the growth"
+    tile.setMorph(0.99)
+    assert header.isVisible() and not face.isVisible(), "the header arrives at the end of the open"
+
+    deck.close()
+    deck._transition_tile = "t0"
+    tile.setMorph(0.5)
+    assert header.isVisible() and not face.isVisible(), "a closing card keeps its stage picture at half way"
+    assert panel.isVisible(), "and its body"
+    tile.setMorph(0.9)
+    assert not panel.isVisible(), "the body goes before the face arrives, while the card is nearly a grid tile"
+    tile.setMorph(0.99)
+    assert face.isVisible() and not header.isVisible(), "the face arrives at the very end of the close"
+
+
+def test_a_closing_card_sends_its_header_picture_into_the_face_slot(qtbot):
+    """Mirror of the open (owner, 2026-12-05: "в обратную сторону всё по другим правилам касательно шапки")."""
+    deck = _animated_deck(qtbot, 2)
+    tile = deck.tile("t0")
+    deck.open("t0")
+    qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=2500)
+    deck.close()
+    face_slot = tile._face_parts(tile.rect(), 0.0)[0]
+    tile.setMorph(0.0)
+    start = QRect(tile.header_picture_rect())
+    tile.setMorph(0.5)
+    half = QRect(tile.header_picture_rect())
+    tile.setMorph(0.9)
+    almost = QRect(tile.header_picture_rect())
+    assert start.width() > half.width(), (start, half)
+    assert half == face_slot, f"the wide picture is in the face slot at HALF of the close: {half} vs {face_slot}"
+    assert almost.width() <= half.width()
+    assert tile.face_picture_rect() == face_slot, "and the face waits in the same slot it will take over"
+
+
+def test_the_opening_picture_travels_into_the_stage_header_slot(qtbot):
+    """The GIF is not scaled to the whole card: it flies into the header's 128x80 slot and swaps there.
+
+    Owner, 2026-12-05: "в идеале вообще ресайзить не просто на размер всей огромной карточки, а под размер и
+    позицию гифки сверху-слева у карточки".
+    """
+    deck = _animated_deck(qtbot, 2)
+    tile = deck.tile("t0")
+    deck.open("t0")
+    header_slot = tile.header_picture_rect()
+    tile.setMorph(0.0)
+    start = QRect(tile.face_picture_rect())
+    tile.setMorph(0.25)
+    middle = QRect(tile.face_picture_rect())
+    tile.setMorph(0.5)
+    half = QRect(tile.face_picture_rect())
+    tile.setMorph(1.0)
+    end = QRect(tile.face_picture_rect())
+    assert start.width() > header_slot.width(), "the face starts at its own (larger) slot"
+    assert start.width() > middle.width() > half.width(), (start, middle, half)
+    assert half == header_slot, f"it must already be the header slot at HALF of the flight: {half} vs {header_slot}"
+    assert end == header_slot, f"and stay there: {end} vs {header_slot}"
+
+
+def test_the_face_content_fades_in_the_first_third_of_the_open(qtbot):
+    """The mockup fades the face over DURATION*0.35; a linear fade kept a grey veil at half opacity mid-open."""
+    deck = _animated_deck(qtbot, 2)
+    tile = deck.tile("t0")
+    deck.open("t0")
+    alphas = {m: (tile.setMorph(m), round(tile.painted().face, 3))[1] for m in (0.0, 0.2, 0.35, 0.5, 0.8)}
+    assert alphas[0.0] == pytest.approx(1.0, abs=0.01), alphas
+    assert alphas[0.2] < 0.5, f"the face must be mostly gone by 20 %: {alphas}"
+    assert alphas[0.35] == pytest.approx(0.0, abs=0.01), f"gone by 35 %: {alphas}"
+    assert alphas[0.5] == 0.0 and alphas[0.8] == 0.0, alphas
+
+
+def test_the_picture_and_the_body_swap_at_the_end_of_the_flight(qtbot):
     """A closing card keeps its stage picture and its body almost to the end (owner, 2026-12-05).
 
     The face and the header are different widgets, so one is shown and the other hidden; the swap is the LAST thing
@@ -449,22 +540,31 @@ def test_the_picture_and_the_body_swap_at_the_end_of_the_flight(qtbot):
     tile.set_face_picture(face)
     tile.set_header_picture(header)
     tile.set_panel(panel)
+    # The blend is driven BY HAND here: a live clock keeps overwriting `setMorph` with its own values, so it is
+    # stopped first (the state stays `open`; only the scalar is under the test's control).
     deck.open("t0")
+    for animation in deck._tile_anims.values():
+        animation.stop()
+    tile.setMorph(0.0)
     # OPENING: the face (the GIF/artwork) rides the card; the wide stage picture arrives at the very end.
     assert face.isVisible() and not header.isVisible(), "an opening card keeps its face on frame 0"
     tile.setMorph(0.5)
     assert face.isVisible() and not header.isVisible(), "and all the way through the growth"
     tile.setMorph(0.99)
+    qtbot.wait(320)                   # the handover is a crossfade: the outgoing picture is retired when it ends
     assert header.isVisible() and not face.isVisible(), "the header arrives at the end of the open"
 
     qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=2500)
     deck.close()
+    for animation in deck._tile_anims.values():
+        animation.stop()                 # the close's own clock would overwrite the manual blend below
     tile.setMorph(0.5)
     assert header.isVisible() and not face.isVisible(), "a closing card keeps its stage picture at half way"
     assert panel.isVisible(), "and its body"
     tile.setMorph(0.9)
     assert not panel.isVisible(), "the body goes before the face arrives, while the card is nearly a grid tile"
     tile.setMorph(0.99)
+    qtbot.wait(320)                   # the handover is a crossfade here too
     assert face.isVisible() and not header.isVisible(), "the face arrives at the very end of the close"
     assert not panel.isVisible(), "the body goes with the band"
 
@@ -887,3 +987,55 @@ def test_a_keyboard_focused_tile_paints_the_accent_ring(qtbot):
             if abs(c.red() - accent.red()) < 45 and abs(c.blue() - accent.blue()) < 45:
                 matches += 1
     assert matches > 5, "a keyboard-focused tile must paint the accent ring on its edge"
+
+
+class _AlphaWidget(QWidget):
+    """A stand-in for a host preview that implements the deck's handover hook."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.alphas: list[float] = []
+
+    def set_paint_alpha(self, alpha: float) -> None:
+        self.alphas.append(float(alpha))
+
+
+def test_the_picture_swap_is_a_crossfade_where_the_host_paints_alpha(qtbot):
+    """Both pictures occupy the SAME rect at the handover, so the swap must overlap, never flash a gap.
+
+    A host preview exposes `set_paint_alpha`; the deck ramps it on both pictures (incoming 0 -> 1, outgoing
+    1 -> 0) over `HANDOVER_FADE_MS`, and only then hides the outgoing one. A host without the hook gets the
+    instant swap, which the row above covers.
+    """
+    deck = _animated_deck(qtbot, 2)
+    tile = deck.tile("t0")
+    face, header = _AlphaWidget(tile), _AlphaWidget(tile)
+    tile.set_face_picture(face)
+    tile.set_header_picture(header)
+    deck.open("t0")
+    for animation in deck._tile_anims.values():
+        animation.stop()                         # the blend is driven by hand, but the deck stays ANIMATED
+    deck._transition_tile = "t0"
+    tile.setMorph(0.0)
+
+    tile.setMorph(0.99)                              # the handover: the header comes in over the face
+    assert face.isVisible() and header.isVisible(), "both pictures stay up while the ramp runs"
+    assert face.alphas and face.alphas[0] == pytest.approx(1.0), "the outgoing picture starts opaque"
+    assert header.alphas and header.alphas[0] == pytest.approx(0.0), "the incoming one starts invisible"
+    qtbot.wait(260)
+    assert header.isVisible() and not face.isVisible(), "the outgoing picture is retired when the ramp ends"
+    assert header.alphas[-1] == pytest.approx(1.0), "the incoming picture lands opaque"
+    assert min(face.alphas) == pytest.approx(0.0), "the outgoing one was faded to nothing first"
+
+    tile.setMorph(1.0)
+    deck.close()
+    for animation in deck._tile_anims.values():
+        animation.stop()
+    deck._transition_tile = "t0"
+    tile.setMorph(0.99)                              # the closing handover: the face comes back over the header
+    assert face.isVisible() and header.isVisible(), "both pictures stay up on the way back too"
+    assert face.alphas[-1] == pytest.approx(0.0), "the face starts the ramp invisible"
+    qtbot.wait(260)
+    assert face.isVisible() and not header.isVisible(), "and the face lands after the close's ramp"
+    assert face.alphas[-1] == pytest.approx(1.0), "at full opacity"
+    assert min(header.alphas) == pytest.approx(0.0), "while the stage header faded out under it"

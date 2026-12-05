@@ -133,6 +133,8 @@ HANDOVER_AT = 0.97
 FACE_FADE = 0.35
 #: The hosted picture's travel into (or out of) the stage header's slot is done by this point of the flight.
 PICTURE_TRAVEL = 0.5
+#: How long the incoming picture fades over the outgoing one at the handover (ms).
+HANDOVER_FADE_MS = 120
 #: The closing card's BODY (the panel) goes a little earlier than the face arrives: at 0.97 the card is
 #: already a grid tile, and a stage panel clipped by it read as a stray white box inside the card
 #: (measured live 2026-12-05: a lone "On" row over the dark plate at ~0.95).
@@ -280,6 +282,9 @@ class DeckTile(QWidget):
         self._transition_tile: str | None = None
         #: A closing wave keeps the deck at the stage's height until the card has shrunk, then steps once.
         self._height_sync_pending = False
+        #: The hosted pictures' crossfade at the handover: one ramp at a time, the two overlap while it runs.
+        self._pictures_ramping = False
+        self._picture_ramp = None
         self._morph = 1.0
         self._hover = False
         #: True while a press landed during a transition: its release is swallowed too, so a press-before/settle-
@@ -592,10 +597,90 @@ class DeckTile(QWidget):
                 face_shown = not header_shown
             else:
                 header_shown, face_shown = False, True
-        if self._face_picture is not None:
-            self._face_picture.setVisible(face_shown)
-        if self._header_picture is not None:
-            self._header_picture.setVisible(header_shown)
+        # Present the INCOMING picture before retiring the outgoing one: the crossfade needs both visible at the
+        # same moment, and a hidden outgoing picture can only be swapped instantly.
+        # Only a CARD hands over (the travelling picture lands where the other waits). A neighbour never shows a
+        # stage header, so its hidden picture is swapped instantly - a fade there would leave the header up for a
+        # frame in the grid.
+        fade = bool(is_card) and bool(getattr(deck, "_animated", False))
+        incoming = self._header_picture if header_shown else self._face_picture
+        outgoing = self._face_picture if header_shown else self._header_picture
+        self._present_picture(incoming, True, fade=fade)
+        self._present_picture(outgoing, False, fade=fade)
+
+    def _present_picture(self, widget: QWidget | None, shown: bool, *, fade: bool = True) -> None:
+        """Show/hide one hosted picture, crossfading it with the other where the host supports a paint alpha.
+
+        Both pictures are already in the SAME rect at the handover (the travelling one lands where the other waits),
+        so the fade has no empty space under it. The fade is the PICTURE's own paint alpha (`set_paint_alpha`, which a
+        host preview implements) - not a `QGraphicsOpacityEffect`: an effect renders the widget offscreen and fights
+        the rounded mask. A host without the hook still gets the instant swap.
+        """
+        if widget is None:
+            return
+        other = self._header_picture if widget is self._face_picture else self._face_picture
+        has_alpha = getattr(widget, "set_paint_alpha", None) is not None
+        if not shown:
+            if not widget.isVisible():
+                return
+            if self._pictures_ramping:
+                return                   # the running crossfade retires the outgoing picture when it ends
+            if fade and has_alpha and other is not None and other.isVisible():
+                self._ramp_pictures(incoming=other, outgoing=widget)
+                return
+            widget.setVisible(False)
+            return
+        if widget.isVisible():
+            return
+        widget.setVisible(True)
+        widget.raise_()
+        if fade and has_alpha and other is not None and other.isVisible() and not self._pictures_ramping:
+            self._ramp_pictures(incoming=widget, outgoing=other)
+            return
+        if has_alpha:
+            widget.set_paint_alpha(1.0)
+
+    def _ramp_pictures(self, incoming: QWidget, outgoing: QWidget) -> None:
+        """Crossfade `incoming` (0 -> 1) over `outgoing` (1 -> 0) across `HANDOVER_FADE_MS`, then hide the latter."""
+        set_in = getattr(incoming, "set_paint_alpha", None)
+        set_out = getattr(outgoing, "set_paint_alpha", None)
+        if set_in is None:
+            incoming.setVisible(True)
+            incoming.raise_()
+            outgoing.setVisible(False)
+            return
+        self._pictures_ramping = True
+        set_in(0.0)
+        if set_out is not None:
+            set_out(1.0)
+        from PySide6.QtCore import QVariantAnimation
+        ramp = QVariantAnimation(self)
+        ramp.setDuration(HANDOVER_FADE_MS)
+        ramp.setStartValue(0.0)
+        ramp.setEndValue(1.0)
+
+        def step(value):
+            set_in(float(value))
+            if set_out is not None:
+                set_out(1.0 - float(value))
+
+        ramp.valueChanged.connect(step)
+        ramp.finished.connect(lambda: self._end_picture_ramp(incoming, outgoing))
+        if self._picture_ramp is not None:
+            self._picture_ramp.stop()
+        self._picture_ramp = ramp
+        ramp.start()
+
+    def _end_picture_ramp(self, keep: QWidget, drop: QWidget) -> None:
+        self._pictures_ramping = False
+        self._picture_ramp = None
+        keep_setter = getattr(keep, "set_paint_alpha", None)
+        drop_setter = getattr(drop, "set_paint_alpha", None)
+        if keep_setter is not None:
+            keep_setter(1.0)
+        if drop_setter is not None:
+            drop_setter(1.0)
+        drop.setVisible(False)
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802 - Qt API
         """A hosted picture's rounded mask follows the WIDGET's own size, not the slot it was placed in.

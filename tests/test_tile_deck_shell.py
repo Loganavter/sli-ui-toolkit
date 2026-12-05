@@ -88,6 +88,8 @@ def test_the_header_band_contrasts_with_the_body_fill(qtbot):
 
 def test_the_face_and_header_pictures_have_boxes_only_in_their_own_state(qtbot):
     deck = _deck(qtbot)
+    # A settled deck: the swap is measured on the resting states, not mid-flight.
+    deck.set_animated(False)
     tile = deck.tile("t0")
     face, header = QWidget(), QWidget()
     tile.set_face_picture(face)
@@ -100,6 +102,8 @@ def test_the_face_and_header_pictures_have_boxes_only_in_their_own_state(qtbot):
 
     deck.open("t0")
     qtbot.wait(10)
+    # The swap is a CROSSFADE: the outgoing picture stays up while the incoming one ramps in.
+    qtbot.wait(320)
     assert not face.isVisible(), "the face picture is hidden while the tile is open"
     assert header.isVisible() and not header.geometry().isEmpty()
     assert header.geometry().top() < tile.header_height(), "the header picture lives in the header band"
@@ -109,7 +113,8 @@ def test_the_face_and_header_pictures_have_boxes_only_in_their_own_state(qtbot):
         assert header.geometry() == tile.header_picture_rect()
 
     deck.close()
-    qtbot.wait(10)
+    deck._transition_tile = "t0"
+    tile.setMorph(1.0)                       # a settled close: the wide picture hands over to the face at the end
     assert face.isVisible() and not header.isVisible(), "the slots swap back on close"
 
 
