@@ -378,19 +378,25 @@ def test_a_click_mid_flight_changes_nothing_and_keys_still_navigate(qtbot):
 
 
 def test_easing_depends_on_the_direction(qtbot):
-    """R11: opening decelerates into the stage, closing accelerates out of it."""
+    """R11: opening decelerates into the stage, closing accelerates out of it - for the WHOLE gesture.
+
+    The direction belongs to the transition (Plasma applies it to one `floatingness` scalar), not to each tile: a
+    per-tile choice mixed curves inside one gesture - the rail shrank with `InCubic` while the stage grew with the
+    bezier, so the neighbours hung for ~100 ms and then rushed.
+    """
     deck = _animated_deck(qtbot, 3)
     deck.open("t0")
-    opening = deck._tile_anims["t0"].easingCurve().type()
-    if hasattr(QEasingCurve, "fromCubicBezier"):
-        assert opening == QEasingCurve.Type.BezierSpline
-    else:                                   # PySide6 < 6.12: the documented OutQuint fallback
-        assert opening == QEasingCurve.Type.OutQuint
+    expected = (QEasingCurve.Type.BezierSpline if hasattr(QEasingCurve, "fromCubicBezier")
+                else QEasingCurve.Type.OutQuint)
+    opening = {tile_id: anim.easingCurve().type() for tile_id, anim in deck._tile_anims.items()}
+    assert opening and set(opening.values()) == {expected}, (
+        f"one gesture, one curve: the opening transition mixed {opening}")
 
     qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=2000)
     deck.close()
-    assert deck._tile_anims["t0"].easingCurve().type() == QEasingCurve.Type.InCubic, (
-        "a close that eases OUT reads as if the card were still opening")
+    closing = {tile_id: anim.easingCurve().type() for tile_id, anim in deck._tile_anims.items()}
+    assert closing and set(closing.values()) == {QEasingCurve.Type.InCubic}, (
+        f"a close that eases OUT reads as if the card were still opening: {closing}")
 
 
 def test_a_mid_flight_retarget_starts_from_the_current_geometry(qtbot):

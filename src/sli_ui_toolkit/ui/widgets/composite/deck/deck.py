@@ -1430,10 +1430,11 @@ class TileDeck(QWidget):
                 # both retarget exactly this way). An unset start value is the one from CREATION (`setEndValue` alone
                 # re-interpolates from it and jumps), so `setStartValue(current)` is load-bearing.
                 anim.stop()
-                # Direction-dependent easing (R11): the card decelerates into the stage, and accelerates out of it
-                # into the grid, because a close that eases out reads as if it were still opening.
-                anim.setEasingCurve(_motion_curve(
-                    opening=target.width() * target.height() >= current.width() * current.height()))
+                # Direction-dependent easing (R11), chosen for the TRANSITION, not the tile: Plasma applies the
+                # direction to its one `floatingness` scalar, and a per-tile choice mixed curves inside one gesture -
+                # the rail shrank with InCubic while the stage grew with the bezier, so the neighbours hung for
+                # ~100 ms and then rushed (the cell's own review of the first cut). One gesture, one curve.
+                anim.setEasingCurve(_motion_curve(opening=self._open is not None))
                 anim.setStartValue(current)
                 anim.setEndValue(target)
                 anim.start()
