@@ -529,6 +529,19 @@ class DeckTile(QWidget):
         if widget.mask() != region:
             widget.setMask(region)
 
+    def _face_plate_visible(self) -> bool:
+        """The face's plate/placeholder are the FACE's content: they appear and go with the face itself.
+
+        A closing card's picture is still the stage header until `HANDOVER_AT`; the face content meanwhile faded in
+        across the whole flight (`form.face` 0 -> 1), so a semi-transparent dark plate crept up under the travelling
+        header - the owner's "полупрозрачный черный призрак" (2026-12-05).
+        """
+        deck = self.parentWidget()
+        if (isinstance(deck, TileDeck) and deck._transition_tile == self._id and self._state != "open"
+                and self._morph < HANDOVER_AT):
+            return False
+        return True
+
     def _sync_panel_visibility(self) -> None:
         """A CLOSING card keeps its body until the band has gone, instead of blanking on frame 0.
 
@@ -1176,16 +1189,18 @@ class DeckTile(QWidget):
             # a CHILD placed here by `_place_face_picture` and masked to this same radius, so the plate's corner is
             # what shows through the picture's cut corner.
             radius = self.face_picture_radius()
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(self._plate())
             # The plate is the picture's WELL, rounded to the picture's own mask: under a preview that fills the slot
             # it is invisible, and the picture's rounded corner shows whatever the CARD shows there - now the accent
             # wash that covers the whole card (the mockup's `.fx` on `.tile__face`). A host may still state its own
-            # plate (`set_picture_plate`) for artwork that needs a well.
-            p.drawRoundedRect(QRectF(plate_slot), radius, radius)
-            self._draw_picture_placeholder(p, plate_slot, accent, 26.0 - 6.0 * form.mini,
-                                           has_picture=self._face_picture is not None,
-                                           scale=0.7 + 0.3 * form.face)
+            # plate (`set_picture_plate`) for artwork that needs a well. It is the FACE's content, so it appears with
+            # the face (`_face_plate_visible`), never as a ghost under a still-travelling header.
+            if self._face_plate_visible():
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(self._plate())
+                p.drawRoundedRect(QRectF(plate_slot), radius, radius)
+                self._draw_picture_placeholder(p, plate_slot, accent, 26.0 - 6.0 * form.mini,
+                                               has_picture=self._face_picture is not None,
+                                               scale=0.7 + 0.3 * form.face)
             if form.name <= 0.001:
                 return                  # a mini tile is its picture only; the header names it when it opens
             p.setOpacity(form.face * form.name)
