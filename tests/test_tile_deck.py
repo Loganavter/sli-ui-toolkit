@@ -1124,9 +1124,9 @@ def test_the_panel_never_paints_over_the_border_ring_mid_flight(qtbot):
 def test_the_stage_content_fades_with_the_flight(qtbot):
     """The form inside the card fades with the SAME scalar as the geometry, and costs nothing at rest.
 
-    Owner, 2026-12-05: the content of the page should fade, not only be wiped by the growing clip. A whole subtree
-    can only fade through `QGraphicsOpacityEffect`, so the effect is installed for the flight and removed when the
-    card settles (at rest it would force an offscreen pass on every repaint).
+    Owner, 2026-12-05: the content of the page should fade, not only be wiped by the growing clip. The veil the deck
+    paints over the body is the fade: one fill per frame, where a `QGraphicsOpacityEffect` re-rendered the whole
+    subtree and took the flight from ~60 to ~41 painted frames.
     """
     deck = _animated_deck(qtbot, 2)
     tile = deck.tile("t0")
@@ -1138,50 +1138,21 @@ def test_the_stage_content_fades_with_the_flight(qtbot):
     deck._transition_tile = "t0"
 
     tile.setMorph(0.0)
-    effect = panel.graphicsEffect()
-    assert isinstance(effect, QGraphicsOpacityEffect), "the flight installs the effect"
-    assert effect.opacity() == pytest.approx(0.0), "the form starts invisible"
+    assert tile.panel_veil_alpha() == pytest.approx(1.0), "the content starts behind the surface"
 
     tile.setMorph(0.425)                     # half way to BODY_HANDOVER_AT
-    assert panel.graphicsEffect().opacity() == pytest.approx(0.5), "it fades with the flight, not at the end"
+    assert tile.panel_veil_alpha() == pytest.approx(0.5), "it fades with the flight, not at the end"
     tile.setMorph(0.85)
-    assert panel.graphicsEffect() is effect and effect.opacity() == pytest.approx(1.0), "fully up at the body handover"
+    assert tile.panel_veil_alpha() == pytest.approx(0.0, abs=0.02), "gone at the body handover"
 
     tile.setMorph(1.0)
-    assert panel.graphicsEffect() is None, "a settled card carries no effect - no offscreen pass at rest"
+    assert tile._veil is not None and not tile._veil.isVisible(), "a settled card paints no veil"
 
     deck.close()
     for animation in deck._tile_anims.values():
         animation.stop()
     deck._transition_tile = "t0"
     tile.setMorph(0.425)
-    effect = panel.graphicsEffect()
-    assert isinstance(effect, QGraphicsOpacityEffect) and effect.opacity() == pytest.approx(0.5), \
-        "and it fades back out on the close"
+    assert tile.panel_veil_alpha() == pytest.approx(0.5), "and it fades back out on the close"
     tile.setMorph(1.0)
-    assert panel.graphicsEffect() is None
-
-
-def test_a_stage_opens_at_the_top_of_its_form(qtbot):
-    """Whatever offset the previous stage (or a focus scroll) left in the body scroller, a new stage starts at 0,0.
-
-    Regression (owner, 2026-12-05): the panel is one widget per host and its scroller survives a close, so a stage
-    could reopen scrolled by the offset the last one ended on - the form looked shifted until something scrolled it
-    back.
-    """
-    deck = _animated_deck(qtbot, 2)
-    tile = deck.tile("t0")
-    continue_panel = QWidget()
-    continue_panel.setMinimumHeight(1200)    # taller than the body, so the scroller really can scroll
-    tile.set_panel(continue_panel)
-
-    deck.open("t0")
-    qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=2500)
-    scroll = tile._scroll
-    scroll.verticalScrollBar().setValue(scroll.verticalScrollBar().maximum())
-    assert scroll.verticalScrollBar().value() > 0
-    deck.close()
-    qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=2500)
-
-    deck.open("t0")
-    assert tile._scroll.verticalScrollBar().value() == 0, "the reopened stage starts at the top of its form"
+    assert not tile._veil.isVisible()

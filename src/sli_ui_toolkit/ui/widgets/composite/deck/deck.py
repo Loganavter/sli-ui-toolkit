@@ -51,7 +51,7 @@ from typing import NamedTuple, cast
 from PySide6.QtCore import (Property, QEasingCurve, QEvent, QLineF, QPointF, QPropertyAnimation, QRect, QRectF,
                             QSize, Qt, QTimer, Signal)
 from PySide6.QtGui import (QColor, QFontMetrics, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QRegion)
-from PySide6.QtWidgets import QApplication, QGraphicsOpacityEffect, QStyle, QWidget
+from PySide6.QtWidgets import QApplication, QStyle, QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.nav_rows import group_visual_rows
@@ -176,6 +176,40 @@ def _deferred_curve() -> QEasingCurve:
 
 
 
+class _PanelVeil(QWidget):
+    """The body's surface painted OVER the panel — a fade that costs one fill, not an offscreen composite.
+
+    `QGraphicsOpacityEffect` is the textbook way to fade a subtree, and it re-renders that subtree into a pixmap on
+    every change: measured live, the form's effect took the flight from ~60 to ~41 painted frames (owner,
+    2026-12-05). Over an opaque surface the same read comes from painting the surface itself over the content with
+    a decreasing alpha - one `fillRect` per frame.
+    """
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
+        self._colour = QColor("#ffffff")
+        self._alpha = 0.0
+
+    def set_veil(self, colour: QColor, alpha: float) -> None:
+        self._colour = QColor(colour)
+        self._alpha = max(0.0, min(1.0, float(alpha)))
+        self.update()
+
+    def veil_alpha(self) -> float:
+        return self._alpha
+
+    def paintEvent(self, event) -> None:  # noqa: N802 - Qt API
+        if self._alpha <= 0.0:
+            return
+        painter = QPainter(self)
+        colour = QColor(self._colour)
+        colour.setAlphaF(self._alpha)
+        painter.fillRect(self.rect(), colour)
+        painter.end()
+
+
 class _PaintForm(NamedTuple):
     """One tile's painted state as SCALARS - the painter never reads a `_state` flag (R7, R12).
 
@@ -263,11 +297,8 @@ class DeckTile(QWidget):
         #: The host panel lives inside this frame-less, transparent scroll area. The DECK positions it against the
         #: final box; the AREA only provides scrolling when the panel is taller than the stage body.
         self._scroll: OverlayScrollArea | None = None
-        #: The panel's opacity while a flight runs. Installed only then: a graphics effect forces an offscreen pass
-        #: per repaint, so at rest the panel pays nothing.
-        self._panel_effect: QGraphicsOpacityEffect | None = None
-        #: The last opacity step applied, so a tick that rounds to the same step does not re-composite the panel.
-        self._panel_alpha_step = -1
+        #: The body's surface painted over the panel while a flight runs - the content fades without an effect.
+        self._veil: _PanelVeil | None = None
         #: Painted blend ticks and the wall clock of the first/last of them - `flight_report` reads them (a trace).
         self._morph_ticks = 0
         self._flight_t0: float | None = None
@@ -586,15 +617,13 @@ class DeckTile(QWidget):
             self._scroll.setVisible(shown)
 
     def _sync_panel_alpha(self) -> None:
-        """The stage's content fades with the flight, in step with the pictures' dissolve.
+        """The stage's content fades with the flight: the body's own surface is painted over it, thinning to nothing.
 
-        Clipping alone reveals the form by cutting it, which reads as a wipe; a fade needs the whole subtree, and a
-        subtree can only fade through `QGraphicsOpacityEffect`. That effect is installed ONLY while a flight runs (it
-        forces an offscreen pass per repaint), mapped to the same scalar as the geometry, and removed the moment the
-        card settles - at rest the panel pays nothing.
-
-        The fade finishes at `BODY_HANDOVER_AT` (0.85), where the body is hidden anyway: an opacity still above zero
-        when the panel disappears would pop.
+        Clipping alone reveals the form by cutting it. A subtree can be faded with `QGraphicsOpacityEffect`, but that
+        effect re-renders the subtree into a pixmap on every step - measured live it took the flight from ~60 to ~41
+        painted frames (owner, 2026-12-05). Over an opaque surface the same read costs one `fillRect` per frame, so
+        the deck paints the surface itself over the panel and lets it fade out by `BODY_HANDOVER_AT`, where the body
+        is hidden anyway.
         """
         panel = self._panel
         if panel is None:
@@ -603,38 +632,39 @@ class DeckTile(QWidget):
         is_card = isinstance(deck, TileDeck) and deck._transition_tile == self._id
         animated = bool(getattr(deck, "_animated", False)) and bool(deck.isVisible())
         if not (is_card and animated) or self._morph >= 1.0:
-            # A settled card (morph 1.0) needs no effect: at rest it would force an offscreen pass per repaint.
-            self._set_panel_opacity(None)
+            self._set_panel_veil(None)
             return
-        self._panel_alpha_step = -1
         progress = max(0.0, min(1.0, self._morph / BODY_HANDOVER_AT))
-        alpha = progress if self._state == "open" else 1.0 - progress
-        self._set_panel_opacity(alpha)
+        alpha = 1.0 - progress if self._state == "open" else progress
+        self._set_panel_veil(alpha)
 
-    def _set_panel_opacity(self, alpha: float | None) -> None:
-        """Install/refresh/remove the panel's opacity effect; `None` removes it (Qt owns the effect object)."""
-        panel = self._panel
-        if panel is None:
+    def _set_panel_veil(self, alpha: float | None) -> None:
+        """Show/refresh/hide the veil; `None` clears it (a settled card paints nothing over its content)."""
+        if self._veil is None and (alpha is None or alpha <= 0.0):
             return
         if alpha is None:
-            if self._panel_effect is not None:
-                self._panel_effect = None
-                panel.setGraphicsEffect(None)
+            self._veil.set_veil(self._surface(), 0.0)
+            self._veil.hide()
             return
-        if self._panel_effect is None:
-            effect = QGraphicsOpacityEffect(panel)
-            effect.setOpacity(1.0)
-            panel.setGraphicsEffect(effect)
-            self._panel_effect = effect
-            self._panel_alpha_step = 1.0
-        # A graphics effect re-composites its whole subtree on every change, and the fade is a 0 -> 1 ramp over one
-        # flight: stepping it at `PANEL_FADE_STEPS` costs nothing the eye can see and halves the composites (owner,
-        # 2026-12-05: the flight read as if frames were being dropped).
-        step = round(max(0.0, min(1.0, float(alpha))) * PANEL_FADE_STEPS)
-        if step == self._panel_alpha_step:
+        alpha = max(0.0, min(1.0, float(alpha)))
+        if self._panel is None:
             return
-        self._panel_alpha_step = step
-        self._panel_effect.setOpacity(step / PANEL_FADE_STEPS)
+        if self._veil is None:
+            self._veil = _PanelVeil(self)
+        self._veil.setGeometry(self.body_rect())
+        self._veil.set_veil(self._surface(), alpha)
+        if alpha <= 0.0:
+            self._veil.hide()
+            return
+        if not self._veil.isVisible():
+            self._veil.show()
+        self._veil.raise_()
+
+    def panel_veil_alpha(self) -> float:
+        """The fade's current veil alpha (0 = the content is fully visible) - a host trace reads it."""
+        if self._veil is None or not self._veil.isVisible():
+            return 0.0
+        return self._veil.veil_alpha()
 
     def _sync_picture_visibility(self) -> None:
         """Who paints the picture right now: a dissolve over the WHOLE flight, or a static swap.
@@ -1929,7 +1959,7 @@ class TileDeck(QWidget):
         tile.setMorph(1.0)
         if not self.isAnimating():
             self._transition_tile = None
-            tile._set_panel_opacity(None)     # the flight is over: no offscreen pass at rest
+            tile._set_panel_veil(None)        # the flight is over: the body's content is fully visible
             if self._height_sync_pending:
                 self._height_sync_pending = False
                 self._sync_height()
