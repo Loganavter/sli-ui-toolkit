@@ -276,6 +276,8 @@ class DeckTile(QWidget):
         #: The tile whose card is morphing right now (open: the tile opening, close: the one leaving). Its frame
         #: waits for its neighbours on open and leads them on close, so the others' path is never under the card.
         self._transition_tile: str | None = None
+        #: A closing wave keeps the deck at the stage's height until the card has shrunk, then steps once.
+        self._height_sync_pending = False
         self._morph = 1.0
         self._hover = False
         #: True while a press landed during a transition: its release is swallowed too, so a press-before/settle-
@@ -807,7 +809,11 @@ class DeckTile(QWidget):
         (R20), which is what made every tick of the old model write ~3 child geometries and ~4 masks.
         """
         self._final_geometry = QRect(rect)
-        self._place_panel()
+        if self._state == "open":
+            # The panel is fitted to the STAGE body. On a close the destination is the grid tile, and fitting the
+            # panel to that box squeezed the form into a couple of rows (owner, 2026-12-05: "почти всё содержимое
+            # карточки преждевременно теряет пространство ... остаётся виден только On").
+            self._place_panel()
         self._place_close()
         if self._deck_is_animating():
             # A mid-flight retarget (the host filled its panel inside `opened`, so the stage box moved): the
@@ -1581,9 +1587,16 @@ class TileDeck(QWidget):
                 target = targets.get(tile.tile_id())
                 if target is not None:
                     tile.set_final_geometry(target)
-            # Pass 3: the deck's own height for the destination, ONCE, before any clock runs (R16). The probe
-            # asserts one change per transition with `isAnimating() == False` at that moment.
-            self._sync_height()
+            # Pass 3: the deck's own height. OPENING takes the destination height BEFORE the clock (the card needs
+            # the room it is about to fill). CLOSING keeps the tall deck until the card has shrunk: shrinking it up
+            # front cut the still-open card with the deck's bottom edge, and its rounded bottom corners vanished
+            # (owner, 2026-12-05: "в самом начале закрытия карточки пропадает снизу кроп по скруглению"). The one
+            # change then lands at the end, when nothing is moving.
+            if self._open is not None:
+                self._sync_height()
+                self._height_sync_pending = False
+            else:
+                self._height_sync_pending = moving
             open_tile = self.tile(self._open) if self._open is not None else None
             if open_tile is not None:
                 self._fade_panel(open_tile, animate=moving)
@@ -1664,6 +1677,9 @@ class TileDeck(QWidget):
         tile.setMorph(1.0)
         if not self.isAnimating():
             self._transition_tile = None
+            if self._height_sync_pending:
+                self._height_sync_pending = False
+                self._sync_height()
         self._place_when_idle()
 
     def _place_when_idle(self) -> None:

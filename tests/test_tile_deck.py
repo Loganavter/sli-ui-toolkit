@@ -350,9 +350,11 @@ def test_the_deck_height_changes_once_per_transition_and_before_the_clock(qtbot)
     qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=2000)
 
     deck.close()
-    assert len(changes) == 2, f"closing must step the page height once, got {changes}"
-    assert changes[1][1] is False, "the way back is set before the clock too"
+    assert len(changes) == 1, (
+        f"a close keeps the tall deck until the card has shrunk (cutting it earlier loses its bottom corners): {changes}")
     qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=2000)
+    assert len(changes) == 2, f"closing must step the page height once, when the wave is idle, got {changes}"
+    assert changes[1][1] is False, "the way back lands on an idle deck"
 
 
 def test_a_click_mid_flight_changes_nothing_and_keys_still_navigate(qtbot):
