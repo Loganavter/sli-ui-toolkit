@@ -130,44 +130,35 @@ MOTION_MAX_MS = 400
 
 
 def _motion_curve(*, opening: bool = True) -> QEasingCurve:
-    """The curve for one direction: the mockup's cubic-bezier(.22, 1, .36, 1) growing, `InCubic` shrinking.
+    """The curve for one direction: the mockup's cubic-bezier(.22, 1, .36, 1) growing, `OutCubic` shrinking.
 
     Direction-dependent easing is a deliberate choice, not one curve for both ways (R11, Plasma `panelview.cpp`
-    1756-1759): an opening card decelerates into place, a closing one accelerates out of the stage and stops
-    dead on the grid - the same read a `QStateMachine` back-out gives without overshooting the target box.
+    1756-1759). Opening decelerates into place. CLOSING is front-loaded (`OutCubic`): the card collapses quickly and
+    the grid fills in behind it, because the neighbours' own curve is HELD until the card has left the space - an
+    `InCubic` close (slow start) would read as the card hanging over the grid it is supposed to release.
 
     The bezier's end point must stay exactly (1, 1) or Qt warns and falls back to linear. `OutQuint` where
     PySide6 predates 6.12's static factory.
     """
     if not opening:
-        return QEasingCurve(QEasingCurve.Type.InCubic)
+        return QEasingCurve(QEasingCurve.Type.OutCubic)
     if hasattr(QEasingCurve, "fromCubicBezier"):
         # PySide6-stubs predates 6.12's static factory; the runtime has it (guarded by hasattr above).
         return QEasingCurve.fromCubicBezier(QPointF(0.22, 1.0), QPointF(0.36, 1.0))  # type: ignore[attr-defined]
     return QEasingCurve(QEasingCurve.Type.OutQuint)
 
+def _deferred_curve() -> QEasingCurve:
+    """The same mockup curve, held near zero for the first ~40 % of the clock.
 
-# -- transition diagnostics (bounded file log; a transition is a handful of lines) -------------------------------
-import os as _os
-import time as _time
+    Used by the card that is morphing while its neighbours travel to the rail (open) or back to the grid (close):
+    they leave/arrive first, and only then does the card take the space - otherwise the four cards' whole path runs
+    UNDER the growing card, which is what the owner saw on 2026-12-05 ("сейчас весь их путь идет прямо под
+    раскрывающейся карточкой"). One animation per tile still: this is a curve, not a second clock.
+    """
+    if hasattr(QEasingCurve, "fromCubicBezier"):
+        return QEasingCurve.fromCubicBezier(QPointF(0.45, 0.0), QPointF(0.80, 1.0))  # type: ignore[attr-defined]
+    return QEasingCurve(QEasingCurve.Type.InOutQuint)
 
-
-def _deck_log(message: str) -> None:
-    """Append one line to the deck's transition log (bounded to the last ~400 lines). Diagnostics only."""
-    path = _os.environ.get("DECK_LOG_PATH") or _os.path.expanduser("~/.cache/opencode/rve-deck-transitions.log")
-    try:
-        folder = _os.path.dirname(path)
-        if folder:
-            _os.makedirs(folder, exist_ok=True)
-        with open(path, "a", encoding="utf-8") as handle:
-            handle.write(f"{_time.strftime('%H:%M:%S')}.{int(_time.time() * 1000) % 1000:03d} {message}\n")
-        if _os.path.getsize(path) > 120_000:
-            with open(path, encoding="utf-8") as handle:
-                tail = handle.readlines()[-200:]
-            with open(path, "w", encoding="utf-8") as handle:
-                handle.writelines(tail)
-    except OSError:
-        pass
 
 
 class _PaintForm(NamedTuple):
@@ -266,6 +257,9 @@ class DeckTile(QWidget):
         #: The look the tile has when a transition starts; `morph` blends from it to `_state`'s own form. Painted
         #: state is therefore a function of ONE scalar, and frame 0 paints exactly what frame -1 painted (R12).
         self._paint_from: _PaintForm = _BLANK_FORM
+        #: The tile whose card is morphing right now (open: the tile opening, close: the one leaving). Its frame
+        #: waits for its neighbours on open and leads them on close, so the others' path is never under the card.
+        self._transition_tile: str | None = None
         self._morph = 1.0
         self._hover = False
         #: True while a press landed during a transition: its release is swallowed too, so a press-before/settle-
@@ -487,12 +481,35 @@ class DeckTile(QWidget):
         if widget.mask() != region:
             widget.setMask(region)
 
+    def _sync_panel_visibility(self) -> None:
+        """A CLOSING card keeps its body until the band has gone, instead of blanking on frame 0.
+
+        On open the panel is shown (and the host focuses it) the moment the state flips - that is the app's
+        synchronous contract. On close the opposite happens: the state becomes `grid` at t = 0, which used to hide the
+        panel while the card was still a full stage, so the card collapsed around an empty box. Here the panel and
+        its scroller follow the same halfway rule as the pictures: visible while the painted band is still on.
+        """
+        if self._state == "open":
+            return                       # the open path owns its own visibility (the host focuses the panel)
+        shown = self.painted().header >= 0.5
+        if self._panel is not None and self._panel.isVisible() != shown:
+            self._panel.setVisible(shown)
+        if self._scroll is not None and self._scroll.isVisible() != shown:
+            self._scroll.setVisible(shown)
+
     def _sync_picture_visibility(self) -> None:
-        opened = self._state == "open"
+        """Which hosted picture is on screen - decided by the BLEND, not by the state.
+
+        The face and the stage header are different widgets, so they cannot fade into each other; they swap at the
+        middle of the blend instead of on frame 0. Decided by `_state` the swap happened instantly, which read as
+        "on close the picture turns into a button in the first frame" (owner, 2026-12-05); the band is painted with
+        `painted().header`, so the picture follows the same rule at the halfway point.
+        """
+        header_shown = self.painted().header >= 0.5
         if self._face_picture is not None:
-            self._face_picture.setVisible(not opened)
+            self._face_picture.setVisible(not header_shown)
         if self._header_picture is not None:
-            self._header_picture.setVisible(opened)
+            self._header_picture.setVisible(header_shown)
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802 - Qt API
         """A hosted picture's rounded mask follows the WIDGET's own size, not the slot it was placed in.
@@ -528,6 +545,8 @@ class DeckTile(QWidget):
         if value == self._morph:
             return
         self._morph = value
+        self._sync_picture_visibility()   # the face/header swap happens mid-blend, not on frame 0
+        self._sync_panel_visibility()     # a closing card keeps its body until the band has gone
         self._place_pictures()      # the slot follows the blend (a GIF scales with the card)
         self._apply_blend_mask()
         self.update()
@@ -1122,8 +1141,6 @@ class TileDeck(QWidget):
         #: destroyed between the last frame and the pass takes the callback with it instead of firing into a
         #: deleted C++ object.
         self._place_queued = False
-        self._wave_ticks = 0
-        self._wave_started_at = None
         self._place_timer = QTimer(self)
         self._place_timer.setSingleShot(True)
         self._place_timer.setInterval(0)
@@ -1260,6 +1277,7 @@ class TileDeck(QWidget):
         self._watch_panel(self._open)
         rail = [tile for tile in self._tiles if tile.tile_id() != self._open]
         self._rail_focus = rail[0].tile_id() if rail else None
+        self._transition_tile = str(tile_id)
         self._relayout(animate=True)
         self.opened.emit(self._open)
         # ONE deferred re-measure. A host fills its panel in `opened` (a card's rows, a preview's picture) and that
@@ -1298,6 +1316,7 @@ class TileDeck(QWidget):
             return
         previous = self._open
         self._open = None
+        self._transition_tile = previous
         self._watch_panel(None)
         self._relayout(animate=True)
         self.closed.emit(previous)
@@ -1427,12 +1446,6 @@ class TileDeck(QWidget):
         try:
             targets = self.target_rects()
             moving = bool(self._animated and animate and self.isVisible() and self._duration_ms() > 0)
-            import inspect as _inspect
-            _caller = _inspect.stack()[1]
-            _deck_log(f"relayout caller={_os.path.basename(_caller.filename)}:{_caller.lineno} "
-                      f"animate={animate} moving={moving} visible={self.isVisible()} "
-                      f"animated={self._animated} dur={self._duration_ms()} open={self._open} "
-                      f"deck={self.width()}x{self.height()}")
             # Pass 1: freeze the look every tile has RIGHT NOW and stop the frames that are landing. A tile that is
             # already heading for the same box keeps its running frame (and its blend) untouched - restarting a
             # running animation to the same end value is what makes a second click flash the frame.
@@ -1501,7 +1514,15 @@ class TileDeck(QWidget):
                 # direction to its one `floatingness` scalar, and a per-tile choice mixed curves inside one gesture -
                 # the rail shrank with InCubic while the stage grew with the bezier, so the neighbours hung for
                 # ~100 ms and then rushed (the cell's own review of the first cut). One gesture, one curve.
-                anim.setEasingCurve(_motion_curve(opening=self._open is not None))
+                # The card that changes state waits for the others (open) or goes first (close): its neighbours'
+                # path must not run under it. Same clock, a held curve - see `_deferred_curve`.
+                is_card = deck_tile.tile_id() == self._transition_tile
+                opening = self._open is not None
+                if is_card == opening:
+                    # Opening: the card waits, the neighbours go. Closing: the card goes first, the grid fills in.
+                    anim.setEasingCurve(_deferred_curve())
+                else:
+                    anim.setEasingCurve(_motion_curve(opening=opening))
                 anim.setStartValue(current)
                 anim.setEndValue(target)
                 anim.start()
@@ -1528,9 +1549,6 @@ class TileDeck(QWidget):
 
     def _drive_morph(self, tile: DeckTile) -> None:
         """Painted blend = the geometry clock's own eased progress: one animation, one scalar (R1, R7, R8)."""
-        self._wave_ticks += 1
-        if self._wave_started_at is None:
-            self._wave_started_at = _time.monotonic()
         anim = self._tile_anims.get(tile.tile_id())
         if anim is None:
             return
@@ -1549,11 +1567,7 @@ class TileDeck(QWidget):
         """
         tile.setMorph(1.0)
         if not self.isAnimating():
-            span = 0 if self._wave_started_at is None else int((_time.monotonic() - self._wave_started_at) * 1000)
-            _deck_log(f"wave end ticks={self._wave_ticks} span={span}ms duration={self._duration_ms()}ms "
-                      f"open={self._open}")
-            self._wave_ticks = 0
-            self._wave_started_at = None
+            self._transition_tile = None
         self._place_when_idle()
 
     def _place_when_idle(self) -> None:
@@ -1626,8 +1640,6 @@ class TileDeck(QWidget):
         if self._place_guard:
             return
         running = [a for a in self._tile_anims.values() if a.state() == QPropertyAnimation.State.Running]
-        _deck_log(f"resize event deck={self.width()}x{self.height()} running={len(running)} "
-                  f"first_turn={bool(running) and all(a.currentTime() == 0 for a in running)}")
         self._relayout(animate=bool(running) and all(a.currentTime() == 0 for a in running))
 
     # -- input during the flight ----------------------------------------------------------------------

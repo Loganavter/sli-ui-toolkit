@@ -208,7 +208,8 @@ def _animated_deck(qtbot, count: int = 3, width: int = 900) -> TileDeck:
 def test_the_motion_uses_the_reference_curve_and_a_clamped_duration(qtbot):
     deck = _animated_deck(qtbot, 3)
     deck.open("t0")
-    anim = deck._tile_anims["t0"]
+    # A NEIGHBOUR carries the reference curve; the morphing card carries the held one (it waits for them).
+    anim = deck._tile_anims["t1"]
 
     if hasattr(QEasingCurve, "fromCubicBezier"):
         reference = QEasingCurve.fromCubicBezier(QPointF(0.22, 1), QPointF(0.36, 1))
@@ -377,26 +378,35 @@ def test_a_click_mid_flight_changes_nothing_and_keys_still_navigate(qtbot):
     assert deck.current() == "t1", "once the deck has settled, the pointer opens the clicked card"
 
 
-def test_easing_depends_on_the_direction(qtbot):
-    """R11: opening decelerates into the stage, closing accelerates out of it - for the WHOLE gesture.
+def test_the_card_waits_for_its_neighbours_and_leads_them_on_close(qtbot):
+    """The four cards must not travel UNDER the card that is opening (owner, 2026-12-05).
 
-    The direction belongs to the transition (Plasma applies it to one `floatingness` scalar), not to each tile: a
-    per-tile choice mixed curves inside one gesture - the rail shrank with `InCubic` while the stage grew with the
-    bezier, so the neighbours hung for ~100 ms and then rushed.
+    One gesture, two roles: the neighbours leave first and the morphing card takes the space after ~40 % of the
+    clock; on close the card collapses first and the grid fills in behind it. Both roles still run on ONE animation
+    per tile - the role is a curve, not a second clock.
     """
+    def hold(curve) -> float:
+        return curve.valueForProgress(0.2)
+
     deck = _animated_deck(qtbot, 3)
     deck.open("t0")
+    card = deck._tile_anims["t0"].easingCurve()
+    others = [anim.easingCurve() for tile_id, anim in deck._tile_anims.items() if tile_id != "t0"]
     expected = (QEasingCurve.Type.BezierSpline if hasattr(QEasingCurve, "fromCubicBezier")
                 else QEasingCurve.Type.OutQuint)
-    opening = {tile_id: anim.easingCurve().type() for tile_id, anim in deck._tile_anims.items()}
-    assert opening and set(opening.values()) == {expected}, (
-        f"one gesture, one curve: the opening transition mixed {opening}")
+    assert others and all(curve.type() == expected for curve in others), "the neighbours take the mockup curve"
+    assert all(curve.type() == expected for curve in others) and card.type() == expected
+    assert hold(card) < 0.10, f"the opening card must still be near its grid box at 20 %: {hold(card)}"
+    assert hold(others[0]) > 0.3, f"a neighbour must already be on its way at 20 %: {hold(others[0])}"
 
     qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=2000)
     deck.close()
-    closing = {tile_id: anim.easingCurve().type() for tile_id, anim in deck._tile_anims.items()}
-    assert closing and set(closing.values()) == {QEasingCurve.Type.InCubic}, (
-        f"a close that eases OUT reads as if the card were still opening: {closing}")
+    card = deck._tile_anims["t0"].easingCurve()
+    others = [anim.easingCurve() for tile_id, anim in deck._tile_anims.items() if tile_id != "t0"]
+    assert card.type() == QEasingCurve.Type.OutCubic, "the closing card collapses first, front-loaded"
+    assert hold(card) > hold(others[0]), (
+        f"on close the card moves first and the grid fills in behind it: card={hold(card)} "
+        f"neighbour={hold(others[0])}")
 
 
 def test_restating_the_stage_cap_mid_flight_retargets_instead_of_snapping(qtbot):
