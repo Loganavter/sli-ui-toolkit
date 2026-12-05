@@ -57,25 +57,18 @@
   real `QContextMenuEvent`, the three labels, Copy disabled/enabled, clipboard, Clear, plus a non-console mixin
   consumer and the empty-entries fall-through).
 
-- **`TileDeck`'s open/close transition animates a SNAPSHOT, not the live tree** (owner, 2026-12-05: *"в 1 шаг
-  анимации происходит столько огромных скачков всего интерфейса"* - the names vanished, every card's radius flipped
-  and the stage panel appeared at full size on the first frame). The old model applied the FINAL state on frame 0
-  (tile state, radius, panel visibility and body) and then animated every tile's live `geometry`, so `resizeEvent`
-  re-placed and re-masked the hosted pictures on every frame (~115 child `setGeometry` + ~82 `setMask` for one
-  open+close) while the deck's fixed height stepped mid-flight. The reference is Telegram Desktop's `PopupMenu` /
-  `PanelAnimation`: grab the settled content once, hide the live children, paint one image per tick. The deck now
-  resolves both states before the first frame (targets, open id, panel body, rail), sets its fixed height ONCE at the
-  boundary, grabs the settled `from` and `to` renderings once each, places the hosted pictures / panel / scroller /
-  close button once at their final boxes and hides them for the duration, and paints one composite frame per tick
-  from ONE `transition` progress property (the mockup's cubic-bezier, `SH_Widget_Animation_Duration` mapped to
-  320-400 ms, 0 = a single settling pass): the two layouts crossfade and the opened card is a moving window (source
-  and destination card scaled into one interpolated box). Input is gated with `setEnabled(False)` for the duration
-  (focus restored on settle). A mid-flight retarget keeps the scalar running and re-normalizes its alpha
-  (tdesktop's `change(to)`), never restarting from 0. `DeckTile` keeps its `morph` Qt property, and the face icon is
-  still rasterized through `normalized_icon_pixmap(..., dpr=painter_dpr(p))`. No frame writes a hosted child's
-  `setGeometry`/`setMask`, and the settled tree is pixel-identical to `set_animated(False)` plus the same open.
-  Tests: `tests/test_deck_transition.py` (zero placements while the clock runs, one height step before progress > 0,
-  no state flip after progress > 0, pixel-identical settle, reduced motion, input/focus/signals, retarget continuity).
+- **`TileDeck`'s frame motion, adopted from Qt's own practice** (`plan-tile-deck-motion-2026-12-04`, P1). The
+  geometry animation now uses the mockup's exact `QEasingCurve.fromCubicBezier(QPointF(.22, 1), QPointF(.36, 1))`
+  (`OutQuint` where PySide6 predates 6.12), and its duration is derived from `SH_Widget_Animation_Duration`
+  (the 200 ms desktop default maps to 360 ms, clamped to 320-400; a hint of 0 places in one pass). `DeckTile` gains a
+  `morph` Qt property: icon scale and label/header alpha are PAINTED from it, so content fades in with the frame
+  instead of popping, with no `QGraphicsOpacityEffect` offscreen pass. The stage panel is laid out once at its
+  FINAL box and clipped by the growing tile instead of being re-laid out at every intermediate width; the rail is a
+  sibling column beside the stage. Retargeting keeps `stop() -> setStartValue(current) -> start()` (a second click
+  mid-flight never jumps from the creation start). The face icon is now rasterized through
+  `normalized_icon_pixmap(..., dpr=painter_dpr(p))`, so a fractional-scaling window gets the device's ratio rather
+  than the application's. Tests: `tests/test_tile_deck.py` gains the curve/duration, morph, retarget, final-panel-box
+  and rail-column rows.
 
 ### Changed
 
@@ -302,19 +295,21 @@
   Tests: `tests/test_deck_card_fit.py` (square slot and derived height, five cards in one row, and the four-corner
   mask probe for a face and a header preview that resize themselves).
 
-- **A hosted picture is placed once, at the slot of the box the card actually has.** Owner report (2026-12-05,
-  screenshot of the open Deblur card: "справа кропнуто, а слева нет... когда эти же карточки слева расположены в
-  столбец, такой проблемы нет"). The face/header slot was resolved against the box the card was HEADING FOR, so a
-  hosted picture was already the stage-sized slot while the card was smaller: the card cut the picture's right/bottom
-  edge while the 6 px pad on the left stayed visible. `DeckTile.face_picture_rect()`/`face_name_rect()` resolve
-  against the live `rect()` - the box `paintEvent` draws the plate in - and `_place_pictures()` slots both pictures
-  and rebuilds their rounded mask in one pass whenever the box actually changes (`resizeEvent`, `set_final_geometry`,
-  a metrics change). A snapshot transition places them ONCE at their final boxes and hides them until the last frame;
-  the deferred `_settle_open_stage` still re-measures a panel the host filled in `opened`. A host that takes its
-  preview back (reparents it elsewhere) is not fought over: the tile places only widgets that are still its children.
-  The panel keeps its laid-out-once final box. Tests: `tests/test_deck_card_fit.py`
-  (`test_a_hosted_picture_is_placed_once_and_hidden_through_the_transition` - the child is off screen mid-transition,
-  already at its final slot, and exact on settle for face and header, on open and on close).
+- **A hosted picture rides the card's morph instead of being cut by it.** Owner report (2026-12-05, screenshot of the
+  open Deblur card: "справа кропнуто, а слева нет... когда эти же карточки слева расположены в столбец, такой
+  проблемы нет"). The face/header slot was resolved against the box the card was HEADING FOR, so while an opening card
+  grew, its hosted picture was already the stage-sized slot: the card cut the picture's right/bottom edge while the
+  6 px pad on the left stayed visible, and the rail had no such defect because a closed deck animates nothing.
+  `DeckTile.face_picture_rect()`/`face_name_rect()` now resolve against the LIVE `rect()` - the box `paintEvent`
+  draws the plate in - and `_place_pictures()` re-slots both pictures and rebuilds their rounded mask in one pass on
+  every frame (`resizeEvent`), on `set_final_geometry`, on a metrics change, and again when the geometry SETTLES (the
+  deck's animation `finished` and the deferred `_settle_open_stage`, which also re-measures a panel the host filled in
+  `opened`). A host that takes its preview back (reparents it elsewhere) is no longer fought over: the tile places
+  only widgets that are still its children. The panel keeps its laid-out-once final box - a form revealed by a
+  growing frame is not a crop. Tests: `tests/test_deck_card_fit.py`
+  (`test_a_hosted_picture_rides_the_open_morph_and_lands_on_the_settled_slot` - a click opens the card, the picture
+  never overhangs a mid-morph frame, and the settled child rect is the slot exactly, pad included, for face and
+  header, on open and on close; red before the fix).
 - **A hosted preview is clipped to its rounded picture slot from the first paint.** The face and stage-header slots
   are 16/12 px rounded plates, but the host's preview is a CHILD widget that paints itself after the tile's
   `paintEvent` returns, and nothing clipped it - so the first frame showed square top-left corners over the plate and
