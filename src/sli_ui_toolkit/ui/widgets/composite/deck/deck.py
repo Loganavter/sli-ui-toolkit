@@ -378,10 +378,15 @@ class DeckTile(QWidget):
         return self._surface_colour or self._colour("surface.background", "#2c313c")
 
     def _ink(self) -> QColor:
-        """The name/detail ink: the theme's dialog text, flipped to white on a host's dark surface."""
+        """The name/detail ink: the theme's TEXT role, flipped to white on a host's dark surface.
+
+        A deck is a composite the palette does not give a family of its own, so it reads the neutral roles only
+        (`Text`, `separator.color`, `surface.background`) - the host gate rejects a family token in a file that
+        declares no family, and a dialog token here was borrowing another widget's palette.
+        """
         if self._surface_colour is not None and self._surface_colour.lightness() < 128:
             return QColor("#ffffff")
-        return self._colour("dialog.text", "#e8ebf2")
+        return self._colour("Text", "#1f1f1f")
 
     #: The "well" a hosted picture sits in - `#161922` in BOTH themes, as the mockup states it
     #: (`.fx { background: #161922; border-radius: 16px }`). The theme token `label.image.background` is WHITE in the
@@ -1153,7 +1158,7 @@ class DeckTile(QWidget):
         # header band and the cards' own plates inside the body, not from a dimmer shell.
         surface = self._surface()
         accent = self._accent or self._colour("accent", "#4aa3ff")
-        border = self._colour("dialog.border", "#3a4150")
+        border = self._colour("separator.color", "#c0c0c0")
 
         # THE BORDER IS A FILLED RING, not a stroked path - BlinkTable's `SourceInsetFrame` idiom
         # (tabs/image_gallery/ui/quick_look/overlay_build/inset_frame.py: an outer path, an inner path inset by half
@@ -1296,7 +1301,8 @@ class DeckTile(QWidget):
                        fm.elidedText(self._title, Qt.TextElideMode.ElideRight, name_rect.width()))
             if self._detail and not detail_rect.isEmpty():
                 p.setFont(self._detail_font)
-                p.setPen(self._colour("label.text.muted", "#9aa3b2"))
+                p.setPen(self._ink())
+                p.setOpacity(form.face * form.name * 0.65)      # the muted secondary line, from the neutral ink
                 dfm = QFontMetrics(self._detail_font)
                 p.drawText(detail_rect, int(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter),
                            dfm.elidedText(self._detail, Qt.TextElideMode.ElideRight, detail_rect.width()))

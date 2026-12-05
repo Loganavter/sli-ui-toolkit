@@ -60,7 +60,9 @@ def test_the_open_tile_strokes_one_border_pixel_on_all_four_edges(qtbot):
     tile = deck.tile("t0")
     qtbot.wait(10)
 
-    border = ThemeManager.get_instance().get_color("dialog.border")
+    # The deck declares no palette family, so it draws the NEUTRAL hairline (`separator.color`) - the same token the
+    # toolkit's other composite frames (list panel, tab bar, context menu) use.
+    border = ThemeManager.get_instance().get_color("separator.color")
     image = _image(tile)
     width, height = image.width(), image.height()
     edges = {"top": (width // 2, 0), "bottom": (width // 2, height - 1),
