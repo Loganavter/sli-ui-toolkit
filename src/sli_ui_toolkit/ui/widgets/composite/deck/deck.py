@@ -984,7 +984,6 @@ class TileDeck(QWidget):
         #: gate (mouse-opaque, `NoFocus`) precisely so the live tree can stay visible, enabled and focusable.
         self._overlay = _DeckTransitionOverlay(self)
         #: The deck's application-wide event filter is installed (and only then) while a transition swallows keys.
-        self._key_gated = False
         #: Re-entrancy guard: a geometry change asks the deck's layout to re-run while it already IS running.
         self._place_guard = False
         connect_ui_metrics(self, lambda _axes=None: self._relayout(animate=False))
@@ -1429,7 +1428,6 @@ class TileDeck(QWidget):
         self._card_to = QRect(targets[card_id]) if card_id is not None and card_id in targets else None
         self._card_to_radius = self._state_radius(self.tile(card_id) if card_id is not None else None)
         self._show_overlay()
-        self._install_key_gate()
         self.update()
         self._request_transition_start()
 
@@ -1504,7 +1502,6 @@ class TileDeck(QWidget):
         self._to_image = None
         self._card_from = None
         self._card_to = None
-        self._remove_key_gate()
         self._overlay.hide()
 
     def _show_overlay(self) -> None:
@@ -1512,23 +1509,6 @@ class TileDeck(QWidget):
         self._overlay.setGeometry(self.rect())
         self._overlay.raise_()
         self._overlay.show()
-
-    def _install_key_gate(self) -> None:
-        """Swallow keys aimed at the deck's subtree for the duration; the live tree stays enabled and focusable."""
-        if self._key_gated:
-            return
-        app = QApplication.instance()
-        if app is not None:
-            app.installEventFilter(self)
-            self._key_gated = True
-
-    def _remove_key_gate(self) -> None:
-        if not self._key_gated:
-            return
-        self._key_gated = False
-        app = QApplication.instance()
-        if app is not None:
-            app.removeEventFilter(self)
 
     def _paint_composite(self, target: QWidget) -> None:
         """Paint the transition composite into *target* (the overlay): the two frames crossfade, the card is a window.
@@ -1742,26 +1722,21 @@ class TileDeck(QWidget):
         self._escape = shortcut
 
     def eventFilter(self, watched, event) -> bool:  # noqa: N802 - Qt API
-        """Two jobs: gate input during a transition, and close the stage on Escape from any descendant.
-
-        While `_transition_active` the overlay owns the screen, so keys aimed at the deck's subtree (its tiles, the
-        open panel's controls and the deck itself) are swallowed here - the live tree stays enabled and focused, which
-        is what a host's synchronous `opened` handler needs. This runs as an application filter (`_install_key_gate`)
-        and, for the panel's children, as the Escape filter below; swallowing before the Escape branch is deliberate:
-        Escape must not close a stage mid-flight.
+        """Close the stage on Escape from any of the open panel's descendants.
 
         The Escape branch exists because a `QShortcut` never fired for the panel's controls (measured 2026-12-04):
         the panel's widgets are not in the shortcut's widget chain, so a filter installed on them when the stage opens
-        is the mechanism that does not depend on where the panel is parented.
+        is the mechanism that does not depend on where the panel is parented. This filter is installed on the PANEL's
+        descendants only (`_watch_panel`) - never application-wide - so an Escape pressed anywhere else in the window
+        is somebody else's key press, not the panel's.
+
+        Keys are NOT gated during a transition: the live tree under the overlay is already the settled layout, so a
+        navigation key moves focus exactly where it would after the flight (the pointer IS gated - the overlay swallows
+        it - because a click would land on a control the composite is not drawing at that spot yet).
         """
         from PySide6.QtCore import QEvent, Qt
 
         kind = event.type()
-        if self._transition_active and kind in (
-                QEvent.Type.KeyPress, QEvent.Type.KeyRelease,
-                QEvent.Type.ShortcutOverride, QEvent.Type.Shortcut):
-            if watched is self or (isinstance(watched, QWidget) and self.isAncestorOf(watched)):
-                return True
         if self._open is not None and kind == QEvent.Type.KeyPress and event.key() == Qt.Key.Key_Escape:
             self._close_from_anywhere()
             return True

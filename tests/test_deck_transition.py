@@ -291,9 +291,16 @@ def test_input_is_gated_by_the_overlay_not_by_disabling_the_deck(qtbot):
     # A click lands on the mouse-opaque overlay, never on a tile behind it.
     QTest.mouseClick(deck._overlay, Qt.MouseButton.LeftButton)
     assert deck.current() == "t1", "a click during the flight is swallowed by the overlay"
-    # A key aimed at the deck's subtree is swallowed too: Escape must not close a stage mid-flight.
-    QTest.keyClick(deck._overlay, Qt.Key.Key_Escape)
-    assert deck.current() == "t1", "keys are gated while the composite is on screen"
+    # KEYS ARE NOT GATED: the live tree under the overlay is already the settled layout, so a navigation key does
+    # exactly what it does after the flight. (A key gate was the first round's model and it broke the app's keyboard
+    # rows: a host presses Right the moment the card opens, and the deck is still flying for ~360 ms.)
+    tile.setFocus(Qt.FocusReason.MouseFocusReason)
+    qtbot.wait(10)
+    QTest.keyClick(QApplication.focusWidget(), Qt.Key.Key_Right)
+    qtbot.wait(10)
+    assert QApplication.focusWidget() is not tile, "a navigation key must NOT be swallowed mid-flight"
+    tile.setFocus(Qt.FocusReason.MouseFocusReason)
+    qtbot.wait(10)
 
     qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=2500)
     qtbot.wait(20)
