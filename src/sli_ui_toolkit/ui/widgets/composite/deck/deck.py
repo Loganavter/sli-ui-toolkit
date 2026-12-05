@@ -128,7 +128,11 @@ ANIM_MS = 360
 #: The point of a flight at which the hosted face and the stage header swap (and a closing card drops its
 #: body). Near the end on purpose: the wide stage picture/body stays until the card has almost arrived, and
 #: an opening card keeps its face until it has almost become the stage (owner, 2026-12-05).
-HANDOVER_AT = 0.85
+HANDOVER_AT = 0.97
+#: The closing card's BODY (the panel) goes a little earlier than the face arrives: at 0.97 the card is
+#: already a grid tile, and a stage panel clipped by it read as a stray white box inside the card
+#: (measured live 2026-12-05: a lone "On" row over the dark plate at ~0.95).
+BODY_HANDOVER_AT = 0.85
 MOTION_MIN_MS = 320
 MOTION_MAX_MS = 400
 
@@ -528,31 +532,46 @@ class DeckTile(QWidget):
         its scroller follow the same halfway rule as the pictures: visible while the painted band is still on.
         """
         if self._state == "open":
-            return                       # the open path owns its own visibility (the host focuses the panel)
-        shown = self._morph < HANDOVER_AT
+            shown = True                 # the open path owns its own visibility (the host focuses the panel)
+        else:
+            deck = self.parentWidget()
+            is_card = isinstance(deck, TileDeck) and deck._transition_tile == self._id
+            shown = bool(is_card) and self._morph < BODY_HANDOVER_AT
         if self._panel is not None and self._panel.isVisible() != shown:
             self._panel.setVisible(shown)
         if self._scroll is not None and self._scroll.isVisible() != shown:
             self._scroll.setVisible(shown)
 
-    def _handover_shows_header(self) -> bool:
-        """True while the STAGE header is the picture on screen, for the current direction.
+    def _sync_picture_visibility(self) -> None:
+        """One of the two hosted pictures is on screen, and the swap is the last thing a flight does.
 
         The face and the stage header are different widgets, so they cannot fade into each other - one is shown and
-        the other hidden. The swap happens at the very END of the flight, in both directions (owner, 2026-12-05:
-        first "not on frame 0, somewhere in the middle", then "лучше всё же подмену не на середине а под самый
-        конец"): a closing card keeps its wide stage picture until it has almost arrived, and an opening card keeps
-        its face until it has almost become the stage.
-        """
-        if self._state == "open":
-            return self._morph >= HANDOVER_AT
-        return self._morph < HANDOVER_AT
+        the other hidden. Three cases (owner, 2026-12-05):
 
-    def _sync_picture_visibility(self) -> None:
-        """One of the two hosted pictures is on screen; the swap is the last thing the flight does."""
-        header_shown = self._handover_shows_header()
+        * OPENING card: its face goes at the FIRST frame ("нужно убирать иконку кнопки сразу же как начинается
+          разворачивание карточки") and the wide stage picture arrives at the end. Keeping the face until the
+          handover made it float over a nearly open stage as a huge square.
+        * CLOSING card: the wide picture (and the body) stay until the very end, then the face appears - at
+          `HANDOVER_AT`, which is nearly 1.0 so the card is already grid-sized when the face lands.
+        * a NEIGHBOUR (or a settled card): the face, always. A neighbour has no stage header, and hiding its face
+          for a frame read as the GIF being swapped mid-flight.
+        """
+        deck = self.parentWidget()
+        is_card = isinstance(deck, TileDeck) and deck._transition_tile == self._id
+        if self._state == "open":
+            if is_card:
+                header_shown = self._morph >= HANDOVER_AT
+                face_shown = False
+            else:
+                header_shown, face_shown = True, False
+        else:
+            if is_card:
+                header_shown = self._morph < HANDOVER_AT
+                face_shown = not header_shown
+            else:
+                header_shown, face_shown = False, True
         if self._face_picture is not None:
-            self._face_picture.setVisible(not header_shown)
+            self._face_picture.setVisible(face_shown)
         if self._header_picture is not None:
             self._header_picture.setVisible(header_shown)
 
@@ -662,10 +681,10 @@ class DeckTile(QWidget):
             return
         self._state = state
         self.setCursor(Qt.CursorShape.PointingHandCursor if state != "open" else Qt.CursorShape.ArrowCursor)
-        if self._panel is not None:
-            self._panel.setVisible(state == "open")
-        if self._scroll is not None:
-            self._scroll.setVisible(state == "open")
+        # The BODY follows the blend on a close (`_sync_panel_visibility`): hiding it here, on frame 0, emptied
+        # the card while it was still a full stage (owner, 2026-12-05: "при первом кадре начала закрытия у нас
+        # почему-то удаляется почти весь контент внутри карточки").
+        self._sync_panel_visibility()
         self._close.setVisible(state == "open")
         self._sync_picture_visibility()
         self.update()
@@ -1201,6 +1220,10 @@ class TileDeck(QWidget):
         #: One placement pass is queued for the settled wave (see `_place_when_idle`). A child QTimer, so a deck
         #: destroyed between the last frame and the pass takes the callback with it instead of firing into a
         #: deleted C++ object.
+        #: The tile whose card is morphing right now (open: the tile opening, close: the one leaving). Its frame
+        #: waits for its neighbours on open and leads them on close; the hosted pictures use it too (the opening
+        #: card drops its face, a neighbour never does).
+        self._transition_tile: str | None = None
         self._place_queued = False
         self._place_timer = QTimer(self)
         self._place_timer.setSingleShot(True)

@@ -392,23 +392,41 @@ def test_the_picture_and_the_body_swap_at_the_end_of_the_flight(qtbot):
     tile.set_header_picture(header)
     tile.set_panel(panel)
     deck.open("t0")
-    # Mid-open the FACE is still the picture; only near the arrival does the header take over.
+    # OPENING: the face goes at the FIRST frame; the wide stage picture arrives at the very end.
+    assert not face.isVisible(), "an opening card drops its face on frame 0"
     tile.setMorph(0.5)
-    assert face.isVisible() and not header.isVisible(), "an opening card keeps its face at half way"
-    tile.setMorph(0.9)
+    assert not face.isVisible() and not header.isVisible(), "no picture mid-open: the card is the content"
+    tile.setMorph(0.99)
     assert header.isVisible() and not face.isVisible(), "the header arrives at the end of the open"
 
-    deck.close()
-    qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=2500)
-    deck.open("t0")
     qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=2500)
     deck.close()
     tile.setMorph(0.5)
     assert header.isVisible() and not face.isVisible(), "a closing card keeps its stage picture at half way"
     assert panel.isVisible(), "and its body"
-    tile.setMorph(0.92)
+    tile.setMorph(0.9)
+    assert not panel.isVisible(), "the body goes before the face arrives, while the card is nearly a grid tile"
+    tile.setMorph(0.99)
     assert face.isVisible() and not header.isVisible(), "the face arrives at the very end of the close"
     assert not panel.isVisible(), "the body goes with the band"
+
+
+def test_a_neighbour_never_loses_its_face_to_a_stage_header(qtbot):
+    """A rail mini has no stage header: showing one for a frame read as the GIF being swapped mid-flight."""
+    deck = _animated_deck(qtbot, 2)
+    tile = deck.tile("t0")
+    face, header = QWidget(tile), QWidget(tile)
+    tile.set_face_picture(face)
+    tile.set_header_picture(header)
+    deck.open("t0")
+    neighbour = deck.tile("t1")
+    n_face, n_header = QWidget(neighbour), QWidget(neighbour)
+    neighbour.set_face_picture(n_face)
+    neighbour.set_header_picture(n_header)
+    for morph in (0.0, 0.5, 0.9, 0.99):
+        neighbour.setMorph(morph)
+        assert n_face.isVisible(), f"a neighbour keeps its face at morph {morph}"
+        assert not n_header.isVisible(), f"a neighbour never wears the stage header at morph {morph}"
 
 
 def test_the_card_waits_for_its_neighbours_and_leads_them_on_close(qtbot):
