@@ -13,7 +13,7 @@ pytest.importorskip("PySide6")
 from PySide6.QtCore import QEasingCurve, QEvent, QPointF, QRect, Qt
 from PySide6.QtGui import QFocusEvent, QKeyEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import QApplication, QHBoxLayout, QPushButton, QVBoxLayout, QWidget
 
 from sli_ui_toolkit import FLUENT_DARK, FLUENT_LIGHT, ThemeManager
 from sli_ui_toolkit.ui.managers.navigation_manager import resolve_keyboard_focus
@@ -393,6 +393,40 @@ def test_an_arrow_at_the_decks_edge_is_ignored(qtbot, monkeypatch):
 
     # The shared idle probe: a deck with no neighbour to move to keeps all arrows unaccepted.
     assert_yields_arrows_when_idle(lambda: _deck(qtbot, 1, 600).tile("t0"))
+
+
+def test_an_open_cards_composite_row_is_one_keyboard_row(qtbot):
+    """Supervisor report, 2026-12-05: a side-by-side pair inside an open card became two vertical keyboard rows.
+
+    RED-BEFORE: `nav_rows()` returned the flat, y-then-x sorted leaf list, so `[left, right]` came back as two rows
+    and Down stepped from one to the other - while `group_visual_rows([left, right])` answers one band. The card now
+    returns that grouping, so every composite row is one keyboard row and a stack is one row per control. The host's
+    forward-compatible shim (`GeneralSettingsPage._deck_nav_rows`) passes a grouped answer through unchanged.
+    """
+    deck = _deck(qtbot, 2, 900)
+    panel = QWidget()
+    column = QVBoxLayout(panel)
+    pair = QHBoxLayout()
+    left, right = QPushButton("left"), QPushButton("right")
+    pair.addWidget(left)
+    pair.addWidget(right)
+    column.addLayout(pair)
+    above, below = QPushButton("above"), QPushButton("below")
+    column.addWidget(above)
+    column.addWidget(below)
+    deck.tile("t0").set_panel(panel)
+    deck.open("t0")
+    qtbot.wait(20)
+
+    rows = deck.nav_rows()
+    assert all(isinstance(row, list) for row in rows), "every row is a band, never a bare widget"
+    pair_row = next(row for row in rows if left in row)
+    assert right in pair_row, "a side-by-side pair is ONE keyboard row"
+    assert pair_row == [left, right], "members inside a row are x-sorted"
+    above_row = next(row for row in rows if above in row)
+    below_row = next(row for row in rows if below in row)
+    assert above_row != below_row, "a vertical stack is one row per control"
+    assert pair_row not in (above_row, below_row)
 
 
 def test_the_rail_walks_vertically_and_the_stage_is_reached_from_it(qtbot):
