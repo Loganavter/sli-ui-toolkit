@@ -368,8 +368,14 @@ class DeckTile(QWidget):
             return QColor("#ffffff")
         return self._colour("dialog.text", "#e8ebf2")
 
+    #: The "well" a hosted picture sits in - `#161922` in BOTH themes, as the mockup states it
+    #: (`.fx { background: #161922; border-radius: 16px }`). The theme token `label.image.background` is WHITE in the
+    #: light theme, so the picture's rounded corners showed a sharp white wedge inside a dark artwork (owner,
+    #: 2026-12-05: "никакого внезапного белого быть не должно"). A host may still override it per tile.
+    PLATE = "#161922"
+
     def _plate(self) -> QColor:
-        return self._plate_colour or self._colour("label.image.background", "#161922")
+        return self._plate_colour or QColor(self.PLATE)
 
     def set_panel(self, panel: QWidget | None) -> None:
         """Hand the stage widget over; it is reparented into the internal scroll area, identity preserved.
@@ -1060,13 +1066,23 @@ class DeckTile(QWidget):
                 # colour identity; the slot keeps a neutral plate, so the picture's own corner is visible.
                 p.save()
                 p.setOpacity(form.face * form.name)
-                top = max(rect.top(), name_rect.top() - scaled_px(FACE_GAP))
-                wash_rect = QRectF(rect.left() + 1.0, float(top), max(0.0, rect.width() - 2.0),
-                                   float(rect.bottom() - top + 1))
+                # The wash covers the WHOLE card, not just the name strip (owner, 2026-12-05: "градиент должен
+                # быть по всей карточке, а не прекращаться сразу при начале картинки"). With the plate rounded to
+                # the picture's own mask it is invisible under the artwork, so the wash shows exactly where the
+                # mockup shows it: the strip, the 8 px ring, and the picture's rounded corners.
+                wash_rect = QRectF(rect.left() + 1.0, rect.top() + 1.0, max(0.0, rect.width() - 2.0),
+                                   max(0.0, rect.height() - 2.0))
                 wash = QColor(accent)
                 wash.setAlphaF(FACE_ACCENT)
-                gradient = QLinearGradient(QPointF(wash_rect.left(), wash_rect.top()),
-                                           QPointF(wash_rect.right(), wash_rect.bottom()))
+                # The mockup's wash is `linear-gradient(160deg, ...)`: almost straight DOWN, with a small
+                # leftward lean (sin 20 deg of the length). Spanning the corners instead - left-top to
+                # right-bottom - made it nearly horizontal on the ~38 px name strip, so the left half of every
+                # card was tinted and the right half clean (owner: "левая и правая несимметричны, сам проверь";
+                # measured 234 -> 252 across one strip). Same colour, the mockup's direction.
+                lean = (wash_rect.height() * 0.34) / 2.0      # sin(20 deg): the mockup's 160 deg lean
+                centre = wash_rect.center().x()
+                gradient = QLinearGradient(QPointF(centre + lean, wash_rect.top()),
+                                           QPointF(centre - lean, wash_rect.bottom()))
                 gradient.setColorAt(0.0, wash)
                 gradient.setColorAt(1.0, QColor(0, 0, 0, 0))
                 p.setPen(Qt.PenStyle.NoPen)
@@ -1079,13 +1095,11 @@ class DeckTile(QWidget):
             radius = self.face_picture_radius()
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(self._plate())
-            if self._plate_colour is not None:
-                # A host that states a plate colour wants the artwork to SIT on it: the picture is masked to its
-                # rounded slot, so a rounded plate would be hidden underneath and the card's surface would show in
-                # the four corners. Fill the slot's square box instead, one pixel out (the mask's antialias edge).
-                p.drawRect(QRectF(slot).adjusted(-1.0, -1.0, 1.0, 1.0))
-            else:
-                p.drawRoundedRect(QRectF(slot), radius, radius)
+            # The plate is the picture's WELL, rounded to the picture's own mask: under a preview that fills the slot
+            # it is invisible, and the picture's rounded corner shows whatever the CARD shows there - now the accent
+            # wash that covers the whole card (the mockup's `.fx` on `.tile__face`). A host may still state its own
+            # plate (`set_picture_plate`) for artwork that needs a well.
+            p.drawRoundedRect(QRectF(slot), radius, radius)
             self._draw_picture_placeholder(p, slot, accent, 26.0 - 6.0 * form.mini,
                                            has_picture=self._face_picture is not None,
                                            scale=0.7 + 0.3 * form.face)
@@ -1118,10 +1132,7 @@ class DeckTile(QWidget):
             radius = self.header_picture_radius()
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(self._plate())
-            if self._plate_colour is not None:
-                p.drawRect(QRectF(slot).adjusted(-1.0, -1.0, 1.0, 1.0))
-            else:
-                p.drawRoundedRect(QRectF(slot), radius, radius)
+            p.drawRoundedRect(QRectF(slot), radius, radius)
             self._draw_picture_placeholder(p, slot, accent, 26.0,
                                            has_picture=self._header_picture is not None, scale=1.0)
 
