@@ -505,6 +505,7 @@ class DeckTile(QWidget):
         if value == self._morph:
             return
         self._morph = value
+        self._place_pictures()      # the slot follows the blend (a GIF scales with the card)
         self._apply_blend_mask()
         self.update()
 
@@ -589,15 +590,16 @@ class DeckTile(QWidget):
         return scaled_px(HEADER_PICTURE_H) + 2 * scaled_px(HEADER_PAD_Y)
 
     def face_picture_rect(self) -> QRect:
-        """The picture slot on a face, in tile coordinates, at the box the card is HEADING FOR.
+        """The picture slot on a face, in tile coordinates, at the box the card has RIGHT NOW.
 
-        Resolved against the destination box (`_box()`) and the destination layout, not the live `rect()`: a
-        hosted preview is placed ONCE per transition, at the slot it will occupy when the frame arrives (R20). A
-        tile that grows therefore grows over a preview that is already the incoming layout, and a tile that
-        shrinks closes onto the mini slot it will have, so the child never has to be re-placed mid-flight - the
-        per-frame `setGeometry`/`setMask` storm was exactly the cost this replaces.
+        A picture is a RENDER, not a layout: it must scale with the card, or the GIF snaps to its rail size on
+        frame 0 while the card is still a full card (owner, 2026-12-05: "все остальные карточки в первый же ход
+        уменьшают изображение гифки сразу до необходимого размера без какой-либо временной дельты и
+        согласования с изменением размера самой кнопки"). So this resolves against the live `rect()` and the
+        blended mini-ness, and `resizeEvent` re-places the picture every frame - the panel and its layout are the
+        things that must NOT follow the frame (they would re-wrap), and they are placed once at the destination.
         """
-        return self._face_parts(self._box(), _FORM_BY_STATE[self._state].mini)[0]
+        return self._face_parts(self.rect(), self.painted().mini)[0]
 
     def face_name_rect(self) -> QRect:
         """The bottom name strip - the mockup puts the caption under the picture, not over it."""
@@ -736,12 +738,12 @@ class DeckTile(QWidget):
         return widget
 
     def _place_pictures(self) -> None:
-        """Slot every hosted picture at its DESTINATION slot and rebuild its rounded mask.
+        """Slot every hosted picture at the card's CURRENT box and rebuild its rounded mask.
 
-        Runs on a real box change only: the deck's `set_final_geometry` (once, before the clock), the animation's
-        `finished` (the settle), a metrics change, and when a host hands a new preview over. An intermediate
-        animation frame never calls it - `resizeEvent` does not - so the `resizeEvent` cascade that used to write
-        ~40 `setGeometry` and ~165 `setMask` calls per transition is gone (R20). The mask is rebuilt in the same
+        A picture is a render: it scales with the card, so this runs from `resizeEvent` (every animation frame) as
+        well as from `set_final_geometry`, the settle, a metrics change and a new preview. It is TWO child widgets
+        per tile, not the panel: the panel and its layout are placed ONCE at the destination box and clipped
+        (`_place_panel`), because re-fitting them every frame re-wraps the form. The mask is rebuilt in the same
         pass as the placement because a child masked to the previous slot paints square corners over the new one.
         """
         self._place_face_picture()
@@ -765,10 +767,15 @@ class DeckTile(QWidget):
 
     def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API
         super().resizeEvent(event)
-        # An animation frame IS a resize, and NOTHING is re-placed here (R20): the panel, the close control and
-        # the hosted previews are pinned to the destination box once per transition, and this growing/shrinking
-        # tile clips them (the KDE pattern). Re-placing from here was the per-frame child write storm. The clip is
-        # the tile's own rounded mask: its children are larger than the card until the box has arrived.
+        # An animation frame IS a resize. The PICTURES follow it (a GIF must scale with the card, not snap to its
+        # rail size on frame 0); the PANEL does not - it is placed once at the destination box and clipped, because
+        # re-fitting a form every frame re-wraps it (R20). During a flight the placement is left to the blend tick
+        # (`setMorph`): this resize fires with the PREVIOUS form still in `_morph`, and placing twice per frame for
+        # a value that is one tick stale would be pure waste. The clip is the tile's own rounded mask: the panel is
+        # larger than the card until the box has arrived.
+        deck = self.parentWidget()
+        if not (isinstance(deck, TileDeck) and deck.isAnimating()):
+            self._place_pictures()
         self._apply_blend_mask()
 
     # -- input ---------------------------------------------------------------------------------------
