@@ -378,6 +378,18 @@ def test_a_click_mid_flight_changes_nothing_and_keys_still_navigate(qtbot):
     assert deck.current() == "t1", "once the deck has settled, the pointer opens the clicked card"
 
 
+def test_the_face_content_fades_in_the_first_third_of_the_open(qtbot):
+    """The mockup fades the face over DURATION*0.35; a linear fade kept a grey veil at half opacity mid-open."""
+    deck = _animated_deck(qtbot, 2)
+    tile = deck.tile("t0")
+    deck.open("t0")
+    alphas = {m: (tile.setMorph(m), round(tile.painted().face, 3))[1] for m in (0.0, 0.2, 0.35, 0.5, 0.8)}
+    assert alphas[0.0] == pytest.approx(1.0, abs=0.01), alphas
+    assert alphas[0.2] < 0.5, f"the face must be mostly gone by 20 %: {alphas}"
+    assert alphas[0.35] == pytest.approx(0.0, abs=0.01), f"gone by 35 %: {alphas}"
+    assert alphas[0.5] == 0.0 and alphas[0.8] == 0.0, alphas
+
+
 def test_the_picture_and_the_body_swap_at_the_end_of_the_flight(qtbot):
     """A closing card keeps its stage picture and its body almost to the end (owner, 2026-12-05).
 
@@ -392,10 +404,10 @@ def test_the_picture_and_the_body_swap_at_the_end_of_the_flight(qtbot):
     tile.set_header_picture(header)
     tile.set_panel(panel)
     deck.open("t0")
-    # OPENING: the face goes at the FIRST frame; the wide stage picture arrives at the very end.
-    assert not face.isVisible(), "an opening card drops its face on frame 0"
+    # OPENING: the face (the GIF/artwork) rides the card; the wide stage picture arrives at the very end.
+    assert face.isVisible() and not header.isVisible(), "an opening card keeps its face on frame 0"
     tile.setMorph(0.5)
-    assert not face.isVisible() and not header.isVisible(), "no picture mid-open: the card is the content"
+    assert face.isVisible() and not header.isVisible(), "and all the way through the growth"
     tile.setMorph(0.99)
     assert header.isVisible() and not face.isVisible(), "the header arrives at the end of the open"
 

@@ -129,6 +129,8 @@ ANIM_MS = 360
 #: body). Near the end on purpose: the wide stage picture/body stays until the card has almost arrived, and
 #: an opening card keeps its face until it has almost become the stage (owner, 2026-12-05).
 HANDOVER_AT = 0.97
+#: The face content's own fade, as the mockup states it: 35 % of the flight (`face.animate` 0..DURATION*.35).
+FACE_FADE = 0.35
 #: The closing card's BODY (the panel) goes a little earlier than the face arrives: at 0.97 the card is
 #: already a grid tile, and a stage panel clipped by it read as a stray white box inside the card
 #: (measured live 2026-12-05: a lone "On" row over the dark plate at ~0.95).
@@ -548,9 +550,9 @@ class DeckTile(QWidget):
         The face and the stage header are different widgets, so they cannot fade into each other - one is shown and
         the other hidden. Three cases (owner, 2026-12-05):
 
-        * OPENING card: its face goes at the FIRST frame ("нужно убирать иконку кнопки сразу же как начинается
-          разворачивание карточки") and the wide stage picture arrives at the end. Keeping the face until the
-          handover made it float over a nearly open stage as a huge square.
+        * OPENING card: its face (the GIF/artwork) rides the card and the wide stage picture replaces it at the very
+          end. Removing the face on frame 0 left a bare dark plate under the growing controls (owner: "зачем гифка
+          удаляется сразу же при начале анимации открытия?").
         * CLOSING card: the wide picture (and the body) stay until the very end, then the face appears - at
           `HANDOVER_AT`, which is nearly 1.0 so the card is already grid-sized when the face lands.
         * a NEIGHBOUR (or a settled card): the face, always. A neighbour has no stage header, and hiding its face
@@ -560,8 +562,11 @@ class DeckTile(QWidget):
         is_card = isinstance(deck, TileDeck) and deck._transition_tile == self._id
         if self._state == "open":
             if is_card:
+                # The GIF/artwork rides the card all the way (owner, 2026-12-05: "зачем гифка удаляется сразу же
+                # при начале анимации открытия? Остается просто темный экран"); the wide stage picture replaces it
+                # only at HANDOVER_AT, when the card is already the stage.
                 header_shown = self._morph >= HANDOVER_AT
-                face_shown = False
+                face_shown = not header_shown
             else:
                 header_shown, face_shown = True, False
         else:
@@ -645,7 +650,14 @@ class DeckTile(QWidget):
 
     def painted(self) -> _PaintForm:
         """The scalars the painter uses: `_paint_from` blended toward `_state`'s form by `morph` (R7)."""
-        return _blend_form(self._paint_from, _FORM_BY_STATE[self._state], self._morph)
+        form = _blend_form(self._paint_from, _FORM_BY_STATE[self._state], self._morph)
+        if self._state == "open" and form.face > 0.0:
+            # The face content (the artwork's plate, its wash, the placeholder) leaves in the FIRST 35 % of the open,
+            # as the mockup fades it - not across the whole flight. Interpolated linearly the dark plate sat at half
+            # opacity half way through and read as a grey veil flickering over the growing card (owner, 2026-12-05:
+            # "фейд угасания видимости этой темной подложки тоже исключительно долгий и выглядит как мерцание").
+            form = form._replace(face=form.face * max(0.0, 1.0 - self._morph / FACE_FADE))
+        return form
 
     def painted_radius(self) -> float:
         """The corner radius actually painted, in widget px: the grid plate shrunk to the mini plate (R7/R12).
