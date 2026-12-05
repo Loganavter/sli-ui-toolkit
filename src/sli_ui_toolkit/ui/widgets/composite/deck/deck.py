@@ -433,8 +433,7 @@ class DeckTile(QWidget):
             self._scroll.setVisible(state == "open")
         self._close.setVisible(state == "open")
         self._place_close()
-        self._place_face_picture()
-        self._place_header_picture()
+        self._place_pictures()
         self._sync_picture_visibility()
         self._place_panel()
         self.update()
@@ -446,12 +445,19 @@ class DeckTile(QWidget):
         return scaled_px(HEADER_PICTURE_H) + 2 * scaled_px(HEADER_PAD_Y)
 
     def face_picture_rect(self) -> QRect:
-        """The picture slot on a face, in tile coordinates (name/detail own the strip below it)."""
-        return self._face_parts(self._box())[0]
+        """The picture slot on a face, in tile coordinates (name/detail own the strip below it).
+
+        Resolved against the LIVE `rect()`, the same box `paintEvent` draws the slot plate in: a hosted picture must
+        ride the frame it lives in. Placing it against the FINAL (open) box instead left the child wider than an
+        animating card, so the card cut the picture's right/bottom edge while the left pad stayed visible (owner,
+        2026-12-05: "справа кропнуто, а слева нет" on a freshly opened card; the rail cards were exact because a
+        closed deck animates nothing).
+        """
+        return self._face_parts(self.rect())[0]
 
     def face_name_rect(self) -> QRect:
         """The bottom name strip - the mockup puts the caption under the picture, not over it."""
-        return self._face_parts(self._box())[1]
+        return self._face_parts(self.rect())[1]
 
     def header_picture_rect(self) -> QRect:
         """The 128x80 preview slot inside the stage header, in tile coordinates."""
@@ -468,9 +474,14 @@ class DeckTile(QWidget):
                      max(0, box.height() - top - 2 * pad))
 
     def _box(self) -> QRect:
-        """The final SIZE in TILE coordinates, for slots sized once against the target box.
+        """The final SIZE in TILE coordinates, for the one slot laid out ONCE against the target box.
 
-        NOT the deck-space `_final_geometry`: the slots it produces are handed to `setGeometry` on CHILD widgets,
+        Only `body_rect()` (the host panel and its scroller) uses it: a form re-wraps its text at every intermediate
+        width, so the panel is measured at the box it will occupy and the growing frame merely clips it. The picture
+        slots use the LIVE `rect()` instead - a preview that outran a shrinking frame read as a crop (see
+        `face_picture_rect`).
+
+        NOT the deck-space `_final_geometry`: the slot it produces is handed to `setGeometry` on CHILD widgets,
         whose coordinates are local to this tile. Returning the deck-space box put every tile's preview at its
         deck X inside itself - the first tile (x = 0) looked right and every other one was clipped away (measured
         live 2026-12-04: tile at x = 289 px, its preview asked for x = 168 px inside it).
@@ -504,14 +515,14 @@ class DeckTile(QWidget):
     def set_final_geometry(self, rect: QRect) -> None:
         """The box this tile is heading for; called once per transition by the deck, before the animation.
 
-        The panel and the picture slots are positioned against THIS box. While the frame grows, Qt clips the panel
-        to the tile, so the content is REVEALED instead of re-laid out at every intermediate width.
+        The PANEL is positioned against THIS box: while the frame grows, Qt clips the panel to the tile, so the form
+        is REVEALED instead of re-laid out at every intermediate width. The picture slots are re-placed against the
+        box the frame has right now (`_place_pictures`), so a preview can never outrun its card.
         """
         self._final_geometry = QRect(rect)
         self._place_panel()
         self._place_close()
-        self._place_face_picture()
-        self._place_header_picture()
+        self._place_pictures()
         self.update()
 
     def _place_close(self) -> None:
@@ -522,15 +533,41 @@ class DeckTile(QWidget):
                          max(0, (self.header_height() - size) // 2))
 
     def _place_face_picture(self) -> None:
-        if self._face_picture is not None:
-            self._face_picture.setGeometry(self.face_picture_rect())
-            self._clip_picture(self._face_picture, self.face_picture_radius())
+        picture = self._hosted(self._face_picture)
+        if picture is not None:
+            picture.setGeometry(self.face_picture_rect())
+            self._clip_picture(picture, self.face_picture_radius())
 
     def _place_header_picture(self) -> None:
-        if self._header_picture is not None:
-            self._header_picture.setGeometry(self.header_picture_rect())
-            self._clip_picture(self._header_picture, self.header_picture_radius())
-            self._header_picture.raise_()
+        picture = self._hosted(self._header_picture)
+        if picture is not None:
+            picture.setGeometry(self.header_picture_rect())
+            self._clip_picture(picture, self.header_picture_radius())
+            picture.raise_()
+
+    def _hosted(self, widget: QWidget | None) -> QWidget | None:
+        """*widget* while it is still this tile's child, else None - the tile places what it parents only.
+
+        A host owns its preview and may take it back (an artwork player reparents itself into the page, a card hands
+        the same widget to another surface). Writing this tile's LOCAL slot into a widget that now lives elsewhere
+        puts it at a meaningless offset in its new parent, so the deck stops placing it the moment it is adopted.
+        """
+        if widget is None or widget.parentWidget() is not self:
+            return None
+        return widget
+
+    def _place_pictures(self) -> None:
+        """Slot every hosted picture against the card's CURRENT box and rebuild its rounded mask.
+
+        Runs on every resize (each animation frame), on `set_final_geometry`, on a metrics change, and again when the
+        geometry SETTLES - the deck's animation `finished` and the deferred stage re-measure both call it. The settle
+        pass is the load-bearing one: a card that ends somewhere other than the box it was first placed for (a
+        re-measured panel, a retarget, a host that fills its panel in `opened`) must not leave the picture behind on
+        the old slot. Placement and mask are rebuilt in ONE pass - `_clip_picture` is inside it - because a child
+        masked to the previous slot paints square corners over the new one.
+        """
+        self._place_face_picture()
+        self._place_header_picture()
 
     def _place_panel(self) -> None:
         """Give the host panel its FINAL width and natural height inside the body scroller.
@@ -552,9 +589,10 @@ class DeckTile(QWidget):
         super().resizeEvent(event)
         # NOT `_place_panel()`: an animation frame is a resize, and the panel must keep its final box through it.
         # The deck calls `set_final_geometry` for the real targets (including an outside resize of the deck).
+        # The PICTURES do follow the frame: a hosted preview is placed against the box the card has right now, so a
+        # card that is still growing never cuts its picture's right/bottom edge.
         self._place_close()
-        self._place_face_picture()
-        self._place_header_picture()
+        self._place_pictures()
 
     # -- input ---------------------------------------------------------------------------------------
 
@@ -789,8 +827,7 @@ class DeckTile(QWidget):
         self._detail_font = ui_font(pixel_size=11)
         self._header_font = ui_font(pixel_size=HEADER_TITLE_PX, weight=600)
         self._place_panel()
-        self._place_face_picture()
-        self._place_header_picture()
+        self._place_pictures()
         self.updateGeometry()
         self.update()
 
@@ -972,6 +1009,9 @@ class TileDeck(QWidget):
         Also re-installs the Escape filter: the host builds the panel's controls in its `opened` handler, i.e. AFTER
         `open()` ran, so a filter installed there covered a panel with no children yet (measured 2026-12-04: five
         `no_escape` findings offscreen while the running app closed the stage).
+
+        The settle is also a PLACEMENT boundary: the pictures are re-slotted here even when the target did not move,
+        because the box this card now has is the one its hosted preview must sit in (owner, 2026-12-05).
         """
         if self._open is not None:
             self._watch_panel(self._open)
@@ -983,6 +1023,7 @@ class TileDeck(QWidget):
         target = self.target_rects().get(self._open)
         if target is not None and tile.geometry() != target:
             self._relayout(animate=bool(self._animated and self.isVisible()))
+        tile._place_pictures()
 
     def close(self) -> None:
         if self._open is None:
@@ -1177,6 +1218,10 @@ class TileDeck(QWidget):
             anim = QPropertyAnimation(tile, b"geometry", self)
             anim.setDuration(self._duration_ms())
             anim.setEasingCurve(_motion_curve())
+            # A finished frame is the card's SETTLED box: re-slot the hosted pictures against it and rebuild their
+            # masks. The last frame is usually already in place (every frame is a `resizeEvent`), and the pass is
+            # idempotent - it exists so a settle that changed no geometry cannot leave a preview behind.
+            anim.finished.connect(tile._place_pictures)
             self._tile_anims[tile.tile_id()] = anim
         return anim
 

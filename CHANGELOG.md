@@ -273,6 +273,21 @@
 
 ### Fixed
 
+- **A hosted picture rides the card's morph instead of being cut by it.** Owner report (2026-12-05, screenshot of the
+  open Deblur card: "справа кропнуто, а слева нет... когда эти же карточки слева расположены в столбец, такой
+  проблемы нет"). The face/header slot was resolved against the box the card was HEADING FOR, so while an opening card
+  grew, its hosted picture was already the stage-sized slot: the card cut the picture's right/bottom edge while the
+  6 px pad on the left stayed visible, and the rail had no such defect because a closed deck animates nothing.
+  `DeckTile.face_picture_rect()`/`face_name_rect()` now resolve against the LIVE `rect()` - the box `paintEvent`
+  draws the plate in - and `_place_pictures()` re-slots both pictures and rebuilds their rounded mask in one pass on
+  every frame (`resizeEvent`), on `set_final_geometry`, on a metrics change, and again when the geometry SETTLES (the
+  deck's animation `finished` and the deferred `_settle_open_stage`, which also re-measures a panel the host filled in
+  `opened`). A host that takes its preview back (reparents it elsewhere) is no longer fought over: the tile places
+  only widgets that are still its children. The panel keeps its laid-out-once final box - a form revealed by a
+  growing frame is not a crop. Tests: `tests/test_deck_card_fit.py`
+  (`test_a_hosted_picture_rides_the_open_morph_and_lands_on_the_settled_slot` - a click opens the card, the picture
+  never overhangs a mid-morph frame, and the settled child rect is the slot exactly, pad included, for face and
+  header, on open and on close; red before the fix).
 - **A hosted preview is clipped to its rounded picture slot from the first paint.** The face and stage-header slots
   are 16/12 px rounded plates, but the host's preview is a CHILD widget that paints itself after the tile's
   `paintEvent` returns, and nothing clipped it - so the first frame showed square top-left corners over the plate and

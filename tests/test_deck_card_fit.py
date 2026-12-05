@@ -21,14 +21,15 @@ import pytest
 
 pytest.importorskip("PySide6")
 
-from PySide6.QtCore import QPoint, QRect, QSize
+from PySide6.QtCore import QPoint, QRect, QSize, Qt
 from PySide6.QtGui import QColor, QPainter
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QWidget
 
 from sli_ui_toolkit import FLUENT_DARK, FLUENT_LIGHT, ThemeManager
 from sli_ui_toolkit.ui.managers.ui_scale import UiScale, scaled_px
-from sli_ui_toolkit.ui.widgets.composite.deck import (GAP, RAIL_WIDTH, STAGE_MIN_WIDTH, TILE_HEIGHT, TILE_WIDTH,
-                                                      TileDeck)
+from sli_ui_toolkit.ui.widgets.composite.deck import (FACE_PAD_TOP, FACE_PAD_X, GAP, RAIL_WIDTH, STAGE_MIN_WIDTH,
+                                                      TILE_HEIGHT, TILE_WIDTH, TileDeck)
 
 
 def _theme() -> None:
@@ -191,3 +192,65 @@ def test_the_picture_mask_follows_a_ui_scale_change(qtbot, ui_factor):
     assert picture.geometry() == slot
     assert picture.mask().boundingRect() == QRect(0, 0, slot.width(), slot.height())
     assert picture.mask().boundingRect().size() != before, "the mask must follow the slot, not keep its old size"
+
+
+# -- the picture rides the morph (owner, 2026-12-05) -----------------------------------------------------
+
+
+def test_a_hosted_picture_rides_the_open_morph_and_lands_on_the_settled_slot(qtbot):
+    """Owner, 2026-12-05, screenshot of an open card: *"справа кропнуто, а слева нет... когда эти же карточки слева
+    расположены в столбец, такой проблемы нет"*.
+
+    The hosted picture was placed against the box the card was HEADING FOR (the open stage), so while the card grew
+    every frame it was narrower than its own preview: the card cut the picture's right/bottom edge while the 6 px pad
+    on the left stayed visible. The rail had no such defect because a closed deck animates nothing. The slot now
+    follows the frame the card has, and the settle re-slots (and re-masks) it one more time, so the child never
+    overhangs a growing card and the settled child rect is the slot exactly - pad included - for both pictures.
+    """
+    _theme()
+    deck = TileDeck()                       # animated: the open path the app uses
+    qtbot.addWidget(deck)
+    for index in range(3):
+        deck.add_tile(f"t{index}", title=f"Tile {index}", detail=f"{index + 1}x")
+    tile = deck.tile("t1")
+    face, header = _SolidPreview(), _SolidPreview()
+    tile.set_face_picture(face)
+    tile.set_header_picture(header)
+    deck.resize(760, deck.sizeHint().height())
+    deck.show()
+    qtbot.waitExposed(deck)
+    qtbot.wait(10)
+
+    start_width = tile.width()
+    QTest.mouseClick(tile, Qt.MouseButton.LeftButton, pos=tile.rect().center())
+    assert deck.current() == "t1", "a click on the face is how the app opens a card"
+    target = deck.target_rects()["t1"]
+
+    # Mid-morph, no resize of the deck: the card is between its grid box and the stage box, and it must never cut
+    # the picture it hosts. Red-before: the child was already the stage-sized slot here.
+    qtbot.waitUntil(lambda: start_width < tile.width() < target.width() - 8, timeout=1500)
+    assert face.geometry() == tile.face_picture_rect(), "the child is placed at the slot, never at a final box"
+    assert tile.rect().contains(face.geometry()), (
+        "a growing card cut the picture's right/bottom edge (owner: 'справа кропнуто, а слева нет')")
+
+    # The settle: one more placement pass, then the child rect IS the slot of the box the card actually has.
+    qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=2000)
+    qtbot.wait(20)
+    assert tile.geometry() == target, "the card settled on its target box"
+    pad_x, pad_top = scaled_px(FACE_PAD_X), scaled_px(FACE_PAD_TOP)
+    slot = tile.face_picture_rect()
+    assert slot.left() == pad_x and slot.top() == pad_top, "the mockup's pad, both sides"
+    assert slot.width() == tile.width() - 2 * pad_x, "the slot spans the card minus its pads"
+    assert face.geometry() == slot, "the face picture sits exactly in the settled slot"
+    assert header.geometry() == tile.header_picture_rect(), "the header picture does too"
+    assert not face.mask().isEmpty() and not header.mask().isEmpty(), "the mask is rebuilt in the same pass"
+    assert face.mask().boundingRect() == QRect(0, 0, slot.width(), slot.height())
+
+    # Closing is the same contract in reverse: the child never lingers on the stage-sized slot.
+    deck.close()
+    qtbot.waitUntil(lambda: tile.width() < target.width() - 8, timeout=1500)
+    assert tile.rect().contains(face.geometry()), "the shrinking card must not leave the picture overshooting it"
+    qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=2000)
+    qtbot.wait(20)
+    assert face.geometry() == tile.face_picture_rect()
+
