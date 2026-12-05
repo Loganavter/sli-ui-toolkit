@@ -79,7 +79,8 @@
   plate. A neighbour that is already `mini` for hit tests and navigation therefore still paints a full card on frame
   0, and nothing discrete (radius, names, band) changes while the box is still moving. `morph` is DERIVED from the
   tile's one `geometry` animation in its `valueChanged` - the separate `morph` `QPropertyAnimation` is gone, so a tile
-  cannot run two clocks - and the curve is direction-dependent (`InCubic` closing, the mockup's bezier opening). The
+  cannot run two clocks - and the curve is direction-dependent (`InCubic` closing, the mockup's bezier opening) and chosen ONCE for the whole gesture: a per-tile choice mixed curves inside one transition, so the rail hung
+  for ~100 ms with `InCubic` while the stage grew with the bezier. The
   deck's height for the destination is set ONCE, BEFORE the clock starts (it used to be the last statement of
   `_relayout`, i.e. inside the flight, and the page reflowed twice per transition). Hosted previews and the panel are
   placed once per transition at the box they will occupy, and the moving card clips them: `resizeEvent` no longer
