@@ -1776,6 +1776,11 @@ class TileDeck(QWidget):
                     anim.setEasingCurve(_deferred_curve())
                 else:
                     anim.setEasingCurve(_motion_curve(opening=opening))
+                # Rewind BEFORE the values are written: `setStartValue` re-evaluates the current value at the time
+                # the stopped animation last stood at, and emits one valueChanged for it - on the first frame of a
+                # CLOSE the previous open's end (t == duration) read as morph 1.0, so the face was swapped in
+                # before the card had moved and a close played face -> header -> face.
+                anim.setCurrentTime(0)
                 anim.setStartValue(current)
                 anim.setEndValue(target)
                 anim.start()

@@ -1039,3 +1039,30 @@ def test_the_picture_swap_is_a_crossfade_where_the_host_paints_alpha(qtbot):
     assert face.isVisible() and not header.isVisible(), "and the face lands after the close's ramp"
     assert face.alphas[-1] == pytest.approx(1.0), "at full opacity"
     assert min(header.alphas) == pytest.approx(0.0), "while the stage header faded out under it"
+
+
+def test_a_close_starts_on_the_stage_picture_and_hands_over_once(qtbot):
+    """A close's FIRST frame still shows the wide stage picture: the face arrives at the end, once.
+
+    Regression (2026-12-05, live probe): a stopped `QPropertyAnimation` keeps the time it last stood at, and writing
+    its start value re-evaluated the paint blend at that stale time - the finished open's `t == duration` read as
+    morph 1.0 on the close's first frame, so the face was swapped in before the card moved and the close played
+    face -> header -> face. The deck rewinds the clock before writing the new start/end values.
+    """
+    deck = _animated_deck(qtbot, 2)
+    tile = deck.tile("t0")
+    face, header = _AlphaWidget(tile), _AlphaWidget(tile)
+    tile.set_face_picture(face)
+    tile.set_header_picture(header)
+
+    deck.open("t0")
+    qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=2500)
+    qtbot.wait(200)                          # the handover ramp outlives the geometry clock by HANDOVER_FADE_MS
+    assert header.isVisible() and not face.isVisible(), "the settled open shows the stage picture"
+
+    deck.close()
+    assert header.isVisible() and not face.isVisible(), \
+        "the close's first frame is still the stage picture - the face may only arrive at the handover"
+    qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=2500)
+    qtbot.wait(200)
+    assert face.isVisible() and not header.isVisible(), "and the close lands on the face"
