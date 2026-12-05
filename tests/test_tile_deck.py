@@ -10,10 +10,11 @@ import pytest
 
 pytest.importorskip("PySide6")
 
-from PySide6.QtCore import QEasingCurve, QEvent, QPointF, QRect, Qt
-from PySide6.QtGui import QFocusEvent, QKeyEvent
+from PySide6.QtCore import QEasingCurve, QEvent, QPointF, QRect, QRectF, Qt
+from PySide6.QtGui import QColor, QFocusEvent, QImage, QKeyEvent, QPainter, QPainterPath
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QHBoxLayout, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (QApplication, QGraphicsOpacityEffect, QHBoxLayout, QPushButton, QVBoxLayout,
+                               QWidget)
 
 from sli_ui_toolkit import FLUENT_DARK, FLUENT_LIGHT, ThemeManager
 from sli_ui_toolkit.ui.managers.navigation_manager import resolve_keyboard_focus
@@ -1066,3 +1067,96 @@ def test_the_mid_flight_clip_stops_at_the_border_ring(qtbot):
 
     qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=2500)
     assert scroll.mask().isEmpty(), "a settled card drops the scroller's mask"
+
+
+class _Solid(QWidget):
+    """A panel that paints one unmistakable colour - anything it draws outside the body is a leak."""
+
+    COLOUR = "#ff00ff"
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setMinimumSize(600, 600)
+
+    def paintEvent(self, event) -> None:  # noqa: N802 - Qt API
+        p = QPainter(self)
+        p.fillRect(self.rect(), QColor(self.COLOUR))
+        p.end()
+
+
+def test_the_panel_never_paints_over_the_border_ring_mid_flight(qtbot):
+    """The ring is one pixel wide; the panel is laid out for the DESTINATION box and overflows the card mid-flight.
+
+    Painted proof (owner, 2026-12-05: content laid over the border until the animation ended): render the card at a
+    mid-flight morph and count the panel's colour anywhere between the outer rounded path and the inner one - the
+    ring itself. The body scroller carries the inner region, so that count is zero, corners included.
+    """
+    deck = _animated_deck(qtbot, 3)
+    tile = deck.tile("t0")
+    tile.set_panel(_Solid())
+    deck.open("t0")
+    qtbot.waitUntil(lambda: 0.35 < tile.morph < 0.65, timeout=2000)
+
+    image = QImage(tile.size(), QImage.Format.Format_ARGB32)
+    image.fill(0)
+    tile.render(image)
+
+    radius = int(round(tile.painted_radius()))
+    inner = QImage(image.size(), QImage.Format.Format_ARGB32)
+    inner.fill(0)
+    painter = QPainter(inner)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    path = QPainterPath()
+    path.addRoundedRect(QRectF(1, 1, image.width() - 2, image.height() - 2), radius - 1, radius - 1)
+    painter.fillPath(path, QColor("#ffffff"))
+    painter.end()
+
+    leaks = 0
+    for y in range(image.height()):
+        for x in range(image.width()):
+            if inner.pixelColor(x, y).red() == 255:
+                continue                      # inside the body: the panel belongs here
+            if image.pixelColor(x, y).name() == _Solid.COLOUR:
+                leaks += 1
+    assert leaks == 0, f"{leaks} panel pixels painted over the card's border ring"
+
+
+def test_the_stage_content_fades_with_the_flight(qtbot):
+    """The form inside the card fades with the SAME scalar as the geometry, and costs nothing at rest.
+
+    Owner, 2026-12-05: the content of the page should fade, not only be wiped by the growing clip. A whole subtree
+    can only fade through `QGraphicsOpacityEffect`, so the effect is installed for the flight and removed when the
+    card settles (at rest it would force an offscreen pass on every repaint).
+    """
+    deck = _animated_deck(qtbot, 2)
+    tile = deck.tile("t0")
+    panel = QWidget()
+    tile.set_panel(panel)
+    deck.open("t0")
+    for animation in deck._tile_anims.values():
+        animation.stop()                     # the blend is driven by hand, but the deck stays ANIMATED
+    deck._transition_tile = "t0"
+
+    tile.setMorph(0.0)
+    effect = panel.graphicsEffect()
+    assert isinstance(effect, QGraphicsOpacityEffect), "the flight installs the effect"
+    assert effect.opacity() == pytest.approx(0.0), "the form starts invisible"
+
+    tile.setMorph(0.425)                     # half way to BODY_HANDOVER_AT
+    assert panel.graphicsEffect().opacity() == pytest.approx(0.5), "it fades with the flight, not at the end"
+    tile.setMorph(0.85)
+    assert panel.graphicsEffect() is effect and effect.opacity() == pytest.approx(1.0), "fully up at the body handover"
+
+    tile.setMorph(1.0)
+    assert panel.graphicsEffect() is None, "a settled card carries no effect - no offscreen pass at rest"
+
+    deck.close()
+    for animation in deck._tile_anims.values():
+        animation.stop()
+    deck._transition_tile = "t0"
+    tile.setMorph(0.425)
+    effect = panel.graphicsEffect()
+    assert isinstance(effect, QGraphicsOpacityEffect) and effect.opacity() == pytest.approx(0.5), \
+        "and it fades back out on the close"
+    tile.setMorph(1.0)
+    assert panel.graphicsEffect() is None

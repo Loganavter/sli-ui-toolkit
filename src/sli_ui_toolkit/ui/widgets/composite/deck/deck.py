@@ -50,7 +50,7 @@ from typing import NamedTuple, cast
 from PySide6.QtCore import (Property, QEasingCurve, QEvent, QLineF, QPointF, QPropertyAnimation, QRect, QRectF,
                             QSize, Qt, QTimer, Signal)
 from PySide6.QtGui import (QColor, QFontMetrics, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QRegion)
-from PySide6.QtWidgets import QApplication, QStyle, QWidget
+from PySide6.QtWidgets import QApplication, QGraphicsOpacityEffect, QStyle, QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.nav_rows import group_visual_rows
@@ -260,6 +260,9 @@ class DeckTile(QWidget):
         #: The host panel lives inside this frame-less, transparent scroll area. The DECK positions it against the
         #: final box; the AREA only provides scrolling when the panel is taller than the stage body.
         self._scroll: OverlayScrollArea | None = None
+        #: The panel's opacity while a flight runs. Installed only then: a graphics effect forces an offscreen pass
+        #: per repaint, so at rest the panel pays nothing.
+        self._panel_effect: QGraphicsOpacityEffect | None = None
         #: Preview widgets are the host's; the deck parents and positions them, never paints or animates them.
         self._face_picture: QWidget | None = None
         self._header_picture: QWidget | None = None
@@ -566,6 +569,48 @@ class DeckTile(QWidget):
         if self._scroll is not None and self._scroll.isVisible() != shown:
             self._scroll.setVisible(shown)
 
+    def _sync_panel_alpha(self) -> None:
+        """The stage's content fades with the flight, in step with the pictures' dissolve.
+
+        Clipping alone reveals the form by cutting it, which reads as a wipe; a fade needs the whole subtree, and a
+        subtree can only fade through `QGraphicsOpacityEffect`. That effect is installed ONLY while a flight runs (it
+        forces an offscreen pass per repaint), mapped to the same scalar as the geometry, and removed the moment the
+        card settles - at rest the panel pays nothing.
+
+        The fade finishes at `BODY_HANDOVER_AT` (0.85), where the body is hidden anyway: an opacity still above zero
+        when the panel disappears would pop.
+        """
+        panel = self._panel
+        if panel is None:
+            return
+        deck = self.parentWidget()
+        is_card = isinstance(deck, TileDeck) and deck._transition_tile == self._id
+        animated = bool(getattr(deck, "_animated", False)) and bool(deck.isVisible())
+        if not (is_card and animated) or self._morph >= 1.0:
+            # A settled card (morph 1.0) needs no effect: at rest it would force an offscreen pass per repaint.
+            self._set_panel_opacity(None)
+            return
+        progress = max(0.0, min(1.0, self._morph / BODY_HANDOVER_AT))
+        alpha = progress if self._state == "open" else 1.0 - progress
+        self._set_panel_opacity(alpha)
+
+    def _set_panel_opacity(self, alpha: float | None) -> None:
+        """Install/refresh/remove the panel's opacity effect; `None` removes it (Qt owns the effect object)."""
+        panel = self._panel
+        if panel is None:
+            return
+        if alpha is None:
+            if self._panel_effect is not None:
+                self._panel_effect = None
+                panel.setGraphicsEffect(None)
+            return
+        if self._panel_effect is None:
+            effect = QGraphicsOpacityEffect(panel)
+            effect.setOpacity(1.0)
+            panel.setGraphicsEffect(effect)
+            self._panel_effect = effect
+        self._panel_effect.setOpacity(max(0.0, min(1.0, float(alpha))))
+
     def _sync_picture_visibility(self) -> None:
         """Who paints the picture right now: a dissolve over the WHOLE flight, or a static swap.
 
@@ -684,6 +729,7 @@ class DeckTile(QWidget):
         self._morph = value
         self._sync_picture_visibility()   # the face/header swap happens mid-blend, not on frame 0
         self._sync_panel_visibility()     # a closing card keeps its body until the band has gone
+        self._sync_panel_alpha()          # and its content fades with the flight, not only by the growing clip
         self._place_pictures()      # the slot follows the blend (a GIF scales with the card)
         self._apply_blend_mask()
         self.update()
@@ -776,6 +822,7 @@ class DeckTile(QWidget):
         # the card while it was still a full stage (owner, 2026-12-05: "при первом кадре начала закрытия у нас
         # почему-то удаляется почти весь контент внутри карточки").
         self._sync_panel_visibility()
+        self._sync_panel_alpha()
         self._close.setVisible(state == "open")
         self._sync_picture_visibility()
         self.update()
@@ -1829,6 +1876,7 @@ class TileDeck(QWidget):
         tile.setMorph(1.0)
         if not self.isAnimating():
             self._transition_tile = None
+            tile._set_panel_opacity(None)     # the flight is over: no offscreen pass at rest
             if self._height_sync_pending:
                 self._height_sync_pending = False
                 self._sync_height()
@@ -1872,13 +1920,11 @@ class TileDeck(QWidget):
         return any(anim.state() == QPropertyAnimation.State.Running for anim in self._tile_anims.values())
 
     def _fade_panel(self, tile: DeckTile, *, animate: bool) -> None:
-        """Reveal the stage's content - by CLIPPING, not by fading it.
+        """Reveal the stage's content; the FADE over it is `_sync_panel_alpha`'s job.
 
-        The first version wrapped the panel in a `QGraphicsOpacityEffect`. That effect renders the whole subtree to an
-        offscreen pixmap on every tick, is documented as unsupported for OpenGL-backed children, and disables the
-        widget's opaque optimisations - Qt Creator skips its fades on whole platforms for exactly this. The panel sits
-        inside a frame that is already growing, so it is clipped by the tile while the animation runs: the content is
-        REVEALED, which is the same read as a fade without a second render pass.
+        Clipping alone only wipes the form as the frame grows. The opacity effect costs an offscreen pass per repaint,
+        which is why it is installed for the flight and removed at rest, and why the pictures keep their own painted
+        alpha instead (`set_paint_alpha`).
         """
         panel = tile.panel()
         if panel is None:
