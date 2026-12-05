@@ -45,6 +45,7 @@ the stage cap scrolls inside a frame-less `OverlayScrollArea` instead of being c
 
 from __future__ import annotations
 
+import time
 from typing import NamedTuple, cast
 
 from PySide6.QtCore import (Property, QEasingCurve, QEvent, QLineF, QPointF, QPropertyAnimation, QRect, QRectF,
@@ -137,6 +138,8 @@ PICTURE_TRAVEL = 0.5
 #: already a grid tile, and a stage panel clipped by it read as a stray white box inside the card
 #: (measured live 2026-12-05: a lone "On" row over the dark plate at ~0.95).
 BODY_HANDOVER_AT = 0.85
+#: Steps of the panel's fade while a flight runs - 24 is one step per ~25 ms at a 60 Hz flight.
+PANEL_FADE_STEPS = 24
 MOTION_MIN_MS = 320
 MOTION_MAX_MS = 400
 
@@ -263,6 +266,12 @@ class DeckTile(QWidget):
         #: The panel's opacity while a flight runs. Installed only then: a graphics effect forces an offscreen pass
         #: per repaint, so at rest the panel pays nothing.
         self._panel_effect: QGraphicsOpacityEffect | None = None
+        #: The last opacity step applied, so a tick that rounds to the same step does not re-composite the panel.
+        self._panel_alpha_step = -1
+        #: Painted blend ticks and the wall clock of the first/last of them - `flight_report` reads them (a trace).
+        self._morph_ticks = 0
+        self._flight_t0: float | None = None
+        self._flight_last: float | None = None
         #: Preview widgets are the host's; the deck parents and positions them, never paints or animates them.
         self._face_picture: QWidget | None = None
         self._header_picture: QWidget | None = None
@@ -597,6 +606,7 @@ class DeckTile(QWidget):
             # A settled card (morph 1.0) needs no effect: at rest it would force an offscreen pass per repaint.
             self._set_panel_opacity(None)
             return
+        self._panel_alpha_step = -1
         progress = max(0.0, min(1.0, self._morph / BODY_HANDOVER_AT))
         alpha = progress if self._state == "open" else 1.0 - progress
         self._set_panel_opacity(alpha)
@@ -616,7 +626,15 @@ class DeckTile(QWidget):
             effect.setOpacity(1.0)
             panel.setGraphicsEffect(effect)
             self._panel_effect = effect
-        self._panel_effect.setOpacity(max(0.0, min(1.0, float(alpha))))
+            self._panel_alpha_step = 1.0
+        # A graphics effect re-composites its whole subtree on every change, and the fade is a 0 -> 1 ramp over one
+        # flight: stepping it at `PANEL_FADE_STEPS` costs nothing the eye can see and halves the composites (owner,
+        # 2026-12-05: the flight read as if frames were being dropped).
+        step = round(max(0.0, min(1.0, float(alpha))) * PANEL_FADE_STEPS)
+        if step == self._panel_alpha_step:
+            return
+        self._panel_alpha_step = step
+        self._panel_effect.setOpacity(step / PANEL_FADE_STEPS)
 
     def _sync_picture_visibility(self) -> None:
         """Who paints the picture right now: a dissolve over the WHOLE flight, or a static swap.
@@ -734,6 +752,11 @@ class DeckTile(QWidget):
         if value == self._morph:
             return
         self._morph = value
+        self._morph_ticks += 1
+        now = time.monotonic()
+        if self._flight_t0 is None:
+            self._flight_t0 = now
+        self._flight_last = now
         self._sync_picture_visibility()   # the face/header swap happens mid-blend, not on frame 0
         self._sync_panel_visibility()     # a closing card keeps its body until the band has gone
         self._sync_panel_alpha()          # and its content fades with the flight, not only by the growing clip
@@ -768,6 +791,16 @@ class DeckTile(QWidget):
             if self._scroll is not None and self._scroll.mask() is not None:
                 self._scroll.clearMask()
 
+    def flight_report(self) -> tuple[int, float]:
+        """(blend ticks painted, wall milliseconds between the first and the last of them) - for a host's trace.
+
+        A 60 Hz frame ticks every ~16.7 ms: 18 ticks over ~300 ms is a smooth flight, 10 ticks over the same 300 ms
+        is the same duration with a third of the frames painted (the eye reads that as "faster" or "skipping").
+        """
+        if self._flight_t0 is None or self._flight_last is None:
+            return self._morph_ticks, 0.0
+        return self._morph_ticks, (self._flight_last - self._flight_t0) * 1000.0
+
     def begin_paint_blend(self) -> None:
         """Freeze the look the tile has RIGHT NOW as the start of the next blend.
 
@@ -779,6 +812,9 @@ class DeckTile(QWidget):
         """
         self._paint_from = self.painted()
         self._morph = 0.0
+        self._morph_ticks = 0
+        self._flight_t0 = None
+        self._flight_last = None
 
     def painted(self) -> _PaintForm:
         """The scalars the painter uses: `_paint_from` blended toward `_state`'s form by `morph` (R7)."""
