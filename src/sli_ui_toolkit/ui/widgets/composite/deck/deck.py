@@ -147,6 +147,29 @@ def _motion_curve(*, opening: bool = True) -> QEasingCurve:
     return QEasingCurve(QEasingCurve.Type.OutQuint)
 
 
+# -- transition diagnostics (bounded file log; a transition is a handful of lines) -------------------------------
+import os as _os
+import time as _time
+
+
+def _deck_log(message: str) -> None:
+    """Append one line to the deck's transition log (bounded to the last ~400 lines). Diagnostics only."""
+    path = _os.environ.get("DECK_LOG_PATH") or _os.path.expanduser("~/.cache/opencode/rve-deck-transitions.log")
+    try:
+        folder = _os.path.dirname(path)
+        if folder:
+            _os.makedirs(folder, exist_ok=True)
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(f"{_time.strftime('%H:%M:%S')}.{int(_time.time() * 1000) % 1000:03d} {message}\n")
+        if _os.path.getsize(path) > 120_000:
+            with open(path, encoding="utf-8") as handle:
+                tail = handle.readlines()[-200:]
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.writelines(tail)
+    except OSError:
+        pass
+
+
 class _PaintForm(NamedTuple):
     """One tile's painted state as SCALARS - the painter never reads a `_state` flag (R7, R12).
 
@@ -1099,6 +1122,8 @@ class TileDeck(QWidget):
         #: destroyed between the last frame and the pass takes the callback with it instead of firing into a
         #: deleted C++ object.
         self._place_queued = False
+        self._wave_ticks = 0
+        self._wave_started_at = None
         self._place_timer = QTimer(self)
         self._place_timer.setSingleShot(True)
         self._place_timer.setInterval(0)
@@ -1398,6 +1423,12 @@ class TileDeck(QWidget):
         try:
             targets = self.target_rects()
             moving = bool(self._animated and animate and self.isVisible() and self._duration_ms() > 0)
+            import inspect as _inspect
+            _caller = _inspect.stack()[1]
+            _deck_log(f"relayout caller={_os.path.basename(_caller.filename)}:{_caller.lineno} "
+                      f"animate={animate} moving={moving} visible={self.isVisible()} "
+                      f"animated={self._animated} dur={self._duration_ms()} open={self._open} "
+                      f"deck={self.width()}x{self.height()}")
             # Pass 1: freeze the look every tile has RIGHT NOW and stop the frames that are landing. A tile that is
             # already heading for the same box keeps its running frame (and its blend) untouched - restarting a
             # running animation to the same end value is what makes a second click flash the frame.
@@ -1493,6 +1524,9 @@ class TileDeck(QWidget):
 
     def _drive_morph(self, tile: DeckTile) -> None:
         """Painted blend = the geometry clock's own eased progress: one animation, one scalar (R1, R7, R8)."""
+        self._wave_ticks += 1
+        if self._wave_started_at is None:
+            self._wave_started_at = _time.monotonic()
         anim = self._tile_anims.get(tile.tile_id())
         if anim is None:
             return
@@ -1510,6 +1544,12 @@ class TileDeck(QWidget):
         acceptance). The pass is deferred to the first idle turn of the loop instead.
         """
         tile.setMorph(1.0)
+        if not self.isAnimating():
+            span = 0 if self._wave_started_at is None else int((_time.monotonic() - self._wave_started_at) * 1000)
+            _deck_log(f"wave end ticks={self._wave_ticks} span={span}ms duration={self._duration_ms()}ms "
+                      f"open={self._open}")
+            self._wave_ticks = 0
+            self._wave_started_at = None
         self._place_when_idle()
 
     def _place_when_idle(self) -> None:
@@ -1582,6 +1622,8 @@ class TileDeck(QWidget):
         if self._place_guard:
             return
         running = [a for a in self._tile_anims.values() if a.state() == QPropertyAnimation.State.Running]
+        _deck_log(f"resize event deck={self.width()}x{self.height()} running={len(running)} "
+                  f"first_turn={bool(running) and all(a.currentTime() == 0 for a in running)}")
         self._relayout(animate=bool(running) and all(a.currentTime() == 0 for a in running))
 
     # -- input during the flight ----------------------------------------------------------------------
