@@ -273,6 +273,14 @@
 
 ### Fixed
 
+- **An open deck card's composite row is one keyboard row.** `TileDeck.nav_rows()` returned the open card's
+  focusable leaves as a FLAT list sorted by global (y, x), bypassing `group_visual_rows`: a side-by-side pair built
+  in one `QHBoxLayout` became two vertical keyboard rows (measured 2026-12-05: a bare deck with one pair answered
+  two rows while `group_visual_rows([a, b])` answered one). The open branch now returns `group_visual_rows(leaves)` -
+  the exact grouped shape - so a pair is one row and a vertical stack is one row per control; the host's
+  forward-compatible shim (`GeneralSettingsPage._deck_nav_rows`) passes the grouped answer through unchanged. Test:
+  `tests/test_tile_deck.py::test_an_open_cards_composite_row_is_one_keyboard_row`.
+
 - **The deck's face slot is square, so a 1:1 preview fits whole.** Owner report (2026-12-05, screenshot of the
   Decompress card: "по высоте немного квадратные гифки не влазят, где-то на пикселей 8 обрезается"). The face
   picture slot was 174x156 - the name strip was bottom-anchored, so the slot took whatever height was left - and a

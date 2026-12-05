@@ -975,6 +975,12 @@ class TileDeck(QWidget):
         While a stage is open it is the surface. Without this the island scanned every focusable inside the deck - the
         panel and the tiles behind it - and an arrow from the panel landed on another tile or on the page behind it
         (measured 2026-12-04: 30 leaks over the five stages). Leaving the panel is the deck's own edge decision.
+
+        Both modes answer GROUPED rows - the exact shape `group_visual_rows` produces - so every composite row inside
+        an open card is ONE keyboard row: a side-by-side pair used to come back as a flat list sorted by (y, x), which
+        made the pair two vertical stops (measured 2026-12-05: a bare deck with one QHBoxLayout pair answered two rows
+        while `group_visual_rows([a, b])` answered one). A flat list is still accepted by the section for backwards
+        compatibility, but the deck stopped emitting one.
         """
         if self._open is not None:
             tile = self.tile(self._open)
@@ -983,17 +989,15 @@ class TileDeck(QWidget):
             # beside the panel inside the tile, and declaring only the panel left them outside the rows - an arrow from
             # the close button reached the neighbouring stage (measured 2026-12-04: two leaks at the right edge).
             if tile is not None and tile.isVisible():
-                # The card's ROWS are its direct containers in visual order, not the tile as one lump: declared as one
-                # row, Down from the close button left the card on the first press (measured 2026-12-04, the walk
-                # "top to bottom through the open Upscale card" never entered it). Each direct child becomes a row and
-                # its own leaves are ordered inside it.
-                from PySide6.QtCore import QPoint
-
+                # The card's ROWS are its leaves' VISUAL BANDS, not the tile as one lump: declared as one row, Down
+                # from the close button left the card on the first press (measured 2026-12-04, the walk "top to bottom
+                # through the open Upscale card" never entered it).
                 from sli_ui_toolkit.ui.managers.nav_rows import accepts_keyboard_focus
 
-                # The card's rows are its focusable LEAVES in visual order: the panel holds six controls stacked
-                # vertically, and declaring the panel as one row let Down leave the card after the first control inside
-                # it (measured 2026-12-04). A leaf per row walks the card top to bottom.
+                # The candidates are the card's focusable LEAVES: the panel holds six controls stacked vertically, and
+                # declaring the panel as one row let Down leave the card after the first control inside it (measured
+                # 2026-12-04). `group_visual_rows` then bands them, so a vertical stack is one row per control and a
+                # side-by-side pair is ONE row (owner, 2026-12-05).
                 # THE SURFACE'S CHROME IS NOT THE ENTRY (contract §2.4, review 10.2): the tile's close button and its
                 # plate are focusable, and sorting by y put the close button first - entering the card landed on "close"
                 # instead of on the first control the card is made of (measured 2026-12-04 by the traversal's entry).
@@ -1010,19 +1014,16 @@ class TileDeck(QWidget):
                           # A scroll pane is not a keyboard stop: its arrows scroll it, and as a row it swallowed Down
                           # and the card could not be walked past it (measured 2026-12-04).
                           and not callable(getattr(child, "verticalScrollBar", None))]
-                leaves.sort(key=lambda w: (w.mapToGlobal(QPoint(0, 0)).y(), w.mapToGlobal(QPoint(0, 0)).x()))
                 if leaves:
-                    return leaves
-                return [tile]
+                    return group_visual_rows(leaves)
+                return [[tile]]
             if panel is not None and panel.isVisible():
-                return [panel]
+                return [[panel]]
         # CLOSED: the tiles as VISUAL rows, not one row per tile. A row per tile made Down step the list index, so from
         # the top-left tile it went to the tile beside it instead of the one below, and Left/Right did nothing at all
         # (measured 2026-12-04 with the 3-column grid: `nav_rows()` -> 5 rows, one per tile).
-        from sli_ui_toolkit.ui.managers.nav_rows import group_visual_rows
-
         tiles = [tile for tile in self._tiles if tile.isVisible()]
-        return group_visual_rows(tiles) or list(self._tiles)
+        return group_visual_rows(tiles) or [[tile] for tile in self._tiles]
 
     def open(self, tile_id: str) -> None:
         if self.tile(tile_id) is None or self._open == str(tile_id):
