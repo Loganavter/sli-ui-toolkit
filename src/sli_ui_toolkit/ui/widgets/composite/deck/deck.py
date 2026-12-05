@@ -133,8 +133,6 @@ HANDOVER_AT = 0.97
 FACE_FADE = 0.35
 #: The hosted picture's travel into (or out of) the stage header's slot is done by this point of the flight.
 PICTURE_TRAVEL = 0.5
-#: How long the incoming picture fades over the outgoing one at the handover (ms).
-HANDOVER_FADE_MS = 120
 #: The closing card's BODY (the panel) goes a little earlier than the face arrives: at 0.97 the card is
 #: already a grid tile, and a stage panel clipped by it read as a stray white box inside the card
 #: (measured live 2026-12-05: a lone "On" row over the dark plate at ~0.95).
@@ -282,12 +280,6 @@ class DeckTile(QWidget):
         self._transition_tile: str | None = None
         #: A closing wave keeps the deck at the stage's height until the card has shrunk, then steps once.
         self._height_sync_pending = False
-        #: The hosted pictures' crossfade at the handover: one ramp at a time, the two overlap while it runs.
-        self._pictures_ramping = False
-        self._picture_ramp = None
-        #: The ONE rect both pictures occupy while they crossfade - pinned at the ramp's start.
-        self._handover_slot: QRect | None = None
-        self._handover_radius = 0
         self._morph = 1.0
         self._hover = False
         #: True while a press landed during a transition: its release is swallowed too, so a press-before/settle-
@@ -575,129 +567,86 @@ class DeckTile(QWidget):
             self._scroll.setVisible(shown)
 
     def _sync_picture_visibility(self) -> None:
-        """One of the two hosted pictures is on screen, and the swap is the last thing a flight does.
+        """Who paints the picture right now: a dissolve over the WHOLE flight, or a static swap.
 
-        The face and the stage header are different widgets, so they cannot fade into each other - one is shown and
-        the other hidden. Three cases (owner, 2026-12-05):
-
-        * OPENING card: its face (the GIF/artwork) rides the card and the wide stage picture replaces it at the very
-          end. Removing the face on frame 0 left a bare dark plate under the growing controls (owner: "зачем гифка
-          удаляется сразу же при начале анимации открытия?").
-        * CLOSING card: the wide picture (and the body) stay until the very end, then the face appears - at
-          `HANDOVER_AT`, which is nearly 1.0 so the card is already grid-sized when the face lands.
-        * a NEIGHBOUR (or a settled card): the face, always. A neighbour has no stage header, and hiding its face
-          for a frame read as the GIF being swapped mid-flight.
+        The face and the stage header are two different widgets, and during a flight they sit in the SAME rect (the
+        travelling one lands where the other waits). A host preview that implements `set_paint_alpha` therefore gets
+        a DISSOLVE across the whole gesture: the outgoing content fades out while the incoming fades in, both painted
+        in the travelling rect (owner, 2026-12-05: the fade must run through the animation, not flash on its last
+        frames). A host without the hook gets the instant swap at `HANDOVER_AT`, and a tile that is not the card (a
+        neighbour, a settled tile) always shows its face - a mini has no stage header.
         """
         deck = self.parentWidget()
         is_card = isinstance(deck, TileDeck) and deck._transition_tile == self._id
+        if is_card and self._can_dissolve():
+            self._dissolve_pictures()
+            return
+        header_shown, face_shown = self._static_picture_roles(is_card)
+        self._show_picture(self._face_picture, face_shown)
+        self._show_picture(self._header_picture, header_shown)
+
+    def _static_picture_roles(self, is_card: bool) -> tuple[bool, bool]:
+        """(header shown, face shown) when the host cannot ramp an alpha."""
+        if is_card:
+            if self._state == "open":
+                header = self._morph >= HANDOVER_AT
+            else:
+                header = self._morph < HANDOVER_AT
+            return header, not header
         if self._state == "open":
-            if is_card:
-                # The GIF/artwork rides the card all the way (owner, 2026-12-05: "зачем гифка удаляется сразу же
-                # при начале анимации открытия? Остается просто темный экран"); the wide stage picture replaces it
-                # only at HANDOVER_AT, when the card is already the stage.
-                header_shown = self._morph >= HANDOVER_AT
-                face_shown = not header_shown
-            else:
-                header_shown, face_shown = True, False
-        else:
-            if is_card:
-                header_shown = self._morph < HANDOVER_AT
-                face_shown = not header_shown
-            else:
-                header_shown, face_shown = False, True
-        # Present the INCOMING picture before retiring the outgoing one: the crossfade needs both visible at the
-        # same moment, and a hidden outgoing picture can only be swapped instantly.
-        # Only a CARD hands over (the travelling picture lands where the other waits). A neighbour never shows a
-        # stage header, so its hidden picture is swapped instantly - a fade there would leave the header up for a
-        # frame in the grid.
-        fade = bool(is_card) and bool(getattr(deck, "_animated", False))
-        incoming = self._header_picture if header_shown else self._face_picture
-        outgoing = self._face_picture if header_shown else self._header_picture
-        self._present_picture(incoming, True, fade=fade)
-        self._present_picture(outgoing, False, fade=fade)
+            return True, False
+        return False, True
 
-    def _present_picture(self, widget: QWidget | None, shown: bool, *, fade: bool = True) -> None:
-        """Show/hide one hosted picture, crossfading it with the other where the host supports a paint alpha.
-
-        Both pictures are already in the SAME rect at the handover (the travelling one lands where the other waits),
-        so the fade has no empty space under it. The fade is the PICTURE's own paint alpha (`set_paint_alpha`, which a
-        host preview implements) - not a `QGraphicsOpacityEffect`: an effect renders the widget offscreen and fights
-        the rounded mask. A host without the hook still gets the instant swap.
-        """
+    def _show_picture(self, widget: QWidget | None, shown: bool) -> None:
         if widget is None:
             return
-        other = self._header_picture if widget is self._face_picture else self._face_picture
-        has_alpha = getattr(widget, "set_paint_alpha", None) is not None
-        if not shown:
-            if not widget.isVisible():
-                return
-            if self._pictures_ramping:
-                return                   # the running crossfade retires the outgoing picture when it ends
-            if fade and has_alpha and other is not None and other.isVisible():
-                self._ramp_pictures(incoming=other, outgoing=widget)
-                return
-            widget.setVisible(False)
-            return
-        if widget.isVisible():
-            return
-        widget.setVisible(True)
-        widget.raise_()
-        if fade and has_alpha and other is not None and other.isVisible() and not self._pictures_ramping:
-            self._ramp_pictures(incoming=widget, outgoing=other)
-            return
-        if has_alpha:
-            widget.set_paint_alpha(1.0)
+        if widget.isVisible() != shown:
+            widget.setVisible(shown)
+        setter = getattr(widget, "set_paint_alpha", None)
+        if setter is not None and shown:
+            setter(1.0)
 
-    def _ramp_pictures(self, incoming: QWidget, outgoing: QWidget) -> None:
-        """Crossfade `incoming` (0 -> 1) over `outgoing` (1 -> 0) across `HANDOVER_FADE_MS`, then hide the latter."""
-        set_in = getattr(incoming, "set_paint_alpha", None)
-        set_out = getattr(outgoing, "set_paint_alpha", None)
-        if set_in is None:
-            incoming.setVisible(True)
-            incoming.raise_()
-            outgoing.setVisible(False)
-            return
-        self._pictures_ramping = True
-        # Pin BOTH pictures to the incoming one's rect before the first fade step: from here on they are one slot.
-        self._handover_slot = QRect(incoming.geometry())
-        self._handover_radius = (
-            self.face_picture_radius() if incoming is self._face_picture else self.header_picture_radius()
+    def _can_dissolve(self) -> bool:
+        """Both pictures, still hosted, and a preview that paints at an alpha the deck can ramp."""
+        face, header = self._hosted(self._face_picture), self._hosted(self._header_picture)
+        return (
+            face is not None
+            and header is not None
+            and hasattr(face, "set_paint_alpha")
+            and hasattr(header, "set_paint_alpha")
         )
-        self._place_handover_pictures()
-        set_in(0.0)
-        if set_out is not None:
-            set_out(1.0)
-        from PySide6.QtCore import QVariantAnimation
-        ramp = QVariantAnimation(self)
-        ramp.setDuration(HANDOVER_FADE_MS)
-        ramp.setStartValue(0.0)
-        ramp.setEndValue(1.0)
 
-        def step(value):
-            set_in(float(value))
-            if set_out is not None:
-                set_out(1.0 - float(value))
+    def _dissolve_pictures(self) -> None:
+        """Both pictures in the travelling rect, their alphas crossing with the flight's own progress.
 
-        ramp.valueChanged.connect(step)
-        ramp.finished.connect(lambda: self._end_picture_ramp(incoming, outgoing))
-        if self._picture_ramp is not None:
-            self._picture_ramp.stop()
-        self._picture_ramp = ramp
-        ramp.start()
+        The alpha is the SAME scalar the geometry runs on, so the dissolve cannot drift out of step with the card and
+        needs no timer of its own. At the last frame the incoming picture is fully opaque and the outgoing one is
+        hidden; the pictures never share a picture with a stale alpha into the next gesture.
+        """
+        face, header = self._hosted(self._face_picture), self._hosted(self._header_picture)
+        if face is None or header is None:
+            return
+        progress = max(0.0, min(1.0, self._morph))
+        if self._state == "open":
+            incoming, outgoing = header, face
+        else:
+            incoming, outgoing = face, header
+        for picture in (incoming, outgoing):
+            if not picture.isVisible():
+                picture.setVisible(True)
+        incoming.set_paint_alpha(progress)
+        outgoing.set_paint_alpha(1.0 - progress)
+        incoming.raise_()
+        if progress >= 1.0:
+            # Hidden at zero: the next flight sets both alphas explicitly on its first tick, so no stale value is
+            # carried over - and keeping the zero makes the last painted state of the gesture readable.
+            outgoing.setVisible(False)
 
-    def _end_picture_ramp(self, keep: QWidget, drop: QWidget) -> None:
-        self._pictures_ramping = False
-        self._picture_ramp = None
-        self._handover_slot = None
-        self._handover_radius = 0
-        self._place_pictures()                   # the survivor returns to its own slot
-        keep_setter = getattr(keep, "set_paint_alpha", None)
-        drop_setter = getattr(drop, "set_paint_alpha", None)
-        if keep_setter is not None:
-            keep_setter(1.0)
-        if drop_setter is not None:
-            drop_setter(1.0)
-        drop.setVisible(False)
+    def _picture_travel_fraction(self) -> float:
+        """How far the travelling picture has moved toward its destination slot (0..1)."""
+        if self._state == "open":
+            return max(0.0, min(1.0, self._morph / PICTURE_TRAVEL))
+        return max(0.0, min(1.0, (self._morph - (1.0 - PICTURE_TRAVEL)) / PICTURE_TRAVEL))
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802 - Qt API
         """A hosted picture's rounded mask follows the WIDGET's own size, not the slot it was placed in.
@@ -1027,26 +976,30 @@ class DeckTile(QWidget):
         (`_place_panel`), because re-fitting them every frame re-wraps the form. The mask is rebuilt in the same
         pass as the placement because a child masked to the previous slot paints square corners over the new one.
 
-        During the handover crossfade both pictures share ONE pinned rect (`_handover_slot`): the outgoing picture's
-        own slot is meaningless once the card has settled into its destination, and the face's slot on an open stage
-        is nearly the whole card - re-placed there, the fading face ballooned over the body for a frame (owner,
-        2026-12-05).
+        During a flight BOTH pictures sit in the TRAVELLING rect: they dissolve from one into the other, so they must
+        occupy one slot - placed in their own slots the outgoing face (nearly the whole card on an open stage) would
+        balloon over the body while it faded (owner, 2026-12-05).
         """
-        if self._handover_slot is not None:
-            self._place_handover_pictures()
+        deck = self.parentWidget()
+        is_card = isinstance(deck, TileDeck) and deck._transition_tile == self._id
+        if is_card and self._can_dissolve():
+            self._place_dissolve_pictures()
             return
         self._place_face_picture()
         self._place_header_picture()
 
-    def _place_handover_pictures(self) -> None:
-        """Both pictures at the SAME rect and mask while they crossfade - the slot the incoming one landed in."""
-        slot = self._handover_slot
-        if slot is None:
-            return
+    def _place_dissolve_pictures(self) -> None:
+        """Both pictures in the TRAVELLING rect while they dissolve - one slot, so no double image can appear."""
+        opening = self._state == "open"
+        slot = self.face_picture_rect() if opening else self.header_picture_rect()
+        fraction = self._picture_travel_fraction()
+        near = self.face_picture_radius() if opening else self.header_picture_radius()
+        far = self.header_picture_radius() if opening else self.face_picture_radius()
+        radius = int(round(near + (far - near) * fraction))
         for picture in (self._hosted(self._face_picture), self._hosted(self._header_picture)):
             if picture is not None:
                 picture.setGeometry(slot)
-                self._clip_picture(picture, self._handover_radius)
+                self._clip_picture(picture, radius)
 
     def _place_panel(self) -> None:
         """Give the host panel its FINAL width and natural height inside the body scroller.
