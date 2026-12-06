@@ -725,6 +725,11 @@ class DeckTile(QWidget):
         if self._snapshot.geometry() != self._scroll.geometry():
             self._paint_violations.append((round(alpha, 3), "snapshot rect != scroller rect"))
         self._snapshot_alpha = alpha
+        # Clip the snapshot to the card's rounded frame NOW: `_show_panel_snapshot` is also called from `_set_state`
+        # and `set_final_geometry`, where no mask pass follows in the same turn, and an unclipped snapshot paints its
+        # RECTANGLE - the card's corner arc is cut and the page shows through it (owner, 2026-12-06: "что-то дырявит
+        # подложку").
+        self._apply_blend_mask()
         if not self._alpha_trace or abs(self._alpha_trace[-1] - alpha) > 1e-3:
             self._alpha_trace.append(round(alpha, 3))
 
