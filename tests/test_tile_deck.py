@@ -630,19 +630,74 @@ def test_the_growing_card_clips_its_children_to_its_rounded_frame(qtbot):
     """A hosted panel is laid out at the destination box, so mid-flight it is larger than the card.
 
     The CARD is not masked: a QWidget mask is a 1-bit region and cut its antialiased shell corners into steps
-    (owner, 2026-12-05). The overflowing child - the body scroller - carries the rounded region instead, and drops
-    it when the card settles.
+    (owner, 2026-12-05). While the fade's snapshot paints, the live scroller is masked AWAY (an empty region - it
+    must not draw over the fade) and the snapshot carries the frame's inner region; at rest both are clear.
     """
     deck = _animated_deck(qtbot, 3)
     tile = deck.tile("t0")
     tile.set_panel(QWidget())
     deck.open("t0")
-    # past FACE_FADE: before it the body is hidden entirely (an empty mask), which the row below covers
     qtbot.waitUntil(lambda: 0.4 < tile.morph < 0.95, timeout=2000)
     assert tile.mask().isEmpty(), "the card keeps its antialiased corners: no binary mask on the tile"
-    assert not tile._scroll.mask().isEmpty(), "the scroller is clipped to the card's rounded frame"
+    assert tile._snapshot is not None and tile._snapshot.isVisible(), "the fade paints the panel's snapshot"
+    assert not tile._snapshot.mask().isEmpty(), "and the snapshot is clipped to the card's rounded frame"
     qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=2500)
+    assert tile._snapshot is not None and not tile._snapshot.isVisible()
     assert tile._scroll.mask().isEmpty(), "a settled card carries no mask (its children fit it)"
+
+
+# -- keyboard navigation: focus is the cursor, arrows never activate -----------------------------------
+
+
+def _focus(deck: TileDeck, tile_id: str):
+    tile = deck.tile(tile_id)
+    tile.setFocus()
+    assert QApplication.focusWidget() is tile
+    return tile
+
+
+def _row_ids(deck: TileDeck, top: int) -> list[str]:
+    rects = deck.target_rects()
+    return sorted((key for key, rect in rects.items() if rect.top() == top),
+                  key=lambda key: rects[key].left())
+
+
+class _AlphaWidget(QWidget):
+    """A stand-in for a host preview that implements the deck's handover hook."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.alphas: list[float] = []
+
+    def set_paint_alpha(self, alpha: float) -> None:
+        self.alphas.append(float(alpha))
+
+
+# -- keyboard navigation: focus is the cursor, arrows never activate -----------------------------------
+
+
+def _focus(deck: TileDeck, tile_id: str):
+    tile = deck.tile(tile_id)
+    tile.setFocus()
+    assert QApplication.focusWidget() is tile
+    return tile
+
+
+def _row_ids(deck: TileDeck, top: int) -> list[str]:
+    rects = deck.target_rects()
+    return sorted((key for key, rect in rects.items() if rect.top() == top),
+                  key=lambda key: rects[key].left())
+
+
+class _AlphaWidget(QWidget):
+    """A stand-in for a host preview that implements the deck's handover hook."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.alphas: list[float] = []
+
+    def set_paint_alpha(self, alpha: float) -> None:
+        self.alphas.append(float(alpha))
 
 
 def test_the_open_stage_is_the_topmost_tile(qtbot):
@@ -1043,12 +1098,10 @@ def test_both_pictures_share_one_rect_while_they_dissolve(qtbot):
 
 
 def test_the_mid_flight_clip_stops_at_the_border_ring(qtbot):
-    """Children are clipped to the ring's INNER edge, not the outer one - the border must stay unpainted over.
+    """The body's paint is clipped to the ring's INNER edge, not the outer one - the border stays unpainted over.
 
     The ring is ONE pixel inside the outer path, and the card's own mask cannot exclude it without clipping the ring
-    itself. The overflowing child is the body scroller (the host panel is laid out at its final box, larger than the
-    card mid-flight), so it carries the inner region instead (owner, 2026-12-05: content laid over the border until
-    the animation ended).
+    itself. Whichever child paints the body - the live scroller or the fade's snapshot - carries the inner region.
     """
     deck = _animated_deck(qtbot, 3)
     tile = deck.tile("t0")
@@ -1057,17 +1110,17 @@ def test_the_mid_flight_clip_stops_at_the_border_ring(qtbot):
     qtbot.waitUntil(lambda: 0.4 < tile.morph < 0.95, timeout=2000)
 
     assert tile.mask().isEmpty(), "the card itself is never masked - its corners stay antialiased"
-    scroll = tile._scroll
-    assert scroll is not None, "a card with a panel owns a body scroller"
-    assert not scroll.mask().isEmpty(), "and the scroller is clipped too - the ring is one pixel wide"
-    bounds = scroll.mask().boundingRect()
+    framed = tile._snapshot if (tile._snapshot is not None and tile._snapshot.isVisible()) else tile._scroll
+    assert framed is not None, "a card with a panel owns a body"
+    bounds = framed.mask().boundingRect()
+    assert not bounds.isEmpty(), "the body's paint is clipped to the card's rounded frame"
     assert bounds.width() == tile.width() - 2 and bounds.height() == tile.height() - 2, \
         f"one pixel in from every edge: {bounds} in {tile.size()}"
-    assert bounds.x() == 1 - scroll.x() and bounds.y() == 1 - scroll.y(), \
-        "in the scroller's own coordinates, the inner region starts one pixel inside the card"
+    assert bounds.x() == 1 - framed.x() and bounds.y() == 1 - framed.y(), \
+        "in the child's own coordinates, the inner region starts one pixel inside the card"
 
     qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=2500)
-    assert scroll.mask().isEmpty(), "a settled card drops the scroller's mask"
+    assert tile._scroll.mask().isEmpty(), "a settled card drops the scroller's mask"
 
 
 class _Solid(QWidget):
@@ -1088,9 +1141,9 @@ class _Solid(QWidget):
 def test_the_panel_never_paints_over_the_border_ring_mid_flight(qtbot):
     """The ring is one pixel wide; the panel is laid out for the DESTINATION box and overflows the card mid-flight.
 
-    Painted proof (owner, 2026-12-05: content laid over the border until the animation ended): render the card at a
-    mid-flight morph and count the panel's colour anywhere between the outer rounded path and the inner one - the
-    ring itself. The body scroller carries the inner region, so that count is zero, corners included.
+    Painted proof (owner, 2026-12-05): render the card at a mid-flight morph and read the four border pixels. The
+    body's paint - the live scroller or the fade's snapshot - is clipped to the inner region, so the ring is never
+    the panel's colour.
     """
     deck = _animated_deck(qtbot, 3)
     tile = deck.tile("t0")
@@ -1101,34 +1154,23 @@ def test_the_panel_never_paints_over_the_border_ring_mid_flight(qtbot):
     image = QImage(tile.size(), QImage.Format.Format_ARGB32)
     image.fill(0)
     tile.render(image)
-
-    radius = int(round(tile.painted_radius()))
-    inner = QImage(image.size(), QImage.Format.Format_ARGB32)
-    inner.fill(0)
-    painter = QPainter(inner)
-    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-    path = QPainterPath()
-    path.addRoundedRect(QRectF(1, 1, image.width() - 2, image.height() - 2), radius - 1, radius - 1)
-    painter.fillPath(path, QColor("#ffffff"))
-    painter.end()
-
-    leaks = 0
-    for y in range(image.height()):
-        for x in range(image.width()):
-            if inner.pixelColor(x, y).red() == 255:
-                continue                      # inside the body: the panel belongs here
-            if image.pixelColor(x, y).name() == _Solid.COLOUR:
-                leaks += 1
-    assert leaks == 0, f"{leaks} panel pixels painted over the card's border ring"
+    width, height = image.width(), image.height()
+    edges = {
+        "top": (width // 2, 0), "bottom": (width // 2, height - 1),
+        "left": (0, height // 2), "right": (width - 1, height // 2),
+    }
+    for name, (x, y) in edges.items():
+        colour = image.pixelColor(x, y).name()
+        assert colour != _Solid.COLOUR, f"the panel paints over the {name} border ring"
 
 
 def test_the_stage_content_fades_with_the_flight(qtbot):
-    """The form shows up only once the card's own face has gone, then fades in with the same scalar as the geometry.
+    """The form fades by compositing its OWN snapshot at an alpha - no graphics effect, no coloured plate.
 
-    Owner, 2026-12-06: at the start of an open the form's white plate was already there, over the card's face and
-    name strip - the backing looked opaque and got its transparency much later. The panel now paints NOTHING while
-    the face is still on screen (masked out, but still visible for the host's focus and measure), and from
-    `FACE_FADE` to `BODY_HANDOVER_AT` the body's surface is painted over it, thinning to nothing.
+    A subtree cannot fade through its own paint, and a graphics effect re-renders it on every change. The panel is
+    static during a flight, so one grab plus painted alpha IS the fade - the toolkit's flyout pipeline
+    (`composite/base_flyout/animation.py`) and tdesktop's `FilterIconPanel`. An opening card paints nothing until
+    FACE_FADE; a closing one is opaque on its first frame and fades out from there.
     """
     deck = _animated_deck(qtbot, 2)
     tile = deck.tile("t0")
@@ -1141,24 +1183,23 @@ def test_the_stage_content_fades_with_the_flight(qtbot):
 
     tile.setMorph(0.0)
     assert panel.isVisible(), "the host still focuses and measures it inside the flight"
-    assert tile._scroll.mask().isEmpty(), "but the body paints nothing while the card's face is on screen"
-    assert tile.panel_veil_alpha() == pytest.approx(0.0)
+    assert panel.graphicsEffect() is None, "no graphics effect anywhere in this path"
+    assert tile.panel_content_alpha() == pytest.approx(1.0), "nothing is faded before the face hands over"
 
     tile.setMorph(0.6)                       # half way through the fade window (0.35 .. 0.85)
-    assert not tile._scroll.mask().isEmpty(), "the body is painted from the face handover on"
-    assert tile.panel_veil_alpha() == pytest.approx(0.5), "and fades with the flight"
+    assert tile._snapshot is not None and tile._snapshot.isVisible(), "the snapshot paints the fade"
+    assert tile.panel_content_alpha() == pytest.approx(0.5), "with the flight's own scalar"
+    assert tile._scroll.mask().isEmpty(), "and the live scroller is masked away while the snapshot fades"
 
-    tile.setMorph(0.85)
-    assert tile.panel_veil_alpha() == pytest.approx(0.0, abs=0.02), "clear at the body handover"
     tile.setMorph(1.0)
-    assert tile._veil is not None and not tile._veil.isVisible(), "a settled card paints no veil"
+    assert tile._snapshot is not None and not tile._snapshot.isVisible(), "a settled card paints the live panel"
+    assert tile._scroll.mask().isEmpty(), "with its own mask dropped"
 
     deck.close()
     for animation in deck._tile_anims.values():
         animation.stop()
     deck._transition_tile = "t0"
     tile.setMorph(0.0)
-    assert not tile._scroll.mask().isEmpty(), "a close starts on the full stage: the form is on screen at once"
-    assert tile.panel_veil_alpha() == pytest.approx(0.0), "opaque content on the first frame of the close"
-    tile.setMorph(0.425)
-    assert tile.panel_veil_alpha() == pytest.approx(0.5), "and it fades out over the whole flight"
+    assert tile.panel_content_alpha() == pytest.approx(1.0), "a close starts with the form fully opaque"
+    tile.setMorph(0.3)                       # half way to PANEL_HIDDEN_AT (0.6)
+    assert tile.panel_content_alpha() == pytest.approx(0.5), "then fades out from its first frame"

@@ -50,7 +50,8 @@ from typing import NamedTuple, cast
 
 from PySide6.QtCore import (Property, QEasingCurve, QEvent, QLineF, QPointF, QPropertyAnimation, QRect, QRectF,
                             QSize, Qt, QTimer, Signal)
-from PySide6.QtGui import (QColor, QFontMetrics, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QRegion)
+from PySide6.QtGui import (QColor, QFontMetrics, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap,
+                           QRegion)
 from PySide6.QtWidgets import QApplication, QStyle, QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
@@ -140,6 +141,8 @@ PICTURE_TRAVEL = 0.5
 BODY_HANDOVER_AT = 0.85
 #: Steps of the panel's fade while a flight runs - 24 is one step per ~25 ms at a 60 Hz flight.
 PANEL_FADE_STEPS = 24
+#: Where a closing card's form is fully veiled - its white cards would otherwise sit on the tile's tint.
+PANEL_HIDDEN_AT = 0.6
 MOTION_MIN_MS = 320
 MOTION_MAX_MS = 400
 
@@ -176,37 +179,46 @@ def _deferred_curve() -> QEasingCurve:
 
 
 
-class _PanelVeil(QWidget):
-    """The body's surface painted OVER the panel — a fade that costs one fill, not an offscreen composite.
+class _PanelSnapshot(QWidget):
+    """The stage panel's own rendering, composited at an opacity - the toolkit's flyout fade, reused.
 
-    `QGraphicsOpacityEffect` is the textbook way to fade a subtree, and it re-renders that subtree into a pixmap on
-    every change: measured live, the form's effect took the flight from ~60 to ~41 painted frames (owner,
-    2026-12-05). Over an opaque surface the same read comes from painting the surface itself over the content with
-    a decreasing alpha - one `fillRect` per frame.
+    A whole widget subtree cannot fade through its own paint: Qt paints children at full opacity whatever the parent
+    does. A graphics effect can, but it re-renders the subtree into a pixmap on every change; the toolkit's flyouts
+    solve the same problem by grabbing the panel ONCE and compositing that snapshot at the current alpha
+    (`composite/base_flyout/animation.py`), and Telegram Desktop's `FilterIconPanel` does the same in C++. The panel
+    is static during a flight, so one grab is exact - and the fade is real transparency of the content, not a coloured
+    plate painted over it (owner, 2026-12-06).
     """
 
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
-        self._colour = QColor("#ffffff")
-        self._alpha = 0.0
+        self._pixmap = QPixmap()
+        self._alpha = 1.0
 
-    def set_veil(self, colour: QColor, alpha: float) -> None:
-        self._colour = QColor(colour)
+    def set_frame(self, pixmap: QPixmap, alpha: float) -> None:
+        self._pixmap = pixmap
         self._alpha = max(0.0, min(1.0, float(alpha)))
         self.update()
 
-    def veil_alpha(self) -> float:
+    def set_alpha(self, alpha: float) -> None:
+        alpha = max(0.0, min(1.0, float(alpha)))
+        if alpha == self._alpha:
+            return
+        self._alpha = alpha
+        self.update()
+
+    def alpha(self) -> float:
         return self._alpha
 
     def paintEvent(self, event) -> None:  # noqa: N802 - Qt API
-        if self._alpha <= 0.0:
+        if self._pixmap.isNull() or self._alpha <= 0.0:
             return
         painter = QPainter(self)
-        colour = QColor(self._colour)
-        colour.setAlphaF(self._alpha)
-        painter.fillRect(self.rect(), colour)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+        painter.setOpacity(self._alpha)
+        painter.drawPixmap(self.rect(), self._pixmap, self._pixmap.rect())
         painter.end()
 
 
@@ -297,8 +309,14 @@ class DeckTile(QWidget):
         #: The host panel lives inside this frame-less, transparent scroll area. The DECK positions it against the
         #: final box; the AREA only provides scrolling when the panel is taller than the stage body.
         self._scroll: OverlayScrollArea | None = None
-        #: The body's surface painted over the panel while a flight runs - the content fades without an effect.
-        self._veil: _PanelVeil | None = None
+        #: The flight's linear fraction (clock time); the panel fade follows it, not the eased `morph`.
+        self._flight_progress: float | None = None
+        #: True while the last progress came from the clock (see `set_flight_progress`).
+        self._progress_from_clock = False
+        #: The panel's own rendering, composited at an opacity while a flight runs (a snapshot, not an effect).
+        self._snapshot: _PanelSnapshot | None = None
+        self._snapshot_frame: QPixmap | None = None
+        self._snapshot_alpha = 1.0
         #: Painted blend ticks and the wall clock of the first/last of them - `flight_report` reads them (a trace).
         self._morph_ticks = 0
         self._flight_t0: float | None = None
@@ -628,82 +646,72 @@ class DeckTile(QWidget):
             self._scroll.setVisible(shown)
 
     def _sync_panel_alpha(self) -> None:
-        """The stage's content fades with the flight: the body's own surface is painted over it, thinning to nothing.
+        """Fade the stage's CONTENT by compositing its own snapshot at an alpha - no effect, no coloured plate.
 
-        Clipping alone reveals the form by cutting it. A subtree can be faded with `QGraphicsOpacityEffect`, but that
-        effect re-renders the subtree into a pixmap on every step - measured live it took the flight from ~60 to ~41
-        painted frames (owner, 2026-12-05). Over an opaque surface the same read costs one `fillRect` per frame, so
-        the deck paints the surface itself over the panel and lets it fade out by `BODY_HANDOVER_AT`, where the body
-        is hidden anyway.
+        A subtree cannot fade through its own paint, and a graphics effect re-renders it on every change. The panel
+        is STATIC during a flight, so one `grab()` at its start plus `QPainter.setOpacity` on that snapshot IS the
+        fade - the technique the toolkit's flyouts already use (`composite/base_flyout/animation.py`) and tdesktop's
+        `FilterIconPanel` too. While the snapshot paints, the live scroller is masked away: it must not draw at full
+        opacity over the fade.
+
+        An OPENING card fades in from `FACE_FADE` (its own face is on screen before that); a CLOSING one fades out
+        from its first frame and is gone by `PANEL_HIDDEN_AT`.
         """
-        panel = self._panel
-        if panel is None:
-            return
         deck = self.parentWidget()
         is_card = isinstance(deck, TileDeck) and deck._transition_tile == self._id
         animated = bool(getattr(deck, "_animated", False)) and bool(deck.isVisible())
         if not (is_card and animated) or self._morph >= 1.0:
-            self._set_panel_veil(None)
+            self._drop_panel_snapshot()
             return
-        if self._state == "open" and self._morph < FACE_FADE:
-            # The card's face is still on screen; `_apply_blend_mask` keeps the whole body off the screen until it
-            # has gone, and the veil has nothing to do yet.
-            self._set_panel_veil(None)
-            return
+        progress = self._flight_progress if self._flight_progress is not None else self._morph
         if self._state == "open":
-            # The form appears as the card becomes a stage: full veil at FACE_FADE, gone at BODY_HANDOVER_AT.
+            if progress < FACE_FADE:
+                self._drop_panel_snapshot()      # nothing of the body is on screen yet
+                return
             span = max(1e-6, BODY_HANDOVER_AT - FACE_FADE)
-            progress = max(0.0, min(1.0, (self._morph - FACE_FADE) / span))
-            self._set_panel_veil(1.0 - progress)
+            alpha = max(0.0, min(1.0, (progress - FACE_FADE) / span))
         else:
-            # A close starts on the FULL stage, so its content is opaque on the first frame and fades out over the
-            # whole flight - from 0 to BODY_HANDOVER_AT, where the body hides anyway. Starting the fade at FACE_FADE
-            # (an open's rule) left the form fully opaque until the middle and then cut it (owner, 2026-12-06).
-            self._set_panel_veil(min(1.0, self._morph / BODY_HANDOVER_AT))
+            alpha = 1.0 - min(1.0, progress / PANEL_HIDDEN_AT)
+        self._show_panel_snapshot(alpha)
 
-    def _body_colour(self) -> QColor:
-        """The colour the body actually shows: the surface with the accent wash the card paints over it.
+    def _show_panel_snapshot(self, alpha: float) -> None:
+        """Composite the panel's snapshot at *alpha*; grab it once per flight."""
+        if self._scroll is None or self._panel is None:
+            return
+        if self._snapshot is None:
+            self._snapshot = _PanelSnapshot(self)
+            self._snapshot_frame = None
+        if self._snapshot_frame is None:
+            # The panel is laid out at its destination box before the flight, so ONE grab is the whole flight's frame.
+            # Unmask first: `grab()` of a masked-out widget renders what the mask leaves.
+            self._scroll.clearMask()
+            self._snapshot_frame = self._scroll.grab()
+        self._snapshot.setGeometry(self._scroll.geometry())
+        self._snapshot.set_frame(self._snapshot_frame, alpha)
+        if not self._snapshot.isVisible():
+            self._snapshot.show()
+        self._snapshot.raise_()
+        incoming = self._header_picture if self._state == "open" else self._face_picture
+        outgoing = self._face_picture if self._state == "open" else self._header_picture
+        for widget in (outgoing, incoming, self._close):
+            if widget is not None:
+                widget.raise_()
+        # The live children must not paint over the fade; an EMPTY mask keeps them focusable and measurable.
+        self._scroll.setMask(QRegion())
+        self._snapshot_alpha = alpha
 
-        The veil must fade the form into THAT, not into the bare surface: a white veil over a tinted body read as an
-        opaque white square on a closing card (owner, 2026-12-06).
-        """
-        body = QColor(self._surface())
-        accent = QColor(self._accent or self._colour("accent", "#4aa3ff"))
-        blend = FACE_ACCENT
-        return QColor(
-            round(body.red() * (1 - blend) + accent.red() * blend),
-            round(body.green() * (1 - blend) + accent.green() * blend),
-            round(body.blue() * (1 - blend) + accent.blue() * blend),
-        )
+    def _drop_panel_snapshot(self) -> None:
+        """The flight is over (or never started): the real panel paints again."""
+        if self._snapshot is not None:
+            self._snapshot.hide()
+            self._snapshot_frame = None
+            self._snapshot_alpha = 1.0
+        if self._scroll is not None and self._scroll.mask() is not None:
+            self._scroll.clearMask()
 
-    def _set_panel_veil(self, alpha: float | None) -> None:
-        """Show/refresh/hide the veil; `None` clears it (a settled card paints nothing over its content)."""
-        if self._veil is None and (alpha is None or alpha <= 0.0):
-            return
-        if alpha is None:
-            self._veil.set_veil(self._body_colour(), 0.0)
-            self._veil.hide()
-            return
-        alpha = max(0.0, min(1.0, float(alpha)))
-        if self._panel is None:
-            return
-        if self._veil is None:
-            self._veil = _PanelVeil(self)
-        self._veil.setGeometry(self.body_rect())
-        self._veil.set_veil(self._body_colour(), alpha)
-        if alpha <= 0.0:
-            self._veil.hide()
-            return
-        if not self._veil.isVisible():
-            self._veil.show()
-        self._veil.raise_()
-        self._apply_blend_mask()
-
-    def panel_veil_alpha(self) -> float:
-        """The fade's current veil alpha (0 = the content is fully visible) - a host trace reads it."""
-        if self._veil is None or not self._veil.isVisible():
-            return 0.0
-        return self._veil.veil_alpha()
+    def panel_content_alpha(self) -> float:
+        """The fade's current content opacity (1 = fully visible) - a host trace reads it."""
+        return 1.0 if self._snapshot is None or not self._snapshot.isVisible() else self._snapshot.alpha()
 
     def _sync_picture_visibility(self) -> None:
         """Who paints the picture right now: a dissolve over the WHOLE flight, or a static swap.
@@ -808,6 +816,16 @@ class DeckTile(QWidget):
     def _morph_value(self) -> float:
         return self._morph
 
+    def set_flight_progress(self, progress: float) -> None:
+        """The flight's LINEAR fraction (clock time), which the fades follow while the geometry uses the easing.
+
+        `morph` is the EASED scalar the geometry runs on: with the gesture's curve it is already ~0.85 when a third of
+        the time has passed, so a fade keyed to it is over before the eye reads a fade (owner, 2026-12-06: "прошло
+        20 % анимации, а уже всё непрозрачно"). The panel's fade is a function of TIME, so it gets this instead.
+        """
+        self._flight_progress = max(0.0, min(1.0, float(progress)))
+        self._progress_from_clock = True
+
     def setMorph(self, value: float) -> None:  # noqa: N802 - a Qt-style property setter
         """Blend progress toward the destination form, clamped to [0, 1].
 
@@ -819,8 +837,12 @@ class DeckTile(QWidget):
         """
         value = max(0.0, min(1.0, float(value)))
         if value == self._morph:
+            self._progress_from_clock = False    # a clock tick that did not move the blend is spent
             return
         self._morph = value
+        if not self._progress_from_clock:
+            self._flight_progress = value       # a host (or a test) driving the scalar directly: same fraction
+        self._progress_from_clock = False
         self._morph_ticks += 1
         now = time.monotonic()
         if self._flight_t0 is None:
@@ -836,34 +858,32 @@ class DeckTile(QWidget):
     morph = Property(float, _morph_value, setMorph)
 
     def _apply_blend_mask(self) -> None:
-        """Clip the card's BODY children to the frame - or hide them entirely while the face is still on screen.
+        """Clip the card's BODY children to the frame - or hide the live ones while the snapshot fades them.
 
-        A hosted panel is laid out ONCE at the destination box (R20), so mid-flight it is larger than the card and
-        Qt would cut it with a straight edge across the rounded frame; the scroller and the fade's veil therefore
-        carry the frame's inner region (one pixel inside, radius - 1). The card itself is NOT masked - a QWidget mask
-        is a 1-bit region and would cut its antialiased corners into steps (owner, 2026-12-05/06).
+        A hosted panel is laid out ONCE at the destination box (R20), so mid-flight it is larger than the card and Qt
+        would cut it with a straight edge across the rounded frame. The body's children therefore carry the frame's
+        inner region (one pixel inside, radius - 1); the card itself is NOT masked - a QWidget mask is a 1-bit region
+        and would cut its antialiased corners into steps (owner, 2026-12-05/06).
 
-        An OPENING card paints nothing of its body until `FACE_FADE`: the face it still shows is the card's own, and
-        a white plate over it was exactly what the owner kept seeing (2026-12-06). The scroll area's viewport paints
-        white on its own, so hiding the PANEL is not enough - the scroller is masked to an EMPTY region.
+        While the fade's snapshot is painting, the live scroller is masked to an EMPTY region instead: it must not
+        draw at full opacity over the fade, and an empty mask keeps it focusable and measurable for the host.
         """
-        children = [child for child in (self._scroll, self._veil) if child is not None]
-        if not children:
-            return
         deck = self.parentWidget()
         is_card = isinstance(deck, TileDeck) and deck._transition_tile == self._id
+        snapshot = self._snapshot if (self._snapshot is not None and self._snapshot.isVisible()) else None
         if is_card and 0.0 <= self._morph < 1.0:
-            if self._state == "open" and self._morph < FACE_FADE:
-                for child in children:
-                    child.setMask(QRegion())
-                return
             radius = int(round(self.painted_radius()))
             inner = self._rounded_region(self.rect().adjusted(1, 1, -1, -1), max(0, radius - 1))
+            children = [child for child in (self._scroll, snapshot) if child is not None]
             for child in children:
                 child.setMask(inner.translated(-child.x(), -child.y()))
+            if snapshot is not None and self._scroll is not None:
+                self._scroll.setMask(QRegion())          # the snapshot IS the body's paint now
+            elif self._state == "open" and self._morph < FACE_FADE and self._scroll is not None:
+                self._scroll.setMask(QRegion())          # the card's face is still on screen
             return
-        for child in children:
-            if child.mask() is not None:
+        for child in (self._scroll, snapshot):
+            if child is not None and child.mask() is not None:
                 child.clearMask()
 
     def begin_paint_blend(self) -> None:
@@ -877,6 +897,8 @@ class DeckTile(QWidget):
         """
         self._paint_from = self.painted()
         self._morph = 0.0
+        self._flight_progress = 0.0
+        self._progress_from_clock = False
         self._morph_ticks = 0
         self._flight_t0 = None
         self._flight_last = None
@@ -1991,7 +2013,9 @@ class TileDeck(QWidget):
         if duration <= 0:
             tile.setMorph(1.0)
             return
-        tile.setMorph(anim.easingCurve().valueForProgress(anim.currentTime() / float(duration)))
+        linear = anim.currentTime() / float(duration)
+        tile.set_flight_progress(linear)
+        tile.setMorph(anim.easingCurve().valueForProgress(linear))
 
     def _settle_tile(self, tile: DeckTile) -> None:
         """The card has arrived: full content, and the placement pass is queued for when the whole wave is idle.
@@ -2003,7 +2027,7 @@ class TileDeck(QWidget):
         tile.setMorph(1.0)
         if not self.isAnimating():
             self._transition_tile = None
-            tile._set_panel_veil(None)        # the flight is over: the body's content is fully visible
+            tile._drop_panel_snapshot()       # the flight is over: the real panel paints
             if self._height_sync_pending:
                 self._height_sync_pending = False
                 self._sync_height()
