@@ -216,9 +216,13 @@ class _PanelSnapshot(QWidget):
         if self._pixmap.isNull() or self._alpha <= 0.0:
             return
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
         painter.setOpacity(self._alpha)
-        painter.drawPixmap(self.rect(), self._pixmap, self._pixmap.rect())
+        if self._pixmap.deviceIndependentSize().toSize() == self.size():
+            # R29: never resample a snapshot of text - a matching frame is drawn 1:1, with no smoothing.
+            painter.drawPixmap(QPointF(0.0, 0.0), self._pixmap)
+        else:
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+            painter.drawPixmap(self.rect(), self._pixmap, self._pixmap.rect())
         painter.end()
 
 
@@ -696,7 +700,13 @@ class DeckTile(QWidget):
             self._scroll.clearMask()
             frame = self._scroll.grab()
             if frame.deviceIndependentSize().toSize() != self._scroll.size():
+                # Refusing the frame is not enough: a snapshot from an earlier tick may still be up while the
+                # scroller's mask was just cleared, so both would paint (audit, 2026-12-06). Take the snapshot down
+                # and let the live panel carry this frame.
                 self._snapshot_frame = None
+                self._snapshot.hide()
+                self._panel_paint_live = True
+                self._apply_blend_mask()
                 return
             self._snapshot_frame = frame
         self._snapshot.setGeometry(self._scroll.geometry())
@@ -936,6 +946,9 @@ class DeckTile(QWidget):
         previous resting form.
         """
         self._paint_from = self.painted()
+        if self._snapshot is not None:
+            self._snapshot.hide()
+        self._snapshot_frame = None
         self._morph = 0.0
         self._flight_progress = 0.0
         self._progress_from_clock = False
