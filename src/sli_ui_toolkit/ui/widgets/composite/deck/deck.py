@@ -315,6 +315,10 @@ class DeckTile(QWidget):
         self._alpha_trace: list[float] = []
         #: The same list kept after the flight (a late relayout clears the live one).
         self._alpha_flight: list[float] = []
+        #: True while the LIVE panel is expected to paint (the snapshot, when up, must be the only one).
+        self._panel_paint_live = True
+        #: Any frame where the live panel and the fade's snapshot could both paint - an audit trail for the harness.
+        self._paint_violations: list[tuple[float, str]] = []
         #: True while the last progress came from the clock (see `set_flight_progress`).
         self._progress_from_clock = False
         #: The panel's own rendering, composited at an opacity while a flight runs (a snapshot, not an effect).
@@ -707,12 +711,16 @@ class DeckTile(QWidget):
                 widget.raise_()
         # The live children must not paint over the fade; an EMPTY mask keeps them focusable and measurable.
         self._scroll.setMask(QRegion())
+        self._panel_paint_live = False
+        if self._snapshot.geometry() != self._scroll.geometry():
+            self._paint_violations.append((round(alpha, 3), "snapshot rect != scroller rect"))
         self._snapshot_alpha = alpha
         if not self._alpha_trace or abs(self._alpha_trace[-1] - alpha) > 1e-3:
             self._alpha_trace.append(round(alpha, 3))
 
     def _drop_panel_snapshot(self) -> None:
         """The flight is over (or never started): the real panel paints again."""
+        self._panel_paint_live = True
         if self._alpha_trace:
             self._alpha_flight = list(self._alpha_trace)
         if self._snapshot is not None:
@@ -839,6 +847,10 @@ class DeckTile(QWidget):
         self._flight_progress = max(0.0, min(1.0, float(progress)))
         self._progress_from_clock = True
 
+    def paint_violations(self) -> list[tuple[float, str]]:
+        """Frames where the content could have been painted twice (live panel + snapshot) - the doubling's tell."""
+        return list(self._paint_violations)
+
     def alpha_trace(self) -> list[float]:
         """The content opacity the fade applied on each painted frame - the flight's own ramp.
 
@@ -906,6 +918,7 @@ class DeckTile(QWidget):
                 child.setMask(inner.translated(-child.x(), -child.y()))
             if snapshot is not None and self._scroll is not None:
                 self._scroll.setMask(QRegion())          # the snapshot IS the body's paint now
+                self._panel_paint_live = False
             elif self._state == "open" and self._morph < FACE_FADE and self._scroll is not None:
                 self._scroll.setMask(QRegion())          # the card's face is still on screen
             return
@@ -927,6 +940,7 @@ class DeckTile(QWidget):
         self._flight_progress = 0.0
         self._progress_from_clock = False
         self._alpha_trace = []
+        self._paint_violations = []
         self._morph_ticks = 0
         self._flight_t0 = None
         self._flight_last = None
