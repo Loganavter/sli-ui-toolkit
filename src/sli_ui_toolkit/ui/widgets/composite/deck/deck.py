@@ -722,7 +722,10 @@ class DeckTile(QWidget):
         else:
             deck = self.parentWidget()
             is_card = isinstance(deck, TileDeck) and deck._transition_tile == self._id
-            shown = bool(is_card) and self._morph < BODY_HANDOVER_AT
+            # The body lives through the WHOLE flight: the fade (the picture's alpha) is what takes it away, and a
+            # visibility cut at BODY_HANDOVER_AT deleted the form at ~40% of a close while the card was still large
+            # (owner, 2026-12-07: "во время закрытия карточки - пан снизу удаляется практически сразу").
+            shown = bool(is_card) and self._morph < 1.0 - 1e-6
         if self._panel is not None and self._panel.isVisible() != shown:
             self._panel.setVisible(shown)
         if self._scroll is not None and self._scroll.isVisible() != shown:
@@ -1325,7 +1328,11 @@ class DeckTile(QWidget):
                      scaled_px(HEADER_PICTURE_W), scaled_px(HEADER_PICTURE_H))
         deck = self.parentWidget()
         if self._flying() and self._state != "open":
-            target = self._face_parts(self.rect(), 0.0)[0]
+            # The DESTINATION box: at the end of a close the card is a rail mini, and its face slot must be the mini's
+            # - computed from the live rect (still the whole stage) it was a ~4x oversized square, drawn for the last
+            # frames of the close (owner, 2026-12-07: "картинка скейлится в раза 4 сильнее нужного ... на
+            # предпоследнем кадре").
+            target = self._face_parts(self._box(), 1.0)[0]
             # The close travels in its SECOND half: 0 until half way, 1 at the end (`PICTURE_TRAVEL` is the share of
             # the flight the travel itself takes, as it is for the opening picture).
             fraction = max(0.0, min(1.0, (self._morph - (1.0 - PICTURE_TRAVEL)) / PICTURE_TRAVEL))
@@ -2348,9 +2355,12 @@ class TileDeck(QWidget):
                 anim.setStartValue(current)
                 anim.setEndValue(target)
                 anim.start()
-            if not moving and self._transition_tile is not None:
+            if not moving and not self.isAnimating() and self._transition_tile is not None:
                 # A STATIC pass (animations off, or a resize) lands every box at once: there is no flight to keep the
-                # travelling slots alive for, so the role ends here with the same placement.
+                # travelling slots alive for, so the role ends here with the same placement. NOT while the clock is
+                # still running: the deck's own height change re-lays out mid-close, and ending the role then snapped
+                # the picture to the header's 128x80 while the card was still a whole stage - ~4x too small for the
+                # last frames (owner, 2026-12-07).
                 self._end_transition(self.tile(self._transition_tile))
         finally:
             self._place_guard = False

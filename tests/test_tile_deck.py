@@ -389,21 +389,27 @@ def test_a_closing_card_sends_its_header_picture_into_the_face_slot(qtbot):
     deck.open("t0")
     qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=2500)
     deck.close()
-    face_slot = tile._face_parts(tile.rect(), 0.0)[0]
+    # The slot the card is HEADING FOR: a rail mini's face, computed at the destination box - not at the live box the
+    # card still has (that one is a whole stage, and its face slot is ~4x the mini's; owner, 2026-12-07).
+    destination_face = tile._face_parts(tile._box(), 1.0)[0]
     tile.setMorph(0.0)
     start = QRect(tile.header_picture_rect())
     tile.setMorph(0.5)
     half = QRect(tile.header_picture_rect())
     tile.setMorph(0.75)
     later = QRect(tile.header_picture_rect())
-    tile.setMorph(1.0)
+    tile.setMorph(0.99)                       # the last frame still in flight
     end = QRect(tile.header_picture_rect())
     # The travel belongs to the SECOND half of the close (owner, 2026-12-05: "не в первой половине ... а во второй"):
     # the picture holds its stage size while the card is still mostly a stage, then lands on the face slot.
     assert half == start, f"the picture still has its stage size at HALF of the close: {half} vs {start}"
-    assert later.width() < start.width(), "and it shrinks in the second half"
-    assert end == face_slot, f"the wide picture lands in the face slot at the END: {end} vs {face_slot}"
-    assert tile.face_picture_rect() == face_slot, "and the face waits in the same slot it will take over"
+    assert later.width() > start.width(), "and it grows into the card's face in the second half"
+    assert abs(end.width() - destination_face.width()) <= 4 and abs(end.height() - destination_face.height()) <= 4, (
+        f"the wide picture lands in the destination's face slot at the end of the flight: {end} vs "
+        f"{destination_face}")
+    tile.setMorph(1.0)
+    assert tile.face_picture_rect() == tile._face_parts(tile._box(), 1.0)[0], (
+        "and the face takes over in its own slot - the DESTINATION box's plate, which is where the card is going")
 
 
 def test_the_opening_picture_travels_into_the_stage_header_slot(qtbot):
@@ -476,12 +482,18 @@ def test_the_picture_and_the_body_swap_at_the_end_of_the_flight(qtbot):
     tile.setMorph(0.5)
     assert header.isVisible() and not face.isVisible(), "a closing card keeps its stage picture at half way"
     assert panel.isVisible(), "and its body"
+    # The body lives through the WHOLE close: the fade (the picture's alpha) is what takes it away. A visibility cut
+    # at BODY_HANDOVER_AT deleted the form at ~40 % of the flight while the card was still large (owner, 2026-12-07:
+    # "во время закрытия карточки - пан снизу удаляется практически сразу, не ожидая анимации").
     tile.setMorph(0.9)
-    assert not panel.isVisible(), "the body goes before the face arrives, while the card is nearly a grid tile"
+    assert panel.isVisible(), "the body is still there at 90 % - the fade, not a visibility cut, ends it"
+    assert tile.panel_content_alpha() < 0.15, "and what is left of the body has faded out"
     tile.setMorph(0.99)
+    assert panel.isVisible(), "the body is still there on the last frames - the fade is what ends it"
     qtbot.wait(320)                   # the handover is a crossfade here too
     assert face.isVisible() and not header.isVisible(), "the face arrives at the very end of the close"
-    assert not panel.isVisible(), "the body goes with the band"
+    tile.setMorph(1.0)
+    assert not panel.isVisible(), "and the body goes at the settle, with the band"
 
 
 # -- keyboard navigation: focus is the cursor, arrows never activate -----------------------------------
