@@ -1402,3 +1402,44 @@ def test_the_card_states_its_name_for_a_host_to_compose_a_hover_from(qtbot):
     assert tile.title() == "Tile 0"
     tile.set_title("Denoise")
     assert tile.title() == "Denoise"
+
+
+def test_several_stages_stack_instead_of_swapping(qtbot):
+    """Owner, 2026-12-07: "можно ... открыть сразу несколько карточек? Типа они там друг над другом открывались".
+
+    `open(..., exclusive=False)` stacks: each open tile is a full stage, in the order it was opened, one under the
+    other; the closed ones keep the rail column. Closing one leaves the rest open and re-stacks them.
+    """
+    deck = _animated_deck(qtbot, 3)
+    deck.set_animated(False)                       # place in one pass: the boxes are what this test is about
+    deck.open("t0")
+    deck.open("t1", exclusive=False)
+    deck.resize(deck.width(), deck.sizeHint().height())
+    qtbot.wait(20)
+
+    first, second, third = deck.tile("t0"), deck.tile("t1"), deck.tile("t2")
+    assert deck.open_stages() == ["t0", "t1"], "both stages stayed open, in the order they were opened"
+    assert first.state() == "open" and second.state() == "open"
+    assert third.state() == "mini", "the closed cards keep the rail"
+    assert deck.is_open("t0") and deck.is_open("t1") and not deck.is_open("t2")
+
+    rects = deck.target_rects()
+    top, bottom = rects["t0"], rects["t1"]
+    assert top.top() == 0, "the first stage starts the deck"
+    assert bottom.top() > top.bottom(), (
+        f"the second stage must sit UNDER the first, got {top.getRect()} then {bottom.getRect()}")
+    assert top.width() == bottom.width(), "both stages are the same width - the stage box, not a card"
+    assert deck.sizeHint().height() > bottom.bottom(), "the deck is tall enough for both stages"
+
+    # Closing the FIRST one leaves the second open and moves it up to the top of the deck.
+    deck.close("t0")
+    deck.resize(deck.width(), deck.sizeHint().height())
+    qtbot.wait(20)
+    assert deck.open_stages() == ["t1"]
+    assert second.state() == "open" and first.state() != "open"
+    assert deck.target_rects()["t1"].top() == 0, "the remaining stage took the top slot"
+
+    # The default is still a SWAP: a host that wants one card at a time keeps today's behaviour.
+    deck.open("t0")
+    assert deck.open_stages() == ["t0"], "exclusive is the default"
+    assert second.state() != "open"

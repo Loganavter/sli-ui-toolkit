@@ -1868,6 +1868,7 @@ class TileDeck(QWidget):
         #: The open stages, in the order they were opened. Several may be open at once (stacked); `_open`
         #: reads as the primary - the last one opened, i.e. the one a gesture is about.
         self._opens: list[str] = []
+        self._stacking = False
         #: Which mini holds the rail's cursor while a stage is open. Left from a mini enters the stage; Right from
         #: the stage comes back to THIS mini, not an arbitrary first one.
         self._rail_focus: str | None = None
@@ -1907,7 +1908,10 @@ class TileDeck(QWidget):
         # A name the control channel and the tests can address: a face is not a Button, so `click:` needs the widget.
         tile.setObjectName(f"deckTile_{tile_id}")
         tile.set_content(title=title, detail=detail, icon=icon, accent=accent)
-        tile.activated.connect(self.toggle)
+        # A click on the card itself: exclusive by default (one stage at a time). A host that stacks stages turns
+        # `set_stacking(True)` on and every click adds a card instead of replacing the open one.
+        tile.activated.connect(lambda _checked=False, _id=tile.tile_id(): self.toggle(
+            _id, exclusive=not self._stacking))
         tile.closed.connect(lambda _tile_id: self.close())
         tile.show()
         self._tiles.append(tile)
@@ -1941,6 +1945,17 @@ class TileDeck(QWidget):
     def set_columns(self, columns: int) -> None:
         self._columns = max(1, int(columns))
         self._relayout(animate=False)
+
+    def set_stacking(self, stacking: bool) -> None:
+        """Whether a click on a card ADDS it under the open ones instead of replacing them.
+
+        Owner, 2026-12-07: "можно ... открыть сразу несколько карточек? Типа они там друг над другом открывались".
+        Off by default: a host that shows one stage at a time keeps the swap it always had.
+        """
+        self._stacking = bool(stacking)
+
+    def stacking(self) -> bool:
+        return self._stacking
 
     def set_animated(self, animated: bool) -> None:
         """Turn the frames off (tests, and a host that must rebuild geometry in one pass)."""
