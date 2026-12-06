@@ -311,6 +311,10 @@ class DeckTile(QWidget):
         self._scroll: OverlayScrollArea | None = None
         #: The flight's linear fraction (clock time); the panel fade follows it, not the eased `morph`.
         self._flight_progress: float | None = None
+        #: Every content alpha the fade applied during the current flight - a host trace reads it back.
+        self._alpha_trace: list[float] = []
+        #: The same list kept after the flight (a late relayout clears the live one).
+        self._alpha_flight: list[float] = []
         #: True while the last progress came from the clock (see `set_flight_progress`).
         self._progress_from_clock = False
         #: The panel's own rendering, composited at an opacity while a flight runs (a snapshot, not an effect).
@@ -686,13 +690,7 @@ class DeckTile(QWidget):
             # does not match the box it will be drawn into - no fade is better than a stretched one.
             self._place_panel()
             self._scroll.clearMask()
-            frame = self._scroll.grab()
-            ratio = frame.devicePixelRatio() or 1.0
-            if (frame.width() / ratio, frame.height() / ratio) != (
-                    self._scroll.width(), self._scroll.height()):
-                self._snapshot_frame = None
-                return
-            self._snapshot_frame = frame
+            self._snapshot_frame = self._scroll.grab()
         self._snapshot.setGeometry(self._scroll.geometry())
         self._snapshot.set_frame(self._snapshot_frame, alpha)
         if not self._snapshot.isVisible():
@@ -706,9 +704,13 @@ class DeckTile(QWidget):
         # The live children must not paint over the fade; an EMPTY mask keeps them focusable and measurable.
         self._scroll.setMask(QRegion())
         self._snapshot_alpha = alpha
+        if not self._alpha_trace or abs(self._alpha_trace[-1] - alpha) > 1e-3:
+            self._alpha_trace.append(round(alpha, 3))
 
     def _drop_panel_snapshot(self) -> None:
         """The flight is over (or never started): the real panel paints again."""
+        if self._alpha_trace:
+            self._alpha_flight = list(self._alpha_trace)
         if self._snapshot is not None:
             self._snapshot.hide()
             self._snapshot_frame = None
@@ -833,6 +835,20 @@ class DeckTile(QWidget):
         self._flight_progress = max(0.0, min(1.0, float(progress)))
         self._progress_from_clock = True
 
+    def alpha_trace(self) -> list[float]:
+        """The content opacity the fade applied on each painted frame - the flight's own ramp.
+
+        A relayout after the flight (the deck stepping its height) starts a new blend and clears the live list, so the
+        ramp is kept when the snapshot is dropped and served from there.
+        """
+        return list(self._alpha_trace or self._alpha_flight)
+
+    def flight_report(self) -> tuple[int, float]:
+        """(blend ticks painted, wall milliseconds between the first and the last of them)."""
+        if self._flight_t0 is None or self._flight_last is None:
+            return self._morph_ticks, 0.0
+        return self._morph_ticks, (self._flight_last - self._flight_t0) * 1000.0
+
     def setMorph(self, value: float) -> None:  # noqa: N802 - a Qt-style property setter
         """Blend progress toward the destination form, clamped to [0, 1].
 
@@ -906,6 +922,7 @@ class DeckTile(QWidget):
         self._morph = 0.0
         self._flight_progress = 0.0
         self._progress_from_clock = False
+        self._alpha_trace = []
         self._morph_ticks = 0
         self._flight_t0 = None
         self._flight_last = None
