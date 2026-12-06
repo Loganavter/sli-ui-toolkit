@@ -1328,11 +1328,12 @@ class DeckTile(QWidget):
                      scaled_px(HEADER_PICTURE_W), scaled_px(HEADER_PICTURE_H))
         deck = self.parentWidget()
         if self._flying() and self._state != "open":
-            # The DESTINATION box: at the end of a close the card is a rail mini, and its face slot must be the mini's
-            # - computed from the live rect (still the whole stage) it was a ~4x oversized square, drawn for the last
-            # frames of the close (owner, 2026-12-07: "картинка скейлится в раза 4 сильнее нужного ... на
-            # предпоследнем кадре").
-            target = self._face_parts(self._box(), 1.0)[0]
+            # The DESTINATION box AND its form: `_state` already names where the card is going. Closing to the rail
+            # gives a mini (its picture fills the plate); closing the LAST stage gives a GRID card, whose picture sits
+            # above the name strip - narrower and higher than the plate's centre (owner, 2026-12-07: "когда мы
+            # закрываем вовсе карточки ... картинка почему-то думает, что ... квадратная ровно по центру, а на деле она
+            # немного выше центра и поуже по высоте").
+            target = self._face_parts(self._box(), _FORM_BY_STATE[self._state].mini)[0]
             # The close travels in its SECOND half: 0 until half way, 1 at the end (`PICTURE_TRAVEL` is the share of
             # the flight the travel itself takes, as it is for the opening picture).
             fraction = max(0.0, min(1.0, (self._morph - (1.0 - PICTURE_TRAVEL)) / PICTURE_TRAVEL))

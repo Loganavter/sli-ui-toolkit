@@ -23,6 +23,7 @@ from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from tests._nav_contract import assert_yields_arrows_when_idle
 from sli_ui_toolkit.ui.widgets.composite.deck import (BODY_PAD, CLOSE_SIZE, GAP, MINI_HEIGHT, MINI_RADIUS, MINI_SIZE,
                                                       RAIL_WIDTH, TILE_HEIGHT, TILE_RADIUS, TileDeck)
+from sli_ui_toolkit.ui.widgets.composite.deck.deck import _FORM_BY_STATE
 
 
 def _theme() -> None:
@@ -389,9 +390,12 @@ def test_a_closing_card_sends_its_header_picture_into_the_face_slot(qtbot):
     deck.open("t0")
     qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=2500)
     deck.close()
-    # The slot the card is HEADING FOR: a rail mini's face, computed at the destination box - not at the live box the
-    # card still has (that one is a whole stage, and its face slot is ~4x the mini's; owner, 2026-12-07).
-    destination_face = tile._face_parts(tile._box(), 1.0)[0]
+    # The slot the card is HEADING FOR: the face of the DESTINATION box AND of the form it lands in. With no other
+    # stage open this close ends in the GRID, whose picture sits above the name strip - narrower and higher than a
+    # rail mini's plate (owner, 2026-12-07: "когда мы закрываем вовсе карточки ... картинка ... квадратная ровно по
+    # центру, а на деле она немного выше центра и поуже по высоте").
+    assert tile.state() == "grid", "closing the only stage returns the deck to the grid"
+    destination_face = tile._face_parts(tile._box(), 0.0)[0]
     tile.setMorph(0.0)
     start = QRect(tile.header_picture_rect())
     tile.setMorph(0.5)
@@ -408,8 +412,9 @@ def test_a_closing_card_sends_its_header_picture_into_the_face_slot(qtbot):
         f"the wide picture lands in the destination's face slot at the end of the flight: {end} vs "
         f"{destination_face}")
     tile.setMorph(1.0)
-    assert tile.face_picture_rect() == tile._face_parts(tile._box(), 1.0)[0], (
-        "and the face takes over in its own slot - the DESTINATION box's plate, which is where the card is going")
+    expected_rest = tile._face_parts(tile._box(), _FORM_BY_STATE[tile.state()].mini)[0]
+    assert tile.face_picture_rect() == expected_rest, (
+        "and the face takes over in its own slot - the DESTINATION box's, in the form it lands in")
 
 
 def test_the_opening_picture_travels_into_the_stage_header_slot(qtbot):
@@ -1502,3 +1507,51 @@ def test_a_card_back_from_a_stage_keeps_its_own_picture_slot(qtbot):
         f"the card still points at the HEADER's slot: {slot.getRect()} vs {tile.header_picture_rect().getRect()}")
     assert slot.width() > tile.header_picture_rect().width(), (
         f"a rail card's picture is its plate, not the stage header's 128x80: {slot.getRect()}")
+
+
+def test_the_close_targets_the_form_it_lands_in_grid_or_rail(qtbot):
+    """Closing to the GRID and closing to the RAIL are different destinations, and the picture must know which.
+
+    Owner, 2026-12-07: sizing was right when a card folded into the rail column ("карточки свопаются") and wrong when
+    the LAST card closed, because the travel still aimed at the mini's plate: a square in the middle of the card, while
+    a grid card's picture sits above its name strip and is shorter.
+    """
+    deck = _animated_deck(qtbot, 3)
+    deck.set_animated(False)
+    tile = deck.tile("t0")
+
+    def travel_end() -> QRect:
+        deck._transition_tile = "t0"
+        tile.setMorph(0.99)
+        end = QRect(tile.header_picture_rect())
+        tile.setMorph(1.0)
+        return end
+
+    # (a) the only stage closes -> the GRID: the picture lands on the grid slot, name strip included
+    deck.open("t0")
+    qtbot.wait(20)
+    deck.close("t0")
+    qtbot.wait(20)
+    assert tile.state() == "grid"
+    grid_end = travel_end()
+    grid_slot = tile._face_parts(tile._box(), 0.0)[0]
+    assert abs(grid_end.height() - grid_slot.height()) <= 4, (
+        f"a close to the grid must land on the grid slot: {grid_end.getRect()} vs {grid_slot.getRect()}")
+
+    # (b) a close with another stage still open -> the RAIL mini: the picture fills the plate
+    deck.open("t0")
+    deck.open("t1", exclusive=False)
+    qtbot.wait(20)
+    deck.close("t0")
+    qtbot.wait(20)
+    assert tile.state() == "mini"
+    rail_end = travel_end()
+    rail_slot = tile._face_parts(tile._box(), 1.0)[0]
+    assert abs(rail_end.height() - rail_slot.height()) <= 4, (
+        f"a close to the rail must fill the mini plate: {rail_end.getRect()} vs {rail_slot.getRect()}")
+    # The two destinations are DIFFERENT slots, and the mistake the owner reported is aiming at the wrong one: a grid
+    # card's picture is not the mini's plate.
+    assert grid_end != rail_end, "a close to the grid and a close to the rail landed on the same slot"
+    grid_plate = tile._face_parts(tile._box(), 1.0)[0]
+    assert abs(grid_end.height() - grid_plate.height()) > 4 or abs(grid_end.width() - grid_plate.width()) > 4, (
+        "the GRID destination must not be the mini's plate (that is the bug the owner saw)")
