@@ -683,14 +683,18 @@ class DeckTile(QWidget):
         if self._snapshot is None:
             self._snapshot = _PanelSnapshot(self)
             self._snapshot_frame = None
-        if self._snapshot_frame is None:
-            # The FIRST call can arrive before the panel was placed at its destination (the state flips one pass
-            # earlier), and a grab taken then is the GRID panel: drawn into the stage box it doubled the content at
-            # twice the size (owner, 2026-12-06). Place first, grab second, and refuse a frame whose logical size
-            # does not match the box it will be drawn into - no fade is better than a stretched one.
+        if self._snapshot_frame is None or self._snapshot_frame.deviceIndependentSize().toSize() != self._scroll.size():
+            # The FIRST call can arrive before the panel is placed at its destination (the state flips one pass
+            # earlier); a grab taken then is the GRID panel, and drawn into the stage box it doubled the content at
+            # twice the size (owner, 2026-12-06). Place, grab, and accept the frame ONLY if its logical size matches
+            # the box it will be drawn into; a mismatch leaves no fade for that tick and retries on the next one.
             self._place_panel()
             self._scroll.clearMask()
-            self._snapshot_frame = self._scroll.grab()
+            frame = self._scroll.grab()
+            if frame.deviceIndependentSize().toSize() != self._scroll.size():
+                self._snapshot_frame = None
+                return
+            self._snapshot_frame = frame
         self._snapshot.setGeometry(self._scroll.geometry())
         self._snapshot.set_frame(self._snapshot_frame, alpha)
         if not self._snapshot.isVisible():
