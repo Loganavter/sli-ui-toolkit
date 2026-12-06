@@ -139,10 +139,10 @@ PICTURE_TRAVEL = 0.5
 #: already a grid tile, and a stage panel clipped by it read as a stray white box inside the card
 #: (measured live 2026-12-05: a lone "On" row over the dark plate at ~0.95).
 BODY_HANDOVER_AT = 0.85
+#: The panel's opacity on the first frame of an open; it reaches 1.0 at the end of the animation.
+PANEL_ALPHA_START = 0.8
 #: Steps of the panel's fade while a flight runs - 24 is one step per ~25 ms at a 60 Hz flight.
 PANEL_FADE_STEPS = 24
-#: Where a closing card's form is fully veiled - its white cards would otherwise sit on the tile's tint.
-PANEL_HIDDEN_AT = 0.6
 MOTION_MIN_MS = 320
 MOTION_MAX_MS = 400
 
@@ -650,13 +650,15 @@ class DeckTile(QWidget):
 
         A subtree cannot fade through its own paint, and a graphics effect re-renders it on every change. The panel
         is STATIC during a flight, so one `grab()` at its start plus `QPainter.setOpacity` on that snapshot IS the
-        fade - the technique the toolkit's flyouts already use (`composite/base_flyout/animation.py`) and tdesktop's
-        `FilterIconPanel` too. While the snapshot paints, the live scroller is masked away: it must not draw at full
-        opacity over the fade.
+        fade - the technique the toolkit's flyouts already use (`composite/base_flyout/animation.py`).
 
-        An OPENING card fades in from `FACE_FADE` (its own face is on screen before that); a CLOSING one fades out
-        from its first frame and is gone by `PANEL_HIDDEN_AT`.
+        The alpha follows the flight's LINEAR clock fraction: an eased scalar is already ~0.85 a third of the way
+        through, so a fade keyed to it is over before the eye reads one. An OPENING card is on screen from the first
+        frame, slightly transparent, and lands opaque; a CLOSING one goes the other way over the whole flight.
         """
+        panel = self._panel
+        if panel is None:
+            return
         deck = self.parentWidget()
         is_card = isinstance(deck, TileDeck) and deck._transition_tile == self._id
         animated = bool(getattr(deck, "_animated", False)) and bool(deck.isVisible())
@@ -665,13 +667,9 @@ class DeckTile(QWidget):
             return
         progress = self._flight_progress if self._flight_progress is not None else self._morph
         if self._state == "open":
-            if progress < FACE_FADE:
-                self._drop_panel_snapshot()      # nothing of the body is on screen yet
-                return
-            span = max(1e-6, BODY_HANDOVER_AT - FACE_FADE)
-            alpha = max(0.0, min(1.0, (progress - FACE_FADE) / span))
+            alpha = PANEL_ALPHA_START + (1.0 - PANEL_ALPHA_START) * progress
         else:
-            alpha = 1.0 - min(1.0, progress / PANEL_HIDDEN_AT)
+            alpha = 1.0 - min(1.0, progress / BODY_HANDOVER_AT)
         self._show_panel_snapshot(alpha)
 
     def _show_panel_snapshot(self, alpha: float) -> None:

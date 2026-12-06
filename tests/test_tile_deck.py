@@ -1167,10 +1167,8 @@ def test_the_panel_never_paints_over_the_border_ring_mid_flight(qtbot):
 def test_the_stage_content_fades_with_the_flight(qtbot):
     """The form fades by compositing its OWN snapshot at an alpha - no graphics effect, no coloured plate.
 
-    A subtree cannot fade through its own paint, and a graphics effect re-renders it on every change. The panel is
-    static during a flight, so one grab plus painted alpha IS the fade - the toolkit's flyout pipeline
-    (`composite/base_flyout/animation.py`) and tdesktop's `FilterIconPanel`. An opening card paints nothing until
-    FACE_FADE; a closing one is opaque on its first frame and fades out from there.
+    Owner, 2026-12-06: on an open the content is on screen from the FIRST frame with 10-20 % transparency and lands
+    fully opaque, changing alpha gradually over the whole animation; a close travels the same path backwards.
     """
     deck = _animated_deck(qtbot, 2)
     tile = deck.tile("t0")
@@ -1184,12 +1182,12 @@ def test_the_stage_content_fades_with_the_flight(qtbot):
     tile.setMorph(0.0)
     assert panel.isVisible(), "the host still focuses and measures it inside the flight"
     assert panel.graphicsEffect() is None, "no graphics effect anywhere in this path"
-    assert tile.panel_content_alpha() == pytest.approx(1.0), "nothing is faded before the face hands over"
+    assert tile._snapshot is not None and tile._snapshot.isVisible(), "the snapshot paints from the first frame"
+    assert tile.panel_content_alpha() == pytest.approx(0.8, abs=0.02), "slightly transparent at the start"
 
-    tile.setMorph(0.6)                       # half way through the fade window (0.35 .. 0.85)
-    assert tile._snapshot is not None and tile._snapshot.isVisible(), "the snapshot paints the fade"
-    assert tile.panel_content_alpha() == pytest.approx(0.5), "with the flight's own scalar"
-    assert tile._scroll.mask().isEmpty(), "and the live scroller is masked away while the snapshot fades"
+    tile.setMorph(0.6)
+    assert tile.panel_content_alpha() == pytest.approx(0.92, abs=0.02), "and it climbs gradually with the flight"
+    assert tile._scroll.mask().isEmpty(), "while the live scroller is masked away under the snapshot"
 
     tile.setMorph(1.0)
     assert tile._snapshot is not None and not tile._snapshot.isVisible(), "a settled card paints the live panel"
@@ -1201,5 +1199,5 @@ def test_the_stage_content_fades_with_the_flight(qtbot):
     deck._transition_tile = "t0"
     tile.setMorph(0.0)
     assert tile.panel_content_alpha() == pytest.approx(1.0), "a close starts with the form fully opaque"
-    tile.setMorph(0.3)                       # half way to PANEL_HIDDEN_AT (0.6)
-    assert tile.panel_content_alpha() == pytest.approx(0.5), "then fades out from its first frame"
+    tile.setMorph(0.425)                     # half way to BODY_HANDOVER_AT (0.85)
+    assert tile.panel_content_alpha() == pytest.approx(0.5), "and fades out over the whole flight"
