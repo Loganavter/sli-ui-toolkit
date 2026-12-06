@@ -807,7 +807,12 @@ class DeckTile(QWidget):
         ratio = self.devicePixelRatioF()
         frame = QPixmap(int(round(body.width() * ratio)), int(round(body.height() * ratio)))
         frame.setDevicePixelRatio(ratio)
-        frame.fill(Qt.GlobalColor.transparent)
+        # The picture carries the CARD'S OWN surface colour under the form, exactly as a control carries its own
+        # plate - never "whatever Qt leaves behind". A transparent gap composites against the window background (the
+        # page) the moment the picture is drawn at an opacity, and that is the "the background shows through the
+        # backing" the owner kept seeing between the form's rows (owner, 2026-12-07: "может тогда идентично им красить
+        # задний фон в цвет заднего фона карточки, а не надеяться, что qt сам всё сделает правильно?").
+        frame.fill(self._surface())
         if self._panel is None:
             return frame
         self._release_panel_paint()          # a suppressed form renders nothing - release it for the picture
