@@ -1019,6 +1019,21 @@ class DeckTile(QWidget):
 
     # -- morph ---------------------------------------------------------------------------------------
 
+    def _flying(self) -> bool:
+        """Whether this tile is mid-flight RIGHT NOW: it is the deck's transition tile AND its blend is unfinished.
+
+        `_transition_tile` outlives the flight by one idle pass (the settle clears it), and every slot that follows the
+        flight - the picture's travel into the stage header above all - must stop the moment the blend has landed.
+        Without this, a card that came back from a stage kept the HEADER's 128x80 slot on a 96x88 rail card: a small
+        picture inside a big blank card (owner, 2026-12-07: "анимация сайзинга картинки карточки как-то ломается").
+        """
+        deck = self.parentWidget()
+        if not (isinstance(deck, TileDeck) and deck._transition_tile == self._id):
+            return False
+        # The blend is unfinished (the flight is still running) or the clock itself is still stepping: the LAST tick of
+        # a live flight must still land the picture in the target slot, and the pass after it must not.
+        return self._morph < 1.0 - 1e-6 or bool(deck.isAnimating())
+
     def _morph_value(self) -> float:
         return self._morph
 
@@ -1273,8 +1288,7 @@ class DeckTile(QWidget):
         things that must NOT follow the frame (they would re-wrap), and they are placed once at the destination.
         """
         slot = self._face_parts(self.rect(), self.painted().mini)[0]
-        deck = self.parentWidget()
-        if isinstance(deck, TileDeck) and deck._transition_tile == self._id:
+        if self._flying():
             # The morphing card's picture TRAVELS into the stage header's slot (top-left, 128x80) instead of being
             # scaled to the whole card: at t = 0 it is the face slot, at t = 1 it is exactly where the wide stage
             # picture will appear, so the handover is a content swap in place (owner, 2026-12-05: "в идеале вообще
@@ -1310,7 +1324,7 @@ class DeckTile(QWidget):
         slot = QRect(scaled_px(HEADER_PAD_X), scaled_px(HEADER_PAD_Y),
                      scaled_px(HEADER_PICTURE_W), scaled_px(HEADER_PICTURE_H))
         deck = self.parentWidget()
-        if isinstance(deck, TileDeck) and deck._transition_tile == self._id and self._state != "open":
+        if self._flying() and self._state != "open":
             target = self._face_parts(self.rect(), 0.0)[0]
             # The close travels in its SECOND half: 0 until half way, 1 at the end (`PICTURE_TRAVEL` is the share of
             # the flight the travel itself takes, as it is for the opening picture).
@@ -1473,9 +1487,7 @@ class DeckTile(QWidget):
         occupy one slot - placed in their own slots the outgoing face (nearly the whole card on an open stage) would
         balloon over the body while it faded (owner, 2026-12-05).
         """
-        deck = self.parentWidget()
-        is_card = isinstance(deck, TileDeck) and deck._transition_tile == self._id
-        if is_card and self._can_dissolve():
+        if self._flying() and self._can_dissolve():
             self._place_dissolve_pictures()
             return
         self._place_face_picture()
@@ -1912,7 +1924,9 @@ class TileDeck(QWidget):
         # `set_stacking(True)` on and every click adds a card instead of replacing the open one.
         tile.activated.connect(lambda _checked=False, _id=tile.tile_id(): self.toggle(
             _id, exclusive=not self._stacking))
-        tile.closed.connect(lambda _tile_id: self.close())
+        # The tile names ITSELF: with several stages open, closing whatever the deck considers primary closed the
+        # wrong card (owner, 2026-12-07: "всегда закрывается самая верхняя карточка, а не та, которую хотели").
+        tile.closed.connect(lambda tile_id: self.close(tile_id))
         tile.show()
         self._tiles.append(tile)
         self._relayout(animate=False)
@@ -2334,6 +2348,10 @@ class TileDeck(QWidget):
                 anim.setStartValue(current)
                 anim.setEndValue(target)
                 anim.start()
+            if not moving and self._transition_tile is not None:
+                # A STATIC pass (animations off, or a resize) lands every box at once: there is no flight to keep the
+                # travelling slots alive for, so the role ends here with the same placement.
+                self._end_transition(self.tile(self._transition_tile))
         finally:
             self._place_guard = False
 
@@ -2377,12 +2395,26 @@ class TileDeck(QWidget):
         """
         tile.setMorph(1.0)
         if not self.isAnimating():
-            self._transition_tile = None
+            self._end_transition(tile)        # the role goes AND the pictures come back to their own slots
             tile._drop_panel_snapshot()       # the flight is over: the real panel paints
             if self._height_sync_pending:
                 self._height_sync_pending = False
                 self._sync_height()
         self._place_when_idle()
+
+    def _end_transition(self, tile: "DeckTile | None") -> None:
+        """The flight is over: the tile stops being the deck's transition, so nothing may still follow the flight.
+
+        Re-placing the pictures HERE is the point: the slot resolvers blend toward the travelling rect while the tile
+        is the transition, so without this pass a card that just landed keeps the OTHER form's slot - a 128x80 header
+        slot on a 96x88 rail card, i.e. a small picture inside a big blank card (owner, 2026-12-07: "анимация
+        сайзинга картинки карточки как-то ломается").
+        """
+        if tile is not None and self._transition_tile == tile.tile_id():
+            self._transition_tile = None
+        if tile is not None:
+            tile._place_pictures()
+            tile.update()
 
     def _place_when_idle(self) -> None:
         """Queue ONE placement pass for the settled wave (idempotent; skipped if a new transition starts first)."""

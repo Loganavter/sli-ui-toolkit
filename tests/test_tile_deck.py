@@ -1443,3 +1443,50 @@ def test_several_stages_stack_instead_of_swapping(qtbot):
     deck.open("t0")
     assert deck.open_stages() == ["t0"], "exclusive is the default"
     assert second.state() != "open"
+
+
+def test_a_card_closes_itself_not_the_primary(qtbot):
+    """The cross on a card closes THAT card - with a stack open, "the primary" was the wrong one.
+
+    Owner, 2026-12-07: "всегда закрывается самая верхняя карточка, а не так, которую хотели закрыть". The button emits
+    the tile's own id; the deck used to ignore it and close whatever `_open` pointed at.
+    """
+    deck = _animated_deck(qtbot, 3)
+    deck.set_animated(False)
+    deck.open("t0")
+    deck.open("t1", exclusive=False)
+    assert deck.open_stages() == ["t0", "t1"]
+
+    deck.tile("t0").closed.emit("t0")          # what the cross does
+    qtbot.wait(20)
+    assert deck.open_stages() == ["t1"], f"closing t0 took the wrong card: {deck.open_stages()}"
+
+
+def test_a_card_back_from_a_stage_keeps_its_own_picture_slot(qtbot):
+    """The picture's travel into the stage header must END with the flight.
+
+    While a tile is the deck's transition, its slot resolvers blend toward the OTHER form's slot. The role outlives
+    the flight by one pass, so a card that just came back from a stage kept the header's 128x80 slot on a 96x88 rail
+    card - a small picture inside a big blank card (owner, 2026-12-07: "анимация сайзинга картинки карточки как-то
+    ломается"). The settle now ends the role and re-places the pictures.
+    """
+    deck = _animated_deck(qtbot, 2)
+    deck.set_animated(False)
+    tile = deck.tile("t0")
+    slib = QWidget(tile)
+    tile.set_face_picture(slib)
+
+    deck.open("t0")
+    qtbot.wait(20)
+    deck.close("t0")
+    qtbot.wait(20)
+
+    assert not tile._flying(), "the closed card is no longer the deck's transition"
+    slot = tile.face_picture_rect()
+    assert tile._face_picture.geometry() == slot, (
+        f"the closed card's picture sits at {tile._face_picture.geometry().getRect()} instead of its own slot "
+        f"{slot.getRect()}")
+    assert slot != tile.header_picture_rect(), (
+        f"the card still points at the HEADER's slot: {slot.getRect()} vs {tile.header_picture_rect().getRect()}")
+    assert slot.width() > tile.header_picture_rect().width(), (
+        f"a rail card's picture is its plate, not the stage header's 128x80: {slot.getRect()}")
