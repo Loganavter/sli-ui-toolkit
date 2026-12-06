@@ -476,6 +476,10 @@ class DeckTile(QWidget):
             if child is not None:
                 child.setToolTip(self._title)
 
+    def title(self) -> str:
+        """The card's name - the string a host composes its hover text from."""
+        return self._title
+
     def set_detail(self, detail: str) -> None:
         """Restate only the detail line - the live fact a host keeps up to date (a factor, a model, on/off)."""
         detail = str(detail or "")

@@ -1378,3 +1378,16 @@ def test_a_card_names_itself_to_the_mouse(qtbot):
 
     tile.set_content(title="")
     assert tile.toolTip() == "", "no title, no tooltip"
+
+
+def test_the_card_states_its_name_for_a_host_to_compose_a_hover_from(qtbot):
+    """`title()` is the card's name - the string a host puts first in its hover text.
+
+    A host that writes the tooltip itself (RVE does: the rail card states the stage's facts) needs the name without
+    reaching into `_title`.
+    """
+    deck = _animated_deck(qtbot, 2)
+    tile = deck.tile("t0")
+    assert tile.title() == "Tile 0"
+    tile.set_title("Denoise")
+    assert tile.title() == "Denoise"
