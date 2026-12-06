@@ -1460,8 +1460,22 @@ class DeckTile(QWidget):
     def _place_face_picture(self) -> None:
         picture = self._hosted(self._face_picture)
         if picture is not None:
-            picture.setGeometry(self.face_picture_rect())
+            slot = self.face_picture_rect()
+            picture.setGeometry(slot)
             self._clip_picture(picture, self.face_picture_radius())
+            self._note_picture_overflow(slot)
+
+    def _note_picture_overflow(self, slot: QRect) -> None:
+        """Record a picture placed outside the card it belongs to.
+
+        A hosted picture is a render: it may be larger than the card while the card is still growing (the tile clips
+        it), but a picture sitting OUTSIDE its own rect is a slot computed for the wrong box - exactly what a screenshot
+        of a reflow shows as cards' artwork sliding over their neighbours (owner, 2026-12-07: "pan кривой в любой
+        анимации"). The deck states it; the harness fails on the list.
+        """
+        if slot.isEmpty() or not self.rect().contains(slot):
+            self._paint_violations.append((round(self._morph, 3), f"picture outside the card: {slot.getRect()} in "
+                                                                   f"{self.rect().getRect()}"))
 
     def _place_header_picture(self) -> None:
         picture = self._hosted(self._header_picture)
@@ -2307,7 +2321,17 @@ class TileDeck(QWidget):
             # front cut the still-open card with the deck's bottom edge, and its rounded bottom corners vanished
             # (owner, 2026-12-05: "в самом начале закрытия карточки пропадает снизу кроп по скруглению"). The one
             # change then lands at the end, when nothing is moving.
-            if self._open is not None:
+            # The deck's own room is handed over on the same rule, and with a stack `_open` is not None while one
+            # stage CLOSES - so the old "any stage is open, sync now" shrank the deck the moment a card started
+            # folding, and the page took the space back from under the still-large card: the animation was cropped by
+            # the deck's own bottom edge and "Add to Render Queue" jumped up over it (owner, 2026-12-07: "мы отдаём
+            # место для кнопки ... значительно раньше, чем анимация закончена, из-за чего он режет место отрисовки").
+            # OPENING or CLOSING is the set, not the sizes: a stage may be SHORTER than a grid card in a narrow deck
+            # (measured: a 176 px stage in a 900 px deck with 3 columns), so no height comparison can tell them apart.
+            flying_id = self._transition_tile
+            opening = flying_id is not None and flying_id in self._opens
+            shrinking = bool(moving and flying_id is not None and not opening)
+            if self._open is not None and not shrinking:
                 self._sync_height()
                 self._height_sync_pending = False
             else:
