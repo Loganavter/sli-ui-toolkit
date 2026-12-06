@@ -6,14 +6,15 @@ its tiles itself and animates their `geometry`; these rows pin the geometry and 
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
 
 pytest.importorskip("PySide6")
 
-from PySide6.QtCore import QEasingCurve, QEvent, QPointF, QRect, QRectF, Qt
+from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QPointF, QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QFocusEvent, QImage, QKeyEvent, QPainter, QPainterPath
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import (QApplication, QGraphicsOpacityEffect, QHBoxLayout, QPushButton, QVBoxLayout,
+from PySide6.QtWidgets import (QApplication, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QPushButton, QVBoxLayout,
                                QWidget)
 
 from sli_ui_toolkit import FLUENT_DARK, FLUENT_LIGHT, ThemeManager
@@ -1201,3 +1202,118 @@ def test_the_stage_content_fades_with_the_flight(qtbot):
     assert tile.panel_content_alpha() == pytest.approx(1.0), "a close starts with the form fully opaque"
     tile.setMorph(0.425)                     # half way to BODY_HANDOVER_AT (0.85)
     assert tile.panel_content_alpha() == pytest.approx(0.5), "and fades out over the whole flight"
+
+
+def _dark_pixels(widget, area: QRect | None = None) -> int:
+    """How many text-dark pixels a widget renders - the one number that says 'the content is on screen'."""
+    image = QImage(widget.size(), QImage.Format.Format_ARGB32)
+    image.fill(0)
+    widget.render(image)
+    array = np.frombuffer(image.constBits(), dtype=np.uint8).reshape(
+        image.height(), image.bytesPerLine() // 4, 4)[:, :image.width(), :]
+    dark = array[:, :, :3].mean(axis=2) < 120
+    if area is not None:
+        x0, y0 = max(0, area.left()), max(0, area.top())
+        x1, y1 = min(dark.shape[1], area.right() + 1), min(dark.shape[0], area.bottom() + 1)
+        if x1 <= x0 or y1 <= y0:
+            return 0
+        dark = dark[y0:y1, x0:x1]
+    return int(dark.sum())
+
+
+def test_every_painted_tick_records_what_the_screen_was_asked_to_paint(qtbot):
+    """`flight_ticks()` is the harness's only honest label: one record per painted tick, with the box and the alpha.
+
+    A recorded frame can then be judged against the state it was painted in, instead of the harness guessing the
+    phase from a colour band (owner, 2026-12-06: the harness must not be the thing that lies). The journal is
+    ROLLING, not per flight: a late relayout after a close must not wipe the ticks the harness needs.
+    """
+    deck = _animated_deck(qtbot, 2)
+    tile = deck.tile("t0")
+    tile.set_panel(QWidget())
+    deck.open("t0")
+    for animation in deck._tile_anims.values():
+        animation.stop()
+    deck._transition_tile = "t0"
+
+    mark = __import__("time").monotonic()
+    tile.setMorph(0.1)
+    tile.set_flight_progress(0.4)
+    tile.setMorph(0.4)
+    tile.set_flight_progress(0.8)
+    tile.setMorph(0.8)
+
+    ticks = [tick for tick in tile.flight_ticks() if float(tick[1]) >= mark]
+    assert len(ticks) == 3, "one record per painted tick, not one per flight"
+    assert [tick[2] for tick in ticks] == [0.1, 0.4, 0.8], "the LINEAR fraction the fade used, per tick"
+    ms, wall, progress, alpha, snap, snap_rect, card, body, radius = ticks[-1]
+    assert abs(wall - __import__("time").monotonic()) < 60.0, "the wall stamp is the shared monotonic clock"
+    assert alpha == pytest.approx(tile.panel_content_alpha(), abs=0.001)
+    assert snap is True, "this tick paints the fade's own picture"
+    assert snap_rect[2] > 0 and card[2] > 0 and body[2] > 0
+    assert radius > 0, "the painted radius, so a harness can mask the arc instead of a bounding box"
+    card_left, card_top, card_w, card_h = card
+    body_left, body_top, body_w, body_h = body
+    assert body_left >= card_left and body_top >= card_top, "the visible body is inside the card"
+    assert body_left + body_w <= card_left + card_w
+    assert body_top + body_h <= card_top + card_h
+
+    before = len(tile.flight_ticks())
+    deck.close()
+    for animation in deck._tile_anims.values():
+        animation.stop()
+    tile.setMorph(0.2)
+    after = tile.flight_ticks()
+    assert len(after) >= before + 1, "the journal keeps the earlier flight instead of restarting"
+    walls = [float(tick[1]) for tick in after]
+    assert walls == sorted(walls), "ordered by the shared monotonic clock - a reader slices it by time"
+
+
+@pytest.mark.xfail(reason="the deck masks the live form instead of hiding it, and a masked child still paints "
+                          "(Qt 6.12) - the fade is bookkeeping until that changes; see the deck investigation",
+                   strict=True)
+def test_the_fade_is_real_on_screen_and_a_mask_is_not_a_hide(qtbot):
+    """Red-before gate for the deck's standing defect: the live form paints over its own fade.
+
+    `setMask(QRegion())` does NOT stop a widget's children from painting (measured on Qt 6.12: an empty mask left a
+    label's 234 dark pixels on screen). While the deck relies on that mask, the form paints at full opacity under its
+    own picture for the whole flight. The gate renders the real widgets and asks the pixels: at fade 0 the form's
+    text must be gone.
+    """
+    _theme()
+    deck = TileDeck()
+    qtbot.addWidget(deck)
+    deck.add_tile("t0", title="A")
+    deck.add_tile("t1", title="B")
+    deck.resize(1100, 700)
+    deck.show()
+    qtbot.waitExposed(deck)
+    qtbot.wait(10)
+    tile = deck.tile("t0")
+    panel = QWidget()
+    panel.setStyleSheet("background: #ffffff;")
+    layout = QVBoxLayout(panel)
+    for text in ("XXXXXXXXXXXXXXXXXXXX", "YYYYYYYYYYYYYYYYYYYY"):
+        label = QLabel(text)
+        label.setStyleSheet("color: #000000; font-size: 22px; background: #ffffff;")
+        layout.addWidget(label)
+    tile.set_panel(panel)
+    deck.open("t0")
+    for animation in deck._tile_anims.values():
+        animation.stop()
+    tile.setGeometry(QRect(0, 0, 900, 560))
+    deck._transition_tile = "t0"
+    tile.set_flight_progress(0.5)
+    tile.setMorph(0.5)
+    qtbot.wait(10)
+    assert tile._snapshot is not None and tile._snapshot.isVisible()
+    origin = panel.mapTo(tile, QPoint(0, 0))
+    area = QRect(origin, panel.size()).intersected(QRect(0, 0, tile.width(), tile.height()))
+    assert area.width() > 100 and area.height() > 60
+    tile._snapshot.set_alpha(1.0)
+    strong = _dark_pixels(tile, area)
+    tile._snapshot.set_alpha(0.0)
+    gone = _dark_pixels(tile, area)
+    assert strong > 400, f"the form's text renders at full fade (measured {strong})"
+    assert gone < strong * 0.2, (
+        f"at zero fade the content must be gone; measured {gone} of {strong} - the live form paints under the fade")

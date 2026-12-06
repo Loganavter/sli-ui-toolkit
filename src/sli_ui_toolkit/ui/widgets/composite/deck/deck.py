@@ -48,7 +48,7 @@ from __future__ import annotations
 import time
 from typing import NamedTuple, cast
 
-from PySide6.QtCore import (Property, QEasingCurve, QEvent, QLineF, QPointF, QPropertyAnimation, QRect, QRectF,
+from PySide6.QtCore import (Property, QEasingCurve, QEvent, QLineF, QPoint, QPointF, QPropertyAnimation, QRect, QRectF,
                             QSize, Qt, QTimer, Signal)
 from PySide6.QtGui import (QColor, QFontMetrics, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap,
                            QRegion)
@@ -325,6 +325,10 @@ class DeckTile(QWidget):
         self._paint_violations: list[tuple[float, str]] = []
         #: True while the last progress came from the clock (see `set_flight_progress`).
         self._progress_from_clock = False
+        #: One record per painted tick - a rolling JOURNAL, never cleared by a new flight. A late relayout after a
+        #: close starts another blend, and a per-flight list then held a single tick (measured 2026-12-06); a reader
+        #: slices the journal by `wall`.
+        self._flight_ticks: list[tuple] = []
         #: The panel's own rendering, composited at an opacity while a flight runs (a snapshot, not an effect).
         self._snapshot: _PanelSnapshot | None = None
         self._snapshot_frame: QPixmap | None = None
@@ -866,6 +870,66 @@ class DeckTile(QWidget):
         """Frames where the content could have been painted twice (live panel + snapshot) - the doubling's tell."""
         return list(self._paint_violations)
 
+    def flight_ticks(self) -> list[tuple]:
+        """One record per painted tick, oldest first.
+
+        ``(ms, wall, progress, alpha, snapshot, snapshot_rect, card_rect, body_rect, radius)``
+
+        * ``ms`` - milliseconds since the flight's first tick (the deck's clock);
+        * ``wall`` - the same instant as a system-wide `time.monotonic()` stamp, so a recorder in another process can
+          join a frame to this tick by time;
+        * ``progress`` - the flight's LINEAR fraction the fade used;
+        * ``alpha`` - the content opacity the deck applied on this tick (1.0 when the form paints live);
+        * ``snapshot`` - True when the fade's own picture was the paint of this tick;
+        * ``snapshot_rect`` / ``card_rect`` / ``body_rect`` - global rects of the picture, the card and the VISIBLE
+          stage body (the scroller's real placement clipped by the card);
+        * ``radius`` - the painted corner radius of this tick.
+
+        A harness pairs a recorded frame with the tick it was painted in and judges that frame against this number.
+        """
+        return list(self._flight_ticks)
+
+    def flight_start_wall(self) -> float | None:
+        """`time.monotonic()` of the flight's first tick - the join key a recorder in another process uses."""
+        return self._flight_t0
+
+    def _record_flight_tick(self) -> None:
+        """Append this painted tick's state. Read by `flight_ticks()`; costs one tuple per frame."""
+        if self._flight_t0 is None:
+            return
+        now = time.monotonic()
+        origin = self.mapToGlobal(QPoint(0, 0))
+        card = (origin.x(), origin.y(), self.width(), self.height())
+        snapshot = self._snapshot
+        visible = bool(snapshot is not None and snapshot.isVisible())
+        snapshot_rect = (0, 0, 0, 0)
+        if visible:
+            snap_origin = snapshot.mapToGlobal(QPoint(0, 0))
+            snapshot_rect = (snap_origin.x(), snap_origin.y(), snapshot.width(), snapshot.height())
+        # The body the eye can see: the SCROLLER's actual placement clipped by the card. Not `body_rect()`, which
+        # describes the DESTINATION box - on a close that is the grid tile, and it reported a 150x82 corner while the
+        # form was still the whole stage body (measured 2026-12-06).
+        placed = self._scroll.geometry() if self._scroll is not None else self.body_rect()
+        body = placed.intersected(QRect(0, 0, self.width(), self.height()))
+        if body.isEmpty():
+            body_rect = (0, 0, 0, 0)
+        else:
+            body_origin = self.mapToGlobal(body.topLeft())
+            body_rect = (body_origin.x(), body_origin.y(), body.width(), body.height())
+        self._flight_ticks.append((
+            int(round((now - self._flight_t0) * 1000.0)),
+            round(now, 4),
+            round(float(self._flight_progress or 0.0), 3),
+            round(float(self.panel_content_alpha()), 3),
+            visible,
+            snapshot_rect,
+            card,
+            body_rect,
+            int(round(self.painted_radius())),
+        ))
+        if len(self._flight_ticks) > 400:
+            del self._flight_ticks[: len(self._flight_ticks) - 400]
+
     def alpha_trace(self) -> list[float]:
         """The content opacity the fade applied on each painted frame - the flight's own ramp.
 
@@ -907,6 +971,7 @@ class DeckTile(QWidget):
         self._sync_panel_alpha()          # and its content fades with the flight, not only by the growing clip
         self._place_pictures()      # the slot follows the blend (a GIF scales with the card)
         self._apply_blend_mask()
+        self._record_flight_tick()
         self.update()
 
     morph = Property(float, _morph_value, setMorph)
