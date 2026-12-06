@@ -1317,3 +1317,40 @@ def test_the_fade_is_real_on_screen_and_a_mask_is_not_a_hide(qtbot):
     assert strong > 400, f"the form's text renders at full fade (measured {strong})"
     assert gone < strong * 0.2, (
         f"at zero fade the content must be gone; measured {gone} of {strong} - the live form paints under the fade")
+
+
+def test_the_fade_picture_is_opaque_and_carries_the_card_surface(qtbot):
+    """The picture must have no transparent gap: a transparent pixel composites against the WINDOW background.
+
+    The controls never show the page because each paints its own plate; the form paints none, so its picture was
+    transparent between the rows - and on a translucent top-level that hole is filled by what is behind the window
+    (the page), which is the beige the owner kept seeing inside the card (2026-12-07). The picture is now filled with
+    the card's surface before the form is drawn, and `render()` is told NOT to paint the form's palette background
+    (which the form inherits from the page).
+    """
+    deck = _animated_deck(qtbot, 2)
+    tile = deck.tile("t0")
+    panel = QWidget()
+    panel.setStyleSheet("background: #ffffff;")
+    QVBoxLayout(panel).addWidget(QLabel("form"))
+    tile.set_panel(panel)
+    deck.open("t0")
+    for animation in deck._tile_anims.values():
+        animation.stop()
+    deck._transition_tile = "t0"
+    tile.set_flight_progress(0.5)
+    tile.setMorph(0.5)
+
+    frame = tile._snapshot_frame
+    assert frame is not None and not frame.isNull(), "the flight took its picture"
+    image = frame.toImage()
+    array = np.frombuffer(image.constBits(), dtype=np.uint8).reshape(
+        image.height(), image.bytesPerLine() // 4, 4)[:, :image.width(), :]
+    assert int((array[:, :, 3] < 250).sum()) == 0, (
+        f"the picture has {int((array[:, :, 3] < 250).sum())} non-opaque pixels - a hole composites against the "
+        "window background (the page)")
+    corner = image.pixelColor(4, 4)
+    surface = tile._surface()
+    assert (corner.red(), corner.green(), corner.blue()) == (surface.red(), surface.green(), surface.blue()), (
+        f"the picture's own background is the card's surface, not the form's palette: {corner.getRgb()[:3]} vs "
+        f"{(surface.red(), surface.green(), surface.blue())}")

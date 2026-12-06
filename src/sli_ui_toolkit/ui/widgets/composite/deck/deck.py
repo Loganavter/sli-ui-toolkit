@@ -825,7 +825,11 @@ class DeckTile(QWidget):
                 widget.setVisible(True)
                 restore.append(widget)
         painter = QPainter(frame)
-        self._panel.render(painter, QPoint(0, 0))
+        # DrawChildren WITHOUT DrawWindowBackground: `render()` otherwise fills the form with ITS PALETTE's window
+        # background, and the form inherits that palette from the page - so the picture was painted over with the page
+        # colour after the fill above, and the page showed through the backing exactly as the owner described
+        # (measured 2026-12-07: the picture read (236,231,219) at its left margin while its fill was (255,255,255)).
+        self._panel.render(painter, QPoint(0, 0), QRegion(), QWidget.RenderFlag.DrawChildren)
         painter.end()
         for widget in restore:
             widget.setVisible(False)
