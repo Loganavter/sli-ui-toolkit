@@ -414,6 +414,9 @@ class DeckTile(QWidget):
         # No tooltip (owner, 2026-12-04): a cross in a bordered circle is the label, and the bubble hung over the card
         # header it was attached to. The accessible name carries "Close" for screen readers instead.
         self._close.setAccessibleName("Close")
+        # And it refuses one STRUCTURALLY: the toolkit's tooltip filter skips a widget carrying this flag, so a host
+        # (or a future parent) cannot make the card's own name surface over the cross (owner, 2026-12-07).
+        self._close._disable_custom_tooltip = True
         self._close.clicked.connect(lambda _checked=False: self.closed.emit(self._id))
         self._close.hide()
         self._name_font = ui_font(pixel_size=15, weight=600)
@@ -469,12 +472,20 @@ class DeckTile(QWidget):
         `set_content`/`set_title` retranslates the tooltip with it; the toolkit's application-wide filter
         (`install_application_tooltips`) renders it as its themed bubble.
         """
-        self.setToolTip(self._title)
-        # The face and the stage picture are HOST widgets that cover the card: the cursor is over THEM, so Qt asks
-        # them for a tooltip first and never reaches the tile's own line. They are given the same text.
-        for child in (self._face_picture, self._header_picture):
-            if child is not None:
-                child.setToolTip(self._title)
+        # The name is stated ONLY where the card cannot show it: a rail card paints the `mini` form, which has no name
+        # block. A grid card paints its name, and an Open stage paints it in the band - a hover that repeats what is
+        # already on screen teaches the reader to ignore tooltips (the owner's rule for the ribbon cells), and on an
+        # open card it surfaced over the CLOSE button, whose own line is empty (owner, 2026-12-07: "с кнопки
+        # закрытия можно убрать тултип").
+        text = self._title if self._state == "mini" else ""
+        self.setToolTip(text)
+        # The FACE picture is a host widget that covers the rail card, so the cursor is over IT: Qt asks it first and
+        # never reaches the tile's own line. The stage HEADER is deliberately left alone - it is chrome of the open
+        # card, where the name is painted, and it sits under the close button.
+        if self._face_picture is not None:
+            self._face_picture.setToolTip(text)
+        if self._header_picture is not None:
+            self._header_picture.setToolTip("")
 
     def title(self) -> str:
         """The card's name - the string a host composes its hover text from."""
@@ -601,7 +612,7 @@ class DeckTile(QWidget):
         if widget is self._face_picture:
             return
         if widget is not None:
-            widget.setToolTip(self._title)
+            widget.setToolTip(self._title if self._state == "mini" else "")
         if self._face_picture is not None:
             self._face_picture.removeEventFilter(self)
             self._face_picture.setParent(None)
@@ -625,7 +636,7 @@ class DeckTile(QWidget):
         if widget is self._header_picture:
             return
         if widget is not None:
-            widget.setToolTip(self._title)
+            widget.setToolTip("")          # the open card paints its name in the band; no hover on its chrome
         if self._header_picture is not None:
             self._header_picture.removeEventFilter(self)
             self._header_picture.setParent(None)
@@ -1241,6 +1252,7 @@ class DeckTile(QWidget):
         self._sync_panel_visibility()
         self._sync_panel_alpha()
         self._close.setVisible(state == "open")
+        self._sync_tooltip()          # the name is stated only where the card cannot paint it
         self._sync_picture_visibility()
         self.update()
 
@@ -1853,7 +1865,9 @@ class TileDeck(QWidget):
         self._watched: list = []
         self._tiles: list[DeckTile] = []
         self._columns = 5
-        self._open: str | None = None
+        #: The open stages, in the order they were opened. Several may be open at once (stacked); `_open`
+        #: reads as the primary - the last one opened, i.e. the one a gesture is about.
+        self._opens: list[str] = []
         #: Which mini holds the rail's cursor while a stage is open. Left from a mini enters the stage; Right from
         #: the stage comes back to THIS mini, not an arbitrary first one.
         self._rail_focus: str | None = None
@@ -1908,6 +1922,18 @@ class TileDeck(QWidget):
 
     def tiles(self) -> list[DeckTile]:
         return list(self._tiles)
+
+    @property
+    def _open(self) -> str | None:
+        """The primary open stage: the last one opened (None when the deck is a grid)."""
+        return self._opens[-1] if self._opens else None
+
+    def open_stages(self) -> list[str]:
+        """Every open stage, in the order they were opened - the deck's stacking order."""
+        return list(self._opens)
+
+    def is_open(self, tile_id: str) -> bool:
+        return str(tile_id) in self._opens
 
     def current(self) -> str | None:
         return self._open
@@ -2006,19 +2032,25 @@ class TileDeck(QWidget):
         tiles = [tile for tile in self._tiles if tile.isVisible()]
         return group_visual_rows(tiles) or [[tile] for tile in self._tiles]
 
-    def open(self, tile_id: str) -> None:
-        if self.tile(tile_id) is None or self._open == str(tile_id):
+    def open(self, tile_id: str, *, exclusive: bool = True) -> None:
+        """Open a stage. `exclusive` (the default) makes it the ONLY one open - a swap; a host that stacks stages
+        passes `exclusive=False` and the previous ones stay open, above this one."""
+        tile_id = str(tile_id)
+        if self.tile(tile_id) is None or tile_id in self._opens:
             return
-        self._open = str(tile_id)
-        self._watch_panel(self._open)
-        rail = [tile for tile in self._tiles if tile.tile_id() != self._open]
+        if exclusive:
+            self._opens = [tile_id]
+        else:
+            self._opens.append(tile_id)
+        self._watch_panel(tile_id)
+        rail = [tile for tile in self._tiles if tile.tile_id() not in self._opens]
         self._rail_focus = rail[0].tile_id() if rail else None
-        self._transition_tile = str(tile_id)
+        self._transition_tile = tile_id
         self._relayout(animate=True)
-        opened = self.tile(self._open)
+        opened = self.tile(tile_id)
         if opened is not None:
             opened.reset_panel_scroll()      # a stage opens at the top of its form
-        self.opened.emit(self._open)
+        self.opened.emit(tile_id)
         # ONE deferred re-measure. A host fills its panel in `opened` (a card's rows, a preview's picture) and that
         # work lands AFTER the measure above, so the stage can be a face too short until something else resizes it.
         # The settle runs once NOW (the host's work is synchronous, and the frame has not been ticked yet, so the
@@ -2050,18 +2082,22 @@ class TileDeck(QWidget):
         if target is not None and tile.final_geometry() != target:
             self._relayout(animate=bool(self._animated and self.isVisible()))
 
-    def close(self) -> None:
-        if self._open is None:
+    def close(self, tile_id: str | None = None) -> None:
+        """Close one stage (default: the primary) - the others stay open and re-stack."""
+        target = str(tile_id) if tile_id is not None else self._open
+        if target is None or target not in self._opens:
             return
-        previous = self._open
-        self._open = None
-        self._transition_tile = previous
-        self._watch_panel(None)
+        self._opens = [open_id for open_id in self._opens if open_id != target]
+        self._transition_tile = target
+        self._watch_panel(self._opens[-1] if self._opens else None)
         self._relayout(animate=True)
-        self.closed.emit(previous)
+        self.closed.emit(target)
 
-    def toggle(self, tile_id: str) -> None:
-        self.close() if self._open == str(tile_id) else self.open(tile_id)
+    def toggle(self, tile_id: str, *, exclusive: bool = True) -> None:
+        if str(tile_id) in self._opens:
+            self.close(tile_id)
+        else:
+            self.open(tile_id, exclusive=exclusive)
 
     # -- geometry ------------------------------------------------------------------------------------
 
@@ -2090,13 +2126,14 @@ class TileDeck(QWidget):
         """
         return scaled_px(TILE_WIDTH), scaled_px(TILE_HEIGHT)
 
-    def _stage_height(self) -> int:
+    def _stage_height(self, tile: DeckTile | None = None) -> int:
         """Header + the panel's content hint + the body's 20 px padding on both sides, clamped to the cap.
 
         The panel is not cut when it outgrows this: `DeckTile` wraps it in a frame-less overlay scroll area, so
         the extra rows live inside the stage body instead of under the tile edge.
         """
-        tile = self.tile(self._open) if self._open is not None else None
+        if tile is None:
+            tile = self.tile(self._open) if self._open is not None else None
         panel = tile.panel() if tile is not None else None
         if tile is not None:
             # A panel that has never been laid out answers the height of widgets whose own layouts never ran -
@@ -2127,12 +2164,17 @@ class TileDeck(QWidget):
         mini_height = scaled_px(MINI_HEIGHT)
         stage_left = rail + gap
         stage_width = max(scaled_px(STAGE_MIN_WIDTH), self.width() - stage_left)
-        height = self._stage_height()
+        # Several stages stack DOWN the deck, in the order they were opened, each at its own panel's height; the
+        # closed ones keep the rail column (owner, 2026-12-07: "можно ... открыть сразу несколько карточек? Типа они
+        # там друг над другом открывались").
         rects = {}
         rail_index = 0
+        stage_top = 0
         for tile in self._tiles:
-            if tile.tile_id() == self._open:
-                rects[tile.tile_id()] = QRect(stage_left, 0, stage_width, height)
+            if tile.tile_id() in self._opens:
+                height = self._stage_height(tile)
+                rects[tile.tile_id()] = QRect(stage_left, stage_top, stage_width, height)
+                stage_top += height + gap
             else:
                 rects[tile.tile_id()] = QRect((rail - mini) // 2, rail_index * (mini_height + gap), mini, mini_height)
                 rail_index += 1
@@ -2206,9 +2248,9 @@ class TileDeck(QWidget):
             # slot follows the layout the tile will have when it arrives; placement is one pass per tile, never
             # per frame (R20).
             for tile in self._tiles:
-                if tile.tile_id() == self._open:
+                if tile.tile_id() in self._opens:
                     tile._set_state("open")
-                elif self._open is not None:
+                elif self._opens:
                     tile._set_state("mini")
                 else:
                     tile._set_state("grid")
@@ -2216,8 +2258,8 @@ class TileDeck(QWidget):
             # area the stage now occupies, and a sibling that is later in the child list paints over it (seen live
             # 2026-12-05: the Denoise card floated across the open stage's body). Raising the open tile once per
             # layout puts every travelling card behind the stage, which is where the rail lives anyway.
-            if self._open is not None:
-                open_tile = self.tile(self._open)
+            for open_id in self._opens:
+                open_tile = self.tile(open_id)
                 if open_tile is not None:
                     open_tile.raise_()
             for tile in self._tiles:
@@ -2234,9 +2276,9 @@ class TileDeck(QWidget):
                 self._height_sync_pending = False
             else:
                 self._height_sync_pending = moving
-            open_tile = self.tile(self._open) if self._open is not None else None
-            if open_tile is not None:
-                self._fade_panel(open_tile, animate=moving)
+            flying = self.tile(self._transition_tile) if self._transition_tile is not None else None
+            if flying is not None:
+                self._fade_panel(flying, animate=moving)
             # Pass 4: the clock.
             for deck_tile in self._tiles:
                 target = targets.get(deck_tile.tile_id())

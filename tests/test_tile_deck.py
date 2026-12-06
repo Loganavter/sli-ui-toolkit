@@ -1368,15 +1368,26 @@ def test_a_card_names_itself_to_the_mouse(qtbot):
     """
     deck = _animated_deck(qtbot, 2)
     tile = deck.tile("t0")
-    assert tile.toolTip() == "Tile 0", "the title set at build is the tooltip"
+    # A grid card PAINTS its name, so it states nothing on hover (a popup that repeats its anchor is noise).
+    assert tile.state() == "grid"
+    assert tile.toolTip() == "", "a grid card paints its name; the hover would only repeat it"
 
     tile.set_content(title="Denoise", detail="off")
-    assert tile.toolTip() == "Denoise", "a host that restates the content restates the tooltip"
+    assert tile.toolTip() == "", "still a grid card"
 
     tile.set_title("Deblur")
-    assert tile.toolTip() == "Deblur", "and the language pass does the same"
+    assert tile.toolTip() == "", "a grid card stays silent through a language pass"
+
+    # The RAIL is the case the tooltip exists for: the mini form paints no name block.
+    tile._set_state("mini")                       # noqa: SLF001 - the rail is a painted state
+    assert tile.toolTip() == "Deblur", "a rail card names itself"
+    assert tile._face_picture is None or tile._face_picture.toolTip() == "Deblur"
+
+    tile._set_state("open")                       # noqa: SLF001
+    assert tile.toolTip() == "", "an open stage paints its name in the band - no hover on it"
 
     tile.set_content(title="")
+    tile._set_state("mini")                       # noqa: SLF001
     assert tile.toolTip() == "", "no title, no tooltip"
 
 
