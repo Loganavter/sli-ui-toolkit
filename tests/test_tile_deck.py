@@ -332,32 +332,93 @@ def test_the_painted_corner_follows_the_morph_not_the_state(qtbot):
         f"the painted corner must follow the blend, not a state flag: {samples}")
 
 
-def test_the_deck_height_changes_once_per_transition_and_before_the_clock(qtbot):
-    """R16: the destination height is set once, BEFORE any animation runs - never inside a tick."""
+def test_a_flight_records_the_room_it_holds_on_every_tick(qtbot):
+    """The harness must be able to ask "was the page given the space while the cards were still flying?" - per tick.
+
+    Owner, 2026-12-07: the row under the deck ("Add to Render Queue") rode up over an OPEN whose stage is shorter than
+    the grid. The room the deck holds is written into the flight's own record, so the answer comes from the product and
+    not from a screenshot timed by a probe.
+    """
+    deck = _animated_deck(qtbot, 3)                 # this fixture's stage is SHORTER than its grid: an open shrinks
+    deck.tile("t0").set_panel(QWidget())            # a panel is what the fade renders; without it there is no picture
+    grid_height = deck.height()
+    deck.open("t0")
+    qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=3000)
+    ticks = deck.tile("t0").flight_ticks()
+    # A tick that paints the fade's own picture is a tick of the FLIGHT; the settle's own paint (no picture) follows
+    # the height step, and the journal is rolling rather than per flight, so it is not one of these.
+    flying = [tick for tick in ticks if tick[4]]
+    held = [tick[9] for tick in flying]
+    assert flying, "the open painted at least one tick with the fade's picture"
+    assert all(height == grid_height for height in held), (
+        f"every painted tick of a shrinking open holds the grid's room, got {held} against {grid_height}")
+    assert deck.height() < grid_height, "and the step down lands AFTER the flight, on an idle deck"
+    assert deck.sizeHint().height() == deck.height(), "the hint the page lays out from stopped reserving the room too"
+
+
+def test_the_deck_gives_up_room_only_when_nothing_is_moving(qtbot):
+    """R16: the destination height is stepped ONCE - and a flight never takes room away.
+
+    Owner, 2026-12-05: "в самом начале закрытия карточки пропадает снизу кроп по скруглению"; 2026-12-07: "мы отдаём
+    место для кнопки ... значительно раньше, чем анимация закончена, из-за чего он режет место отрисовки и всё
+    кропает", and then "если размер открытой карточки по высоте меньше чем будет режим сетки когда все карточки
+    закрыты - снова кнопка добавления в очередь у нас обрежет анимацию".
+
+    Every tile keeps its OLD box for the first frames of a flight, so a deck that shrinks up front crops cards that are
+    still tall, and the row stacked under the deck rides up over the animation. A GROWTH is the opposite: the card needs
+    the room it is about to fill, and more room never crops anything.
+    """
+    def changes_of(deck: TileDeck) -> list[tuple[int, bool]]:
+        changes: list[tuple[int, bool]] = []
+        original = deck._sync_height
+
+        def spy() -> None:
+            before = deck.height()
+            running = deck.isAnimating()
+            original()
+            if deck.height() != before:
+                changes.append((deck.height(), running))
+
+        deck._sync_height = spy         # type: ignore[method-assign] - the probe hooks it the same way
+        return changes
+
+    # (a) a stage TALLER than the grid: the room it is about to fill lands BEFORE the clock, and the close gives it
+    #     back only at the settle (the card is still tall while it folds).
     deck = _animated_deck(qtbot, 3)
-    changes: list[tuple[int, bool]] = []
-    original = deck._sync_height
-
-    def spy() -> None:
-        before = deck.height()
-        running = deck.isAnimating()
-        original()
-        if deck.height() != before:
-            changes.append((deck.height(), running))
-
-    deck._sync_height = spy             # type: ignore[method-assign] - the probe hooks it the same way
+    panel = QWidget()                   # a real panel answers its hint through a LAYOUT; a bare widget answers (-1, -1)
+    panel_layout = QVBoxLayout(panel)
+    panel_layout.setContentsMargins(0, 0, 0, 0)
+    panel_layout.addSpacing(400)
+    deck.tile("t0").set_panel(panel)
+    grid_height = deck.height()
+    changes = changes_of(deck)
 
     deck.open("t0")
-    assert len(changes) == 1, f"opening must step the page height once, got {changes}"
-    assert changes[0][1] is False, "the height is set BEFORE the clock starts"
-    qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=2000)
+    assert changes and changes[0][1] is False, f"a growth is set BEFORE the clock starts, got {changes}"
+    assert deck.height() > grid_height
+    qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=3000)
+    assert len(changes) == 1, f"the growth steps once, got {changes}"
 
+    tall = deck.height()
     deck.close()
-    assert len(changes) == 1, (
+    assert deck.height() == tall, (
         f"a close keeps the tall deck until the card has shrunk (cutting it earlier loses its bottom corners): {changes}")
-    qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=2000)
+    qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=3000)
     assert len(changes) == 2, f"closing must step the page height once, when the wave is idle, got {changes}"
-    assert changes[1][1] is False, "the way back lands on an idle deck"
+    assert changes[1][1] is False and changes[1][0] == grid_height, "the way back lands on an idle deck"
+
+    # (b) a stage SHORTER than the grid (this fixture's own stage): the open is a SHRINK, so the grid's room stays for
+    #     the whole flight and the step down lands at the settle.
+    deck = _animated_deck(qtbot, 3)
+    grid_height = deck.height()
+    changes = changes_of(deck)
+    deck.open("t0")
+    assert deck.height() == grid_height, (
+        "an open that would shrink the deck keeps the grid's room while the cards are still where they were")
+    qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=3000)
+    assert len(changes) == 1, f"the shrink lands once, when nothing is moving, got {changes}"
+    assert changes[0][1] is False and changes[0][0] < grid_height, (
+        f"and it lands on the stage's own height, idle: {changes}")
 
 
 def test_a_click_mid_flight_changes_nothing_and_keys_still_navigate(qtbot):
@@ -1270,12 +1331,15 @@ def test_every_painted_tick_records_what_the_screen_was_asked_to_paint(qtbot):
     ticks = [tick for tick in tile.flight_ticks() if float(tick[1]) >= mark]
     assert len(ticks) == 3, "one record per painted tick, not one per flight"
     assert [tick[2] for tick in ticks] == [0.1, 0.4, 0.8], "the LINEAR fraction the fade used, per tick"
-    ms, wall, progress, alpha, snap, snap_rect, card, body, radius = ticks[-1]
+    ms, wall, progress, alpha, snap, snap_rect, card, body, radius, deck_height = ticks[-1]
     assert abs(wall - __import__("time").monotonic()) < 60.0, "the wall stamp is the shared monotonic clock"
     assert alpha == pytest.approx(tile.panel_content_alpha(), abs=0.001)
     assert snap is True, "this tick paints the fade's own picture"
     assert snap_rect[2] > 0 and card[2] > 0 and body[2] > 0
     assert radius > 0, "the painted radius, so a harness can mask the arc instead of a bounding box"
+    assert deck_height == deck.height(), (
+        "the room the deck held on this tick - the row under the deck is placed by it, so the harness reads it instead "
+        "of guessing whether the page had already taken the space back")
     card_left, card_top, card_w, card_h = card
     body_left, body_top, body_w, body_h = body
     assert body_left >= card_left and body_top >= card_top, "the visible body is inside the card"
@@ -1377,11 +1441,13 @@ def test_the_fade_picture_is_opaque_and_carries_the_card_surface(qtbot):
         f"{(surface.red(), surface.green(), surface.blue())}")
 
 
-def test_a_card_names_itself_to_the_mouse(qtbot):
-    """The rail paints no name block, so the tooltip is the only way to tell one card from another.
+def test_a_card_names_itself_to_the_mouse_only_in_the_rail(qtbot):
+    """The RAIL paints no name block, so the tooltip is the only way to tell one card from another - and it is the only
+    state that gets one.
 
-    Owner, 2026-12-07: "наводишь и пишется «интерполяция/денойз»". The text is the tile's own title, so a host that
-    retranslates through `set_content`/`set_title` retranslates the tooltip too.
+    Owner, 2026-12-07: "наводишь и пишется «интерполяция/денойз»" (the rail), then "убрать тултипы с обычного режима
+    сетки когда карточки не открыты" (the grid). The text is the tile's own title, so a host that retranslates through
+    `set_content`/`set_title` retranslates the tooltip too.
     """
     deck = _animated_deck(qtbot, 2)
     tile = deck.tile("t0")
@@ -1408,17 +1474,43 @@ def test_a_card_names_itself_to_the_mouse(qtbot):
     assert tile.toolTip() == "", "no title, no tooltip"
 
 
-def test_the_card_states_its_name_for_a_host_to_compose_a_hover_from(qtbot):
-    """`title()` is the card's name - the string a host puts first in its hover text.
+def test_the_host_states_facts_and_the_card_decides_where_they_show(qtbot):
+    """A host states the stage's FACTS; the card puts its name first and shows the pair only in the rail.
 
-    A host that writes the tooltip itself (RVE does: the rail card states the stage's facts) needs the name without
-    reaching into `_title`.
+    RVE states the same facts on the rail card as on the ribbon cell below it (one text, one writer). The card owns the
+    NAME and the state rule, so a host pass that runs while the deck is in the grid cannot leave a hover behind, and a
+    card that folds back to the grid loses the rail's hover without the host writing anything.
     """
+    deck = _animated_deck(qtbot, 2)
+    tile = deck.tile("t0")
+    tile.set_content(title="Upscale", detail="off")
+
+    tile.set_hover_facts("Model  rife4.6\n×2")
+    assert tile.toolTip() == "", "the facts wait: a grid card shows nothing on hover"
+
+    tile._set_state("mini")                       # noqa: SLF001
+    assert tile.toolTip() == "Upscale\nModel  rife4.6\n×2", "the rail card names itself, then the facts"
+
+    tile._set_state("grid")                       # noqa: SLF001
+    assert tile.toolTip() == "", "back in the grid the card is silent again - one state rule, no host pass"
+
+    # A host with no facts still gets the name (the card is a rail mini and paints no name block).
+    tile.set_hover_facts("")
+    tile._set_state("mini")                       # noqa: SLF001
+    assert tile.toolTip() == "Upscale"
+    assert tile._face_picture is None or tile._face_picture.toolTip() == "Upscale"
+
+
+def test_the_card_states_its_name_and_its_facts_for_a_host(qtbot):
+    """`title()` is the card's name; `set_hover_facts` is the host's one line - neither is the other's job."""
     deck = _animated_deck(qtbot, 2)
     tile = deck.tile("t0")
     assert tile.title() == "Tile 0"
     tile.set_title("Denoise")
     assert tile.title() == "Denoise"
+    tile.set_hover_facts("fast")
+    tile._set_state("mini")                       # noqa: SLF001
+    assert tile.title() == "Denoise" and tile.toolTip() == "Denoise\nfast"
 
 
 def test_several_stages_stack_instead_of_swapping(qtbot):

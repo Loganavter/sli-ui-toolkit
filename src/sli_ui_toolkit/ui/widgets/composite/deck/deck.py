@@ -332,6 +332,7 @@ class DeckTile(QWidget):
         self._id = str(tile_id)
         self._title = ""
         self._detail = ""
+        self._hover_facts = ""          # the ONE line a host adds under the name in a rail card's hover
         self._icon: QIcon | None = None
         self._accent: QColor | None = None
         self._state = "grid"            # grid | mini | open
@@ -385,8 +386,6 @@ class DeckTile(QWidget):
         #: The tile whose card is morphing right now (open: the tile opening, close: the one leaving). Its frame
         #: waits for its neighbours on open and leads them on close, so the others' path is never under the card.
         self._transition_tile: str | None = None
-        #: A closing wave keeps the deck at the stage's height until the card has shrunk, then steps once.
-        self._height_sync_pending = False
         self._morph = 1.0
         self._hover = False
         #: True while a press landed during a transition: its release is swallowed too, so a press-before/settle-
@@ -463,21 +462,30 @@ class DeckTile(QWidget):
         self._sync_tooltip()
         self.update()
 
-    def _sync_tooltip(self) -> None:
-        """Name the card to the mouse.
+    def _hover_text(self) -> str:
+        """What this card says on hover - and the ONE place that decides whether it says anything.
 
-        A tile in the rail (the `mini` form) paints no name block - the owner's screenshot of a stage open beside the
-        rail: a column of artwork with no way to tell which stage is which (owner, 2026-12-07: "наводишь и пишется
-        «интерполяция/денойз»"). The tooltip is the tile's own title, so a host that retranslates through
-        `set_content`/`set_title` retranslates the tooltip with it; the toolkit's application-wide filter
+        Only a RAIL card needs a hover. Its `mini` form paints no name block, so a column of minis beside an open stage
+        has no way to tell one stage from another (owner, 2026-12-07: "наводишь и пишется «интерполяция/денойз»"). A
+        GRID card paints its name under the artwork, and an OPEN stage paints it in the band: a popup that repeats what
+        is already on screen teaches the reader to ignore tooltips, and on an open card it surfaced over the CLOSE
+        button (owner, 2026-12-07: "с кнопки закрытия можно убрать тултип"; 2026-12-07: "убрать тултипы с обычного
+        режима сетки когда карточки не открыты").
+        """
+        if self._state != "mini":
+            return ""
+        return "\n".join(part for part in (self._title.strip(), self._hover_facts.strip()) if part)
+
+    def _sync_tooltip(self) -> None:
+        """State the card's hover, on the card and on the hosted picture the cursor is actually over.
+
+        The text is composed here rather than by the host, so a host only states its facts (`set_hover_facts`) and the
+        grid/open silence follows the card's own STATE - a host pass that ran while the deck was in the grid cannot
+        leave a hover behind on a card that later became a rail mini, and a card that returns to the grid loses the
+        rail's hover at the same moment it becomes a grid card. The toolkit's application-wide filter
         (`install_application_tooltips`) renders it as its themed bubble.
         """
-        # The name is stated ONLY where the card cannot show it: a rail card paints the `mini` form, which has no name
-        # block. A grid card paints its name, and an Open stage paints it in the band - a hover that repeats what is
-        # already on screen teaches the reader to ignore tooltips (the owner's rule for the ribbon cells), and on an
-        # open card it surfaced over the CLOSE button, whose own line is empty (owner, 2026-12-07: "с кнопки
-        # закрытия можно убрать тултип").
-        text = self._title if self._state == "mini" else ""
+        text = self._hover_text()
         self.setToolTip(text)
         # The FACE picture is a host widget that covers the rail card, so the cursor is over IT: Qt asks it first and
         # never reaches the tile's own line. The stage HEADER is deliberately left alone - it is chrome of the open
@@ -498,6 +506,18 @@ class DeckTile(QWidget):
             return
         self._detail = detail
         self.update()
+
+    def set_hover_facts(self, facts: str) -> None:
+        """State the ONE line a host adds under the card's name in a rail hover (a stage's parameters).
+
+        The card owns the rule: the facts are shown only while it is a rail mini, and the name is put first by the card,
+        so a host never composes the whole text and never has to know the card's state.
+        """
+        facts = str(facts or "")
+        if facts == self._hover_facts:
+            return
+        self._hover_facts = facts
+        self._sync_tooltip()
 
     def set_picture_plate(self, colour) -> None:
         """State the colour behind this tile's hosted pictures (`None` restores the theme token)."""
@@ -612,7 +632,7 @@ class DeckTile(QWidget):
         if widget is self._face_picture:
             return
         if widget is not None:
-            widget.setToolTip(self._title if self._state == "mini" else "")
+            widget.setToolTip(self._hover_text())
         if self._face_picture is not None:
             self._face_picture.removeEventFilter(self)
             self._face_picture.setParent(None)
@@ -1067,7 +1087,10 @@ class DeckTile(QWidget):
         * ``snapshot`` - True when the fade's own picture was the paint of this tick;
         * ``snapshot_rect`` / ``card_rect`` / ``body_rect`` - global rects of the picture, the card and the VISIBLE
           stage body (the scroller's real placement clipped by the card);
-        * ``radius`` - the painted corner radius of this tick.
+        * ``radius`` - the painted corner radius of this tick;
+        * ``deck_height`` - the room the DECK holds on this tick. The row under the deck follows this number, so a deck
+          that hands its room over before the cards have moved crops them and lets that row ride up over the animation
+          (owner, 2026-12-07) - the harness judges it from the flight's own record, not from a screenshot.
 
         A harness pairs a recorded frame with the tick it was painted in and judges that frame against this number.
         """
@@ -1093,6 +1116,9 @@ class DeckTile(QWidget):
         # The body the eye can see: the SCROLLER's actual placement clipped by the card. Not `body_rect()`, which
         # describes the DESTINATION box - on a close that is the grid tile, and it reported a 150x82 corner while the
         # form was still the whole stage body (measured 2026-12-06).
+        deck = self.parentWidget()
+        if not isinstance(deck, TileDeck):
+            deck = None
         placed = self._scroll.geometry() if self._scroll is not None else self.body_rect()
         body = placed.intersected(QRect(0, 0, self.width(), self.height()))
         if body.isEmpty():
@@ -1110,6 +1136,7 @@ class DeckTile(QWidget):
             card,
             body_rect,
             int(round(self.painted_radius())),
+            int(deck.height()) if deck is not None else 0,
         ))
         if len(self._flight_ticks) > 400:
             del self._flight_ticks[: len(self._flight_ticks) - 400]
@@ -1918,6 +1945,9 @@ class TileDeck(QWidget):
         self._tile_anims: dict[str, QPropertyAnimation] = {}
         #: Re-entrancy guard: a geometry change asks the deck's layout to re-run while it already IS running.
         self._place_guard = False
+        #: A flight has not given the deck's room back yet: `_relayout` defers a SHRINK to the settle, and both
+        #: `sizeHint` (what the page lays out from) and `_settle_tile` read this flag.
+        self._height_sync_pending = False
         #: One placement pass is queued for the settled wave (see `_place_when_idle`). A child QTimer, so a deck
         #: destroyed between the last frame and the pass takes the callback with it instead of firing into a
         #: deleted C++ object.
@@ -2243,7 +2273,15 @@ class TileDeck(QWidget):
         if not rects:
             return QSize(0, 0)
         bottom = max(r.bottom() for r in rects)
-        return QSize(0, bottom + 1)
+        wanted = bottom + 1
+        if getattr(self, "_height_sync_pending", False) and wanted < self.height():
+            # A flight has not given its room back yet. The page lays itself out from this hint, so answering the
+            # DESTINATION here lets the row under the deck ("Add to Render Queue") ride up over cards that are still
+            # where they were - the page would hold 400 px while the deck still draws 492 (owner, 2026-12-07: "снова
+            # кнопка добавления в очередь у нас обрежет анимацию"). The step down lands with the settle, when the
+            # pending flag is already cleared.
+            wanted = self.height()
+        return QSize(0, wanted)
 
     def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt API
         """The narrowest box the deck can draw in the CURRENT mode, so a layout never squeezes the cards.
@@ -2317,22 +2355,23 @@ class TileDeck(QWidget):
                 target = targets.get(tile.tile_id())
                 if target is not None:
                     tile.set_final_geometry(target)
-            # Pass 3: the deck's own height. OPENING takes the destination height BEFORE the clock (the card needs
-            # the room it is about to fill). CLOSING keeps the tall deck until the card has shrunk: shrinking it up
-            # front cut the still-open card with the deck's bottom edge, and its rounded bottom corners vanished
-            # (owner, 2026-12-05: "в самом начале закрытия карточки пропадает снизу кроп по скруглению"). The one
-            # change then lands at the end, when nothing is moving.
-            # The deck's own room is handed over on the same rule, and with a stack `_open` is not None while one
-            # stage CLOSES - so the old "any stage is open, sync now" shrank the deck the moment a card started
-            # folding, and the page took the space back from under the still-large card: the animation was cropped by
-            # the deck's own bottom edge and "Add to Render Queue" jumped up over it (owner, 2026-12-07: "мы отдаём
-            # место для кнопки ... значительно раньше, чем анимация закончена, из-за чего он режет место отрисовки").
-            # OPENING or CLOSING is the set, not the sizes: a stage may be SHORTER than a grid card in a narrow deck
-            # (measured: a 176 px stage in a 900 px deck with 3 columns), so no height comparison can tell them apart.
-            flying_id = self._transition_tile
-            opening = flying_id is not None and flying_id in self._opens
-            shrinking = bool(moving and flying_id is not None and not opening)
-            if self._open is not None and not shrinking:
+            # Pass 3: the deck's own room. The height follows the DESTINATION, but a FLIGHT never takes room away:
+            # a GROWTH (a stage taller than the grid under it) is set BEFORE the clock, because the card needs the room
+            # it is about to fill; a SHRINK is handed over only when nothing is moving. Every tile keeps its old box
+            # for the first frames, so a deck that shrank up front under a still-tall layout cropped the cards with its
+            # own bottom edge and the row stacked under it jumped up over the animation: on a CLOSE (owner, 2026-12-05:
+            # "в самом начале закрытия карточки пропадает снизу кроп по скруглению"; 2026-12-07: "мы отдаём место для
+            # кнопки ... значительно раньше, чем анимация закончена, из-за чего он режет место отрисовки и всё
+            # кропает") AND on an OPEN whose stage is shorter than the grid it came from (owner, 2026-12-07: "если
+            # размер открытой карточки по высоте меньше чем будет режим сетки когда все карточки закрыты - снова
+            # кнопка добавления в очередь у нас обрежет анимацию").
+            # The direction is HEIGHTS, not the open set: with a stack `_open` is not None while one stage closes, and
+            # a stage may be shorter than a grid card (measured: a 176 px stage in a 900 px deck with three columns).
+            wanted = int(self.sizeHint().height())
+            held = self.height()
+            if moving and 0 < wanted < held:
+                self._height_sync_pending = True
+            elif wanted > 0 and wanted != held:
                 self._sync_height()
                 self._height_sync_pending = False
             else:
