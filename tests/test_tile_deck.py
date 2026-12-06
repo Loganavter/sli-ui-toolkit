@@ -1187,10 +1187,10 @@ def test_the_stage_content_fades_with_the_flight(qtbot):
         "no graphics effect fades the form: the picture carries the alpha, and an effect may only SUPPRESS the live "
         "form (opacity 0) so it does not paint under its own picture")
     assert tile._snapshot is not None and tile._snapshot.isVisible(), "the snapshot paints from the first frame"
-    assert tile.panel_content_alpha() == pytest.approx(0.8, abs=0.02), "slightly transparent at the start"
+    assert tile.panel_content_alpha() == pytest.approx(0.0, abs=0.02), "nothing on the first frame"
 
     tile.setMorph(0.6)
-    assert tile.panel_content_alpha() == pytest.approx(0.92, abs=0.02), "and it climbs gradually with the flight"
+    assert tile.panel_content_alpha() == pytest.approx(0.36, abs=0.02), "and it climbs late: p^2 at morph 0.6"
     assert tile._scroll.mask().isEmpty(), "while the live scroller is masked away under the snapshot"
 
     tile.setMorph(1.0)
@@ -1203,8 +1203,8 @@ def test_the_stage_content_fades_with_the_flight(qtbot):
     deck._transition_tile = "t0"
     tile.setMorph(0.0)
     assert tile.panel_content_alpha() == pytest.approx(1.0), "a close starts with the form fully opaque"
-    tile.setMorph(0.425)                     # half way to BODY_HANDOVER_AT (0.85)
-    assert tile.panel_content_alpha() == pytest.approx(0.5), "and fades out over the whole flight"
+    tile.setMorph(0.5)                       # the close walks the same curve backwards
+    assert tile.panel_content_alpha() == pytest.approx(0.25), "and fades out along the opening curve, reversed"
 
 
 def _dark_pixels(widget, area: QRect | None = None) -> int:

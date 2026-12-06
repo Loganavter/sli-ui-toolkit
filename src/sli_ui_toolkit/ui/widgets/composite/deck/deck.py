@@ -251,6 +251,22 @@ _GRID_FORM = _PaintForm(name=1.0, face=1.0, header=0.0, mini=0.0)
 _MINI_FORM = _PaintForm(name=0.0, face=1.0, header=0.0, mini=1.0)
 _OPEN_FORM = _PaintForm(name=0.0, face=0.0, header=1.0, mini=0.0)
 _FORM_BY_STATE = {"grid": _GRID_FORM, "mini": _MINI_FORM, "open": _OPEN_FORM}
+def panel_fade_alpha(progress: float, opening: bool) -> float:
+    """The form's opacity for a flight *progress* (0..1 of the LINEAR clock): zero at the start, opaque at the end.
+
+    Owner, 2026-12-07: "нужно стартовать прям с нуля и к 100% доходить лишь под самый конец". A quadratic ease-in
+    does exactly that: nothing on the first frame, a quarter at the halfway point, and the last third of the flight
+    carries the approach to opaque (p = 0.5 -> 0.25, 0.8 -> 0.64, 0.95 -> 0.90, 1.0 -> 1.0). The earlier ramp started
+    at 0.8 and was already ~0.92 a third of the way through, which is why the fade read as instantaneous.
+
+    A close walks the SAME path backwards, so its curve is the opening one mirrored in time: 1 at the start, 0 at the
+    end. (`BODY_HANDOVER_AT` still decides when the body stops being painted at all - the curve only governs the
+    opacity while it is.)
+    """
+    p = max(0.0, min(1.0, float(progress)))
+    return p * p if opening else (1.0 - p) * (1.0 - p)
+
+
 #: A tile nothing has been shown on yet: morph 0 paints this, so `morph` still gates content on a fresh tile.
 _BLANK_FORM = _PaintForm(name=0.0, face=0.0, header=0.0, mini=0.0)
 
@@ -687,11 +703,7 @@ class DeckTile(QWidget):
             self._drop_panel_snapshot()
             return
         progress = self._flight_progress if self._flight_progress is not None else self._morph
-        if self._state == "open":
-            alpha = PANEL_ALPHA_START + (1.0 - PANEL_ALPHA_START) * progress
-        else:
-            alpha = 1.0 - min(1.0, progress / BODY_HANDOVER_AT)
-        self._show_panel_snapshot(alpha)
+        self._show_panel_snapshot(panel_fade_alpha(progress, self._state == "open"))
 
     def _show_panel_snapshot(self, alpha: float) -> None:
         """Composite the panel's snapshot at *alpha*; grab it once per flight."""
@@ -719,6 +731,7 @@ class DeckTile(QWidget):
                 # and let the live panel carry this frame.
                 self._snapshot_frame = None
                 self._snapshot.hide()
+                self._paint_violations.append((round(alpha, 3), "picture refused: the live form carries this frame"))
                 self._panel_paint_live = True
                 self._apply_blend_mask()
                 return
