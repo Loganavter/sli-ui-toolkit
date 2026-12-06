@@ -1358,3 +1358,23 @@ def test_the_fade_picture_is_opaque_and_carries_the_card_surface(qtbot):
     assert (corner.red(), corner.green(), corner.blue()) == (surface.red(), surface.green(), surface.blue()), (
         f"the picture's own background is the card's surface, not the form's palette: {corner.getRgb()[:3]} vs "
         f"{(surface.red(), surface.green(), surface.blue())}")
+
+
+def test_a_card_names_itself_to_the_mouse(qtbot):
+    """The rail paints no name block, so the tooltip is the only way to tell one card from another.
+
+    Owner, 2026-12-07: "наводишь и пишется «интерполяция/денойз»". The text is the tile's own title, so a host that
+    retranslates through `set_content`/`set_title` retranslates the tooltip too.
+    """
+    deck = _animated_deck(qtbot, 2)
+    tile = deck.tile("t0")
+    assert tile.toolTip() == "Tile 0", "the title set at build is the tooltip"
+
+    tile.set_content(title="Denoise", detail="off")
+    assert tile.toolTip() == "Denoise", "a host that restates the content restates the tooltip"
+
+    tile.set_title("Deblur")
+    assert tile.toolTip() == "Deblur", "and the language pass does the same"
+
+    tile.set_content(title="")
+    assert tile.toolTip() == "", "no title, no tooltip"

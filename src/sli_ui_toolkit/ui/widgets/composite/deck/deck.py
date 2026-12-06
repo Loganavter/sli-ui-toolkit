@@ -447,6 +447,7 @@ class DeckTile(QWidget):
         self._icon = icon
         self._accent = QColor(accent) if accent is not None else None
         self.setAccessibleName(self._title)
+        self._sync_tooltip()
         self.update()
 
     def set_title(self, title: str) -> None:
@@ -456,7 +457,24 @@ class DeckTile(QWidget):
             return
         self._title = title
         self.setAccessibleName(title)
+        self._sync_tooltip()
         self.update()
+
+    def _sync_tooltip(self) -> None:
+        """Name the card to the mouse.
+
+        A tile in the rail (the `mini` form) paints no name block - the owner's screenshot of a stage open beside the
+        rail: a column of artwork with no way to tell which stage is which (owner, 2026-12-07: "наводишь и пишется
+        «интерполяция/денойз»"). The tooltip is the tile's own title, so a host that retranslates through
+        `set_content`/`set_title` retranslates the tooltip with it; the toolkit's application-wide filter
+        (`install_application_tooltips`) renders it as its themed bubble.
+        """
+        self.setToolTip(self._title)
+        # The face and the stage picture are HOST widgets that cover the card: the cursor is over THEM, so Qt asks
+        # them for a tooltip first and never reaches the tile's own line. They are given the same text.
+        for child in (self._face_picture, self._header_picture):
+            if child is not None:
+                child.setToolTip(self._title)
 
     def set_detail(self, detail: str) -> None:
         """Restate only the detail line - the live fact a host keeps up to date (a factor, a model, on/off)."""
@@ -578,6 +596,8 @@ class DeckTile(QWidget):
         """
         if widget is self._face_picture:
             return
+        if widget is not None:
+            widget.setToolTip(self._title)
         if self._face_picture is not None:
             self._face_picture.removeEventFilter(self)
             self._face_picture.setParent(None)
@@ -600,6 +620,8 @@ class DeckTile(QWidget):
         """Host-owned preview for the stage header's 128x80 slot; shown only while the tile is open."""
         if widget is self._header_picture:
             return
+        if widget is not None:
+            widget.setToolTip(self._title)
         if self._header_picture is not None:
             self._header_picture.removeEventFilter(self)
             self._header_picture.setParent(None)
