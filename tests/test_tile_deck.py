@@ -1182,7 +1182,10 @@ def test_the_stage_content_fades_with_the_flight(qtbot):
 
     tile.setMorph(0.0)
     assert panel.isVisible(), "the host still focuses and measures it inside the flight"
-    assert panel.graphicsEffect() is None, "no graphics effect anywhere in this path"
+    effect = panel.graphicsEffect()
+    assert effect is None or effect.opacity() == 0.0, (
+        "no graphics effect fades the form: the picture carries the alpha, and an effect may only SUPPRESS the live "
+        "form (opacity 0) so it does not paint under its own picture")
     assert tile._snapshot is not None and tile._snapshot.isVisible(), "the snapshot paints from the first frame"
     assert tile.panel_content_alpha() == pytest.approx(0.8, abs=0.02), "slightly transparent at the start"
 
@@ -1269,11 +1272,8 @@ def test_every_painted_tick_records_what_the_screen_was_asked_to_paint(qtbot):
     assert walls == sorted(walls), "ordered by the shared monotonic clock - a reader slices it by time"
 
 
-@pytest.mark.xfail(reason="the deck masks the live form instead of hiding it, and a masked child still paints "
-                          "(Qt 6.12) - the fade is bookkeeping until that changes; see the deck investigation",
-                   strict=True)
 def test_the_fade_is_real_on_screen_and_a_mask_is_not_a_hide(qtbot):
-    """Red-before gate for the deck's standing defect: the live form paints over its own fade.
+    """Red-before gate for the defect that hid the fade: the live form painted over its own picture.
 
     `setMask(QRegion())` does NOT stop a widget's children from painting (measured on Qt 6.12: an empty mask left a
     label's 234 dark pixels on screen). While the deck relies on that mask, the form paints at full opacity under its

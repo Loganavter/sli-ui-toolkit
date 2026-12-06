@@ -95,19 +95,22 @@ def test_the_form_has_exactly_one_painter_by_existence():
     assert not strangers, (
         f"a second painter draws the form's picture: {strangers} - the card's form has one painter, by existence")
 
-    # 5. no offscreen-opacity pass: it would render the form a second time, on every frame, and the deck's own
-    #    bookkeeping would never see it
-    forbidden_calls = [(str(path), node.lineno) for path, module in modules.items()
-                       for node in ast.walk(module)
-                       if isinstance(node, ast.Call) and _dotted(node.func) == "setGraphicsEffect"]
-    assert not forbidden_calls, (
-        f"a graphics effect on the deck's widgets is a second painter of the form: {forbidden_calls}")
-    forbidden_imports = [(str(path), node.lineno) for path, module in modules.items()
-                         for node in ast.walk(module)
-                         if isinstance(node, ast.Name) and node.id == "QGraphicsOpacityEffect"]
-    assert not forbidden_imports, (
-        "QGraphicsOpacityEffect must not be reachable from the deck package: it is an offscreen pass per frame and "
-        f"a second painter by construction ({forbidden_imports})")
+    # 5. an opacity effect may exist ONLY as a full suppression (opacity 0). At any other opacity it renders the form
+    #    a second time through an offscreen pass - a second painter by construction, invisible to the deck's own
+    #    bookkeeping - and it must never be the thing that carries the fade.
+    effects = [(path, module, node) for path, module in modules.items()
+               for node in ast.walk(module)
+               if isinstance(node, ast.Call) and _dotted(node.func) == "QGraphicsOpacityEffect"]
+    assert len(effects) == 1, (
+        "exactly one opacity effect exists (the suppression of the live form); found "
+        f"{[(str(p), node.lineno) for p, _m, node in effects]}")
+    datasets = [(str(path), node.lineno, arg.value) for path, module, _effect in effects
+                for node in ast.walk(module)
+                if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "setOpacity"
+                for arg in node.args[:1] if isinstance(arg, ast.Constant)]
+    assert datasets and all(value == 0.0 for _p, _l, value in datasets), (
+        f"an opacity effect in the deck may only be set to 0.0 (a suppression), found {datasets}")
 
 
 def test_the_one_painter_is_the_picture_and_not_the_live_form():
@@ -123,11 +126,6 @@ def test_the_one_painter_is_the_picture_and_not_the_live_form():
     assert "setOpacity" in body, "the picture is what carries the fade's alpha"
 
 
-@pytest.mark.xfail(reason="the picture is still `self._scroll.grab()`: Qt fills a transparent widget's unpainted "
-                          "parts with the WINDOW background, so the page is inside the card (measured by the harness: "
-                          "thousands of page pixels per frame). The render-into-a-transparent-pixmap path is "
-                          "measured standalone (100% of the form painted) but produced nothing inside the live "
-                          "flight; un-mark when that is resolved", strict=True)
 @pytest.mark.parametrize("module_name", ["deck"])
 def test_the_deck_does_not_grab_the_window_background_for_the_picture(module_name):
     """`grab()` fills a widget's unpainted parts with the WINDOW background - the page, inside the card.

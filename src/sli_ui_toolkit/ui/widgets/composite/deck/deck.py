@@ -45,6 +45,7 @@ the stage cap scrolls inside a frame-less `OverlayScrollArea` instead of being c
 
 from __future__ import annotations
 
+import os
 import time
 from typing import NamedTuple, cast
 
@@ -52,7 +53,7 @@ from PySide6.QtCore import (Property, QEasingCurve, QEvent, QLineF, QPoint, QPoi
                             QSize, Qt, QTimer, Signal)
 from PySide6.QtGui import (QColor, QFontMetrics, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap,
                            QRegion)
-from PySide6.QtWidgets import QApplication, QStyle, QWidget
+from PySide6.QtWidgets import QApplication, QGraphicsOpacityEffect, QStyle, QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.nav_rows import group_visual_rows
@@ -331,6 +332,10 @@ class DeckTile(QWidget):
         self._flight_ticks: list[tuple] = []
         #: The panel's own rendering, composited at an opacity while a flight runs (a snapshot, not an effect).
         self._snapshot: _PanelSnapshot | None = None
+        #: The body's picture taken at the START of a transition, while the form is certainly on screen.
+        self._preflight_frame: QPixmap | None = None
+        #: The 0-opacity effect that keeps the live form from painting under its picture (it stays visible).
+        self._panel_suppress: QGraphicsOpacityEffect | None = None
         self._snapshot_frame: QPixmap | None = None
         self._snapshot_alpha = 1.0
         #: Painted blend ticks and the wall clock of the first/last of them - `flight_report` reads them (a trace).
@@ -695,6 +700,11 @@ class DeckTile(QWidget):
         if self._snapshot is None:
             self._snapshot = _PanelSnapshot(self)
             self._snapshot_frame = None
+        if self._preflight_frame is not None and (
+                self._snapshot_frame is None
+                or self._snapshot_frame.deviceIndependentSize().toSize() != self._scroll.size()):
+            self._snapshot_frame = self._preflight_frame
+            self._preflight_frame = None
         if self._snapshot_frame is None or self._snapshot_frame.deviceIndependentSize().toSize() != self._scroll.size():
             # The FIRST call can arrive before the panel is placed at its destination (the state flips one pass
             # earlier); a grab taken then is the GRID panel, and drawn into the stage box it doubled the content at
@@ -702,7 +712,7 @@ class DeckTile(QWidget):
             # the box it will be drawn into; a mismatch leaves no fade for that tick and retries on the next one.
             self._place_panel()
             self._scroll.clearMask()
-            frame = self._scroll.grab()
+            frame = self._grab_body()
             if frame.deviceIndependentSize().toSize() != self._scroll.size():
                 # Refusing the frame is not enough: a snapshot from an earlier tick may still be up while the
                 # scroller's mask was just cleared, so both would paint (audit, 2026-12-06). Take the snapshot down
@@ -713,17 +723,33 @@ class DeckTile(QWidget):
                 self._apply_blend_mask()
                 return
             self._snapshot_frame = frame
-        self._snapshot.setGeometry(self._scroll.geometry())
-        self._snapshot.set_frame(self._snapshot_frame, alpha)
-        if not self._snapshot.isVisible():
-            self._snapshot.show()
-        self._snapshot.raise_()
+            _dump = os.environ.get("DECK_FADE_DUMP")
+            if _dump:
+                self._dump_index = getattr(self, "_dump_index", 0) + 1
+                _dump = _dump.replace(".png", f"-{self._dump_index:02d}.png")
+                self._snapshot_frame.save(_dump, "PNG")
+                print(f"deck-fade-dump: {_dump} {frame.size().toTuple()} "
+                      f"panel={self._panel.geometry().getRect()} scroll={self._scroll.geometry().getRect()} "
+                      f"panel_vis={self._panel.isVisible()} scroll_vis={self._scroll.isVisible()}", flush=True)
         incoming = self._header_picture if self._state == "open" else self._face_picture
         outgoing = self._face_picture if self._state == "open" else self._header_picture
         for widget in (outgoing, incoming, self._close):
             if widget is not None:
                 widget.raise_()
-        # The live children must not paint over the fade; an EMPTY mask keeps them focusable and measurable.
+        self._snapshot.setGeometry(self._scroll.geometry())
+        self._snapshot.set_frame(self._snapshot_frame, alpha)
+        if not self._snapshot.isVisible():
+            self._snapshot.show()
+        # The picture is raised LAST. Raised before the travelling face, the face painted over the upper half of the
+        # form for the whole close - the reference has the form there, so the harness read "the form is missing" and
+        # the eye read a picture sliding across the content (measured 2026-12-06, a frame of the close).
+        self._snapshot.raise_()
+        # The live form must not paint under its own picture. A mask cannot do it: `setMask(QRegion())` does not stop
+        # a widget's CHILDREN from painting (Qt 6.12 - a masked parent still renders its label), which is why the
+        # form painted at full opacity under the fade and the close read alpha 1.0 where the deck applied 0.3.
+        # Hiding it costs the host its focus (14 app tests), so it is suppressed with a 0-opacity effect instead:
+        # visible, focusable, laid out - and it paints nothing.
+        self._suppress_panel_paint()
         self._scroll.setMask(QRegion())
         self._panel_paint_live = False
         if self._snapshot.geometry() != self._scroll.geometry():
@@ -737,6 +763,77 @@ class DeckTile(QWidget):
         if not self._alpha_trace or abs(self._alpha_trace[-1] - alpha) > 1e-3:
             self._alpha_trace.append(round(alpha, 3))
 
+    def _suppress_panel_paint(self) -> None:
+        """Keep the live form from painting without hiding it: an opacity-0 effect leaves focus and geometry alone."""
+        panel = self._panel
+        if panel is None:
+            return
+        effect = self._panel_suppress
+        if effect is not None:
+            try:
+                if panel.graphicsEffect() is effect:
+                    return
+            except RuntimeError:
+                pass
+        effect = QGraphicsOpacityEffect(panel)
+        effect.setOpacity(0.0)
+        panel.setGraphicsEffect(effect)
+        self._panel_suppress = effect
+
+    def _release_panel_paint(self) -> None:
+        """The form paints itself again (the picture is gone, or it is being taken)."""
+        if self._panel is not None and self._panel_suppress is not None:
+            try:
+                if self._panel.graphicsEffect() is self._panel_suppress:
+                    self._panel.setGraphicsEffect(None)
+            except RuntimeError:
+                pass
+        self._panel_suppress = None
+
+    def _grab_body(self) -> QPixmap:
+        """The stage body's picture: the FORM rendered into a transparent pixmap of the body.
+
+        Not `QWidget.grab()`: it fills a widget's unpainted parts with the WINDOW background, and the form and its
+        scroller are transparent by design - so the picture carried the PAGE in every gap of the form (measured
+        2026-12-06 on the live app: 17 003 page-coloured pixels out of 284 428 in one picture, and the harness found
+        up to 3 545 of them inside the card's rounded body). Compositing that over the card painted the desktop
+        colour between the form's rows - the owner's "something punches a hole in our backing".
+
+        `QWidget.render()` leaves what the widget does not paint TRANSPARENT, so the card's own plate shows through
+        the gaps on screen, exactly as it does without a fade. The form is laid out at its final box, so the picture
+        is complete even on the first tick, when the card is still a grid tile.
+        """
+        body = self._scroll.geometry() if self._scroll is not None else self.body_rect()
+        ratio = self.devicePixelRatioF()
+        frame = QPixmap(int(round(body.width() * ratio)), int(round(body.height() * ratio)))
+        frame.setDevicePixelRatio(ratio)
+        frame.fill(Qt.GlobalColor.transparent)
+        if self._panel is None:
+            return frame
+        self._release_panel_paint()          # a suppressed form renders nothing - release it for the picture
+        # The picture must contain the FORM even when the flight's own rule has just hidden it (a close hides the
+        # body once the band is gone, and a grab of a hidden form is an empty picture - measured: the closing card's
+        # first frames showed no text at all). Show it for the render, restore after.
+        restore: list[QWidget] = []
+        for widget in (self._scroll, self._panel):
+            if widget is not None and not widget.isVisible():
+                widget.setVisible(True)
+                restore.append(widget)
+        painter = QPainter(frame)
+        self._panel.render(painter, QPoint(0, 0))
+        painter.end()
+        for widget in restore:
+            widget.setVisible(False)
+        _dump = os.environ.get("DECK_FADE_DUMP")
+        if _dump:
+            self._dump_index = getattr(self, "_dump_index", 0) + 1
+            path = _dump.replace(".png", f"-{self._dump_index:02d}.png")
+            frame.save(path, "PNG")
+            print(f"deck-fade-body: {path} {frame.deviceIndependentSize().toSize().toTuple()} "
+                  f"panel={self._panel.size().toTuple()} "
+                  f"vis={self._panel.isVisible()} restored={len(restore)} state={self._state}", flush=True)
+        return frame
+
     def _drop_panel_snapshot(self) -> None:
         """The flight is over (or never started): the real panel paints again."""
         self._panel_paint_live = True
@@ -746,6 +843,7 @@ class DeckTile(QWidget):
             self._snapshot.hide()
             self._snapshot_frame = None
             self._snapshot_alpha = 1.0
+        self._release_panel_paint()
         if self._scroll is not None and self._scroll.mask() is not None:
             self._scroll.clearMask()
 
@@ -1016,6 +1114,13 @@ class DeckTile(QWidget):
         previous resting form.
         """
         self._paint_from = self.painted()
+        # The start of a transition is the one moment the PREVIOUS look is certainly on screen and laid out. A close
+        # needs exactly that: by its first painted tick the body is past `BODY_HANDOVER_AT` and hidden, and a picture
+        # taken then is empty (measured 2026-12-06: the closing card's first frames carried no text, and the screen
+        # read alpha 0.02 where the deck applied 0.87).
+        self._preflight_frame = None
+        if self._panel is not None and self._panel.isVisible() and self._scroll is not None:
+            self._preflight_frame = self._grab_body()
         if self._snapshot is not None:
             self._snapshot.hide()
         self._snapshot_frame = None
@@ -1330,6 +1435,13 @@ class DeckTile(QWidget):
         outgrows the body becomes scrollable instead of losing its bottom rows.
         """
         if self._panel is None or self._scroll is None:
+            return
+        deck = self.parentWidget()
+        is_card = isinstance(deck, TileDeck) and deck._transition_tile == self._id
+        if is_card and self._state != "open":
+            # A CLOSING card keeps the box the open gave it: `body_rect()` describes the DESTINATION, and a close's
+            # destination is the grid slot - placing the form there shrank the stage's content into a 150x82 corner
+            # and grabbed THAT as the fade's picture (measured 2026-12-06).
             return
         body = self.body_rect()
         self._scroll.setGeometry(body)
