@@ -1166,10 +1166,10 @@ def test_the_panel_never_paints_over_the_border_ring_mid_flight(qtbot):
 
 
 def test_the_stage_content_fades_with_the_flight(qtbot):
-    """The form fades by compositing its OWN snapshot at an alpha - no graphics effect, no coloured plate.
+    """The form fades by compositing its OWN picture at an alpha - one painter, no coloured plate.
 
-    Owner, 2026-12-06: on an open the content is on screen from the FIRST frame with 10-20 % transparency and lands
-    fully opaque, changing alpha gradually over the whole animation; a close travels the same path backwards.
+    Owner, 2026-12-07: the form must be INVISIBLE until 0.3 of the animation, then climb and be opaque only at the very
+    end (`panel_fade_alpha`: a hold at zero, then a quadratic ease-in). A close walks the same path backwards.
     """
     deck = _animated_deck(qtbot, 2)
     tile = deck.tile("t0")
@@ -1189,8 +1189,12 @@ def test_the_stage_content_fades_with_the_flight(qtbot):
     assert tile._snapshot is not None and tile._snapshot.isVisible(), "the snapshot paints from the first frame"
     assert tile.panel_content_alpha() == pytest.approx(0.0, abs=0.02), "nothing on the first frame"
 
+    tile.setMorph(0.3)
+    assert tile.panel_content_alpha() == pytest.approx(0.0, abs=0.02), "still invisible at 0.3 of the flight"
     tile.setMorph(0.6)
-    assert tile.panel_content_alpha() == pytest.approx(0.36, abs=0.02), "and it climbs late: p^2 at morph 0.6"
+    assert tile.panel_content_alpha() == pytest.approx(0.18, abs=0.02), "then it climbs: (0.6-0.3)/0.7 squared"
+    tile.setMorph(0.8)
+    assert tile.panel_content_alpha() == pytest.approx(0.51, abs=0.02), "and the last stretch approaches opaque"
     assert tile._scroll.mask().isEmpty(), "while the live scroller is masked away under the snapshot"
 
     tile.setMorph(1.0)
@@ -1204,7 +1208,7 @@ def test_the_stage_content_fades_with_the_flight(qtbot):
     tile.setMorph(0.0)
     assert tile.panel_content_alpha() == pytest.approx(1.0), "a close starts with the form fully opaque"
     tile.setMorph(0.5)                       # the close walks the same curve backwards
-    assert tile.panel_content_alpha() == pytest.approx(0.25), "and fades out along the opening curve, reversed"
+    assert tile.panel_content_alpha() == pytest.approx(0.08, abs=0.02), "and fades out along the opening curve, reversed"
 
 
 def _dark_pixels(widget, area: QRect | None = None) -> int:

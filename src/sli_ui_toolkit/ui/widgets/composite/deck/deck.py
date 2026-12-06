@@ -251,20 +251,29 @@ _GRID_FORM = _PaintForm(name=1.0, face=1.0, header=0.0, mini=0.0)
 _MINI_FORM = _PaintForm(name=0.0, face=1.0, header=0.0, mini=1.0)
 _OPEN_FORM = _PaintForm(name=0.0, face=0.0, header=1.0, mini=0.0)
 _FORM_BY_STATE = {"grid": _GRID_FORM, "mini": _MINI_FORM, "open": _OPEN_FORM}
+#: How long the form stays COMPLETELY invisible at the start of an open (and, mirrored, vanishes that early on a
+#: close). Owner, 2026-12-07: "сделать чтобы невидимым он держался до 0.3 анимации".
+FADE_HOLD = 0.30
+
+
 def panel_fade_alpha(progress: float, opening: bool) -> float:
-    """The form's opacity for a flight *progress* (0..1 of the LINEAR clock): zero at the start, opaque at the end.
+    """The form's opacity for a flight *progress* (0..1 of the LINEAR clock): invisible for a while, opaque at the end.
 
-    Owner, 2026-12-07: "нужно стартовать прям с нуля и к 100% доходить лишь под самый конец". A quadratic ease-in
-    does exactly that: nothing on the first frame, a quarter at the halfway point, and the last third of the flight
-    carries the approach to opaque (p = 0.5 -> 0.25, 0.8 -> 0.64, 0.95 -> 0.90, 1.0 -> 1.0). The earlier ramp started
-    at 0.8 and was already ~0.92 a third of the way through, which is why the fade read as instantaneous.
+    Owner, 2026-12-07: "стартовать прям с нуля и к 100% доходить лишь под самый конец", then "невидимым он держался
+    до 0.3 анимации". So the curve holds ZERO through the first `FADE_HOLD` of the flight and then climbs as a
+    quadratic ease-in over what is left: p = 0.30 -> 0.00, 0.5 -> 0.08, 0.8 -> 0.51, 0.95 -> 0.86, 1.0 -> 1.00. The
+    form is on the card's own plate until it starts to appear, and the last stretch carries the approach to opaque.
 
-    A close walks the SAME path backwards, so its curve is the opening one mirrored in time: 1 at the start, 0 at the
-    end. (`BODY_HANDOVER_AT` still decides when the body stops being painted at all - the curve only governs the
-    opacity while it is.)
+    A close walks the SAME path backwards (its curve is this one mirrored in time), so the two gestures stay mirror
+    images. `BODY_HANDOVER_AT` still decides when the body stops being painted at all - the curve only governs the
+    opacity while it is.
     """
     p = max(0.0, min(1.0, float(progress)))
-    return p * p if opening else (1.0 - p) * (1.0 - p)
+    x = p if opening else 1.0 - p
+    if x <= FADE_HOLD:
+        return 0.0
+    t = (x - FADE_HOLD) / (1.0 - FADE_HOLD)
+    return t * t
 
 
 #: A tile nothing has been shown on yet: morph 0 paints this, so `morph` still gates content on a fresh tile.
