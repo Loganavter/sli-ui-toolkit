@@ -5,6 +5,9 @@ widget coordinates (the deck does this internally).
 """
 
 from sli_ui_toolkit.ui.widgets.composite.deck.deck import (
+    ADD_ICON,
+    ADD_PAD,
+    ADD_SIZE,
     ANIM_MS,
     BODY_CARD_RADIUS,
     BODY_PAD,

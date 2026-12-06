@@ -12,7 +12,7 @@ import pytest
 pytest.importorskip("PySide6")
 
 from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QPointF, QRect, QRectF, Qt
-from PySide6.QtGui import QColor, QFocusEvent, QImage, QKeyEvent, QPainter, QPainterPath
+from PySide6.QtGui import QColor, QCursor, QFocusEvent, QImage, QKeyEvent, QPainter, QPainterPath
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (QApplication, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QPushButton, QVBoxLayout,
                                QWidget)
@@ -1511,6 +1511,121 @@ def test_the_card_states_its_name_and_its_facts_for_a_host(qtbot):
     tile.set_hover_facts("fast")
     tile._set_state("mini")                       # noqa: SLF001
     assert tile.title() == "Denoise" and tile.toolTip() == "Denoise\nfast"
+
+
+def test_a_rail_card_offers_an_add_control_on_hover_and_it_stacks(qtbot):
+    """Owner, 2026-12-07: a small control in a rail card's top-right corner ADDS a card; a click on the card SWAPS.
+
+    "клик по ней это добавление карточки вместо свопа последней открытой ... Клик мимо неё - своп". The control is the
+    rail's own: a grid card is one of five with no open stage to add anything to, so it never shows one, and an open
+    stage is already a card. It appears on HOVER - a mini is 96 px wide and a permanent button would sit on the artwork.
+    """
+    deck = _animated_deck(qtbot, 3)
+    deck.set_animated(False)
+    deck.open("t0")
+    qtbot.wait(20)
+    tile = deck.tile("t1")
+    control = tile.add_control()
+    assert control is not None, "every card owns the control; its state decides whether it shows"
+    assert tile.state() == "mini"
+    # Start from a KNOWN pointer state: offscreen Qt sends Enter to whatever card ends up under the screen's cursor, and
+    # another test in the suite can leave it there. The point of this assertion is that no hover was ASKED for here, so
+    # the state is stated outright rather than inferred from the platform's pointer.
+    tile._hover = False                      # noqa: SLF001 - the rail is a painted state, the pointer is not
+    tile._sync_add_visibility()              # noqa: SLF001
+    assert not control.isVisible(), "a rail card states nothing until the pointer is on it"
+
+    QApplication.sendEvent(tile, QEvent(QEvent.Type.Enter))
+    assert control.isVisible(), "the hover is what shows the add control"
+    slot = tile.add_rect()
+    assert tile.rect().contains(slot), f"the control sits inside the card: {slot.getRect()} in {tile.rect().getRect()}"
+    assert slot.right() > tile.width() // 2 and slot.top() < tile.height() // 2, (
+        f"the control belongs in the TOP-RIGHT corner, got {slot.getRect()} of a {tile.width()}x{tile.height()} card")
+
+    control.click()
+    assert deck.open_stages() == ["t0", "t1"], (
+        f"the add control ADDS a card under the open one, got {deck.open_stages()}")
+    assert deck.tile("t0").state() == "open", "the card that was already open stayed open"
+
+    # The card's OWN click is still the swap - the control is the only stacking path.
+    deck.close("t1")
+    assert deck.open_stages() == ["t0"]
+    deck.open("t1")
+    qtbot.wait(20)
+    assert tile.state() == "open"
+    deck.toggle("t0")            # what the rail card's own click delivers (stacking is off)
+    assert deck.open_stages() == ["t0"], f"a rail card's own click must SWAP, got {deck.open_stages()}"
+
+
+def test_a_closing_card_does_not_force_its_add_control_on(qtbot):
+    """Owner, 2026-12-07: "при закрытии карточки, кнопка зачем-то принудительно отображается".
+
+    The pointer sits on the cross that closed the card, and the cross is INSIDE the card - so the tile counts as
+    hovered, and without the flight guard the control appeared on the very first frame of a close and rode the folding
+    card down the rail. A card that is still flying is not a rail card yet; the settle re-states it.
+    """
+    deck = _animated_deck(qtbot, 3)
+    deck.open("t0")
+    deck.open("t1", exclusive=False)          # t1 joins t0, so closing t0 leaves it in the RAIL
+    qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=3000)
+    tile = deck.tile("t0")
+    control = tile.add_control()
+    QApplication.sendEvent(tile, QEvent(QEvent.Type.Enter))     # the pointer that is about to click the cross
+
+    deck.close("t0")
+    assert deck.isAnimating(), "the close really is a flight"
+    assert tile.state() == "mini"
+    assert not control.isVisible(), "a card that is still folding must not show the add control"
+
+    qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=3000)
+    assert control.isVisible(), "once it has landed in the rail, the hovered card states it again"
+
+    # The pointer really LEAVES: the tile keeps its hover only while the cursor is on its own control, so the test moves
+    # the cursor out before sending Leave - and puts it back, or the next test's cards inherit this position on show.
+    parking = QCursor.pos()
+    QCursor.setPos(tile.mapToGlobal(QPoint(tile.width() + 40, tile.height() + 40)))
+    QApplication.sendEvent(tile, QEvent(QEvent.Type.Leave))
+    assert not control.isVisible(), "and the pointer leaving takes it away"
+    QCursor.setPos(parking)
+
+
+def test_a_card_with_no_body_to_render_takes_no_painter(qtbot):
+    """Owner, 2026-12-07: three `QPainter` lines per frame in the log, no visual defect.
+
+    A folding card's body shrinks to zero and `QPixmap(0, ...)` is NULL - `QPainter(frame)` cannot begin on a null
+    device, so Qt printed `Paint device returned engine == 0`, `Cannot render with an inactive painter` and `Painter
+    not active, aborted` for every tick of the tail. The picture is optional (the caller refuses a size mismatch), so
+    an empty body answers an EMPTY picture.
+    """
+    deck = _animated_deck(qtbot, 2)
+    tile = deck.tile("t0")
+    tile.set_panel(QWidget())
+    deck.open("t0")
+    qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=2000)
+
+    assert not tile._grab_body().isNull(), "an open stage renders a real picture"
+    tile._scroll.setGeometry(0, 0, 0, 0)          # the folded body a close passes through
+    frame = tile._grab_body()
+    assert frame.isNull(), (
+        "a card with nothing to render answers an empty picture instead of painting on a null device")
+
+
+def test_the_add_control_belongs_to_the_rail_only(qtbot):
+    """A grid card never shows it: there is no open stage to add it to, and the click already opens exactly it."""
+    deck = _animated_deck(qtbot, 3)
+    deck.set_animated(False)
+    tile = deck.tile("t1")
+    assert tile.state() == "grid"
+    QApplication.sendEvent(tile, QEvent(QEvent.Type.Enter))
+    assert not tile.add_control().isVisible(), "a grid card has no add control, hovered or not"
+
+    deck.open("t0")
+    qtbot.wait(20)
+    assert tile.add_control().isVisible(), "in the rail the same card shows it while hovered"
+    deck.close("t0")
+    qtbot.wait(20)
+    assert tile.state() == "grid" and not tile.add_control().isVisible(), (
+        "back in the grid the control goes with the rail")
 
 
 def test_several_stages_stack_instead_of_swapping(qtbot):

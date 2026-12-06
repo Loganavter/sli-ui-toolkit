@@ -51,7 +51,7 @@ from typing import NamedTuple, cast
 
 from PySide6.QtCore import (Property, QEasingCurve, QEvent, QLineF, QPoint, QPointF, QPropertyAnimation, QRect, QRectF,
                             QSize, Qt, QTimer, Signal)
-from PySide6.QtGui import (QColor, QFontMetrics, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap,
+from PySide6.QtGui import (QCursor, QColor, QFontMetrics, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap,
                            QRegion)
 from PySide6.QtWidgets import QApplication, QGraphicsOpacityEffect, QStyle, QWidget
 
@@ -107,6 +107,12 @@ HEADER_GAP = 14
 HEADER_PICTURE_W = 128
 HEADER_PICTURE_H = 80
 HEADER_TITLE_PX = 22
+#: The RAIL's ADD control: a small plate in the mini card's top-right corner, shown only while the card is hovered
+#: (owner, 2026-12-07: "в режиме столбца на карточках делать кнопку справа-сверху").
+ADD_SIZE = 24
+ADD_ICON = 14
+ADD_PAD = 4
+
 CLOSE_SIZE = 36
 #: The close control's glyph: a 24 px viewBox drawn at 18 px inside a 36 px circular plate.
 CLOSE_ICON = 18
@@ -323,6 +329,10 @@ class DeckTile(QWidget):
     activated = Signal(str)
     #: Emitted when the panel's close button is pressed.
     closed = Signal(str)
+    #: Emitted when the RAIL card's add control is pressed: open this tile IN ADDITION to the ones already open. The
+    #: card's own click stays a swap (owner, 2026-12-07: "клик по ней это добавление карточки вместо свопа последней
+    #: открытой ... клик мимо неё - своп").
+    add_requested = Signal(str)
     #: The pointer entered/left the tile. A host that owns the face/header picture uses it to play the artwork only
     #: while the card is pointed at (owner, 2026-12-04).
     hovered_changed = Signal(bool)
@@ -418,6 +428,21 @@ class DeckTile(QWidget):
         self._close._disable_custom_tooltip = True
         self._close.clicked.connect(lambda _checked=False: self.closed.emit(self._id))
         self._close.hide()
+        # The rail's ADD control. A click on a rail card SWAPS the open stage; this is the one affordance that ADDS a
+        # card under the open ones instead, and it exists only on the `mini` form - the rail is the only place where a
+        # click is ambiguous. It appears on HOVER because a mini card is 96 px wide and a permanent button would sit on
+        # the artwork it exists to show.
+        self._add = _Button(icon="open_new", parent=self, variant="surface",
+                            size=(ADD_SIZE, ADD_SIZE), icon_size=ADD_ICON, corner_radius=ADD_SIZE // 2)
+        self._add.setFixedSize(scaled_px(ADD_SIZE), scaled_px(ADD_SIZE))
+        self._add.setObjectName(f"deckAdd_{tile_id}")
+        self._add.setAccessibleName("Add another card")
+        # The control is a small glyph on artwork, so it NAMES itself (owner, 2026-12-07: "сделай на кнопке тултип,
+        # типа «add»"); a host translates it through the control it can reach (`add_control()`).
+        self._add.setToolTip("Add")
+        self._add.clicked.connect(lambda _checked=False: self.add_requested.emit(self._id))
+        self._add.installEventFilter(self)
+        self._add.hide()
         self._name_font = ui_font(pixel_size=15, weight=600)
         self._detail_font = ui_font(pixel_size=11)
         self._header_font = ui_font(pixel_size=HEADER_TITLE_PX, weight=600)
@@ -887,6 +912,14 @@ class DeckTile(QWidget):
         """
         body = self._scroll.geometry() if self._scroll is not None else self.body_rect()
         ratio = self.devicePixelRatioF()
+        if body.width() <= 0 or body.height() <= 0:
+            # Nothing to render. A folding card's body shrinks to zero (88 px of card, a 98 px header + padding), and
+            # `QPixmap(0, 0)` is NULL: `QPainter(frame)` cannot begin on it, so Qt printed
+            # `Paint device returned engine == 0`, `Cannot render with an inactive painter` and `Painter not active,
+            # aborted` for every tick of a close's tail - three lines per frame with no visual defect at all (owner,
+            # 2026-12-07: "вроде визуальных багов нет, но в логах это пишется"). The picture is optional: the caller
+            # refuses any frame whose size does not match the scroller, so an EMPTY pixmap is the honest answer.
+            return QPixmap()
         frame = QPixmap(int(round(body.width() * ratio)), int(round(body.height() * ratio)))
         frame.setDevicePixelRatio(ratio)
         # The picture carries the CARD'S OWN surface colour under the form, exactly as a control carries its own
@@ -1038,6 +1071,12 @@ class DeckTile(QWidget):
                 self._clip_picture(obj, self.face_picture_radius())
             elif obj is self._header_picture:
                 self._clip_picture(obj, self.header_picture_radius())
+        if obj is self._add and event.type() in (QEvent.Type.Enter, QEvent.Type.Leave):
+            # The parent/child hover sandwich: the tile was told "left" when the pointer stepped onto its own control.
+            # Entering the control keeps the card hovered; leaving it hands the decision back to the pointer.
+            self._hover = True if event.type() == QEvent.Type.Enter else self._pointer_on_control()
+            self._sync_add_visibility()
+            self.update()
         return super().eventFilter(obj, event)
 
     # -- morph ---------------------------------------------------------------------------------------
@@ -1298,6 +1337,7 @@ class DeckTile(QWidget):
         self._sync_panel_alpha()
         self._close.setVisible(state == "open")
         self._sync_tooltip()          # the name is stated only where the card cannot paint it
+        self._sync_add_visibility()   # the rail's add control belongs to the `mini` form and to the hover
         self._sync_picture_visibility()
         self.update()
 
@@ -1478,6 +1518,39 @@ class DeckTile(QWidget):
         """The box this tile is heading for (None before the first transition), in the DECK's coordinates."""
         return QRect(self._final_geometry) if self._final_geometry is not None else None
 
+    def add_rect(self) -> QRect:
+        """The add control's plate in tile coordinates: the card's top-right corner, inside its radius."""
+        size = self._add.width() or scaled_px(ADD_SIZE)
+        pad = scaled_px(ADD_PAD)
+        width = self.width() or (self._final_geometry.width() if self._final_geometry is not None else 0)
+        return QRect(max(pad, width - size - pad), pad, size, size)
+
+    def _place_add(self) -> None:
+        self._add.move(self.add_rect().topLeft())
+
+    def _sync_add_visibility(self) -> None:
+        """The add control is the RAIL's hover affordance, and nothing else.
+
+        A grid card is one of five in a plain gallery - a click there opens exactly that card, so there is no open stage
+        to add it to. An open stage is already a card. Only a rail mini sits BESIDE another stage, where the card's own
+        click swaps and this control adds (owner, 2026-12-07).
+        """
+        # A card that is STILL FLYING is not a rail card yet: the pointer sits on the cross that closed it (the cross is
+        # inside the card, so the tile counts as hovered), and showing the control there put a button on a card that was
+        # folding away (owner, 2026-12-07: "при закрытии карточки, кнопка зачем-то принудительно отображается"). The
+        # settle re-states it - `_end_transition` runs this pass once the flight is over.
+        wanted = self._state == "mini" and self._hover and not self._flying()
+        if wanted:
+            self._place_add()
+        if self._add.isVisible() != wanted:
+            self._add.setVisible(wanted)
+        if wanted:
+            self._add.raise_()
+
+    def add_control(self) -> QWidget | None:
+        """The rail's add control (None while this card has none) - the control a host or a harness addresses."""
+        return self._add
+
     def _place_close(self) -> None:
         pad = scaled_px(HEADER_PAD_X)
         size = self._close.width() or scaled_px(CLOSE_SIZE)
@@ -1599,21 +1672,35 @@ class DeckTile(QWidget):
         deck = self.parentWidget()
         if not (isinstance(deck, TileDeck) and deck.isAnimating()):
             self._place_pictures()
+        self._place_add()
         self._apply_blend_mask()
 
     # -- input ---------------------------------------------------------------------------------------
 
     def enterEvent(self, event) -> None:  # noqa: N802 - Qt API
         self._hover = True
+        self._sync_add_visibility()
         self.update()
         self.hovered_changed.emit(True)
         super().enterEvent(event)
 
     def leaveEvent(self, event) -> None:  # noqa: N802 - Qt API
-        self._hover = False
+        # The add control is a CHILD of this card: stepping onto it sends the tile a Leave, and dropping the hover there
+        # would hide the control under the pointer - it could never be clicked, and the ring flashed on the way (the
+        # parent/child hover sandwich). The one place the card stays hovered is over its OWN control; every other Leave
+        # ends the hover exactly as before.
+        self._hover = self._pointer_on_control()
+        self._sync_add_visibility()
         self.update()
-        self.hovered_changed.emit(False)
+        self.hovered_changed.emit(self._hover)
         super().leaveEvent(event)
+
+    def _pointer_on_control(self) -> bool:
+        """Whether the pointer has stepped from the card onto its add control, which is where a rail click ADDS."""
+        control = self._add
+        if control is None or not control.isVisible():
+            return False
+        return control.rect().contains(control.mapFromGlobal(QCursor.pos())) or control.underMouse()
 
     def focusInEvent(self, event) -> None:  # noqa: N802 - Qt API
         # Same modality path as Slider/Switch/Button: the input device is the source of truth, the reason only a
@@ -1979,6 +2066,8 @@ class TileDeck(QWidget):
         # The tile names ITSELF: with several stages open, closing whatever the deck considers primary closed the
         # wrong card (owner, 2026-12-07: "всегда закрывается самая верхняя карточка, а не та, которую хотели").
         tile.closed.connect(lambda tile_id: self.close(tile_id))
+        # The rail's add control stacks; the card's own click stays whatever the deck's `stacking` says (a swap).
+        tile.add_requested.connect(lambda tile_id: self.open(tile_id, exclusive=False))
         tile.show()
         self._tiles.append(tile)
         self._relayout(animate=False)
@@ -2249,16 +2338,23 @@ class TileDeck(QWidget):
         # closed ones keep the rail column (owner, 2026-12-07: "можно ... открыть сразу несколько карточек? Типа они
         # там друг над другом открывались").
         rects = {}
-        rail_index = 0
+        # The STAGE column follows the order they were opened, which is the order the deck says it stacks in
+        # (`open_stages()`): a card added from the rail lands UNDER the ones already open, whatever slot it has in the
+        # grid. The RAIL keeps the deck's own tile order - it is a fixed column of the closed stages.
         stage_top = 0
+        for open_id in self._opens:
+            tile = self.tile(open_id)
+            if tile is None:
+                continue
+            height = self._stage_height(tile)
+            rects[open_id] = QRect(stage_left, stage_top, stage_width, height)
+            stage_top += height + gap
+        rail_index = 0
         for tile in self._tiles:
             if tile.tile_id() in self._opens:
-                height = self._stage_height(tile)
-                rects[tile.tile_id()] = QRect(stage_left, stage_top, stage_width, height)
-                stage_top += height + gap
-            else:
-                rects[tile.tile_id()] = QRect((rail - mini) // 2, rail_index * (mini_height + gap), mini, mini_height)
-                rail_index += 1
+                continue
+            rects[tile.tile_id()] = QRect((rail - mini) // 2, rail_index * (mini_height + gap), mini, mini_height)
+            rail_index += 1
         return rects
 
     def sizeHint(self) -> QSize:  # noqa: N802 - Qt API
@@ -2488,6 +2584,7 @@ class TileDeck(QWidget):
             self._transition_tile = None
         if tile is not None:
             tile._place_pictures()
+            tile._sync_add_visibility()      # the card is a rail mini NOW: its hover affordance is legal again
             tile.update()
 
     def _place_when_idle(self) -> None:
