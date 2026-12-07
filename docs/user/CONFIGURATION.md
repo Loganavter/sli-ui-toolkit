@@ -24,9 +24,12 @@ per-widget entries in [API_CATALOG.md](API_CATALOG.md).
 - **Re-configuring later is safe** for the things designed to change at
   runtime (theme, language) via their own dedicated calls
   (`ThemeManager.set_theme`, `emit_language_changed`). Re-calling
-  `configure_toolkit` / `configure_icon_resolver` / `configure_i18n` after
-  startup overwrites the previous process-wide values immediately — fine for
-  tests or plugin reload, unusual for normal app flow.
+  `configure_icon_resolver` replaces the resolver and the whole name map
+  (`src/sli_ui_toolkit/icons.py:57-64`); `configure_toolkit` and
+  `configure_i18n` only overwrite the keywords actually passed — `None` leaves
+  the previous value untouched (`src/sli_ui_toolkit/config.py:60-85`,
+  `src/sli_ui_toolkit/i18n.py:287-298`). Fine for tests or plugin reload,
+  unusual for normal app flow.
 - **Tests that call `configure_toolkit` must reset afterward.** Its state is
   module-level, so it leaks into unrelated tests otherwise. Call
   `sli_ui_toolkit.config.reset_toolkit_config()` in a fixture's teardown (this
@@ -93,8 +96,12 @@ don't need. Sections below cover each one, plus a few more specialized hooks.
 ```python
 from sli_ui_toolkit.icons import configure_icon_resolver
 
-configure_icon_resolver(resolver=None, *, named_icons=None)
+configure_icon_resolver(resolver, *, named_icons=None)
 ```
+
+`resolver` is a required positional-or-keyword argument; passing `None`
+explicitly clears the resolver. `named_icons` defaults to `None`
+(`src/sli_ui_toolkit/icons.py:57-64`).
 
 | Param | Type | Meaning |
 |---|---|---|
@@ -141,13 +148,15 @@ change; unset keywords leave the current process-wide value untouched
 | `overlay_resolver` | `Callable[[QWidget \| None], QWidget \| None]` | Given a widget, returns the in-window overlay layer to paint flyouts/toasts into (for apps using `sli_ui_toolkit.ui.in_window_surface`). | Flyouts fall back to top-level popup windows. |
 | `rating_gesture_factory` | `Callable[..., object]` | Factory for the drag-rating gesture helper used by rating list items. | Rating items use the toolkit's built-in gesture handling. |
 | `dragdrop_service_getter` | `Callable[[], object \| None]` | Supplies a custom drag-drop service singleton. | `ToolkitDragDropService.get_instance()` (built-in). |
-| `context_menu_surface` | `"in_window" \| "popup"` | Process-wide default surface for `ContextMenu` when a call site doesn't specify one explicitly. | `"in_window"`. |
-| `ripple_duration_ms` | `int` | Shorthand for `set_ripple_duration_ms(...)` (ripple expansion phase, ms). | `240`. |
-| `default_defer_click` | `bool \| int \| str` | Shorthand for `set_default_defer_click(...)`. | `False` (clicked fires immediately). |
-| `default_underline_fade` | `bool` | Shorthand for `set_default_underline_fade(...)`. | `True`. |
-| `ui_scale_factor` | `float` | Interface scale factor: multiplies fonts, icons, tokens, and widget geometry (logical px, independent of the OS/Qt display scale). Applied live via `UiScale` — subscribed widgets relayout/repaint on the spot. Clamped to the `UiScale` safety range 0.5–2.5 (the Improve-ImgSLI settings UI exposes the full range via "Interface Scale"). | `1.0` (no scaling). |
+| `context_menu_surface` | `"in_window" \| "popup"` | Process-wide default surface for `ContextMenu` when a call site doesn't specify one explicitly. | `"in_window"` (`src/sli_ui_toolkit/config.py:31`). |
+| `ripple_duration_ms` | `int` | Shorthand for `set_ripple_duration_ms(...)` (ripple expansion phase, ms). | `240` (`src/sli_ui_toolkit/ui/widgets/buttons/feedback.py:14-15`). |
+| `default_defer_click` | `bool \| int \| str` | Shorthand for `set_default_defer_click(...)`. | `False` (clicked fires immediately) (`src/sli_ui_toolkit/ui/widgets/buttons/feedback.py:16`). |
+| `default_underline_fade` | `bool` | Shorthand for `set_default_underline_fade(...)`. | `True` (`src/sli_ui_toolkit/ui/widgets/buttons/feedback.py:17`). |
+| `ui_scale_factor` | `float` | Interface scale factor: multiplies fonts, icons, tokens, and widget geometry (logical px, independent of the OS/Qt display scale). Applied live via `UiScale` — subscribed widgets relayout/repaint on the spot. Clamped to the `UiScale` safety range 0.5–2.5 (`src/sli_ui_toolkit/ui/managers/ui_scale.py:26-27`; the Improve-ImgSLI settings UI exposes the full range via "Interface Scale"). | `1.0` (no scaling) (`src/sli_ui_toolkit/config.py:109`). |
 
 ### `FlyoutTimingConfig` fields
+
+Defaults from the dataclass definition (`src/sli_ui_toolkit/config.py:14-25`).
 
 | Field | Default | Meaning |
 |---|---|---|
@@ -180,6 +189,10 @@ theme_manager.register_qss_path("path/to/native_widgets.qss")  # optional
 theme_manager.set_theme("light", app)  # requires QApplication to exist
 ```
 
+Methods below are defined in `src/sli_ui_toolkit/ui/managers/theme_manager.py`
+(`register_palettes` :294, `register_qss_path` :316, `set_theme` :464,
+`set_color` :385).
+
 | Call | When | Effect |
 |---|---|---|
 | `register_palettes(light_palette, dark_palette=None)` | Startup, before `set_theme`. | Registers your color token dicts (`{"accent": QColor(...), "button.default.background": QColor(...), ...}`), layered over `FLUENT_LIGHT` / `FLUENT_DARK`: a key you omit keeps its shipped value, so passing only your deviations is enough. Omitting `dark_palette` reuses `light_palette` for dark mode, layered over `FLUENT_DARK`. |
@@ -188,8 +201,9 @@ theme_manager.set_theme("light", app)  # requires QApplication to exist
 | `set_color(key, color)` | Runtime, for one-off overrides. | Patches a single token in the *currently active* palette and re-applies immediately. |
 
 **If skipped:** `ThemeManager` starts with empty palettes — colors resolve to
-black (`get_color`) or `None` (`try_get_color`). Always call
-`register_palettes` before showing any themed widget.
+black (`get_color`, `src/sli_ui_toolkit/ui/managers/theme_manager.py:261,361`) or
+`None` (`try_get_color`, `src/sli_ui_toolkit/ui/managers/theme_manager.py:262,372-373`).
+Always call `register_palettes` before showing any themed widget.
 
 `sli_ui_toolkit.palettes` ships `FLUENT_LIGHT` / `FLUENT_DARK` as a ready-to-
 use starting point. Since `register_palettes` layers your dict over them, you
@@ -224,6 +238,9 @@ configure_i18n(
 | `translator` | `Callable[[str, str \| None], str]` | Custom translation backend. When set it replaces the built-in JSON lookup for every `tr(key)` and for `translator_for(...)`; it receives `(key, language)` and should return `key` on a miss. `None` (default) keeps the JSON loader. |
 | `language_provider` | `Callable[[], str]` | Source the current language from app state instead of the toolkit's own tracked value. `get_current_language()` returns the provider's truthy value, falling back to the tracked language. `None` (default) uses the tracked value. |
 | `events` | `ToolkitTranslationEvents` | Swap in a custom event bus if you need `language_changed` routed through your own signal object. |
+
+The signature and the `None`-leaves-value-unchanged behaviour are in
+`src/sli_ui_toolkit/i18n.py:280-298`.
 
 Switching the active language at runtime goes through
 `emit_language_changed(lang_code)` — the only call that should emit
@@ -266,10 +283,11 @@ setup_logging(app_name, debug_enabled=False, debug_env_var=None)
 Attaches stderr + file handlers to **both** the logger named
 `app_name` and the toolkit's own `"sli_ui_toolkit"` logger tree, so toolkit
 internals (`logging.getLogger(__name__)` in every widget module) show up in
-your app's existing log output instead of being silently dropped. The file
-handler overwrites on every start (`mode="w"` — no rotation). If
+your app's existing log output instead of being silently dropped
+(`src/sli_ui_toolkit/core/logging.py:27-43`). The file handler overwrites on every
+start (`mode="w"` — no rotation) (`src/sli_ui_toolkit/core/logging.py:94`). If
 `debug_env_var` is set, that environment variable (checked at call time)
-overrides `debug_enabled`.
+overrides `debug_enabled` (`src/sli_ui_toolkit/core/logging.py:45-51`).
 
 Call this **before** other setup so early warnings (e.g. a missing QSS path
 in `register_qss_path`) are actually captured.
@@ -295,7 +313,8 @@ install_application_tooltips(app)  # after QApplication exists
 
 Installs the toolkit's custom hover-tooltip event filter app-wide (replacing
 Qt's native tooltip popup with the themed one). Idempotent — calling it
-again on the same `QApplication` is a no-op.
+again on the same `QApplication` is a no-op
+(`src/sli_ui_toolkit/ui/widgets/atomic/tooltips.py:237-243`).
 
 Toggle tooltips on/off at runtime with `set_application_tooltips_enabled(bool)`
 / read the current state with `application_tooltips_enabled()`.
