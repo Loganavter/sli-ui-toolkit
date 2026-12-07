@@ -13,9 +13,10 @@ page is only a migration map from the deleted class.
 | Old | Now |
 |---|---|
 | the painted buffer (`TextCanvas`) | `Text(..., mode="code")` (editable) / `mode="document"` — [LABELS_API.md](LABELS_API.md) |
-| the scroll host (QScrollArea + toolkit scrollbar + rounded border overlay + optional raised well) | `TextScrollArea(source, mode="code")` from `sli_ui_toolkit.ui.widgets.composite` — it composes one `Text` and forwards `text`/`plain_text`/`set_text`/`set_markdown`/`anchor_y`/`scroll_to_anchor`/`is_editing`/`set_editing`/`enter_edit_mode`/`exit_edit_mode`/`editor`/`canvas`/`set_line_number_start`, re-emitting `changed`/`linkActivated`/`imageActivated` |
+| the scroll host (QScrollArea + toolkit scrollbar + rounded border overlay + optional raised well) | `TextScrollArea(source, mode="code")` from `sli_ui_toolkit.ui.widgets.composite` — class at `src/sli_ui_toolkit/ui/widgets/composite/text_scroll.py:49`; it composes one `Text` and forwards `text`/`plain_text`/`set_text`/`set_markdown`/`anchor_y`/`scroll_to_anchor`/`is_editing`/`set_editing`/`enter_edit_mode`/`exit_edit_mode`/`editor`/`canvas`/`set_line_number_start` (`src/sli_ui_toolkit/ui/widgets/composite/text_scroll.py:118-202`), re-emitting `changed`/`linkActivated`/`imageActivated` (`src/sli_ui_toolkit/ui/widgets/composite/text_scroll.py:58-62`) |
 
-`Text.canvas()` returns the hosted engine surface (the same object `TextView.canvas()` returned) for
+`Text.canvas()` returns the hosted engine surface (the same object `TextView.canvas()` returned)
+(`src/sli_ui_toolkit/ui/widgets/text/text.py:610`) for
 chrome a host owns around a code buffer: the line-number map, collapsed fold rows, y→line hit-testing
 and event filters. Typography, selection and edit state stay on `Text`.
 
@@ -32,9 +33,12 @@ view.set_editing(True)          # enter_edit_mode()/exit_edit_mode() are kept as
 ```
 
 - `TextView.set_document(md)` → `Text(md, mode="document")` — **the mode is fixed at construction**
-  (there is no in-place document↔code switch any more).
-- `TextView.is_document()` → `mode() == "document"` (the host keeps `is_document()` as a forwarder).
-- `scroll_to_anchor()` returns **`int | None`** (the y a host scrolls to), not a marker widget.
+  (there is no in-place document↔code switch any more: `src/sli_ui_toolkit/ui/widgets/text/text.py:270-276`,
+  `src/sli_ui_toolkit/ui/widgets/text/text.py:563`).
+- `TextView.is_document()` → `mode() == "document"` (the host keeps `is_document()` as a forwarder —
+  `src/sli_ui_toolkit/ui/widgets/composite/text_scroll.py:131`).
+- `scroll_to_anchor()` returns **`int | None`** (the y a host scrolls to), not a marker widget
+  (`src/sli_ui_toolkit/ui/widgets/composite/text_scroll.py:143`).
 - Help pages: `HelpDocumentView(md)` → `Text(md, mode="document")` + host-owned TOC list / image
   lightbox / search box (`Text` emits `linkActivated` and `imageActivated`).
 
@@ -46,5 +50,5 @@ view.set_editing(True)          # enter_edit_mode()/exit_edit_mode() are kept as
 - `CHANGELOG.md` (`### Removed`) — the exact deletion record and the per-test ledger.
 
 This stub exists so links from older notes and host documentation land on the migration instead of a
-404. Do not re-add a compatibility package: `tests/test_text_engine_motion.py` has an import gate that
+404. Do not re-add a compatibility package: `tests/test_text_engine_motion.py:32-36` has an import gate that
 fails if `composite/text_view` or `composite/help_document` ever comes back.

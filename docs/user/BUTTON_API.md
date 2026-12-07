@@ -185,7 +185,7 @@ The underline's shape (not just its color/thickness) is configurable via
 
 - `underline_thickness` has no upper cap. The band is built from rounded-rect
   path boolean ops (`outer.intersected(strip)` minus an inward-shrunk
-  `inner`), so it is geometrically impossible for it to spill past the
+  `inner` — `src/sli_ui_toolkit/ui/widgets/helpers/underline_painter.py:55-92`), so it is geometrically impossible for it to spill past the
   button's own rounded silhouette, no matter how thick — unlike the old
   stroked-arc implementation, which visibly overflowed into square corners
   once `thickness` exceeded the corner radius.
@@ -201,7 +201,7 @@ The underline's shape (not just its color/thickness) is configurable via
   split into `underline_color`'s zones by the same vertical x-slicing.
 
 The true left/right ends additionally fade from transparent at the tip to
-full alpha, over a small fixed physical size (not scaled by `thickness` or
+full alpha (`src/sli_ui_toolkit/ui/widgets/helpers/underline_painter.py:135-145`), over a small fixed physical size (not scaled by `thickness` or
 `tongue_reach` — a value tied to either would either drown a short tongue
 entirely in fade or be invisible against a tall one). The fade only applies
 while `thickness < tongue_reach`, i.e. while the end is still an actual
@@ -252,8 +252,10 @@ as a dedicated layer.
 should behave as one ("one button, but different buttons" — e.g. rank pills
 `#1/#2/#3` over gallery thumbnails), link them with a `ButtonFamily`: a
 non-visual `QObject` holding shared policies plus the family's combined
-geometry. Members keep their own visuals, paint, and clicks; the family only
-mirrors state and reports area. It reparents nothing.
+geometry (`src/sli_ui_toolkit/ui/widgets/buttons/family.py:57`). Members keep
+their own visuals, paint, and clicks; the family only mirrors state and reports
+area. It reparents nothing (the shared-hover 50 ms poll backstop is at
+`src/sli_ui_toolkit/ui/widgets/buttons/family.py:259`).
 
 ```python
 from sli_ui_toolkit.widgets import ButtonFamily
@@ -315,7 +317,9 @@ To append custom `Layer` objects to the default pipeline without replacing it, p
 
 #### Custom `layers=` and paint order
 
-`Button(..., layers=[...])` replaces the default painter pipeline entirely. `Layer`, `DrawContext`, `default_layers`, and built-in layer classes (`BackgroundLayer`, `RippleLayer`, `ContentLayer`, `BadgeLayer`, etc.) are importable from `sli_ui_toolkit.widgets`. Each layer declares a `scope`:
+`Button(..., layers=[...])` replaces the default painter pipeline entirely. `Layer`, `DrawContext`, `default_layers`, and built-in layer classes (`BackgroundLayer`, `RippleLayer`, `ContentLayer`, `BadgeLayer`, etc.) are importable from `sli_ui_toolkit.widgets`. Each layer declares a `scope` (`src/sli_ui_toolkit/ui/widgets/buttons/layers/_base.py:14`);
+the painter runs region-scoped layers first and widget-scoped ones after
+(`src/sli_ui_toolkit/ui/widgets/buttons/painter.py:189-198`):
 
 | `scope` | When it runs |
 |---------|----------------|
@@ -346,6 +350,8 @@ few region-only layout fields (`weight`, `rect_fn`, `path_fn`, `z_index`,
 `wheel_requires_focus`, `defer_click`, `split`, `divider`, `config`, `layers`,
 or `parent` — those apply to the whole `Button`, not one region.
 
+Fields and defaults from `ButtonRegion` (`src/sli_ui_toolkit/ui/widgets/buttons/regions.py:24`):
+
 | Field | Type | Default |
 |-------|------|---------|
 | `id` | `str` | *(required)* |
@@ -358,7 +364,6 @@ or `parent` — those apply to the whole `Button`, not one region.
 | `toggle` | `bool` | `False` |
 | `long_press` | `bool` | `False` |
 | `long_press_ms` | `int` | `600` |
-| `menu` | `list[tuple[str, Any]] \| None` | `None` |
 | `action` | `str \| None` | `None` |
 | `action_data` | `Any` | `None` |
 | `action_callback` | `Callable[[str, Any], None] \| None` | `None` |
@@ -370,6 +375,10 @@ or `parent` — those apply to the whole `Button`, not one region.
 | `hover_color` | `QColor \| None` | `None` — local hover overlay; `None` → standard theme/custom hover |
 | `hover_compose` | `"replace" \| "stack"` | `"replace"` — one hover layer; `"stack"` → ambient + local under `group=` |
 | `bg_locked` | `bool` | `False` — when `True`, base only (no hover/pressed/`hover_color`) |
+| `ripple` | `bool` | `True` — region participates in the ripple |
+| `show_underline` | `bool \| None` | `None` — internal storage for the `_main` conversion path only (see [region underline note](#button-regions)) |
+| `underline_color` | `Any` | `None` — same internal-storage role |
+| `underline_thickness` | `float \| None` | `None` — same internal-storage role |
 | `icon_size_px` | `int \| None` | `None` |
 | `show_strike_through` | `bool` | `False` |
 | `enabled` | `bool` | `True` |
@@ -379,6 +388,7 @@ or `parent` — those apply to the whole `Button`, not one region.
 | `z_index` | `int` | `0` |
 | `corner_radii` | `tuple[int, int, int, int] \| None` | `None` — rounds the region **background**; when `pixmap=` is set, also **clips** the image (crop radii) |
 | `group` | `str \| None` | `None` |
+| `clip_content` | `bool \| None` | `None` — override content clipping to the region path (`src/sli_ui_toolkit/ui/widgets/buttons/regions.py:24`) |
 | `text_key` | `str \| None` | `None` — declarative translation key for this region's `text` (non-`_main` regions only; `_main` uses `Button.text_key`) |
 | `badge_key` | `str \| None` | `None` — declarative translation key for this region's `badge` |
 
@@ -662,12 +672,15 @@ Need scroll-wheel-driven behavior on a region? Attach a custom
 
 ## Constructor Parameters
 
+Actual signature (`src/sli_ui_toolkit/ui/widgets/buttons/button.py:308`):
+
 ```python
 Button(
     icon: Any = None,
+    *,
     text: str = "",
-    text_key: str | None = None,
     rows: list[ButtonRow] | None = None,
+    text_key: str | None = None,
     toggle: bool = False,
     long_press: bool = False,
     long_press_ms: int = 600,
@@ -675,29 +688,47 @@ Button(
     auto_repeat: bool = False,
     auto_repeat_delay: int = 300,
     auto_repeat_interval: int = 100,
-    badge: int | None = None,
+    badge: int | str | None = None,
     badge_key: str | None = None,
     show_underline: bool = False,
-    menu: list[tuple[str, Any]] | None = None,
+    underline_color: Any = None,
+    underline_thickness: float | None = None,
+    underline_tongue_reach: float | None = None,
+    underline_ring: bool = False,
+    underline_fade: bool | None = None,
     size: tuple[int, int] = (36, 36),
     icon_size: int = 22,
+    gap: int = 6,
+    content_align: Qt.AlignmentFlag = Qt.AlignmentFlag.AlignCenter,
     content_padding: float | tuple[float, float, float, float] = 0.0,
     corner_radius: int | None = None,
+    corner_radii: tuple[int, int, int, int] | None = None,
+    border_color: QColor | None = None,
     variant: str = "default",
     density: str = "normal",
+    wheel_requires_focus: bool = False,
+    background_color: QColor | None = None,
     defer_click: bool | int | str | None = None,
     text_fit: bool = False,
-    width_texts: list[str] | None = None,
+    width_texts: Sequence[str] | None = None,
     regions: list[ButtonRegion] | None = None,
     split: SplitLayout | None = None,
     divider: Divider | None = None,
     spec: ButtonSpec | None = None,
     config: ButtonConfig | None = None,
+    layers: list[Layer] | None = None,
+    extra_layers: list[Layer] | None = None,
+    overlay_painter: OverlayPainterCallback | None = None,
     parent: QWidget | None = None,
 )
 ```
 
+There is **no** `menu=` constructor argument: menus are app-owned and opened
+from `clicked` (see [Popup menus (app-owned)](#popup-menus-app-owned)).
+
 ### Parameters
+
+Every row below maps to a keyword in `Button.__init__` (`src/sli_ui_toolkit/ui/widgets/buttons/button.py:308`); `icon` is the only positional argument.
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
@@ -712,20 +743,26 @@ Button(
 | `auto_repeat` | `bool` | `False` | Qt `QAbstractButton::autoRepeat`: re-emit `pressed`/`clicked` while the button is held. |
 | `auto_repeat_delay` | `int` | `300` | Hold time (ms) before the first repeat (Qt's measured default). |
 | `auto_repeat_interval` | `int` | `100` | Time (ms) between repeats (Qt's default). |
-| `badge` | `int` | `None` | Number badge (top-right corner) |
+| `badge` | `int \| str \| None` | `None` | Badge text (top-right corner) |
 | `badge_key` | `str \| None` | `None` | Declarative translation key for the badge; re-resolved on each language change (numeric/plain badges are untouched). |
 | `show_underline` | `bool` | `False` | Show underline decoration |
 | `underline_color` | `QColor \| list[QColor]` | `None` | Underline color, or a list to split it into equal-width colored zones |
 | `underline_thickness` | `float` | `None` | Underline thickness in px. Uncapped — never overflows the button's rounding regardless of value |
 | `underline_tongue_reach` | `float` | `None` | How high (px) the underline's end caps climb the sides. `0` = square ends, `None` = matches corner radius |
 | `underline_ring` | `bool` | `False` | Draw the underline as a closed frame around the whole button instead of a bottom band |
-| `menu` | `list[tuple]` | `None` | Dropdown menu items: [(label, action), ...] |
+| `underline_fade` | `bool \| None` | `None` | Tip alpha-fade on the underline; `None` inherits the process default (`src/sli_ui_toolkit/ui/widgets/helpers/underline_painter.py:135-145`) |
 | `size` | `(int, int)` | `(36, 36)` | Fixed size (width, height) |
 | `icon_size` | `int` | `22` | Icon pixel size |
+| `gap` | `int` | `6` | Gap between icon and text (`src/sli_ui_toolkit/ui/widgets/buttons/button.py:308`) |
+| `content_align` | `Qt.AlignmentFlag` | `AlignCenter` | Alignment of icon/text content in the draw rect (`src/sli_ui_toolkit/ui/widgets/buttons/button.py:308`) |
 | `content_padding` | `float \| tuple[float, float, float, float]` | `0.0` | Inset (px) applied to the content draw rect only (icon/text/rows), from the edges of the whole button — or of each region's rect when `regions=` is used. A single float applies uniformly to all four sides (CSS-margin-style); a 4-tuple gives independent `(left, top, right, bottom)` insets — needed for e.g. a bottom-only reserve, since a uniform inset has no visible effect on already-centered content. Background, capsule, and hit-test rect are unaffected. |
 | `corner_radius` | `int` | `None` | Corner radius (auto-calculated if None) |
+| `corner_radii` | `tuple[int, int, int, int] \| None` | `None` | Per-corner radii (TL, TR, BR, BL) for the whole button (`src/sli_ui_toolkit/ui/widgets/buttons/button.py:308`) |
+| `border_color` | `QColor \| None` | `None` | Explicit whole-button outline colour (`src/sli_ui_toolkit/ui/widgets/buttons/button.py:308`) |
 | `variant` | `str` | `"default"` | Color variant: "default", "surface", "ghost". Deprecated aliases warn. |
 | `density` | `str` | `"normal"` | Visual density: "normal", "compact" |
+| `wheel_requires_focus` | `bool` | `False` | Require focus before wheel events reach attached capabilities (`src/sli_ui_toolkit/ui/widgets/buttons/button.py:308`) |
+| `background_color` | `QColor \| None` | `None` | Tint seed for a derived palette (`custom_bg_color` equivalent; see [Background sources](#background-sources)) |
 | `defer_click` | `bool \| int \| str \| None` | `None` | `None` inherits `get_default_defer_click()`; `False` sync; `True` next tick; `int` ms; `"ripple"` awaits `get_ripple_duration_ms()` (see [Press animations](#press-animations--blocking-handlers)) |
 | `text_fit` | `bool` | `False` | Grow with the parent row up to the full text width, compress below it. `sizeHint` tracks the parent layout's available width (margins + preceding siblings) capped at the text width; `minimumSizeHint` stays tiny so a scroll content can always shrink the button. Pair with a **trailing `addStretch(1)`** in the row (a stretch/Expanding item right-anchors its widget in Qt) and a row `marquee=True` for overflowing text. `text=` and `rows=` both work. |
 | `width_texts` | `list[str] \| None` | `None` | Candidate labels feeding the width hints: `sizeHint`/`minimumSizeHint` size to the widest of the current content and these candidates (measured with the paint font via `measure_text_width`, so no clipping and no fixed width — live `UiScale` changes re-derive through `updateGeometry`). Picker-style anchors (`Button` + `SimpleOptionsFlyout`): pass every option label with any persistent affix (e.g. `" ▾"`) so the button fits the longest option instead of the current text; the flyout card then matches via `show_below(..., match_card_width=True)`. `None`/empty disables. |
@@ -734,6 +771,9 @@ Button(
 | `divider` | `Divider` | `None` | Optional whole-widget divider between regions. |
 | `spec` | `ButtonSpec` | `None` | Declarative control description. Prefer `Button.from_spec(spec)` for new complex controls. |
 | `config` | `ButtonConfig` | `None` | Use ButtonConfig dataclass instead of params |
+| `layers` | `list[Layer] \| None` | `None` | Replace the default painter pipeline entirely (see [Custom `layers=` and paint order](#custom-layers-and-paint-order)) |
+| `extra_layers` | `list[Layer] \| None` | `None` | Append custom layers to the default pipeline |
+| `overlay_painter` | `OverlayPainterCallback \| None` | `None` | Custom paint callback at the end of the widget-scoped pass (see [High-level overlay painter](#high-level-overlay-painter--custom-layers)) |
 | `parent` | `QWidget` | `None` | Parent widget |
 
 ### Translations
@@ -768,6 +808,9 @@ Runtime surface on `Button`:
 (`_main` keys flow through the `Button` ctor kwargs).
 
 ## Signals
+
+Signals are declared on `Button` (`src/sli_ui_toolkit/ui/widgets/buttons/button.py:121-301`);
+emission is in `src/sli_ui_toolkit/ui/widgets/buttons/events.py`.
 
 ```python
 button = Button(...)
@@ -828,7 +871,8 @@ behaves exactly as before.
 ```python
 # Radio-like row of checkable buttons: one checked at a time.
 for label in ("Left", "Centre", "Right"):
-    Button(label, toggle=True, auto_exclusive=True, parent=row)
+    # First positional argument is `icon`, so pass the caption by keyword.
+    Button(text=label, toggle=True, auto_exclusive=True, parent=row)
 
 # Spinner-style button: pressed/clicked repeat while the pointer is held.
 arrow = Button("chevron_right", auto_repeat=True,
@@ -867,9 +911,10 @@ button.setBadgeStyle(
     text_color=QColor("#ffffff"),
 )
 
-# Text content
+# Text content — setText at src/sli_ui_toolkit/ui/widgets/buttons/style_api.py:309.
+# There is no public text getter on Button; read it from the live region handle:
 button.setText("New text")
-button.getText()
+current = button.region("_main").text  # RegionHandle at src/sli_ui_toolkit/ui/widgets/buttons/button.py:939
 
 # Rows (multi-line)
 rows = [
@@ -932,16 +977,15 @@ from sli_ui_toolkit.ui.widgets.buttons.capabilities import (
     ButtonCapability, LongPressCapability,
 )
 
-# Attach a capability
-button.attach_capability(LongPressCapability(delay_ms=800), region_id="main")
+# The implicit region of a flat Button is "_main", not "main"
+# (src/sli_ui_toolkit/ui/widgets/buttons/button.py:818-844).
+button.attach_capability(LongPressCapability(delay_ms=800), region_id="_main")
 
-# Get attached capability
-lp_cap = button.get_capability(LongPressCapability, region_id="main")
+lp_cap = button.get_capability(LongPressCapability, region_id="_main")
 if lp_cap:
     # ... use capability
 
-# Detach capability
-button.detach_capability(LongPressCapability, region_id="main")
+button.detach_capability(LongPressCapability, region_id="_main")
 ```
 
 New controls should usually describe behavior with `ButtonSpec` instead of
@@ -961,6 +1005,10 @@ the "Wheel counter (app-level recipe)" card in `demo/pages/buttons_page.py` for
 a full example (custom capability + custom `Layer` for value rendering).
 
 ## ButtonRow API
+
+`ButtonRow` is a dataclass (`src/sli_ui_toolkit/ui/widgets/buttons/content.py:302-303`);
+`family` is its last field, so positional callers keep their meaning
+(`src/sli_ui_toolkit/ui/widgets/buttons/content.py:303`).
 
 ```python
 from sli_ui_toolkit.ui.widgets.buttons import ButtonRow
@@ -1049,7 +1097,8 @@ button = Button(config=config)
 
 ## Variants
 
-Predefined color schemes (use `setVariant()` or `variant=` param):
+Predefined color schemes (use `setVariant()` or `variant=` param; registry at
+`src/sli_ui_toolkit/ui/widgets/buttons/variants.py:78`):
 
 ```python
 # Available variants
@@ -1194,9 +1243,15 @@ btn.longPressed.connect(on_delete)
 
 ## Internal timers (advanced)
 
+The long-press timer is owned by `LongPressCapability`, **not** by `Button`
+(`src/sli_ui_toolkit/ui/widgets/buttons/capabilities/long_press.py:19`); `btn._lp_timer`
+does not exist. Reach it through the capability (private, for debugging only):
+
 ```python
-# Long-press timer is owned by LongPressCapability
-_lp_timer = btn._lp_timer
+from sli_ui_toolkit.ui.widgets.buttons.capabilities import LongPressCapability
+
+cap = btn.get_capability(LongPressCapability)
+timer = cap._lp_timer if cap is not None else None
 ```
 
 ## Integration with CalendarDayButton
@@ -1241,8 +1296,11 @@ Geometry and phases follow the reference Material 3 implementations (Compose
   so a long button ends with one centred circle instead of two fronts racing to
   its ends;
 - phases: **fade in 75 ms** (linear), **expand 240 ms** (cubic-bezier
-  `0.4, 0, 0.2, 1`), **fade out 90 ms** (linear). `set_ripple_duration_ms`
-  sets the expand phase (`RippleEffect.DURATION_MS`, default 240 ms).
+  `0.4, 0, 0.2, 1`), **fade out 90 ms** (linear) — `src/sli_ui_toolkit/ui/widgets/buttons/layers/ripple.py:44-45`,
+  `src/sli_ui_toolkit/ui/widgets/buttons/layers/ripple.py:71`,
+  `src/sli_ui_toolkit/ui/widgets/buttons/layers/ripple.py:88-95`. `set_ripple_duration_ms`
+  sets the expand phase (`RippleEffect.DURATION_MS`, default 240 ms —
+  `src/sli_ui_toolkit/ui/widgets/buttons/layers/ripple.py:175`).
 
 The rim is a soft radial fade **one 60 Hz frame of the edge's own travel wide**
 (clamped to 10–35 % of the radius): an 160 px button keeps a crisp edge, a

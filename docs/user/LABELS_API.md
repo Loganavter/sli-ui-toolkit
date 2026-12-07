@@ -1,8 +1,9 @@
 # Text API
 
 `Text` is the unified text display widget: one `QWidget`
-(`src/sli_ui_toolkit/ui/widgets/text/text.py`), configured like `Button` —
-keyword arguments or a frozen `TextConfig`, no subclasses. Three modes:
+(`src/sli_ui_toolkit/ui/widgets/text/text.py:124`), configured like `Button` —
+keyword arguments (`src/sli_ui_toolkit/ui/widgets/text/text.py:137`) or a frozen
+`TextConfig` (`src/sli_ui_toolkit/ui/widgets/text/text.py:62`), no subclasses. Three modes:
 
 | `mode` | What it paints |
 |--------|----------------|
@@ -31,7 +32,7 @@ custom = Text(
 )
 ```
 
-**Common options** (`Text.__init__` kwargs; `TextConfig` carries the same fields):
+**Common options** (`Text.__init__` kwargs at `src/sli_ui_toolkit/ui/widgets/text/text.py:137`; `TextConfig` carries the same fields at `src/sli_ui_toolkit/ui/widgets/text/text.py:62`):
 
 | Option | Description |
 |--------|-------------|
@@ -54,7 +55,7 @@ custom = Text(
 | `open_external_links` | Open `http(s)` links via `QDesktopServices` (default `True`). |
 | `text_key` | Translation key; retranslate repaints from it. |
 
-**Built-in presets** (`ui/widgets/text/variants.py`):
+**Built-in presets** (`src/sli_ui_toolkit/ui/widgets/text/variants.py:25`):
 
 | Variant | Size | Weight | Behavior |
 |---------|------|--------|----------|
@@ -65,9 +66,16 @@ custom = Text(
 | `"adaptive"` | 12 px | Normal | Expanding elided text |
 
 Register a custom variant with `register_text_variant(TextVariantSpec(...))`
-and look it up with `get_text_variant(name)`. `register_label_variant` /
-`get_label_variant` remain as aliases of the same registry, and
-`LabelVariantSpec` is the same class as `TextVariantSpec`.
+(`src/sli_ui_toolkit/ui/widgets/text/variants.py:62`) and look it up with
+`get_text_variant(name)` (`src/sli_ui_toolkit/ui/widgets/text/variants.py:66`).
+Import both from `sli_ui_toolkit.ui.widgets.text` (they are **not** re-exported
+from `sli_ui_toolkit.widgets`; the old `register_label_variant` /
+`get_label_variant` names are the public re-exports).
+`register_label_variant` / `get_label_variant` remain as thin delegations to
+those same functions (`src/sli_ui_toolkit/ui/widgets/atomic/text_labels.py:71`,
+`src/sli_ui_toolkit/ui/widgets/atomic/text_labels.py:75`), and `LabelVariantSpec`
+is the same class object as `TextVariantSpec`
+(`src/sli_ui_toolkit/ui/widgets/atomic/text_labels.py:38`).
 
 **Widgets:**
 
@@ -75,7 +83,7 @@ and look it up with `get_text_variant(name)`. `register_label_variant` /
 |--------|-------------|
 | `Text` | The display widget: `plain` / `document` / `code` modes. |
 | `TextConfig` | Frozen declarative configuration object for `Text`. |
-| `TextScrollArea` | Scroll host for one `Text` (toolkit scrollbar, rounded border overlay); import from `sli_ui_toolkit.ui.widgets.composite`. |
+| `TextScrollArea` | Scroll host for one `Text` (toolkit scrollbar, rounded border overlay); class at `src/sli_ui_toolkit/ui/widgets/composite/text_scroll.py:49`, import from `sli_ui_toolkit.ui.widgets.composite`. |
 | `LabelVariantSpec` | Typography/color variant registry entry (alias of `TextVariantSpec`). |
 | `DropZoneLabel` | Label with drag-and-drop zone visuals and file accept logic. |
 
@@ -87,10 +95,10 @@ See also [API_CATALOG.md](API_CATALOG.md) for the full widget index.
 (text-unification wave C): `from sli_ui_toolkit.widgets import Label` raises
 `ImportError`, and neither name appears in `sli_ui_toolkit.widgets.__all__` or
 `sli_ui_toolkit.__all__`. The class survives only at
-`src/sli_ui_toolkit/ui/widgets/atomic/text_labels.py` as an internal, documented
-exception, for two reasons:
+`src/sli_ui_toolkit/ui/widgets/atomic/text_labels.py:79` as an internal, documented
+exception (`LabelConfig` at `src/sli_ui_toolkit/ui/widgets/atomic/text_labels.py:48`), for two reasons:
 
-- `DropZoneLabel` subclasses `Label` (`atomic/drop_zone_label.py`);
+- `DropZoneLabel` subclasses `Label` (`src/sli_ui_toolkit/ui/widgets/atomic/drop_zone_label.py:55`);
 - three capabilities `Text` does not cover yet — native text-interaction flags
   (`setTextInteractionFlags`), plain-mode rich text with clickable anchors, and
   inline pixmaps — each tracked as its own ticket.
@@ -128,7 +136,8 @@ note = Text(config=TextConfig(text="Pinned", bold=True, selectable=True))
   `selectAll()`/`select_all_text()`, `clear_selection()` and
   `selected_plain_text()`. Forwarded signals: `textChanged` (code edits),
   `linkActivated(str)`, `imageActivated(str)`, `selectionChanged` (on value
-  change, either mode).
+  change, either mode) — signals at `src/sli_ui_toolkit/ui/widgets/text/text.py:127-132`;
+  engine-mode accessors at `src/sli_ui_toolkit/ui/widgets/text/text.py:438-639`.
 - `textContextMenuRequested(QPoint)` (global position) fires on right-click in
   every mode; the built-in label menu still opens for plain `selectable=True`.
 - `open_external_links` (default `True`, ctor kwarg / `TextConfig` field /
@@ -141,7 +150,9 @@ note = Text(config=TextConfig(text="Pinned", bold=True, selectable=True))
 - Document-mode ink: the body reads the label family's `label.text` and a figure
   caption `label.text.muted` (it used to borrow `dialog.text` and
   `list_item.text.rating`); a host palette without those keys falls back to
-  `WindowText`.
+  `WindowText` (`src/sli_ui_toolkit/ui/widgets/text/engine/layout/builder.py:179`,
+  `src/sli_ui_toolkit/ui/widgets/text/engine/layout/builder.py:535`,
+  `src/sli_ui_toolkit/ui/widgets/text/text.py:1070`).
 - Plain mode hover: I-beam only over glyphs, Arrow over empty space (for
   `selectable=True`).
 - `selectable=True` adds mouse drag, double-click word selection, `Ctrl+A`,
@@ -150,5 +161,6 @@ note = Text(config=TextConfig(text="Pinned", bold=True, selectable=True))
 - Known gap vs the internal `Label`: `sizeHint()` of a wrapped text is the
   single-line width, not `QLabel`'s area-balanced hint. Layouts should rely on
   `heightForWidth()`, which matches `Label`.
-- `register_text_variant` owns the registry; `register_label_variant` is the
-  same function under the old name.
+- `register_text_variant` owns the registry (`src/sli_ui_toolkit/ui/widgets/text/variants.py:62`);
+  `register_label_variant` delegates to it under the old name
+  (`src/sli_ui_toolkit/ui/widgets/atomic/text_labels.py:71`).
