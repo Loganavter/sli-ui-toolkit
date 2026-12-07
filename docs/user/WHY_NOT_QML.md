@@ -9,7 +9,12 @@ for that decision to flip.
 
 Short version: **we are neither a carmaker nor the KDE community.**
 QML pays off for designer-driven composition at industrial scale. This
-project does painter-driven invention at workshop scale.
+project does painter-driven invention at workshop scale — the toolkit's widgets
+are custom-painted `QWidget` subclasses (`src/sli_ui_toolkit/ui/widgets/buttons/button.py:120`,
+`src/sli_ui_toolkit/ui/widgets/atomic/image_label.py`), with GPU work opt-in through
+`QRhiWidget` (`src/sli_ui_toolkit/ui/widgets/composite/gpu_fill/widget.py:21`,
+`src/sli_ui_toolkit/ui/widgets/composite/timeline_widget/strip_band.py`); there is no
+`QQuickWidget` in the package source.
 
 ## Who QML is for (and why we are not them)
 

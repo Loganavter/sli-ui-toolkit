@@ -28,7 +28,10 @@ broken baseline JSON).
 
 ## Rules
 
-Every rule returns `Finding(rule, path, line, message)` records.
+Every rule returns `Finding(rule, path, line, message)` records
+(`src/sli_ui_toolkit/gates/model.py:12-29`). Rule ids and detector entry points
+are in `src/sli_ui_toolkit/gates/rules.py:22-30,1060-1063`; the CLI flags and
+exit codes are in `src/sli_ui_toolkit/gates/cli.py:36-84,149-213`.
 
 | Rule | Fires on | Fix |
 |------|----------|-----|
@@ -49,8 +52,10 @@ The three `token-*` rules skip **tables** as well as palette modules — see
 
 A palette module is *made* of module-scope `QColor` constants, so the rule
 cannot tell it from the defect it looks for. `palette.py`, `palettes.py`,
-`colors.py` and `colours.py` (basename match) are therefore exempt, and a host
-whose palette has another name adds it with `--allow-qcolor GLOB` (repeatable).
+`colors.py` and `colours.py` (basename match) are therefore exempt
+(`src/sli_ui_toolkit/gates/rules.py:152-171`), and a host
+whose palette has another name adds it with `--allow-qcolor GLOB` (repeatable)
+(`src/sli_ui_toolkit/gates/cli.py:66-76`).
 Everything else is still reported — the exemption is for the module that owns
 colours, not for a widget that happens to read one.
 
@@ -81,7 +86,8 @@ can restyle its own widget, because the colour it paints with is owned
 somewhere else. `token-ownership` makes that borrow visible.
 
 Family comes from the file path (`TOKEN_FAMILIES` in
-`sli_ui_toolkit.gates.rules`, one fragment → one family, first match wins):
+`sli_ui_toolkit.gates.rules`, one fragment → one family, first match wins:
+`src/sli_ui_toolkit/gates/rules.py:38-65`):
 
 | Path fragment | Family |
 |---|---|
@@ -104,7 +110,8 @@ Family comes from the file path (`TOKEN_FAMILIES` in
 | `text/`, `atomic/text_labels` | `label` |
 
 **Neutral tokens** — shared chrome, not a family's private palette — every file
-may read: `accent`, `link`, `separator.*`, `shadow.*`, `surface.*`, and Qt's own
+may read: `accent`, `link`, `separator.*`, `shadow.*`, `surface.*`
+(`src/sli_ui_toolkit/gates/rules.py:70-72`), and Qt's own
 palette roles (`Window`, `WindowText`, `Base`, `AlternateBase`, `Text`, `Button`,
 `ButtonText`, `Highlight`, `HighlightedText`, `ToolTipBase`, `ToolTipText`,
 `BrightText`). A palette key whose root no family claims (`help.*`,
@@ -165,8 +172,8 @@ so a host can inspect them, and the variant registries
 (`widgets/buttons/variants.py`, `widgets/text/variants.py`) map a variant name to
 its token prefix. They carry no painting code — no key they name is one they
 paint with — so the ownership question does not apply. `TABLE_PATHS` in
-`sli_ui_toolkit.gates.rules` lists those path fragments, and the three
-`token-*` rules skip them:
+`sli_ui_toolkit.gates.rules` lists those path fragments (`src/sli_ui_toolkit/gates/rules.py:125-129`),
+and the three `token-*` rules skip them:
 
 | Path fragment | Why it is exempt |
 |---|---|
@@ -252,10 +259,12 @@ def test_ui_gates():
     assert findings == [], "\n".join(finding.format() for finding in findings)
 ```
 
-`check_source(source, path, rules=[...])` limits the pass to named rules.
-`check_paths(paths, rules=None)` is the tree-level equivalent used by the CLI,
+`check_source(source, path, rules=[...])` limits the pass to named rules
+(`src/sli_ui_toolkit/gates/runner.py:102-106`).
+`check_paths(paths, rules=None)` is the tree-level equivalent used by the CLI
+(`src/sli_ui_toolkit/gates/runner.py:116-120`),
 and `findings_to_counts` / `baseline_violations` expose the baseline arithmetic
-without shelling out.
+without shelling out (`src/sli_ui_toolkit/gates/runner.py:152-163,199-224`).
 
 ## Relationship to the repository's contract tests
 

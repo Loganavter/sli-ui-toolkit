@@ -15,24 +15,26 @@ If you are changing internals, also read [../dev/ARCHITECTURE.md](../dev/ARCHITE
 
 Small convenience surface for app bootstrap and commonly used primitives.
 
-Exports:
+Exports (authoritative list: `src/sli_ui_toolkit/__init__.py:66-124`):
 
 - `LabelVariantSpec`, `register_label_variant`, `get_label_variant` (the variant entry + registry;
-  the `Label` widget itself is no longer exported — use `Text(mode="plain")`)
-- `GenericWorker`, `WorkerSignals`
-- `ThemeManager`, `refresh_theme_subtree`, `ThemedContainer`, `ThemedWidget`
-- `TranslationManager`, `ToolkitTranslationEvents`, `Translator`
-- `WidgetStyleTokens`, `read_widget_style`, `update_widget_style`
-- `configure_i18n`, `configure_toolkit`, `FlyoutTimingConfig`
-- `tr`, `get_current_language`, `emit_language_changed`, `translation_events`
-- `install_translator`, `bind_translator`, `translator_for`
-- `get_log_directory`, `get_unique_filepath`, `resource_path`
-- `setup_logging`, `setup_simple_logging`
-- `install_application_tooltips`, `set_application_tooltips_enabled`, `application_tooltips_enabled`
-- `CustomTitleBar`, `TitleBarPresets`
-- `WindowChrome`, `WindowChromeConfig`, `WindowControlsConfig`
-- `decorate_dialog`, `apply_frameless`, `set_frameless_runtime`
-- Popup menus: `ContextMenu`, `popup_context_menu_for_anchor`, `entries_from_labeled_data` — see **ContextMenu** in widgets catalog
+  the `Label` widget itself is no longer exported — use `Text(mode="plain")`) (`src/sli_ui_toolkit/__init__.py:31,37,41`)
+- `GenericWorker`, `WorkerSignals` (`src/sli_ui_toolkit/__init__.py:27`)
+- `ThemeManager`, `refresh_theme_subtree`, `ThemedContainer`, `ThemedWidget` (`src/sli_ui_toolkit/__init__.py:28,32-33`)
+- `TranslationManager`, `ToolkitTranslationEvents`, `Translator` (`src/sli_ui_toolkit/__init__.py:11-24`)
+- `WidgetStyleTokens`, `read_widget_style`, `update_widget_style` (`src/sli_ui_toolkit/__init__.py:47-51`)
+- `configure_i18n`, `configure_toolkit`, `FlyoutTimingConfig` (`src/sli_ui_toolkit/__init__.py:4,11-24`)
+- `tr`, `get_current_language`, `emit_language_changed`, `translation_events` (`src/sli_ui_toolkit/__init__.py:11-24`)
+- `install_translator`, `bind_translator`, `translator_for` (`src/sli_ui_toolkit/__init__.py:11-24`)
+- `get_log_directory`, `get_unique_filepath`, `resource_path` (`src/sli_ui_toolkit/__init__.py:6,25-26`)
+- `setup_logging`, `setup_simple_logging` (`src/sli_ui_toolkit/__init__.py:6-10`)
+- `install_application_tooltips`, `set_application_tooltips_enabled`, `application_tooltips_enabled` (`src/sli_ui_toolkit/__init__.py:34,39,42`)
+- `CustomTitleBar`, `TitleBarPresets` (`src/sli_ui_toolkit/__init__.py:52-64`)
+- `WindowChrome`, `WindowChromeConfig`, `WindowControlsConfig` (`src/sli_ui_toolkit/__init__.py:52-64`)
+- `decorate_dialog`, `apply_frameless`, `set_frameless_runtime`, `remove_frameless`, `resolve_csd_band`, `set_window_bg_color` (`src/sli_ui_toolkit/__init__.py:52-64`)
+- `reset_toolkit_config` (`src/sli_ui_toolkit/__init__.py:4`), `DEFER_CLICK_AWAIT_RIPPLE`, `get_default_defer_click` / `set_default_defer_click`, `get_default_underline_fade` / `set_default_underline_fade`, `get_ripple_duration_ms` / `set_ripple_duration_ms` (`src/sli_ui_toolkit/__init__.py:30-45`)
+- `I18nStateError` (`src/sli_ui_toolkit/__init__.py:12`), `FLUENT_LIGHT` / `FLUENT_DARK` (`src/sli_ui_toolkit/__init__.py:5`), `__version__` (`src/sli_ui_toolkit/__init__.py:3`)
+- Popup menus: `popup_context_menu_for_anchor` (`src/sli_ui_toolkit/__init__.py:40`). `ContextMenu` and `entries_from_labeled_data` are exported from `sli_ui_toolkit.widgets`, **not** from the top level (`src/sli_ui_toolkit/widgets.py:98,105`) — see **ContextMenu** in widgets catalog
 
 See [WINDOW_CHROME_API.md](WINDOW_CHROME_API.md) for title bar zones, menu strips, and flyout anchors.
 
@@ -43,8 +45,11 @@ Main public widget catalog — everything below.
 ### `from sli_ui_toolkit.style import ...`
 
 Canonical home for `WidgetStyleTokens`, `read_widget_style`,
-`update_widget_style`, and `icon_size_qsize`. Also re-exported from
-`sli_ui_toolkit` and `sli_ui_toolkit.widgets`.
+`update_widget_style`, and `icon_size_qsize` (`src/sli_ui_toolkit/style.py:14-17`).
+The first three are re-exported from `sli_ui_toolkit`
+(`src/sli_ui_toolkit/__init__.py:47-51`) and `sli_ui_toolkit.widgets`
+(`src/sli_ui_toolkit/widgets.py:223-227`); `icon_size_qsize` is **style-only**
+(import it from `sli_ui_toolkit.style`), not a top-level or widgets re-export.
 
 Implementation-specific imports are also available for toolkit internals, for
 example `sli_ui_toolkit.ui.widgets.comboboxes.ComboBox`. Prefer
@@ -72,6 +77,7 @@ from sli_ui_toolkit.widgets import (
     ClickBehavior,
     Divider,
     DrawContext,
+    HorizontalSplit,
     Layer,
     OverlayPainterCallback,
     OverlayPainterLayer,
@@ -170,7 +176,7 @@ btn = Button.from_spec(
 )
 ```
 
-**Constructor parameters:**
+**Constructor parameters** (`src/sli_ui_toolkit/ui/widgets/buttons/button.py:308`):
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
@@ -184,7 +190,6 @@ btn = Button.from_spec(
 | `underline_thickness` | float/None | Explicit underline thickness in pixels (uncapped) |
 | `underline_tongue_reach` | float/None | How high (px) the underline's end caps climb the sides; `0` = square ends, `None` = matches corner radius |
 | `underline_ring` | bool | Draw the underline as a closed frame around the whole button instead of a bottom band |
-| `menu` | list | Dropdown menu items |
 | `variant` | str | Visual variant (see below) |
 | `wheel_requires_focus` | bool | Require focus before wheel events reach attached capabilities (see BUTTON_API.md's Capability Management section) |
 | `regions` | list[ButtonRegion] | Optional multi-region content/behavior model |
@@ -194,15 +199,23 @@ btn = Button.from_spec(
 | `size` | (w, h) | Fixed size |
 | `parent` | QWidget | Parent widget |
 
+There is no `menu=` constructor parameter — `Button` has no `menu` attribute
+(`src/sli_ui_toolkit/ui/widgets/buttons/button.py:308-330`). Dropdown menus are
+app-owned: connect `clicked` to `popup_context_menu_for_anchor(...)` as in the
+example above.
+
 **Variants:**
+
+The built-in registered variants are `default`, `surface` and `ghost`
+(`src/sli_ui_toolkit/ui/widgets/buttons/variants.py:79-84`); hosts can add more
+with `register_variant(...)` (`src/sli_ui_toolkit/ui/widgets/buttons/variants.py:86-88`).
 
 | Variant | Theme prefix | Border | Use case |
 |---------|-------------|--------|----------|
 | `"default"` | `button.toggle` | no | Toolbar toggles (default) |
-| `"primary"` | `button.primary` | yes | Deprecated alias for `"surface"`; removed in 0.3.0 |
+| `"primary"` | `button.dialog.default` (remapped to `"surface"`) | yes | Deprecated alias for `"surface"`; the warning text says removed in `0.3.0` (`src/sli_ui_toolkit/deprecations.py:15,177-182`) |
 | `"surface"` | `button.dialog.default` | yes | Dialog buttons |
-| `"ghost"` | transparent | no | Invisible until hovered |
-| `"subtle"` | Window color | no | Blends with background |
+| `"ghost"` | `button.toggle` with a transparent normal fill | no | Invisible until hovered (`src/sli_ui_toolkit/ui/widgets/buttons/variants.py:81,193-203`) |
 
 **Signals:**
 
@@ -270,8 +283,8 @@ group = ButtonGroup([btn1, btn2, btn3], label="View")
 Deprecated button widget names such as `IconButton`, `ToggleIconButton`,
 `ScrollableIconButton`, `AutoRepeatButton`, `ToolButton`, `ToolButtonWithMenu`,
 `ButtonGroupContainer`, `ButtonType`, and `ButtonMode` are lookups only. Explicit
-imports emit `DeprecationWarning`; these names are not in `__all__` and will be
-removed in `0.3.0`.
+imports emit `DeprecationWarning`; these names are not in `__all__` (`src/sli_ui_toolkit/widgets.py:445-459`) and the warning text says they will be
+removed in `0.3.0` (`src/sli_ui_toolkit/deprecations.py:15,82-99`).
 
 ### ContextMenu
 
@@ -294,7 +307,7 @@ One painted text widget (`Text`), typography options, and built-in presets:
 |--------|-------------|
 | `Text` / `TextConfig` | The display widget: `mode="plain"` (static text), `mode="document"` (markdown engine, or an HTML body via `set_html` — the QLabel-equivalent rich path with caret + selection), `mode="code"` (editable buffer). See [LABELS_API.md](LABELS_API.md#text-plain-mode). `canvas()` returns the hosted painted surface in engine modes (`None` in plain mode) for host-owned chrome: line-number map, fold rows, `line_at`, event filters. |
 | `TextScrollArea` | Scroll host for one painted `Text` (the composition `TextView` used to be): toolkit scrollbar, transparent viewport, rounded border overlay, `set_panel_fill(color|None)`, and `canvas()`/`editor()` for the hosted surface. Import: `sli_ui_toolkit.widgets` (also reachable at `sli_ui_toolkit.ui.widgets.composite`). |
-| `LabelVariantSpec` | Preset entry for the variant registry (`register_text_variant` / `get_text_variant`, also re-exported under the old `register_label_variant` / `get_label_variant` names). |
+| `LabelVariantSpec` | Preset entry for the variant registry. `register_label_variant` / `get_label_variant` are the names exported from `sli_ui_toolkit` and `sli_ui_toolkit.widgets` (`src/sli_ui_toolkit/__init__.py:31,37,41`); `register_text_variant` / `get_text_variant` live in `sli_ui_toolkit.ui.widgets.text` (`src/sli_ui_toolkit/ui/widgets/text/__init__.py:13,27`). |
 | `DropZoneLabel` | Drag-and-drop zone visuals with file accept logic (internally a `Label`, kept for that subclass). |
 | `ImageLabel` | Painted static-image label: `setPixmap`/`pixmap`, `setScaledContents` (stretches over the contents rect like `QLabel`), `setAlignment` (defaults to QLabel's left+vcenter, placed with `QStyle::alignedRect` arithmetic), transparent or `background_token` surface, DPR-aware `sizeHint`. No text — `setText` warns and is ignored. Byte-identical to `QLabel` for unscaled pixmaps. |
 
@@ -478,26 +491,29 @@ Row widgets meant to be dropped into a host-owned list/flyout, imported from
 
 | Widget | Description |
 |--------|-------------|
-| `EditableListItem` | Row with inline-editable text, an optional checkbox, and a delete button. |
-| `EditableListItem` | Row with inline-editable text, an optional checkbox, and a delete button. |
+| `EditableListItem` | Row with inline-editable text, an optional checkbox, and a delete button (`src/sli_ui_toolkit/ui/widgets/list_items/editable_list_item.py:20`). |
 
 ---
 
-## Helpers (from `sli_ui_toolkit.widgets`)
+## Helpers
+
+All names below are exported from `sli_ui_toolkit.widgets`
+(`src/sli_ui_toolkit/widgets.py:160-175,212`), except where another import path
+is named.
 
 | Name | Description |
 |------|-------------|
 | `apply_editable_text_behavior(widget)` | Normalize QLineEdit focus/enter behavior. |
 | `calculate_centered_overlay_geometry(...)` | Place a field-centric overlay card against the anchor's DRAWN field rect (`anchor_widget.field_rect()`): card flush with the field's top, the field's width, the field's radius. |
-| `field_row_offset(field_rect, row_height)` | The row box's offset inside a drawn field (`round((field_height - row_height) / 2)`) — the field's label and the dropdown's anchored row both use it, and the popup card carries it as top padding. |
-| `calculate_anchored_dropdown_geometry(...)` | Place a dropdown below/above the anchor's DRAWN field rect; the `gap` is measured from the painted edge. |
+| `field_row_offset(field_rect, row_height)` | The row box's offset inside a drawn field (`round((field_height - row_height) / 2)`) — the field's label and the dropdown's anchored row both use it, and the popup card carries it as top padding (`src/sli_ui_toolkit/ui/widgets/helpers/overlay_geometry.py:22,25-41`). |
+| `calculate_anchored_dropdown_geometry(...)` | Place a dropdown below/above the anchor's DRAWN field rect; the `gap` is measured from the painted edge. Import from `sli_ui_toolkit.ui.widgets.helpers` (`src/sli_ui_toolkit/ui/widgets/helpers/__init__.py:20,56`), **not** `sli_ui_toolkit.widgets`. |
 | `draw_bottom_underline(painter, ...)` | Draw a themed bottom underline on a widget. Prefer widget-level underline APIs for `Button`, `CustomLineEdit`, and `ComboBox`. `token_prefix="input"` names the caller's own family (`{token_prefix}.underline`) instead of the button colour. |
 | `draw_rounded_shadow(painter, ...)` | Draw a rounded drop shadow behind a rect. |
 | `paint_focus_ring(widget, painter, theme_manager=None, *, corner_radius=None)` | Draw the one keyboard-focus ring for hand-painted atomic widgets (same accent/alpha/thickness as the button `FocusLayer`); returns whether it drew. Gate it on `widget._keyboard_focus and widget.hasFocus()`. |
 | `TokenOverrideMixin` | Per-instance colour overrides for a widget that paints from tokens: `set_token_overrides(mapping)`, `token_overrides()`, `clear_token_overrides(name=None)`. Values are `QColor` or a colour literal — never a palette key. Repaint-only: it never touches `ThemeManager` palettes. Adopted by `Button` (its `background_color` writes `Button.BACKGROUND_TOKEN`), `CustomLineEdit`, `CheckBox`, `Switch` and `Slider`. |
 | `ContextMenuMixin` | Opt-in themed right-click menu for any toolkit `QWidget` (`class MyWidget(ContextMenuMixin, QWidget)`): implement `build_context_menu() -> (entries, on_triggered)` and the mixin owns the event, the `ContextMenu` popup at `globalPos()`, the fail-open guard and "a second right-click dismisses the first". An empty entry tuple falls through to Qt's default. First consumer: `ConsoleView` (Copy / Select all / Clear). |
-| `resolve_token(widget, key)` | The painters' one lookup: instance override → `ThemeManager.try_get_color(key)` → `NEUTRAL_TOKEN_FALLBACK`. A key defined by neither logs once per key instead of painting a silent black. |
-| `NEUTRAL_TOKEN_FALLBACK` | The mid-grey (`#808080`) `resolve_token` returns for a key neither the widget nor the palette defines. |
+| `resolve_token(widget, key)` | The painters' one lookup: instance override → `ThemeManager.try_get_color(key)` → `NEUTRAL_TOKEN_FALLBACK`. A key defined by neither logs once per key instead of painting a silent black (`src/sli_ui_toolkit/ui/widgets/helpers/token_overrides.py:152-178`). |
+| `NEUTRAL_TOKEN_FALLBACK` | The mid-grey (`#808080`) `resolve_token` returns for a key neither the widget nor the palette defines (`src/sli_ui_toolkit/ui/widgets/helpers/token_overrides.py:49`). |
 | `UnderlineConfig` | Configuration dataclass for underline painting. |
 
 ## Style Tokens (from `sli_ui_toolkit.style`)
@@ -547,8 +563,9 @@ key so a gap is visible): `Button(text_key=..., badge_key=...)` (+ `setTextKey` 
 | `ThemeManager` | Palette + QSS theme application singleton. `set_theme` batches top-level updates across apply + `theme_changed`; `suspend_widget_updates()` is available for nested wrappers. |
 | `refresh_theme_subtree(root)` | Pre-order walk of `root` and its `QWidget` descendants (parents before children): calls `on_theme_changed()` once on each widget that exposes it, else `update()`. Exported from `sli_ui_toolkit.ui.widgets`, `sli_ui_toolkit.widgets`, `sli_ui_toolkit.theme`, and `sli_ui_toolkit.managers`. |
 | `ThemedWidget` / `ThemedContainer` | Theme-change mixins (`sli_ui_toolkit.ui.widgets` / `sli_ui_toolkit.widgets`). `ThemedWidget` connects `theme_changed` to `on_theme_changed()` (`update()`); `ThemedContainer(ThemedWidget)` splits refresh into `on_theme_derived()` (chrome first) → `on_theme_children()` → `super().on_theme_changed()`. |
+| `MetricsContainer` | UI-metrics (font/scale) analogue of `ThemedContainer`: `on_metrics_derived()` then `on_metrics_children()` on `connect_ui_metrics(...)`; exported from `sli_ui_toolkit.ui.widgets` (`src/sli_ui_toolkit/ui/widgets/themed.py:65`, `src/sli_ui_toolkit/ui/widgets/__init__.py:3-15`). |
 | `UiFont` | Process-wide UI typeface resolver. `resolve(pixel_size=..., point_size=...)` takes **design px** — the current `UiScale` factor is applied exactly once inside; `apply(widget, ...)` keeps the widget in sync with both `font_changed` and `scale_changed`. |
-| `UiScale` | Process-wide interface scale factor. `factor()` / `set_factor(value)` (clamped to 0.5–2.5), `scaled_px(design)` → rendered px (`max(1, round(design * factor))`), `scale_changed(float)` signal. Widgets subscribe to `scale_changed` → `updateGeometry()` + `update()` (same idiom as `ThemedWidget`) for live reflow. Also exported as the module-level `scaled_px(...)` helper. |
+| `UiScale` | Process-wide interface scale factor. `factor()` / `set_factor(value)` (clamped to 0.5–2.5), `scaled_px(design)` → rendered px (`max(1, round(design * factor))`), `scale_changed(float)` signal (`src/sli_ui_toolkit/ui/managers/ui_scale.py:26-27,33,50,72-77`). Widgets subscribe to `scale_changed` → `updateGeometry()` + `update()` (same idiom as `ThemedWidget`) for live reflow. Also exported as the module-level `scaled_px(...)` helper (`src/sli_ui_toolkit/ui/managers/ui_scale.py:77`). |
 | `FlyoutManager` | Ensures only one registered flyout is active at a time. |
 | `DelayedActionTimer` | Single-shot delayed callback wrapper. |
 | `SettleGate` | Restartable quiet-period gate with optional per-pulse work (resize: cheap refit + deferred heavy pass). |
@@ -601,9 +618,9 @@ reference:
 
 | Function | Module | Description |
 |----------|--------|-------------|
-| `configure_toolkit(timings=..., overlay_resolver=..., rating_gesture_factory=..., dragdrop_service_getter=..., context_menu_surface=..., ripple_duration_ms=..., default_defer_click=..., default_underline_fade=..., ui_scale_factor=...)` | `sli_ui_toolkit.config` | Overlay layer resolution, rating swipe/click factory, drag-drop service getter, context-menu surface (`"in_window"` / `"popup"`), timing constants, button ripple duration + default click deferral + underline tip fade, interface scale factor. |
-| `set_ripple_duration_ms(ms)` / `get_ripple_duration_ms()` | `sli_ui_toolkit` / `widgets` | Process-wide Material ripple length (keeps `RippleEffect.DURATION_MS` in sync). |
-| `set_default_defer_click(value)` / `get_default_defer_click()` | `sli_ui_toolkit` / `widgets` | Process-wide default for `Button(defer_click=None)`. Use `DEFER_CLICK_AWAIT_RIPPLE` to await the system ripple. |
+| `configure_toolkit(timings=..., overlay_resolver=..., rating_gesture_factory=..., dragdrop_service_getter=..., context_menu_surface=..., ripple_duration_ms=..., default_defer_click=..., default_underline_fade=..., ui_scale_factor=...)` | `sli_ui_toolkit.config` | Overlay layer resolution, rating swipe/click factory, drag-drop service getter, context-menu surface (`"in_window"` / `"popup"`), timing constants, button ripple duration + default click deferral + underline tip fade, interface scale factor (`src/sli_ui_toolkit/config.py:33-85`; defaults `src/sli_ui_toolkit/config.py:14-31`). |
+| `set_ripple_duration_ms(ms)` / `get_ripple_duration_ms()` | `sli_ui_toolkit` / `widgets` | Process-wide Material ripple length (keeps `RippleEffect.DURATION_MS` in sync) (`src/sli_ui_toolkit/ui/widgets/buttons/feedback.py:14-37`). |
+| `set_default_defer_click(value)` / `get_default_defer_click()` | `sli_ui_toolkit` / `widgets` | Process-wide default for `Button(defer_click=None)`. Use `DEFER_CLICK_AWAIT_RIPPLE` (`"ripple"`) to await the system ripple (`src/sli_ui_toolkit/ui/widgets/buttons/feedback.py:12,40-60`). |
 | `configure_icon_resolver(resolver=..., named_icons=...)` | `sli_ui_toolkit.icons` | Icon resolution strategy. |
 | `configure_i18n(i18n_root=..., translator=..., language_provider=..., events=...)` | `sli_ui_toolkit.i18n` | Path to JSON translation directory; optional custom translator backend / current-language provider; optional event bus. |
 | `ThemeManager.get_instance().register_palettes(light_palette=..., dark_palette=...)` / `.set_theme(name, app)` | `sli_ui_toolkit.theme` | Register color tokens and pick the active light/dark theme. |
@@ -635,6 +652,28 @@ surface uses `flyout.background` / `flyout.border`; rows use
 | Name | Description |
 |------|-------------|
 | `python -m sli_ui_toolkit.gates <paths...>` | Plain-AST checker for the toolkit's host-facing UI conventions (`toolkit-qss`, `raw-chrome-px`, `double-scaled-px`, `qcolor-at-import`, `empty-stylesheet`, `silent-swallow`, `token-ownership` + `-dynamic` / `-unresolved`); importable as `check_source` / `check_paths`, with `--json`, `--rule NAME` and a per-file `--baseline` ratchet — see [GATES.md](GATES.md). |
+
+---
+
+## Remaining Public Exports (index only)
+
+The following names are also in `sli_ui_toolkit.widgets.__all__`
+(`src/sli_ui_toolkit/widgets.py:237-442`) but are not detailed in a family
+section above — they are layer/spec primitives, family internals, helpers and
+manager adapters:
+
+- Button layers/specs: `BorderLayer`, `BadgeLayer`, `BehaviorSpec`, `ButtonConfig`, `ButtonFamily`, `ContentLayer`, `DividerLayer`, `LongPressBehavior`, `SingleRegionSplit`, `StrikethroughLayer`, `ToggleBehavior`, `UnderlineLayer`, `ButtonPainter`
+- ContextMenu internals: `ContextMenuEntry`, `ContextMenuSection`, `ContextMenuSeparator`, `entries_from_callbacks`, `measure_text_width`
+- Inputs: `RadioButtonGroup`, `Stepper`, `OverlayScrollbarConfig`, `MINIMAL_SCROLLBAR_WIDTH`, `overlay_scrollbar_max_inset`
+- Text engine: `TextFacade`, `TextOptions`, `TextSize`, `python_line_spans`, `python_span_colors`
+- Virtual list: `MeasuredHeights`, `RowPool`, `VirtualListController`, `max_scroll_px`, `visible_window`
+- Paint/helpers: `hairline_rect`, `TriggeredCallback`, `painter_dpr`, `widget_dpr`
+- Marquee/policy: `MarqueeDriver`, `WidgetPolicyProxyStyle`, `apply_marquee`, `draw_marquee_text`, `install_scrollbar_policy`, `register_widget_policy`, `DEFAULT_MARQUEE_ACCENT`, `MarqueeBandWidget`, `resolve_band_rects`
+- Console/text lists: `ConsoleLine`, `RichTextView`, `TextListWidget`
+- Tabs/composite: `TabStyle`, `TopTabItem`, `CloseButtonPolicy`, `ListRowSpec`
+- Calendar data: `CalendarDayInfo`, `CalendarMonthInfo`, `CalendarYearInfo`
+- Decks: `DeckTile`, `TileDeck`
+- Managers: `NavigationSection`, `IconListNavSection`, `GroupShowPolicy`, `bind_flyout`
 
 ---
 
