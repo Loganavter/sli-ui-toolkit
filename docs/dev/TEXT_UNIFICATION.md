@@ -53,9 +53,9 @@ Configurable per instance — three channels like `Button`
 
 | Channel | Shape |
 |---|---|
-| Flat kwargs | `text/mode/editable/selectable/variant/...` (`Text.__init__`, `ui/widgets/text/text.py:136-167`) |
-| `config=` | frozen `TextConfig` with `to_kwargs()` (mirrors `ButtonConfig`, `specs.py:141-197`; `Label` already has this shape as `LabelConfig`) |
-| Modes, not subclasses | `mode="plain"` (static, `Label` parity) / `"document"` (markdown) / `"code"` (editable buffer). Micro-settings, not classes: `editable`, `selectable`, `word_wrap`, `elide`, `marquee`, `resolve_asset`, `open_external_links`, `text_key` (`Text.__init__`, `ui/widgets/text/text.py:136-167`). **Not implemented** as constructor options, though this plan proposed them: `formatting` (document mode always renders inline markdown formatting), `line_numbers` (code mode paints the line-number gutter; the host sets the first number with `Text.set_line_number_start(n)` / `Text.canvas().set_line_number_map(...)`, `ui/widgets/text/text.py:570-583`) and `show_toc` (TOC is a separate list widget composed by hosts — `Text` has no `show_toc` option) |
+| Flat kwargs | `text/mode/editable/selectable/variant/...` (`Text.__init__`, `ui/widgets/text/text.py:137-167`) |
+| `config=` | frozen `TextConfig` with `to_kwargs()` (`text.py:62,90`; mirrors `ButtonConfig`, `specs.py:142`; `Label` already has this shape as `LabelConfig`) |
+| Modes, not subclasses | `mode="plain"` (static, `Label` parity) / `"document"` (markdown) / `"code"` (editable buffer). Micro-settings, not classes: `editable`, `selectable`, `word_wrap`, `elide`, `marquee`, `resolve_asset`, `open_external_links`, `text_key` (`Text.__init__`, `ui/widgets/text/text.py:137-167`). **Not implemented** as constructor options, though this plan proposed them: `formatting` (document mode always renders inline markdown formatting), `line_numbers` (code mode paints the line-number gutter; the host sets the first number with `Text.set_line_number_start(n)` (`text.py:607`) / `Text.canvas().set_line_number_map(...)` (`engine/canvas.py:676`)) and `show_toc` (TOC is a separate list widget composed by hosts — `Text` has no `show_toc` option) |
 
 Constructor sketch:
 
@@ -78,7 +78,7 @@ alignment, minimum_width/expanding): option names do not change, so
 | Button seam | Text seam | Notes |
 |---|---|---|
 | `button.py` facade (signals/init/paint plumbing) | `text.py` facade | Same split: facade owns nothing but wiring |
-| `state.py` (`ButtonState` + `StateSet`) | tiny `TextState` (`FOCUSED/SELECTED/EDITING` — vocabulary only) | Derived states stay in the snapshot |
+| `state.py` (`ButtonState` + `StateSet`) | tiny `TextState` — **not implemented** (no such class in `ui/widgets/text/`; edit state lives on `Text.set_editing`/`is_editing`, `text.py:600-605`) | Derived states stay in the snapshot |
 | `controller.py` (runtime rects/states) | existing selection states, untouched | `DocumentSelection`/`TextSelection` already shared; no new machine |
 | `context.py` (`DrawContext` snapshot + `effective_*`) | paint reads live widget state (text is cheap; no snapshot cache needed — unlike buttons, no per-state pixmap cache exists today) | Deliberate non-mirror: no problem, no cache |
 | `painter.py` + `layers/` | content painters per mode (plain run / document layout / code buffer) + shared `CaretLayer`/`SelectionLayer` semantics | One blink controller + one empty-click rule consumed by all modes (§6) |
@@ -90,7 +90,7 @@ alignment, minimum_width/expanding): option names do not change, so
 ## 3. Extension without subclassing (Button §3 mirror)
 
 - New **variant**: `register_text_variant(...)` (same shape as
-  `register_variant`, `variants.py:87-89`).
+  `register_variant`; `register_text_variant` is at `ui/widgets/text/variants.py:62`).
 - New **option**: ctor kwarg + setter + paint consumption (same 6-step
   recipe as Button options, minus `DrawContext`).
 - New **content kind**: none — modes are closed (`plain/document/code`
@@ -192,8 +192,8 @@ rate-limited.
 - Document-surface slice (P3 tail) still open: `Text(mode="document")` hosts the
   engine but does not yet offer the HelpDocumentView-only surface (TOC, lightbox,
   scroll_to_text/scroll_to_anchor), so those callers stay on the old class.
-  **Resolved by wave C:** `Text.scroll_to_text` (`ui/widgets/text/text.py:647`)
-  and `Text.anchor_y` (`:550`) exist, `TextScrollArea.scroll_to_anchor`
+  **Resolved by wave C:** `Text.scroll_to_text` (`ui/widgets/text/text.py:684`)
+  and `Text.anchor_y` (`:587`) exist, `TextScrollArea.scroll_to_anchor`
   (`composite/text_scroll.py:143`) hosts the scroll jump, TOC/lightbox compose in
   the host, and `HelpDocumentView` is gone.
 

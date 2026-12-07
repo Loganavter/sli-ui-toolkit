@@ -1,8 +1,11 @@
 # Logging Convention
 
 The toolkit's shared logging convention. Host-agnostic: the implementation
-lives in `sli_ui_toolkit.core.logging` and `sli_ui_toolkit.core.debug_flags`,
-and every host app gets the same behavior through one call.
+lives in `sli_ui_toolkit.core.logging` (`src/sli_ui_toolkit/core/logging.py:27`
+`setup_logging`, `:7` `get_log_directory`, `:108` `setup_simple_logging`) and
+`sli_ui_toolkit.core.debug_flags` (`src/sli_ui_toolkit/core/debug_flags.py:25`
+`env_flag`, `:30` `any_flag`), and every host app gets the same behavior through
+one call.
 
 - Convention implementation: [`core/logging.py`](../../src/sli_ui_toolkit/core/logging.py),
   [`core/debug_flags.py`](../../src/sli_ui_toolkit/core/debug_flags.py)
@@ -28,8 +31,9 @@ from sli_ui_toolkit import setup_logging
 setup_logging("MyApp", debug_enabled=False, debug_env_var="MYAPP_DEBUG")
 ```
 
-`setup_logging(app_name, ...)` attaches the **same handlers** (stderr stream
-+ file, uniform formatter) to **both** the logger literally named
+`setup_logging(app_name, ...)` (`core/logging.py:27`) attaches the **same
+handlers** (stderr stream at `:83-87`, file at `:94-98`, uniform formatter at
+`:78-80`) to **both** the logger literally named
 `app_name` and the toolkit's `"sli_ui_toolkit"` logger. The two trees are
 siblings, so no line is emitted twice. A dotted host submodule
 (`"MyApp.xxx"`) propagates up to the host logger; `sli_ui_toolkit.*`
@@ -49,11 +53,12 @@ file handler).
   `_SUPPRESS_DEBUG`; when set, the level is forced back to `INFO`.
 - The **toolkit tree stays `INFO` under host `--debug`**. It reaches
   `DEBUG` only through the permissive `SLI_TOOLKIT_DEBUG` env gate
-  (any non-empty value except `0`/`false`/`no`/`off`). Noisy subsystem
+  (any non-empty value except `0`/`false`/`no`/`off`,
+  `core/logging.py:56`, `core/debug_flags.py:22`). Noisy subsystem
   traces must never ride the global debug switch.
-- Central `setLevel` lives **only** in `setup_logging` (plus
-  `setup_simple_logging` for its own root-logger wiring). No other module
-  may set levels.
+- Central `setLevel` lives **only** in `core/logging.py` — `setup_logging`
+  (`:59-77`, `:100-101`) plus `setup_simple_logging` (`:110`, `:127-130`)
+  for its own root-logger wiring. No other module sets levels.
 
 ## Unique-prefix env-gated streams
 
@@ -89,14 +94,14 @@ Current streams (canonical name first, legacy aliases after):
 > the `sli_ui_toolkit.*` logger *level* — without it the records are
 > dropped before any handler and the stream looks deaf.
 | `SLI_FLYOUT_DEBUG` | `IMGSLI_FLYOUT_DEBUG`, `FLYOUT_DEBUG` | `[flyout-nav]` / `[flyout-fade]` / `[flyout-placement]` | `ui/widgets/composite/base_flyout/debug.py` (`FLYOUT_DEBUG_VARS`) |
-| `SLI_NAV_DEBUG` | `UI_NAV_DEBUG` | `[nav-*]` | `ui/managers/navigation_debug.py` (`NAV_DEBUG_VARS`), `ui/widgets/buttons/events.py`, `ui/widgets/buttons/layers/focus.py`, `ui/widgets/composite/help_document/canvas.py` |
+| `SLI_NAV_DEBUG` | `UI_NAV_DEBUG` | `[nav-*]` | `ui/managers/navigation_debug.py:25` (`NAV_DEBUG_VARS`), `ui/widgets/buttons/events.py:29`, `ui/widgets/buttons/layers/focus.py:32`, `ui/widgets/text/engine/document_canvas.py:24` |
 | `SLI_UI_NAVLIST_DEBUG` | — | `[navlist]` | `ui/widgets/composite/sidebar_nav_list/debug.py` |
 | `SLI_UI_COLORS_DEBUG` | — | `[colors-source-debug]` | `ui/inspector/rendering.py` |
 | `SLI_SCROLLBAR_DEBUG` | `IMGSLI_SCROLLBAR_DEBUG` | `[scrollbar]` | `ui/widgets/atomic/minimalist_scrollbar.py` |
 | `SLI_RESIZE_DEBUG` | — | `[resize-debug]` | `ui/windows/frameless/resize_filter.py` |
 | `SLI_TIMELINE_DEBUG` | `IMGSLI_TIMELINE_DEBUG`, `IMGSLI_VIDEO_EDITOR_DEBUG` | `[timeline-debug]` / `[timeline-paint]` / `[timeline-gutter]` (gutter lines carry `tick=N` for zoom-vs-overlay ordering) | `ui/widgets/composite/timeline_widget/debug.py` |
 | `SLI_DND_DEBUG` | `IMGSLI_DND_DEBUG`, `IMGSLI_IMAGE_COMPARE_DEBUG`, `IMGSLI_IC_DEBUG` | `[dnd-overlay]` | `ui/widgets/overlays/drag_drop_overlay.py` |
-| `SLI_TEXTVIEW_DEBUG` | `IMGSLI_TRACE` | `[textview]` | `ui/widgets/composite/text_view/` (canvas/widget/events/paint share one stream) |
+| `SLI_TEXTVIEW_DEBUG` | `IMGSLI_TRACE` | `[textview]` | `ui/widgets/text/engine/` — `canvas.py:53`, `events.py:32`, `canvas_paint.py:34` share one stream |
 | `SLI_INSPECTOR_DEBUG` | — | `[inspector]` | `ui/inspector/tree.py` |
 | `SLI_MARQUEE_DEBUG` | — | `[marquee]` | `ui/widgets/overlays/marquee_state.py` (`_MARQUEE_DEBUG_VARS`; traces flow via the `on_trace` callback, so no logger-level second gate is needed) |
 | `SLI_TABSTRIP_DEBUG` | — | `[TAB-BAR]` | `ui/widgets/composite/adaptive_tab_strip/tab_bar.py` |
@@ -134,10 +139,11 @@ non-`SLI_` name.
 
 ## File behavior truth
 
-The file handler is `logging.FileHandler(log_path, mode="w")` — the log
+The file handler is `logging.FileHandler(log_file_path, mode="w")`
+(`core/logging.py:94`) — the log
 file is **overwritten on every app start**, not rotated or appended.
-Per-OS location comes from `get_log_directory(app_name)`; capture sessions
-worth keeping before restarting.
+Per-OS location comes from `get_log_directory(app_name)` (`core/logging.py:7`);
+capture sessions worth keeping before restarting.
 
 Log line format:
 

@@ -142,26 +142,28 @@ Examples:
 `ui/widgets/composite/adaptive_tab_strip/` is split by widget boundary:
 `widget.py` is the thin host facade (row layout, close-button policy, the
 QTabBar-like surface), `tab_bar.py` is the painted tab bar itself, and
-`close_button.py` is the close-slot machinery (`_CloseButtonSlot`,
-`CloseButtonPolicy`, the tab-background layer).
+`close_button.py` is the close-slot machinery (`_CloseButtonSlot` (`close_button.py:42`),
+`CloseButtonPolicy` (`close_button.py:35`), the tab-background layer).
 
 Same pattern for the other folder splits: `list_panel/` (facade in
 `widget.py`; selection is a state-owning `MarqueeSelectionModel` in
-`selection.py`, drop-target math is pure in `drag_drop.py`, item/position
+`selection.py:17`, drop-target math is pure in `drag_drop.py`, item/position
 transforms are pure in `rows.py`), `sidebar_nav_list/` (facade; row
 spec/factory in `rows.py`, pure icon resolution in `icons.py`, geometry
 debug dump as module functions in `debug.py`), `toast/` (one module per
-class: `progress_bar.py`, `notification.py`, `manager.py`),
-`inspector/code.py` (the Code section is a self-contained
-`CodeSectionEditor` widget), and `text_view/document_mode.py` (the
-document-mode selection state is a plain `DocumentSelection` model —
+class: `progress_bar.py`, `notification.py:40`, `manager.py`),
+`ui/inspector/code/editor.py:78` (the Code section is a self-contained
+`CodeSectionEditor` widget), and `ui/widgets/text/engine/document_mode.py:15`
+(the document-mode selection state is a plain `DocumentSelection` model —
 widget-free, canvas delegates).
 
-`ui/inspector/` follows the same model: `view.py` holds only
-`InspectorWindow` (tabs/toolbar) + the `_InspectionPane` owner; section
-rendering, the Code section, and the Layout/Constructor trees are mixins in
-`rendering.py` / `code.py` / `tree.py`, with value formatting in
-`fields.py`.
+`ui/inspector/` follows the same model: `view.py:293` holds
+`InspectorWindow` (tabs/toolbar) + the `_InspectionPane` owner (`view.py:49`);
+section rendering and the Layout/Constructor trees are the `_PaneRenderingMixin`
+(`rendering.py:67`) / `_PaneTreeMixin` (`tree.py:777`) mixins, and the Code
+section is built by `build_code_section()` (`ui/inspector/code/factory.py:138`)
+as a `CodeSectionEditor` held by the pane (`view.py:82`) — not a mixin — with
+value formatting in `fields.py:61`.
 
 ### 5. Specialized UI families
 
@@ -171,7 +173,6 @@ Folders:
 - `ui/widgets/composite/calendar_widget/`
 - `ui/widgets/composite/timeline_widget/`
 - `ui/widgets/composite/sunburst_chart/`
-- `ui/widgets/composite/unified_flyout/`
 - `ui/widgets/list_items/`
 - `ui/widgets/overlays/`
 
@@ -180,11 +181,11 @@ Responsibilities:
 - isolated feature families with multiple internal files;
 - widgets that are too large to keep as single-module composites.
 
-If a widget family starts needing private helpers, models, renderers, or interaction controllers, it should become a folder like this.
+If a widget family starts needing private helpers, models, renderers, or interaction controllers, it should become a folder like this. There is no `unified_flyout/` folder in this tree — the toolkit's flyout specializations are `icon_action_flyout.py`, `indexed_toggle_flyout.py`, and `simple_options_flyout/`; `UnifiedFlyout` itself is an app-side class (it appears only in toolkit comments, e.g. `ui/managers/flyout_policy.py:6`).
 
 `base_flyout/` is the flyout shell split by concern: `widget.py` is a thin
 facade; `geometry.py` holds the pure placement math (point specs,
-alignment, slide deltas); `animation.py` owns ALL fade state in a
+alignment, slide deltas); `animation.py:43` owns ALL fade state in a
 `FlyoutFadeController` (the widget only references it); style, content
 building, placement, show/hide lifecycle and the FlyoutManager contract
 live in `style.py` / `builder.py` / `placement.py` / `lifecycle.py` /
@@ -198,8 +199,11 @@ The same split applies to `ui/windows/custom_title_bar/` (zones/balance in
 `zones.py`, the min/max/close buttons as a real self-contained child
 widget `WindowControlsCluster` in `window_controls.py` — it owns its own
 buttons, slots and window-state refresh — the drag surface in `drag.py`,
-fill/paint/theme hooks in `appearance.py`); the old module path stays a
-thin re-export shim.
+fill/paint/theme hooks in `appearance.py`); the family is re-exported from
+`ui/windows/__init__.py:3` (there is no `ui/windows/custom_title_bar.py`
+shim in this tree). `ui/windows/window_controls.py:13` still holds the
+`WindowControlsConfig` / `WindowControlsHandle` data types, not the cluster
+widget.
 
 ## Directory Map
 
@@ -287,7 +291,8 @@ Typical examples:
 - overlay geometry calculations;
 - the opt-in mixins widget classes adopt (`WheelScrollPolicyMixin`,
   `TokenOverrideMixin` — per-instance colour overrides plus the
-  `resolve_token(widget, key)` lookup every adopted painter reads through).
+  `resolve_token(widget, key)` lookup (`helpers/token_overrides.py:152`)
+  every adopted painter reads through).
 
 ### `ui/managers/`
 
@@ -340,7 +345,8 @@ The `WidgetRegistry` singleton collects descriptors. Consumers
 
 **Backward compatibility:** `WidgetRegistry.get_for_class()` auto-converts
 existing `inspect_spec = InspectSpec(...)` declarations to `WidgetDescriptor`
-via `WidgetDescriptor.from_inspect_spec()`. No code changes needed for
+via `WidgetDescriptor.from_inspect_spec()` (`ui/widget_descriptor.py:103`,
+called by `get_for_class()` at `:157`). No code changes needed for
 widgets that only use `InspectSpec`.
 
 ### `ui/services/`
