@@ -9,7 +9,8 @@ handling, or a new navigable page/toolbar.
 `NavigationManager` installs an event filter on `QApplication` and owns
 arrow-key consumption on it **exclusively** — no other event filter or
 `keyPressEvent` override may consume arrow keys; they must let events
-propagate to the manager (see the class docstring's stated contract).
+propagate to the manager (`ui/managers/navigation_manager.py:145`, contract at
+`:152`).
 
 Concretely, for any widget with its own `keyPressEvent` override:
 
@@ -53,7 +54,8 @@ the user enters it, arrows navigate the ring.
   its groove border + thumb ring to the accent while editing; it does not
   invent a new look).
 - The gate lives in the sections/flyout, not the control:
-  `navigation_sections.arrow_gate_open(widget)` returns `False` while a
+  `navigation_sections.arrow_gate_open(widget)` (`navigation_sections.py:132`)
+  returns `False` while a
   control with `is_editing()` reports not-editing, so
   `ToolbarRowsSection`/`AutoNavigationSection` and the flyout's
   `_FlyoutNavigationSection` keep the arrow for ring navigation. A control
@@ -219,7 +221,7 @@ auto_navigation(calendar_widget)  # finds StrongFocus, clusters by y into rows, 
 declare_navigation_rows(owner, [row1, row2, row3], tag="my-panel")
 ```
 
-Replaces `calendar_manager`/`checkbox_manager` — one generic `AutoNavigationSection` (`ui/managers/navigation_sections.py:548`) instead of 100 managers. For `IconList` use `IconListNavSection` directly.
+Replaces `calendar_manager`/`checkbox_manager` — one generic `AutoNavigationSection` (`ui/managers/navigation_sections.py:1044`, not the old `:548`) instead of 100 managers. For `IconList` use `IconListNavSection` (`navigation_sections.py:940`) directly.
 
 ## 3. Contract test: `assert_yields_arrows_when_idle`
 
@@ -414,6 +416,6 @@ activation is Space/Return/Enter only, and arrival is never activation. The ring
 | `CustomerTitleBar` window controls | Left/Right via the title bar | Enter/Space activate | `windows/custom_title_bar/` |
 | `Slider` / `Switch` / `SpinBox` / `ComboBox` / `Timeline` | see §1.1 and their own docs | Enter enters edit mode where one exists | unchanged |
 
-Discovery rule: `nav_rows.accepts_keyboard_focus(widget)` — enabled, not explicitly hidden, and
+Discovery rule: `nav_rows.accepts_keyboard_focus(widget)` (`ui/managers/nav_rows.py:23`) — enabled, not explicitly hidden, and
 `focusPolicy() & TabFocus` — is the single predicate used by the row/auto/icon sections, click realign, the
 flyout's leaf filters and its own internal arrow walk. `ClickFocus` and `NoFocus` stay out of the arrow ring.
