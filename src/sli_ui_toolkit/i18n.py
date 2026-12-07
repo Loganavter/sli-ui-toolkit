@@ -728,10 +728,33 @@ def install_translator(
             return
         _fan(get_current_language())
 
+    #: One late cover per event-loop turn, not one per ChildAdded. The window
+    #: builds thousands of widgets, every ChildAdded queued its own zero-timer,
+    #: and the first turn then ran `_walk(root)` (a full `findChildren`) plus a
+    #: full `_fan` for EVERY one of them - O(N^2), measured as a 3.2 s black
+    #: window at startup (RVE, 2026-12-07). Coalescing keeps the correction (the
+    #: wrapper is bound and ctor kwargs are assigned by the time the turn runs)
+    #: and walks the tree once per turn; a child added after that walk schedules
+    #: the next turn by itself.
+    late_pending = False
+
+    def _schedule_late_cover() -> None:
+        nonlocal late_pending
+        if late_pending:
+            return
+        late_pending = True
+
+        def _run() -> None:
+            nonlocal late_pending
+            late_pending = False
+            _late_cover()
+
+        QTimer.singleShot(0, _run)
+
     class _ChildAddedFilter(QObject):
         def eventFilter(self, obj, event):  # noqa: N802 - Qt API
             if event.type() == QEvent.Type.ChildAdded:
-                QTimer.singleShot(0, _late_cover)
+                _schedule_late_cover()
             return False
 
     # Keep the filter alive for the lifetime of ``root`` and install it there.
