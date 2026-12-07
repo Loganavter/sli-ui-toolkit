@@ -33,8 +33,8 @@ API (a host builds tiles, then listens):
     deck.opened.connect(on_opened)                    # tile id
     deck.open("upscale") / deck.close() / deck.toggle("upscale")
 
-The mockup (`tiles(1).html`) supplies the geometry: a 190 wide grid card at 24 px radius, 96x88 mini tiles, a
-SQUARE picture slot above a bottom-centred name block, a 128x80 stage-header slot, and 20 px of body padding. The
+The mockup (`tiles(1).html`) supplies the geometry: a 190 wide grid card at 24 px radius, 96x96 mini tiles, a
+SQUARE picture slot above a bottom-centred name block, a 126x84 stage-header slot, and 20 px of body padding. The
 card's height is derived from that square slot plus the pads and the name strip (`TILE_HEIGHT`), so a 1:1 preview
 fits whole. The card is ONE design box resolved at the live `UiScale` factor: the deck's own width picks how many
 cards fit a row (and leaves the rest as margin), it never stretches or squashes one. Both picture slots are rounded 16/12 px plates, and
@@ -74,9 +74,12 @@ from sli_ui_toolkit.ui.widgets.helpers.paint_device import painter_dpr
 TILE_WIDTH = 190
 #: The rail's width while one tile is open: a mini tile plus the deck's own padding.
 RAIL_WIDTH = 112
-#: A mini tile in the rail - 96x88, not square: the picture slot keeps the mockup's aspect.
+#: A mini tile in the rail. SQUARE since 2026-12-07: a mini's picture fills its plate, and the shipped square
+#: renders are 240x240 / 96x96, so the old 96x88 box gave 8 px of the clip away top and bottom (owner: "в столбце
+#: место для ассета почему-то не квадратное"). The slot inside the plate is 96 - 2 * 8 = 80 px wide and is now as
+#: tall, so a 1:1 render lands whole.
 MINI_SIZE = 96
-MINI_HEIGHT = 88
+MINI_HEIGHT = 96
 #: Between tiles, and around the deck.
 GAP = 16
 #: Corner radii, all design px (mockup `tiles(1).html`).
@@ -99,13 +102,17 @@ FACE_NAME_BLOCK = 38
 #: below it - never a separate magic number, so the slot can never drift back out of square.
 FACE_SLOT = TILE_WIDTH - 2 * FACE_PAD_X
 TILE_HEIGHT = FACE_PAD_TOP + FACE_SLOT + FACE_GAP + FACE_NAME_BLOCK + FACE_PAD_BOTTOM
-#: Stage header: `padding: 18px 20px` (vertical/horizontal), 14 px gaps, a 128x80 picture, a 22 px title and a
+#: Stage header: `padding: 18px 20px` (vertical/horizontal), 14 px gaps, a 126x84 picture, a 22 px title and a
 #: 40 px circular close control on a surface plate.
 HEADER_PAD_X = 20
 HEADER_PAD_Y = 18
 HEADER_GAP = 14
-HEADER_PICTURE_W = 128
-HEADER_PICTURE_H = 80
+#: The picture slot is 3:2 - the wide loop's OWN ratio (240x160), not the mockup's 128x80 (1.6). With 128x80 a
+#: covering fit threw away 5 px of the clip's height (owner, 2026-12-07: "в шапке высоты не хватает"); at 126x84 the
+#: 240x160 render scales to exactly the slot, so one uniform scale shows all of it. Keep the ratio exact:
+#: `HEADER_PICTURE_W * 160 == HEADER_PICTURE_H * 240` (gated in `test_tile_deck_shell.py`).
+HEADER_PICTURE_W = 126
+HEADER_PICTURE_H = 84
 HEADER_TITLE_PX = 22
 #: The RAIL's ADD control: a small plate in the mini card's top-right corner, shown only while the card is hovered
 #: (owner, 2026-12-07: "в режиме столбца на карточках делать кнопку справа-сверху").
@@ -677,7 +684,7 @@ class DeckTile(QWidget):
         return self._face_picture
 
     def set_header_picture(self, widget: QWidget | None) -> None:
-        """Host-owned preview for the stage header's 128x80 slot; shown only while the tile is open."""
+        """Host-owned preview for the stage header's 126x84 slot; shown only while the tile is open."""
         if widget is self._header_picture:
             return
         if widget is not None:
@@ -1086,7 +1093,7 @@ class DeckTile(QWidget):
 
         `_transition_tile` outlives the flight by one idle pass (the settle clears it), and every slot that follows the
         flight - the picture's travel into the stage header above all - must stop the moment the blend has landed.
-        Without this, a card that came back from a stage kept the HEADER's 128x80 slot on a 96x88 rail card: a small
+        Without this, a card that came back from a stage kept the HEADER's slot on a rail card: a small
         picture inside a big blank card (owner, 2026-12-07: "анимация сайзинга картинки карточки как-то ломается").
         """
         deck = self.parentWidget()
@@ -1359,7 +1366,7 @@ class DeckTile(QWidget):
         """
         slot = self._face_parts(self.rect(), self.painted().mini)[0]
         if self._flying():
-            # The morphing card's picture TRAVELS into the stage header's slot (top-left, 128x80) instead of being
+            # The morphing card's picture TRAVELS into the stage header's slot (top-left, 126x84) instead of being
             # scaled to the whole card: at t = 0 it is the face slot, at t = 1 it is exactly where the wide stage
             # picture will appear, so the handover is a content swap in place (owner, 2026-12-05: "в идеале вообще
             # ресайзить ... под размер и позицию гифки сверху-слева у карточки"). On a close the same path runs
@@ -1383,7 +1390,7 @@ class DeckTile(QWidget):
         return self._face_parts(self.rect(), self.painted().mini)[1]
 
     def header_picture_rect(self) -> QRect:
-        """The 128x80 preview slot inside the stage header, in tile coordinates.
+        """The 126x84 preview slot inside the stage header, in tile coordinates.
 
         While a card CLOSES the wide stage picture travels out of this slot into the card's own face slot, but in the
         SECOND half of the flight (owner, 2026-12-05): the picture keeps its stage size while the card is still
@@ -2519,7 +2526,7 @@ class TileDeck(QWidget):
                 # A STATIC pass (animations off, or a resize) lands every box at once: there is no flight to keep the
                 # travelling slots alive for, so the role ends here with the same placement. NOT while the clock is
                 # still running: the deck's own height change re-lays out mid-close, and ending the role then snapped
-                # the picture to the header's 128x80 while the card was still a whole stage - ~4x too small for the
+                # the picture to the header's 126x84 while the card was still a whole stage - ~4x too small for the
                 # last frames (owner, 2026-12-07).
                 self._end_transition(self.tile(self._transition_tile))
         finally:
@@ -2576,8 +2583,8 @@ class TileDeck(QWidget):
         """The flight is over: the tile stops being the deck's transition, so nothing may still follow the flight.
 
         Re-placing the pictures HERE is the point: the slot resolvers blend toward the travelling rect while the tile
-        is the transition, so without this pass a card that just landed keeps the OTHER form's slot - a 128x80 header
-        slot on a 96x88 rail card, i.e. a small picture inside a big blank card (owner, 2026-12-07: "анимация
+        is the transition, so without this pass a card that just landed keeps the OTHER form's slot - a 126x84 header
+        slot on a 96x96 rail card, i.e. a small picture inside a big blank card (owner, 2026-12-07: "анимация
         сайзинга картинки карточки как-то ломается").
         """
         if tile is not None and self._transition_tile == tile.tile_id():

@@ -479,7 +479,7 @@ def test_a_closing_card_sends_its_header_picture_into_the_face_slot(qtbot):
 
 
 def test_the_opening_picture_travels_into_the_stage_header_slot(qtbot):
-    """The GIF is not scaled to the whole card: it flies into the header's 128x80 slot and swaps there.
+    """The GIF is not scaled to the whole card: it flies into the header's 126x84 slot and swaps there.
 
     Owner, 2026-12-05: "в идеале вообще ресайзить не просто на размер всей огромной карточки, а под размер и
     позицию гифки сверху-слева у карточки".
@@ -1690,7 +1690,7 @@ def test_a_card_back_from_a_stage_keeps_its_own_picture_slot(qtbot):
     """The picture's travel into the stage header must END with the flight.
 
     While a tile is the deck's transition, its slot resolvers blend toward the OTHER form's slot. The role outlives
-    the flight by one pass, so a card that just came back from a stage kept the header's 128x80 slot on a 96x88 rail
+    the flight by one pass, so a card that just came back from a stage kept the header's slot on a 96x88 rail
     card - a small picture inside a big blank card (owner, 2026-12-07: "анимация сайзинга картинки карточки как-то
     ломается"). The settle now ends the role and re-places the pictures.
     """
@@ -1713,7 +1713,7 @@ def test_a_card_back_from_a_stage_keeps_its_own_picture_slot(qtbot):
     assert slot != tile.header_picture_rect(), (
         f"the card still points at the HEADER's slot: {slot.getRect()} vs {tile.header_picture_rect().getRect()}")
     assert slot.width() > tile.header_picture_rect().width(), (
-        f"a rail card's picture is its plate, not the stage header's 128x80: {slot.getRect()}")
+        f"a rail card's picture is its plate, not the stage header's slot: {slot.getRect()}")
 
 
 def test_the_close_targets_the_form_it_lands_in_grid_or_rail(qtbot):

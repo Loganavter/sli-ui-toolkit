@@ -16,7 +16,9 @@ from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
 
 from sli_ui_toolkit import FLUENT_DARK, FLUENT_LIGHT, ThemeManager
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
-from sli_ui_toolkit.ui.widgets.composite.deck import TILE_HEIGHT, TILE_WIDTH, TileDeck
+from sli_ui_toolkit.ui.widgets.composite.deck import (FACE_PAD_X, HEADER_PICTURE_H, HEADER_PICTURE_W,
+                                                          MINI_HEIGHT, MINI_SIZE, TILE_HEIGHT, TILE_WIDTH,
+                                                          TileDeck)
 
 
 def _theme() -> None:
@@ -174,11 +176,12 @@ def test_the_mockup_geometry_is_applied_to_the_tiles_and_the_band(qtbot):
         "a grid card is the mockup's fixed 190x200 design slot, whatever the deck's width")
     assert second.left() - (first.left() + first.width()) == scaled_px(16), "the grid gap is 16 design px"
     tile = deck.tile("t0")
-    assert tile.header_height() == scaled_px(80) + 2 * scaled_px(18), "the band fits the 80 px picture + 18 px pads"
+    assert tile.header_height() == scaled_px(84) + 2 * scaled_px(18), "the band fits the 84 px picture + 18 px pads"
 
     deck.open("t0")
     mini = deck.target_rects()["t1"]
-    assert mini.width() == scaled_px(96) and mini.height() == scaled_px(88), "a mini tile is 96x88, not square"
+    assert mini.width() == scaled_px(96) and mini.height() == scaled_px(96), (
+        "a mini tile is SQUARE: a 1:1 render fills its plate whole")
 
 
 def test_the_card_box_follows_the_ui_factor_not_the_column_width(qtbot):
@@ -334,3 +337,28 @@ def test_the_cards_survive_a_width_sweep_with_a_stage_open(qtbot):
             assert picture.geometry() == slot
             assert tile.header_picture().geometry() == tile.header_picture_rect()
         assert deck.height() > 0
+
+
+def test_both_picture_slots_keep_the_shipped_renders_ratios():
+    """The header slot is 3:2 and the mini is 1:1 - the shipped renders' OWN ratios (240x160, 240x240 / 96x96).
+
+    Owner, 2026-12-07: "ассеты видео не встают ровно в шапке карточки и в столбце слева ... в шапке высоты не
+    хватает, в столбце место для ассета почему-то не квадратное". A covering fit at 128x80 (1.6) threw away 5 px of
+    the wide clip's height, and a 96x88 rail card cut 8 px off a square one; with the slots at the renders' own
+    ratios the one uniform scale is the crop-free size. Numbers, not a widget: a slot that drifts off its render's
+    ratio must fail here before it reaches a screenshot.
+    """
+    assert MINI_SIZE == MINI_HEIGHT, f"the rail tile must be square, got {MINI_SIZE}x{MINI_HEIGHT}"
+    assert HEADER_PICTURE_W * 160 == HEADER_PICTURE_H * 240, (
+        f"the header slot {HEADER_PICTURE_W}x{HEADER_PICTURE_H} is not the wide loop's 3:2")
+
+
+def test_a_rail_mini_asks_a_square_picture_slot(qtbot):
+    """The slot INSIDE the rail plate is square too - the plate's 8 px pads must not skew it."""
+    deck = _deck(qtbot, 2)
+    deck.open("t1")
+    qtbot.wait(20)
+    slot = deck.tile("t0").face_picture_rect()
+    assert slot.width() == slot.height() > 0, f"a rail mini's picture slot is {slot.getRect()}, not square"
+    assert slot.width() == scaled_px(MINI_SIZE) - 2 * scaled_px(FACE_PAD_X), (
+        f"the slot should be the plate's inner box, got {slot.getRect()}")
