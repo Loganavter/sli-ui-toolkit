@@ -53,3 +53,27 @@ def test_tab_bar_enter_required(qapp):
     bar._activate_focused()
     assert bar.currentIndex() == 1
     strip.hide()
+
+
+def test_the_focus_scroll_does_not_re_enter(qapp, monkeypatch):
+    """`_ensure_visible` scrolls ancestor panes; a scroll runs layout, layout can move focus, and that focus change
+    came back here - a loop that reached Python's recursion limit and aborted the press closing a flyout (measured
+    2026-12-07). Bringing a widget into view is idempotent, so the inner call has nothing to add."""
+    from PySide6.QtWidgets import QWidget
+
+    from sli_ui_toolkit.ui.managers import navigation_sections
+    from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
+
+    widget = QWidget()
+    seen: list = []
+    manager = NavigationManager.get_instance()
+
+    def re_entering_ensure_visible(target):
+        seen.append(target)
+        manager._scroll_focus_into_view(None, target)      # the focus change a scroll produces
+        manager._scroll_focus_into_view(None, target)
+
+    monkeypatch.setattr(navigation_sections, "_ensure_visible", re_entering_ensure_visible)
+    manager._scroll_focus_into_view(None, widget)
+    assert seen == [widget], f"one scroll per focus change, got {len(seen)}"
+    widget.deleteLater()

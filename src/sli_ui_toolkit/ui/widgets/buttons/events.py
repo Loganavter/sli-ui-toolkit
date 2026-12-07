@@ -30,8 +30,15 @@ def _button_focus_debug_enabled() -> bool:
 
 
 def _button_focus_debug(message: str, *args) -> None:
-    if _button_focus_debug_enabled():
-        logger.debug(message, *args)
+    # A diagnostic must never be able to break INPUT. This runs inside `focusInEvent`/`focusOutEvent`, i.e. on the
+    # stack of every press that moves focus; a read of the environment there is enough to surface an unrelated
+    # RecursionError as `SystemError: ... returned a result with an exception set`, which aborted the press and left a
+    # flyout unable to close (measured 2026-12-07).
+    try:
+        if _button_focus_debug_enabled():
+            logger.debug(message, *args)
+    except Exception:
+        pass
 
 import shiboken6 as sip
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
