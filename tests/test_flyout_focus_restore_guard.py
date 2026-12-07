@@ -124,3 +124,41 @@ def test_simple_options_hide_with_nothing_active_skips_activate(
 
 def test_base_flyout_module_still_exports_helper():
     assert BaseFlyout is not None
+
+
+def test_the_focus_guard_never_redirects_into_a_hidden_flyout(qapp):
+    """The guard redirects an outside FocusIn back to the flyout's target - but never into a flyout that is gone.
+
+    Measured 2026-12-07: a closing in-window context menu kept `_grab_focus_target` on a hidden row, so every FocusIn
+    elsewhere was "redirected" with `setFocus` on a hidden widget (a no-op), Qt delivered the next FocusIn, and the
+    guard fired again - a redirect loop that reached Python's recursion limit and surfaced as
+    `SystemError: <ComboBox._on_app_focus_changed> returned a result with an exception set`. The guard must also not
+    re-enter itself: the redirect moves focus, and that FocusIn lands right back in this filter.
+    """
+    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtWidgets import QWidget
+
+    from sli_ui_toolkit.ui.widgets.composite.base_flyout import BaseFlyout
+
+    host = QWidget()
+    host.resize(300, 200)
+    host.show()
+    outside = QWidget()
+    outside.resize(80, 40)
+    outside.show()
+    flyout = BaseFlyout(host)
+    hidden_target = QWidget(flyout)          # inside the flyout, never shown
+    flyout._focus_guard_installed = True
+    flyout._grab_focus_target = hidden_target
+    flyout._grab_focus_reason = Qt.FocusReason.OtherFocusReason
+    qapp.processEvents()
+
+    # A FocusIn for a widget OUTSIDE the (hidden) flyout: the guard must stand down, not fight it.
+    consumed = flyout.eventFilter(outside, QEvent(QEvent.Type.FocusIn))
+    assert consumed is False, "a guard with nothing to focus must not consume the FocusIn"
+    assert flyout._grab_focus_target is None, (
+        "and it forgets the dead target instead of redirecting into it forever")
+
+    flyout.deleteLater()
+    outside.deleteLater()
+    host.deleteLater()
