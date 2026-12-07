@@ -103,9 +103,10 @@ class BaseFlyout(
         # paths: outside click, outside wheel, app/window deactivate, and
         # anchor move/resize no longer hide them (see FlyoutManager._dismiss_passive
         # / _close_flyouts_with_moved_anchors). An explicit close_all() still
-        # closes them. Callers are expected to keep them positioned via
-        # reposition() (e.g. from the host's resize/move handlers) since the
-        # manager will not do it for them.
+        # closes them. On anchor move/resize the manager itself calls
+        # reposition() (FlyoutManager._close_flyouts_with_moved_anchors), so a
+        # host handler is optional: calling it from a host's own resize/move
+        # path is a harmless extra no-op call.
         self.pinned = pinned
 
         # Fade-in/fade-out state. Must exist before attach_in_window_widget()
