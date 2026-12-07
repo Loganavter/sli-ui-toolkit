@@ -4,7 +4,8 @@ Composable client-side window decorations: title bar zones, Button and flyout
 anchors, and a one-call `WindowChrome.install` helper for dialogs.
 
 The title bar is a **generic shell**: it hosts whatever leading-zone widget the
-host app injects. The toolkit ships `MenuStrip` for File/Help-style menus — the
+host app injects (`src/sli_ui_toolkit/ui/windows/custom_title_bar/widget.py:131`).
+The toolkit ships `MenuStrip` for File/Help-style menus — the
 host supplies the titles and the `ContextMenuEntry` models, the strip owns the
 triggers and opens each dropdown in the in-window surface under its trigger
 (see
@@ -34,8 +35,8 @@ from sli_ui_toolkit.widgets import MenuStrip
 ```python
 from sli_ui_toolkit import decorate_dialog
 
-bar = decorate_dialog(dialog, title="Export", show_close=True)
-bar.set_title("Updated title")
+bar = decorate_dialog(dialog, title="Export", show_close=True)  # src/sli_ui_toolkit/ui/windows/decorations.py:43
+bar.set_title("Updated title")  # src/sli_ui_toolkit/ui/windows/custom_title_bar/zones.py:258
 ```
 
 ### Main window (IDE-style shell)
@@ -78,23 +79,32 @@ something to host.
 | `trailing` | `set_trailing(widget)` | Extra controls before window buttons |
 | window controls | `window_controls()` | Min / max / close |
 
-Convenience helpers:
+All zone APIs live in
+`src/sli_ui_toolkit/ui/windows/custom_title_bar/zones.py:245`, `:255`, `:250`,
+`:147`; `window_controls()` returns a `WindowControlsHandle`
+(`src/sli_ui_toolkit/ui/windows/custom_title_bar/widget.py:228`).
+
+Convenience helpers (`src/sli_ui_toolkit/ui/windows/custom_title_bar/zones.py:284`,
+`:288`, `:147`, `:276`):
 
 - `add_button(button, zone="leading")`
 - `add_buttons(buttons, zone="leading")`
 - `set_icon(QIcon)` — leading app icon (transparent for drag)
 - `add_widget(widget, zone=...)`
 
-Title alignment: `set_title(text, align="center"|"leading")`.
+Title alignment: `set_title(text, align="center"|"leading")`
+(`src/sli_ui_toolkit/ui/windows/custom_title_bar/zones.py:258`, `:30`).
 
 Centered titles balance leading chrome (app controls/icon) against trailing
 chrome (window buttons). After `set_leading` / language rebuilds the bar
 schedules a deferred balance pass so measurement waits for the new leading
 widget's layout — syncing against a zero `sizeHint` would leave a stale left
-pad and shove the title off-center.
+pad and shove the title off-center
+(`src/sli_ui_toolkit/ui/windows/custom_title_bar/zones.py:245`, `:382`).
 
 Drag policy: window move starts only on non-interactive chrome. Buttons and
-widgets registered via `register_drag_exclusion` block drag.
+widgets registered via `register_drag_exclusion` block drag
+(`src/sli_ui_toolkit/ui/windows/custom_title_bar/drag.py:76`).
 
 ---
 
@@ -110,8 +120,13 @@ flyout = SimpleOptionsFlyout(parent_widget=main_window)
 btn.clicked.connect(lambda: flyout.show_aligned(btn, anchor_point="bottom-center"))
 ```
 
-Flyouts use the host window overlay (`attach_in_window_widget`). Active flyouts
-close when the attached window moves or resizes (via `FlyoutManager`).
+`CustomTitleBar.HEIGHT` is 36 design px
+(`src/sli_ui_toolkit/ui/windows/custom_title_bar/widget.py:53`). Flyouts use
+the host window overlay (`attach_in_window_widget` —
+`src/sli_ui_toolkit/ui/in_window_surface.py:11`). Active flyouts close when the
+attached window moves or resizes (via `FlyoutManager`'s anchor snapshot —
+`src/sli_ui_toolkit/ui/managers/flyout_manager.py:488`, `:613`); `pinned=True`
+flyouts reposition instead (`:619`).
 
 For a row of dropdown menus use `MenuStrip` (see
 [CONTEXT_MENU_API.md](CONTEXT_MENU_API.md#menustrip--title-bar-menu-triggers)):
@@ -142,34 +157,42 @@ chrome.set_background_token("Window")
 chrome.title_bar().set_title("New title")
 ```
 
-`decorate_dialog(...)` is a thin wrapper that builds a default title bar and
-calls `WindowChrome.install`. Theme changes refresh the rounded body automatically.
+`WindowChrome.install(window, *, config=None)` is idempotent and returns the
+existing chrome when one is already installed
+(`src/sli_ui_toolkit/ui/windows/window_chrome.py:71`); all `WindowChromeConfig`
+fields used above are declared at `window_chrome.py:28`. `decorate_dialog(...)`
+is a thin wrapper that builds a default title bar and calls
+`WindowChrome.install` (`src/sli_ui_toolkit/ui/windows/decorations.py:43`).
+Theme changes refresh the rounded body automatically (`window_chrome.py:288`).
 
 ---
 
 ## Presets
 
-| Preset | Layout |
-|--------|--------|
-| `TitleBarPresets.dialog(title)` | Center title, close only |
-| `TitleBarPresets.app_shell(title, leading=…)` | Leading app widget, center title, full window controls |
+| Preset | Layout | Code |
+|--------|--------|------|
+| `TitleBarPresets.dialog(title)` | Center title, close only | `src/sli_ui_toolkit/ui/windows/presets.py:14` |
+| `TitleBarPresets.app_shell(title, leading=…)` | Leading app widget, center title, full window controls | `src/sli_ui_toolkit/ui/windows/presets.py:33` |
 
 ---
 
 ## Theme tokens
 
-| Token | Role |
-|-------|------|
-| `titlebar.background` | Title bar fill |
-| `titlebar.text` | Title label |
-| `titlebar.menu.hover` | Menu trigger hover (via ghost Button) |
+| Token | Role | Code |
+|-------|------|------|
+| `titlebar.background` | Title bar fill | `src/sli_ui_toolkit/palettes.py:167`, `:319`; read at `src/sli_ui_toolkit/ui/windows/custom_title_bar/appearance.py:64` |
+| `titlebar.text` | Title label | `src/sli_ui_toolkit/palettes.py:168`, `:320`; read at `src/sli_ui_toolkit/ui/windows/custom_title_bar/zones.py:54` |
+| `titlebar.menu.hover` | Declared in both palettes (`src/sli_ui_toolkit/palettes.py:169`, `:321`) but **not read by the ghost trigger** — `MenuStrip` triggers use `menu.text`, and ghost Button hover is a fixed white/black overlay, not this token (`src/sli_ui_toolkit/ui/widgets/composite/menustrip/widget.py:400`, `src/sli_ui_toolkit/ui/widgets/buttons/variants.py:66`). |
 
-Fallback: `Window` / `WindowText` when titlebar tokens are absent.
+Fallback: `Window` / `WindowText` when titlebar tokens are absent
+(`src/sli_ui_toolkit/ui/windows/custom_title_bar/zones.py:34`, `:43`).
 
 `CustomTitleBar(..., bg_color=None, text_color=None)` overrides the
 background fill / title text color per-instance (`None`, the default,
-keeps the theme token above). Runtime setters: `set_background_color(color)`,
-`set_title_color(color)` — pass `None` to revert to the theme token.
+keeps the theme token above — `src/sli_ui_toolkit/ui/windows/custom_title_bar/widget.py:72`).
+Runtime setters: `set_background_color(color)`, `set_title_color(color)` —
+pass `None` to revert to the theme token
+(`src/sli_ui_toolkit/ui/windows/custom_title_bar/appearance.py:49`, `:54`).
 
 ```python
 bar = CustomTitleBar(title="Export", bg_color="#202020", text_color="#ffffff")
@@ -180,9 +203,13 @@ bar.set_background_color(None)  # back to the titlebar.background token
 
 ## Extending a minimal CustomTitleBar
 
-`CustomTitleBar(title=..., icons...)` works as a standalone title bar. Add
-leading controls later with `set_leading` or build the full shell via
-`TitleBarPresets.app_shell`.
+`CustomTitleBar(title=..., icons...)` works as a standalone title bar
+(`src/sli_ui_toolkit/ui/windows/custom_title_bar/widget.py:59`). Add
+leading controls later with `set_leading`
+(`src/sli_ui_toolkit/ui/windows/custom_title_bar/zones.py:245`) or build the
+full shell via `TitleBarPresets.app_shell`
+(`src/sli_ui_toolkit/ui/windows/presets.py:33`).
 
 Use `WindowChrome.install` when the window needs automatic `theme_changed`
-background refresh without app-side dialog theme wiring.
+background refresh without app-side dialog theme wiring
+(`src/sli_ui_toolkit/ui/windows/window_chrome.py:288`).

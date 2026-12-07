@@ -1,10 +1,15 @@
 # ContextMenu API
 
-`ContextMenu` is a theme-aware native `QMenu` for right-click commands. It is
-intended for app/domain context actions such as rename, duplicate, remove,
-properties, and submenus. Compared with flyouts (see
-[FLYOUT_SYSTEM.md](FLYOUT_SYSTEM.md)), it uses Qt's menu behavior for focus,
-keyboard navigation, submenus, and native popup lifecycle.
+`ContextMenu` is a theme-aware, custom-painted menu built on `BaseFlyout`, not
+a `QMenu` subclass (`src/sli_ui_toolkit/ui/widgets/composite/context_menu/menu.py:68`).
+It is intended for app/domain context actions such as rename, duplicate,
+remove, properties, and submenus. Like other flyouts it shares the manager's
+focus/overlay lifecycle, but it implements menu-specific behavior itself:
+arrow/Home/End/PageUp/PageDown navigation, first-letter type-ahead, submenus
+and a native-like popup lifecycle (`src/sli_ui_toolkit/ui/widgets/composite/context_menu/menu.py:576`,
+`:631`, `:678`; `src/sli_ui_toolkit/ui/widgets/composite/context_menu/submenu.py`).
+In its opt-in `surface="popup"` mode it becomes a frameless `Qt.Popup`
+toplevel (`src/sli_ui_toolkit/ui/popup_surface.py:23`).
 
 ```python
 from sli_ui_toolkit.widgets import ContextMenuBuilder
@@ -17,34 +22,39 @@ menu = (
     .action("remove", "Remove", danger=True)
     .build(parent, on_triggered=lambda action_id, data: ...)
 )
-menu.popup_at(global_pos)
+menu.popup_at(global_pos)   # src/sli_ui_toolkit/ui/widgets/composite/context_menu/menu.py:744
 ```
 
-`ContextMenuAction.defer_trigger: bool = False` — the context-menu equivalent
-of `Button(defer_click=DEFER_CLICK_AWAIT_RIPPLE)`. A row click normally hides
-the whole menu and invokes `on_triggered` synchronously, which for a row whose
-action opens a modal (`.exec()`) dialog means the row (and its own click
-ripple) is destroyed by the menu closing before the ripple gets to play at
-all. `defer_trigger=True` waits one ripple duration
-(`get_ripple_duration_ms()`) with the menu still open before hiding + firing.
+`ContextMenuAction.defer_trigger: bool = False`
+(`src/sli_ui_toolkit/ui/widgets/composite/context_menu/models.py:47`) — the
+context-menu equivalent of `Button(defer_click=DEFER_CLICK_AWAIT_RIPPLE)`. A
+row click normally hides the whole menu and invokes `on_triggered`
+synchronously (`src/sli_ui_toolkit/ui/widgets/composite/context_menu/menu.py:265`,
+`:267`), which for a row whose action opens a modal (`.exec()`) dialog means
+the row (and its own click ripple) is destroyed by the menu closing before the
+ripple gets to play at all. `defer_trigger=True` waits one ripple duration
+(`get_ripple_duration_ms()` — `src/sli_ui_toolkit/ui/widgets/composite/context_menu/menu.py:258`) with the menu still open before
+hiding + firing.
 
 **Public names:**
 
 | Name | Description |
 |------|-------------|
-| `ContextMenu` | `QMenu` subclass built from declarative entries. |
-| `ContextMenuAction` | Action item model: id, text, icon, enabled, checked, danger, shortcut, data, children, defer_trigger. |
-| `ContextMenuSeparator` | Separator model. |
-| `ContextMenuSection` | Group of entries with optional disabled title. |
-| `ContextMenuBuilder` | Chainable builder for common menus. |
-| `entries_from_labeled_data(items, current=..., checkable=...)` | Build picker entries from `[(label, data), ...]`; current row is highlighted (no check glyph). |
-| `entries_from_callbacks(items)` | Build command entries from `[(label, callback_or_data), ...]`. |
-| `popup_context_menu_for_anchor(parent, anchor, entries, ...)` | Anchor-aligned dropdown (replaces removed `Button.menu` / `DropdownMenu`). |
-| `show_context_menu(parent, global_pos, entries, on_triggered=...)` | Convenience function that builds and pops up a menu. |
+| `ContextMenu` | `BaseFlyout` subclass built from declarative entries (`src/sli_ui_toolkit/ui/widgets/composite/context_menu/menu.py:68`). |
+| `ContextMenuAction` | Dataclass: `action_id`, `text`, `icon`, `enabled`, `visible`, `checked`, `checkable`, `danger`, `shortcut`, `tooltip`, `data`, `children`, `defer_trigger`, `text_key`, `tooltip_key` (`src/sli_ui_toolkit/ui/widgets/composite/context_menu/models.py:27`). |
+| `ContextMenuSeparator` | Separator model (`src/sli_ui_toolkit/ui/widgets/composite/context_menu/models.py:63`). |
+| `ContextMenuSection` | Group of entries with optional title (`src/sli_ui_toolkit/ui/widgets/composite/context_menu/models.py:57`). |
+| `ContextMenuBuilder` | Chainable builder for common menus (`src/sli_ui_toolkit/ui/widgets/composite/context_menu/builders.py:21`). |
+| `entries_from_labeled_data(items, current=..., checkable=True, id_prefix="item")` | Build picker entries from `[(label, data), ...]`; `checkable=True` by default, so the current row is **checked** (a check glyph), not merely highlighted (`src/sli_ui_toolkit/ui/widgets/composite/context_menu/builders.py:84`). |
+| `entries_from_callbacks(items)` | Build command entries from `[(label, callback_or_data), ...]` (`src/sli_ui_toolkit/ui/widgets/composite/context_menu/builders.py:106`). |
+| `popup_context_menu_for_anchor(parent, anchor, entries, ...)` | Anchor-aligned dropdown (replaces removed `Button.menu` / `DropdownMenu`) (`src/sli_ui_toolkit/ui/widgets/composite/context_menu/builders.py:150`). |
+| `show_context_menu(parent, global_pos, entries, on_triggered=...)` | Convenience function that builds and pops up a menu (`src/sli_ui_toolkit/ui/widgets/composite/context_menu/builders.py:124`). |
 
 `configure_toolkit(context_menu_surface="in_window" | "popup")` sets the
 process-wide default rendering surface when a call site doesn't specify one
-explicitly — see [CONFIGURATION.md](CONFIGURATION.md).
+explicitly (`src/sli_ui_toolkit/config.py:31`, `:68`; consumed at
+`src/sli_ui_toolkit/ui/widgets/composite/context_menu/menu.py:128`) — see
+[CONFIGURATION.md](CONFIGURATION.md).
 
 **Popup mode and QRhiWidgets.** A `popup` menu is a real `Qt.Popup` top-level
 whose QWidget parent is the host's top-level window. In a window that also
@@ -54,9 +64,12 @@ Wayland/XWayland with NVIDIA: in-window translucent surfaces (toasts, flyouts)
 render opaque and existing QRhiWidgets slow down. The first popup menu opened
 in such a window logs one `logging` warning naming the `QRhiWidget` subclasses
 and the alternative; the menu still opens in the requested mode. Use
-`in_window` for menus in a window that owns QRhi surfaces. Recorded cases:
-BlinkTable `inv-2026-10-06-ql-rhi-menu-first`, REAL-Video-Enhancer commit
-`f471d71f` (its only `Qt.Popup` removed).
+`in_window` for menus in a window that owns QRhi surfaces. The warning is
+emitted at open time, once per process, by `warn_popup_mode_with_qrhi_widgets`
+(`src/sli_ui_toolkit/ui/popup_surface.py:29`, `:57`; called from
+`src/sli_ui_toolkit/ui/widgets/composite/context_menu/menu.py:176`). Recorded
+cases: BlinkTable `inv-2026-10-06-ql-rhi-menu-first`, REAL-Video-Enhancer
+commit `f471d71f` (its only `Qt.Popup` removed).
 
 ## MenuStrip — title-bar menu triggers
 
@@ -67,7 +80,7 @@ actions, shortcuts, disabled/danger rows, separators, sections and submenus all
 work without a second menu model.
 
 ```python
-from sli_ui_toolkit.widgets import ContextMenuAction, MenuStrip
+from sli_ui_toolkit.widgets import ContextMenuAction, ContextMenuSeparator, MenuStrip
 
 strip = MenuStrip(parent, surface="in_window")   # the default surface
 strip.add_menu("File", (
@@ -82,22 +95,27 @@ title_bar.set_leading(strip)
 navigation_manager.register(window, strip.navigation_section())
 ```
 
-| Method | Behaviour |
-|--------|-----------|
-| `MenuStrip(parent=None, *, surface="in_window", trigger_height=None)` | `surface` is passed to every dropdown (`"in_window"` or `"popup"`). |
-| `add_menu(title, entries, *, text_key=None, icon=None, tooltip="", enabled=True, on_triggered=None)` | One trigger + its entries. `text_key` wins over `title` and re-resolves on language change. |
-| `set_menus(menus)` | Replace all: `MenuStripMenu` items or `(title, entries)` pairs. |
-| `menu_titles()` / `menu_count()` | Trigger labels in strip order / trigger count. |
-| `reveal(action_id, *, pulse=True)` | Open the menu owning `action_id`, focus its row (pulsing it); returns that row, or `None` when the id is unknown or only inside a submenu. |
-| `close_menu()` / `current_menu()` | Close the dropdown / the visible `ContextMenu`, if any. |
-| `navigation_section(tag="menu-strip")` | A `ToolbarRowsSection` over the triggers for the host to register. Left/Right walk triggers, Down/Enter open, Esc closes. |
-| `clear()` | Drop every trigger. |
+| Method | Behaviour | Code |
+|--------|-----------|------|
+| `MenuStrip(parent=None, *, surface="in_window", trigger_height=None)` | `surface` is passed to every dropdown (`"in_window"` or `"popup"`). | `src/sli_ui_toolkit/ui/widgets/composite/menustrip/widget.py:139` |
+| `add_menu(title, entries, *, text_key=None, icon=None, tooltip="", enabled=True, on_triggered=None)` | One trigger + its entries. `text_key` wins over `title` and re-resolves on language change. | `src/sli_ui_toolkit/ui/widgets/composite/menustrip/widget.py:177` |
+| `set_menus(menus)` | Replace all: `MenuStripMenu` items or `(title, entries)` pairs. | `src/sli_ui_toolkit/ui/widgets/composite/menustrip/widget.py:200` |
+| `menu_titles()` / `menu_count()` | Trigger labels in strip order / trigger count. | `src/sli_ui_toolkit/ui/widgets/composite/menustrip/widget.py:234`, `:238` |
+| `reveal(action_id, *, pulse=True)` | Open the menu owning `action_id`, focus its row (pulsing it); returns that row, or `None` when the id is unknown or only inside a submenu. | `src/sli_ui_toolkit/ui/widgets/composite/menustrip/widget.py:278` |
+| `close_menu()` / `current_menu()` | Close the dropdown / the visible `ContextMenu`, if any. | `src/sli_ui_toolkit/ui/widgets/composite/menustrip/widget.py:243`, `:259` |
+| `navigation_section(tag="menu-strip")` | A `ToolbarRowsSection` over the triggers for the host to register. Left/Right walk triggers, Down/Enter open, Esc closes. | `src/sli_ui_toolkit/ui/widgets/composite/menustrip/widget.py:320` |
+| `clear()` | Drop every trigger. | `src/sli_ui_toolkit/ui/widgets/composite/menustrip/widget.py:219` |
 
-The strip never registers itself globally and never opens on hover. Only one
-dropdown is open at a time; clicking the same trigger again, Esc, or an outside
-click closes it (the last two via `ContextMenu`/`FlyoutManager`). Translatable
-hosts bind a translator as usual (`bind_translator` / `install_translator`) and
-menu titles plus keyed rows follow `language_changed`.
+The strip never registers itself globally and never opens on hover
+(`src/sli_ui_toolkit/ui/widgets/composite/menustrip/widget.py:12`, `:15`). Only
+one dropdown is open at a time; clicking the same trigger again, Esc, or an
+outside click closes it (the last two via `ContextMenu`/`FlyoutManager` —
+`src/sli_ui_toolkit/ui/widgets/composite/menustrip/widget.py:412`,
+`src/sli_ui_toolkit/ui/widgets/composite/context_menu/menu.py:578`).
+Translatable hosts bind a translator as usual (`bind_translator` /
+`install_translator`) and menu titles plus keyed rows follow `language_changed`
+(`src/sli_ui_toolkit/ui/widgets/composite/menustrip/widget.py:342`,
+`src/sli_ui_toolkit/ui/widgets/composite/context_menu/menu.py:198`).
 
 See also [WINDOW_CHROME_API.md](WINDOW_CHROME_API.md) for the title-bar zones a
 strip is normally placed in.
