@@ -333,7 +333,7 @@ setters for every widget below: **[INPUTS_API.md](INPUTS_API.md)**.
 | `ComboBox` / `ScrollableComboBox` | Custom-painted combo box family. |
 | `TimeLineEdit` | Compact toolkit-painted `HH:mm` input. |
 | `MinimalistScrollBar` / `OverlayScrollArea` | Thin/overlay-style scrollbars. |
-| `SurfaceScrollArea` | Scroll area painting its surface from a theme token (`dialog.background` default) — token fill or transparent mode; `content_inset` reproduces a stock `QScrollArea` frame. |
+| `SurfaceScrollArea` | Scroll area painting its surface from a theme token (`surface.background` default, `src/sli_ui_toolkit/ui/widgets/atomic/minimalist_scrollbar.py:1256`) — token fill or transparent mode; `content_inset` reproduces a stock `QScrollArea` frame. |
 | `SurfacePanel` | Container that paints a token background (`background_token`, optional `radius` and `border_token`) — the toolkit answer to a page's `QWidget{background-color}` rule, with no stylesheet involved. |
 | `LoadingSpinner` | Animated conical-gradient loading spinner. |
 | `ProgressBar` | Painted progress bar: determinate fill or an indeterminate moving chunk, `normal`/`success`/`error` states from tokens (`progress.track.background`, `progress.fill`/`success`/`error`, `progress.text` for the centred label), optional centred text; no stylesheet and no `QProgressBar` subclass. |
