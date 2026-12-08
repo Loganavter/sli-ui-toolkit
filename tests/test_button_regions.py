@@ -650,3 +650,32 @@ def test_a_region_with_its_own_path_is_painted_with_it(qtbot):
     assert centre.red() > 200 and centre.green() < 60, f"the path's centre is not painted: {centre.getRgb()}"
     assert not (corner.red() > 200 and corner.green() < 60), (
         f"the widget's corner is painted red: the region's own path was ignored ({corner.getRgb()})")
+
+
+def test_a_surface_card_paints_its_own_edge(qtbot, qapp):
+    """The main region keeps the widget's border even when it declares a path.
+
+    The fill clause ("a region that declares a shape is painted with it") was folded into the border test on
+    2026-12-02 (1441278), so every button whose `_main` region carries a path lost its edge: a `surface` card
+    painted as flat white on a white page, which reads as "the button has no border" (measured 2026-12-08).
+    """
+    from sli_ui_toolkit.theme import ThemeManager
+
+    tm = ThemeManager.get_instance()
+    tm.register_palettes(
+        {"button.dialog.default.background": "#ffffff", "button.dialog.default.border": "#c0c0c0",
+         "button.dialog.default.background.hover": "#f8f8f8", "surface.list": "#f0f0f0",
+         "dialog.text": "#111111"},
+        {"button.dialog.default.background": "#3c3c3c", "button.dialog.default.border": "#24ffffff",
+         "button.dialog.default.background.hover": "#4a4a4a", "surface.list": "#2a2a2a",
+         "dialog.text": "#dfdfdf"},
+    )
+    tm.set_theme("light", qapp)
+
+    button = _show(Button(text="Add", variant="surface"), qtbot)
+    button.resize(160, 32)
+    image = button.grab().toImage()
+    top = image.pixelColor(60, 0)
+    inner = image.pixelColor(60, 8)
+    assert (top.red(), top.green(), top.blue()) == (0xC0, 0xC0, 0xC0), "the card's top edge is its border token"
+    assert (inner.red(), inner.green(), inner.blue()) == (0xFF, 0xFF, 0xFF), "the fill stays the card background"
