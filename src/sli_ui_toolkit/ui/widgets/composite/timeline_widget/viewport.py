@@ -661,11 +661,19 @@ def commit_zoom(
     # the centre) at 0. ``update_fixed_width(widget, new_zoom)`` applies the
     # post-widen width without writing ``_zoom_level``; the QScrollArea's own
     # widget-resize filter updates the bar range synchronously, so the range
-    # read below is the real post-widen one. Bar signals stay blocked across
-    # widen + setValue: the range change must not re-enter ``host_scroll``
-    # (which would re-commit at the still-old zoom and shrink the width back).
-    if scrollbar is not None:
-        scrollbar.blockSignals(True)
+    # read below is the real post-widen one.
+    #
+    # The host bar's SIGNALS STAY LIVE here; only OUR ``host_scroll`` slot is
+    # suppressed for the duration (``_zoom_scroll_guard``). Blocking the bar's
+    # signals (the old body) also blocked Qt's own ``valueChanged`` slot, so
+    # the QScrollArea never moved the content widget: the bar value advanced
+    # while the widget stayed one commit behind, and every paint mixed the new
+    # value (``content_geometry``) with the old widget position — the sticky
+    # gutter and the strip slid one step right and snapped back on the next
+    # tick (measured 2026-12-08 on a 60-tick burst: ``widget.x()`` was one
+    # 105 px step behind ``-hbar.value()`` on 56 of 60 turns).
+    guard = getattr(widget, "_zoom_scroll_guard", 0)
+    widget._zoom_scroll_guard = int(guard) + 1
     sync_scroll = int(target)
     try:
         update_fixed_width(widget, new_zoom)
@@ -684,8 +692,7 @@ def commit_zoom(
         else:
             sync_scroll = int(target)
     finally:
-        if scrollbar is not None:
-            scrollbar.blockSignals(False)
+        widget._zoom_scroll_guard = int(guard)
     if _timeline_debug_enabled():
         gutter_debug(
             "tick=%s zoom-scroll source=%s scroll_old=%s target=%s clamped=%s",
