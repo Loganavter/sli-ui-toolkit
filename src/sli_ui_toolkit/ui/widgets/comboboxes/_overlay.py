@@ -370,6 +370,15 @@ class _DropdownOverlay(BaseFlyout):
             parent=None,
             overlay=self,
         )
+        # The row continues the FIELD's text, so it carries the field's DESIGN font: `_SlotContentLayer`
+        # paints with `paint_font(slot)`, which multiplies a widget's font by the UiScale — pass the already
+        # scaled `paint_font(owner)` and the slot scales it a second time (measured 2026-12-08: font height
+        # 65 where the field draws 33 at factor 2.0). A host that sizes its combo's text then got rows at the
+        # process UI font instead of the field's (23 px field over 20 px rows in the gallery's AI page).
+        try:
+            slot.setFont(self._owner.font())
+        except Exception:
+            pass
         slot.clicked.connect(lambda s=slot: self._on_slot_clicked(s))
         return slot
 

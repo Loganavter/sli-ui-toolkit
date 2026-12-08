@@ -139,6 +139,18 @@ class _SimpleRow(Button):
     def minimumSizeHint(self) -> QSize:
         return self.sizeHint()
 
+    def set_design_font(self, font) -> None:
+        """Take a new DESIGN-space font (the flyout's trigger font).
+
+        The label font is the scale-resolved form of this value, so a row built with the process UI font has to
+        re-resolve when its flyout adopts another trigger's font — otherwise an already-populated list keeps the
+        old size while the field it continues has moved (measured 2026-12-08: 23 px field over 20 px rows).
+        """
+        from sli_ui_toolkit.ui.managers.ui_font import pin_font_size
+
+        self._design_font = pin_font_size(type(self._design_font)(font))
+        self._apply_scale()
+
     def _apply_label_style(self):
         # Force the UI family without touching the size: the label font was
         # already scale-resolved once (rebase_font of the design font below),
