@@ -68,6 +68,7 @@ class _CanvasEventsApi:
     _document_mouse_press: Callable[..., None]
     _document_mouse_move: Callable[..., None]
     _document_mouse_release: Callable[..., None]
+    _document_hover_cursor: Callable[..., None]
     _document_key: Callable[..., bool]
     _rich_mouse_press: Callable[..., None]
     _rich_mouse_move: Callable[..., None]
@@ -277,7 +278,12 @@ class _CanvasEventsApi:
                 event.position().toPoint(),
             )
         if self._document_layout is not None:
-            self._document_mouse_move(event)
+            if event.buttons() & Qt.MouseButton.LeftButton:
+                self._document_mouse_move(event)
+            else:
+                # Hover is a move without a button: a link must show the hand and text the beam, or the pane
+                # promises nothing about what is clickable (reported 2026-12-08).
+                self._document_hover_cursor(event)
             QWidget.mouseMoveEvent(self, event)  # type: ignore[arg-type]
             return
         if not (event.buttons() & Qt.MouseButton.LeftButton):

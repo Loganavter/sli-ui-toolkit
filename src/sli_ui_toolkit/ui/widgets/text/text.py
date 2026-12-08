@@ -42,6 +42,7 @@ from sli_ui_toolkit.ui.widgets.helpers.marquee_text import (
     text_overflows,
 )
 from sli_ui_toolkit.ui.widgets.text.engine.canvas import TextCanvasCore
+from sli_ui_toolkit.ui.widgets.text.engine.selection import TextSelection
 from sli_ui_toolkit.ui.widgets.text.plain import (
     build_layout,
     hit_glyph,
@@ -236,6 +237,9 @@ class Text(QWidget):
         connect_ui_metrics(
             self, self._on_scale_changed, axes=frozenset({AXIS_FONT, AXIS_SCALE})
         )
+        #: The multi-click chain for the plain (non-engine) mode: the same core every other text surface uses, so the
+        #: platform's own double-click window decides what a word is - not a second counter with its own rule.
+        self._text_chain = TextSelection()
         if mode in _ENGINE_MODES:
             self._build_engine(mode, text, editable, resolve_asset)
         self._apply_style()
@@ -804,7 +808,13 @@ class Text(QWidget):
     def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         if self._selectable and event.button() == Qt.MouseButton.LeftButton:
             position = self._hit(event.position())
-            if event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+            count = self._text_chain.press_chain(event.position())
+            if count >= 3:
+                # A third click is the paragraph, as in a browser - the VISUAL line this label wraps to. The plain
+                # label had no chain at all before: its second click selected a word and a third re-selected the same
+                # word, so "the paragraph" was unreachable (measured 2026-12-08).
+                self._set_selection_range(*self._paragraph_bounds(position))
+            elif event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
                 self._extend_selection_to(position)
             else:
                 self._set_selection_range(position, position)
@@ -812,6 +822,15 @@ class Text(QWidget):
             event.accept()
             return
         super().mousePressEvent(event)
+
+    def _paragraph_bounds(self, position: int) -> tuple[int, int]:
+        """The visual line (the wrapped paragraph) that holds ``position``."""
+        rect = self.contentsRect()
+        layout = self._layout(rect.width())
+        line = layout.lineForTextPosition(max(0, min(position, len(self._display_text))))
+        if not line.isValid():
+            return position, position
+        return line.textStart(), line.textStart() + line.textLength
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         if self._dragging and self._selectable:

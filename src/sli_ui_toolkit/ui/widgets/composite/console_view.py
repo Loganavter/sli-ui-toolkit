@@ -83,6 +83,7 @@ from sli_ui_toolkit.ui.widgets.text.engine.layout.types import (
     TextFragment,
 )
 from sli_ui_toolkit.ui.widgets.text.engine.markdown import InlineKind
+from sli_ui_toolkit.ui.widgets.text.engine.selection import TextSelection
 from sli_ui_toolkit.ui.widgets.text.engine.text_index import (
     CharStyle,
     TextRole,
@@ -221,6 +222,12 @@ class ConsoleView(ContextMenuMixin, QWidget):
         self._sel_anchor: tuple[int, int] | None = None
         self._sel_cursor: tuple[int, int] | None = None
         self._dragging = False
+        #: The SHARED selection core: the multi-click chain (word/line), the platform drag threshold and the word
+        #: bounds are the ones the document canvas uses, so one gesture means one thing on every text surface.
+        #: Before this the console had no chain at all: a double-click reset the selection twice, a press was a drag
+        #: from its first pixel, and a caret click painted a selection (measured 2026-12-08).
+        self._selection = TextSelection()
+        self.setMouseTracking(True)
 
         self._bg_color = QColor("#000000")
         self._border_color = QColor("#000000")
@@ -631,24 +638,76 @@ class ConsoleView(ContextMenuMixin, QWidget):
         if event.button() != Qt.MouseButton.LeftButton:
             super().mousePressEvent(event)
             return
-        point = self._point_at(event.position().x(), event.position().y())
-        self._dragging = point is not None
-        self._sel_anchor = point
-        self._sel_cursor = point
-        self.update()
+        self._press_at(event.position())
         event.accept()
 
+    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        """A double-click is the SAME press path: the chain counts it to a word."""
+        if event.button() != Qt.MouseButton.LeftButton:
+            super().mouseDoubleClickEvent(event)
+            return
+        self._press_at(event.position())
+        event.accept()
+
+    def _press_at(self, position) -> None:
+        """Anchor the gesture: caret, word (2nd click) or whole line (3rd), from the shared chain."""
+        point = self._point_at(position.x(), position.y())
+        count = self._selection.press_chain(position)
+        self._selection.press_point = position
+        self._selection.dragged = False
+        self._dragging = point is not None
+        if point is None:
+            self._clear_selection()
+            self.update()
+            return
+        line = self._lines[point[0]].text if 0 <= point[0] < len(self._lines) else ""
+        if count >= 3 and line:
+            lo, hi = TextSelection.line_range(point, line)
+        elif count == 2 and line:
+            lo, hi = TextSelection.word_range(point, line)
+        else:
+            lo = hi = point
+        self._selection.anchor, self._selection.focus = lo, hi
+        self._sel_anchor, self._sel_cursor = lo, hi
+        self.update()
+
     def mouseMoveEvent(self, event: QMouseEvent) -> None:  # noqa: N802
-        if self._dragging and (event.buttons() & Qt.MouseButton.LeftButton):
-            point = self._point_at(event.position().x(), event.position().y())
+        position = event.position()
+        if self._selection.press_point is not None and (event.buttons() & Qt.MouseButton.LeftButton):
+            if not self._selection.dragged:
+                # The browser rule: inside the platform drag distance this is still a click, so no selection yet.
+                if not self._selection.should_drag(position):
+                    super().mouseMoveEvent(event)
+                    return
+                self._selection.dragged = True
+            point = self._point_at(position.x(), position.y())
             if point is not None:
+                self._selection.focus = point
                 self._sel_cursor = point
                 self.update()
+            super().mouseMoveEvent(event)
+            return
+        self._update_hover_cursor(position)
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        self._selection.end_gesture()
         self._dragging = False
         super().mouseReleaseEvent(event)
+
+    def _update_hover_cursor(self, position) -> None:
+        """An I-beam over the body, the arrow outside it: a console is text, not a link surface."""
+        shape = (Qt.CursorShape.IBeamCursor if self._over_body(position.y())
+                 else Qt.CursorShape.ArrowCursor)
+        if self.cursor().shape() != shape:
+            self.setCursor(shape)
+
+    def _over_body(self, y: float) -> bool:
+        self._ensure_layout()
+        if self._row_count <= 0:
+            return False
+        top = self._pad - self._vbar.value()
+        return top <= y <= top + self._row_count * self._row_height
 
     def build_context_menu(
         self,

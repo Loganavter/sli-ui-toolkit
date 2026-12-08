@@ -613,6 +613,26 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
                 sel.extend(offset)
                 self.update()
 
+    def _document_hover_cursor(self, event) -> None:
+        """The pointer's own answer in document mode: hand over a link or picture, I-beam over text, arrow elsewhere.
+
+        The document branch of `mouseMoveEvent` only ever ran the drag logic, so the cursor never changed on a rich
+        pane at all - a link looked exactly like the paragraph around it and like empty space (measured 2026-12-08:
+        the reported "links have no cursor" on both Home panes). `dark`/`light` do not matter here: it is a shape, not
+        a colour.
+        """
+        if self._document_layout is None:
+            return
+        pos = self._doc_layout_pos(event.position().toPoint())
+        if hit_test_link(self._document_layout, pos) or hit_test_pixmap(self._document_layout, pos):
+            shape = Qt.CursorShape.PointingHandCursor
+        elif self._doc_offset_at(event) is not None:
+            shape = Qt.CursorShape.IBeamCursor
+        else:
+            shape = Qt.CursorShape.ArrowCursor
+        if self.cursor().shape() != shape:
+            self.setCursor(shape)
+
     def _document_mouse_release(self, event) -> None:
         sel = self._doc_selection
         if sel.dragged:
