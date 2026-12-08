@@ -4,6 +4,22 @@
 
 ### Added
 
+- **`sli_ui_toolkit.devtools`: the two host-run UI audit tools, shared instead of copied.** `ui_diff` /
+  `ui_compare` compare two captured builds of one interface — a page-level pixel summary, and the verdict: a
+  per-widget table of geometry, text, state, visibility, icon presence, font size, painted colours and the share of
+  the widget's own pixels that differ — behind a per-page ratchet (`--baseline <json>`, host-supplied; a page with no
+  entry is judged at `--budget-page` and the run says which pages those were, and `--record-baseline` may only lower
+  an entry and refuses a page that would grow). `nav_probe` presses real keys from a surface's natural entry through
+  the `NavigationManager` graph and classifies every landing after quiescence (reachable / scrolled / off-window /
+  clipped / not-scrolled / hidden / disabled / occluded / focus-fight), so a keyboard defect names the key and the
+  path instead of a screenshot. They live here because both are written against the toolkit's own contracts — the
+  `nav_rows.accepts_keyboard_focus` predicate, the navigation manager's arrow routing, the painter's palette roles —
+  and every host that adopts the toolkit otherwise re-ports them; host data stays in the host: page tolerances
+  arrive as the `--baseline` JSON, page names and the navigation map as the host's own map/scenario modules. New
+  optional extra `devtools` (numpy + Pillow; `cv2` is used when the host already has it). Docstring sections
+  "what it proves / what it does not" are mirrored in `docs/dev/NAVIGATION.md` §19. Tests: `tests/devtools/`
+  (ratchet both directions, the fallback is announced, a refused recording leaves the table alone, a visible disabled
+  control is a finding, and the package carries no host strings).
 - **Text lists and context menus answer the keys a Qt user expects.** `TextListWidget` gains Home/End and
   PageUp/PageDown (a page is the rows that actually fit the viewport, measured at two heights) with the current row
   scrolled into view; `ContextMenu` gains Home/End, PageUp/PageDown and first-letter type-ahead (two identical

@@ -62,6 +62,15 @@ dev = [
     "PySide6-stubs>=6.7.3.0",
     "types-Markdown>=3.4",
 ]
+# Host-run audit tooling (``sli_ui_toolkit.devtools``): the UI diff needs an
+# image array (numpy) and a PNG loader (Pillow; ``cv2`` is used automatically
+# when the host already has it, and is not pulled in here). The keyboard probe
+# needs only Qt. Kept out of ``dependencies``: a runtime UI import must never
+# pay for a screenshot comparison.
+devtools = [
+    "numpy>=1.24",
+    "Pillow>=9",
+]
 
 [project.urls]
 Repository = "https://github.com/Loganavter/sli-ui-toolkit"

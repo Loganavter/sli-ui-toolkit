@@ -419,3 +419,35 @@ activation is Space/Return/Enter only, and arrival is never activation. The ring
 Discovery rule: `nav_rows.accepts_keyboard_focus(widget)` (`ui/managers/nav_rows.py:23`) — enabled, not explicitly hidden, and
 `focusPolicy() & TabFocus` — is the single predicate used by the row/auto/icon sections, click realign, the
 flyout's leaf filters and its own internal arrow walk. `ClickFocus` and `NoFocus` stay out of the arrow ring.
+
+## 19. The navigation probe: what it proves, and what it does not (2026-12-08)
+
+`sli_ui_toolkit.devtools.nav_probe` is the measurement half of the contracts above. A host supplies the declaration
+half (which surfaces exist, which containers are scrolling panes or traps, the state sweep that opens each surface)
+and calls `NavProbe(app, window, Qt, QTest)`; the probe presses real keys through the same
+`NavigationManager` graph the user walks, instead of seeding focus, so it measures the path in from outside.
+
+**What it proves** (what it does, not a promise):
+
+- reachability of every control it met, along a path built from real key presses starting at the surface's natural
+  entry, judged after quiescence (geometry and scroll values stable for two passes) rather than at a fixed instant;
+- the `no-trap` invariant over the containers it was given (`traps=`): a container the walk entered offers an
+  executable way out, and the exit edge is recorded;
+- a named outcome when a control is focused but not usable — outside the window, clipped by a pane that cannot
+  scroll, not scrolled by a pane that could, hidden, disabled, occluded, or focus stolen after the landing
+  (`OUTCOMES` in the module);
+- the edges it walked (key, source, landing, path), so a failure names the key and the path instead of a screenshot.
+
+**What it does not prove**:
+
+- that the action behind a reachable control does what a user expects — it judges arrival and placement, not intent;
+- that Tab order or shortcut bindings match the designer's intent (separate contracts: the §1-§5 tests here and
+  `tests/_nav_contract.py`);
+- that another platform, input method or window manager behaves the same — one walk runs in one environment, and
+  `environment()` records which;
+- that a control disabled by run-time data is disabled for the right reason — it reports the fact, not the cause;
+- anything about painting; that is `ui_compare` or a live screen check.
+
+**Coverage** (an estimate, not a measurement): running the probe is expected to cover on the order of 90 % of
+keyboard-control defects without a human in the loop (estimate, 2026-12-08), which removes most of the manual poking
+and leaves the intent-level cases to a human or a live screen check.
