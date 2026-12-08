@@ -406,7 +406,9 @@ def _bind_widget(
         state["connected"] = False
         try:
             events.language_changed.disconnect(_on_lang)
-        except (TypeError, RuntimeError):
+        except (TypeError, RuntimeError, SystemError):
+            # SystemError is what PySide6 raises when the slot ran during teardown and its exception is still set
+            # (measured 2026-12-08: `disconnect` then reads "... returned a result with an exception set").
             pass
 
     def _apply(lang: str) -> None:

@@ -443,8 +443,13 @@ class PathTooltip(QObject):
         self._show_timer.start(delay)
 
     def hide_tooltip(self):
-        self._hide_timer.stop()
-        self._show_timer.stop()
+        # The timers outlive the C++ side during interpreter shutdown: an eventFilter can still call this after Qt
+        # deleted the QTimer (measured 2026-12-08 on a leased display - the shutdown traceback buried the exit code of
+        # a run that had succeeded). `_is_alive` is the same guard the label and the host already go through.
+        if self._is_alive(self._hide_timer):
+            self._hide_timer.stop()
+        if self._is_alive(self._show_timer):
+            self._show_timer.stop()
         self._pending_pos = None
         self._pending_text = ""
         self._pending_delay_ms = 0

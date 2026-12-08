@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Fixed:** interpreter shutdown no longer crashes through the translation events. `_detach()` now also catches `SystemError` (what PySide6 raises when a slot ran during teardown and left the exception set), and `PathTooltip.hide_tooltip()` stops its timers only while they are alive. Measured on a leased display: a host script that had succeeded still exited 1 with a traceback from `_hide_timer.stop()` on a deleted `QTimer`.
+
 ### Added
 
 - **`sli_ui_toolkit.devtools`: the two host-run UI audit tools, shared instead of copied.** `ui_diff` /
