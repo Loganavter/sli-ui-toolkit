@@ -362,7 +362,15 @@ class BackgroundLayer(Layer):
             else:
                 _fill_outer(p, widget_rect, outer_radii)
 
-        if border_color is not None and not is_subregion:
+        # The border follows the WIDGET's edge, so the `_main` region keeps it even when that region declares its own
+        # path: the path clause above exists for the FILL (a region shape wins over its rect). Folding it into this
+        # test removed the edge from every button whose main region carries a path — the `surface` card lost its
+        # border outright on 2026-12-02 (1441278) and nothing noticed, because a white card on a white page is still
+        # "flat white", just without the edge that made it a card.
+        draws_border = border_color is not None and (
+            not is_subregion or ctx.region_id in (None, "_main")
+        )
+        if draws_border:
             p.setPen(QPen(border_color, pen_width))
             p.setBrush(Qt.BrushStyle.NoBrush)
             if path is not None:
