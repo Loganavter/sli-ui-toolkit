@@ -296,7 +296,29 @@ class SimpleOptionsFlyout(BaseFlyout):
         margins = self.content_layout.contentsMargins()
         return content_w + margins.left() + margins.right()
 
+    def _adopt_anchor_font(self, anchor: QWidget | None) -> None:
+        """Take the anchor's own design font for the rows (see `show_below`)."""
+        if not isinstance(anchor, QWidget):
+            return
+        # `pin_font_size`: a copied QFont carries an unresolved size, and Qt then merges the widget chain's
+        # stale size instead (the toolkit's font-resolution contract, tests/test_font_resolution_contract.py).
+        from sli_ui_toolkit.ui.managers.ui_font import pin_font_size
+
+        font = pin_font_size(QFont(anchor.font()))
+        if self._item_font_design is None or self._item_font_design != font:
+            self.set_row_font(font)
+            # Rows already in the list carry the previous design font; a list built before the flyout was
+            # anchored to this trigger must follow it too, not only the next populate.
+            for row in self._rows:
+                setter = getattr(row, "set_design_font", None)
+                if callable(setter):
+                    setter(self._item_font_design)
+
     def show_aligned(self, *args, **kwargs):
+        for candidate in (kwargs.get("anchor_widget"), args[0] if args else None):
+            if isinstance(candidate, QWidget):
+                self._adopt_anchor_font(candidate)
+                break
         # Re-fit after populate so BaseFlyout.adjustSize cannot keep a stale
         # oversized hint from an earlier open.
         self._update_size()
@@ -308,6 +330,9 @@ class SimpleOptionsFlyout(BaseFlyout):
     def show_below(self, anchor_widget: QWidget, exact_width_match: bool = True,
                    match_card_width: bool = False,
                    width_mode: Literal["anchor", "content"] = "anchor"):
+        # The rows continue the anchor's text: a host that sizes its trigger gets rows in the SAME design
+        # font, instead of the process UI font (`ui_font()`), which drifts apart at any custom size.
+        self._adopt_anchor_font(anchor_widget)
         """Show under ``anchor_widget``. ``exact_width_match`` matches the
         outer width to the anchor; ``match_card_width`` additionally excludes
         the shadow margins so the white card (not the halo) equals the

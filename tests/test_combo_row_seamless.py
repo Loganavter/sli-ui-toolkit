@@ -186,6 +186,48 @@ def test_hover_band_fills_the_whole_row(qtbot, factor, theme):
             host.close()
 
 
+# -------- rows continue the trigger's TEXT, not only its height --------
+
+
+@pytest.mark.parametrize("factor", FACTORS)
+def test_the_row_paints_in_the_triggers_font(qtbot, factor):
+    """A host that sizes its combo's text gets rows in the same size.
+
+    The row is painted by `_SlotContentLayer` with `paint_font(slot)`, which scales the SLOT's font. The slot
+    used to inherit the application font, so a combo whose field was sized by its host painted 23 px of text
+    over 20 px rows (measured 2026-12-08 in the gallery's AI page). The slot now carries the field's design
+    font, which keeps the two equal at any UiScale — the heights below are the painted contract.
+    """
+    from PySide6.QtGui import QFont
+
+    with _scale(factor):
+        app = QApplication.instance()
+        host = QWidget()
+        qtbot.addWidget(host)
+        host.resize(700, 800)
+        combo = ComboBox(parent=host)
+        sized = QFont(combo.font())
+        sized.setPixelSize(scaled_px(18))
+        combo.setFont(sized)
+        combo.resize(260, scaled_px(combo.BASE_HEIGHT))
+        combo.move(20, 120)
+        combo.addItems(["Original", "512 px", "1024 px"])
+        combo.setCurrentIndex(2)
+        host.show()
+        qtbot.waitExposed(host)
+        combo.showDropdown()
+        _settle(app)
+        try:
+            slot = combo.dropdown_row_widget(combo.currentIndex())
+            assert slot is not None
+            assert slot.font() == combo.font(), "the row carries the trigger's font"
+            assert QFontMetrics(paint_font(slot)).height() == QFontMetrics(paint_font(combo)).height(), (
+                "field and row must resolve the same text size"
+            )
+        finally:
+            host.close()
+
+
 # -------- the ring still nests in the taller cell --------
 
 
