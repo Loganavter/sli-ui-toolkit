@@ -436,3 +436,127 @@ def test_mixin_falls_through_when_the_widget_offers_no_entries(qtbot):
 
     assert getattr(widget, "_owned_context_menu", None) is None
     assert not event.isAccepted()
+
+# -- the layout cost of a warm pass, and the granularity of a live drag ------------------------------------------
+# Both are properties of the pass and of the gesture, not of a timing: a counter and a selection string, so a red run
+# says what broke. Measured 2026-12-08 (projects/sli-ui-toolkit/docs/dev/CONSOLE_APPEND_LAYOUT_CLIFF_2026-12-08.md):
+# above the 4096-row cache every append re-shaped the whole log (3.4 s at 50k), and a double-click drag extended by
+# characters.
+
+
+def _row_point(view, line_index: int, char_index: int):
+    """A widget point inside `char_index` of a source line. Row table entries are
+    `(top, height, start, end, layout)` where start/end are offsets into the JOINED text."""
+    from PySide6.QtCore import QPointF
+
+    absolute = view._line_offsets[line_index] + char_index
+    for top, height, start, end, layout in view._rows:
+        if start <= absolute < max(end, start + 1):
+            first = layout.lineAt(0)
+            # PySide6 returns `(x, cursorPos)` from `cursorToX`, not a bare float. A cursor x sits on a
+            # character BOUNDARY, so aim a pixel inside the glyph - otherwise `_point_at` answers the character
+            # before the one asked for (and on a space, the word range is empty).
+            # The body starts at the console's padding, and a cursor x sits on a character BOUNDARY: aim one
+            # pixel inside the glyph, in WIDGET coordinates (`hit_test_text_offset` takes the fragment's origin
+            # off the point).
+            x = float(first.cursorToX(absolute - start)[0]) + view._pad + 1.0
+            return QPointF(x, float(top) + float(first.ascent()) / 2.0)
+    raise AssertionError(f"line {line_index} char {char_index} (absolute {absolute}) is not laid out")
+
+
+def test_a_warm_pass_above_the_row_cache_cap_shapes_no_line_again(qtbot, monkeypatch):
+    """A pass with the SAME lines must not re-shape them, however long the log is.
+
+    Breaks it: the pre-fix `_ensure_layout`, whose only owner of prepared layouts was a dict it cleared WHOLE past
+    `_ROW_CACHE_LIMIT`, so every pass above 4 096 rows re-shaped the entire log (277 ms at 4 097 rows, 3.4 s at 50k).
+    """
+    from sli_ui_toolkit.ui.widgets.composite import console_view as module
+
+    calls = {"n": 0}
+    real = module.build_text_layout
+
+    def counting(*args, **kwargs):
+        calls["n"] += 1
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(module, "build_text_layout", counting)
+
+    view = _make_view(qtbot, width=420, height=400)
+    view.set_lines([ConsoleLine(f"line {i}: a log row long enough to be worth shaping") for i in range(5_000)])
+    view._ensure_layout()
+    view.grab()                       # the paint path lays out what it can see
+    calls["n"] = 0
+
+    view._mark_dirty()                # the same lines, the layout asked for again (a show, a same-size resize)
+    view._ensure_layout()
+
+    assert calls["n"] == 0, f"a warm pass re-shaped {calls['n']} lines across 5 000 rows"
+
+
+def test_appending_one_line_shapes_at_most_that_line(qtbot, monkeypatch):
+    """`append()` must cost the new line, not a pass over the log (it was 0.65 s at 10 000 rows)."""
+    from sli_ui_toolkit.ui.widgets.composite import console_view as module
+
+    calls = {"n": 0}
+    real = module.build_text_layout
+
+    def counting(*args, **kwargs):
+        calls["n"] += 1
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(module, "build_text_layout", counting)
+
+    view = _make_view(qtbot, width=420, height=400)
+    view.set_lines([ConsoleLine(f"row {i}: shaped once, then appended to") for i in range(10_000)])
+    view._ensure_layout()
+    calls["n"] = 0
+
+    view.append("the newest line")
+
+    assert calls["n"] <= 1, f"one append re-shaped {calls['n']} lines of a 10 000-row log"
+
+
+def test_a_double_click_drag_extends_by_whole_words(qtbot):
+    """After a double-click the drag grows WORD by WORD; a plain drag still selects characters.
+
+    Breaks it: the move handler that replaced a word press with a bare character point - measured `beta ga` for a drag
+    from `beta` onto `gamma`.
+    """
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+    from PySide6.QtWidgets import QApplication
+
+    view = _make_view(qtbot, width=600, height=120)
+    text = "alpha beta gamma delta epsilon"
+    view.append(text)
+    view._ensure_layout()
+    view.show()
+
+    def drag_to(point) -> None:
+        event = QMouseEvent(QMouseEvent.Type.MouseMove, QPointF(point),
+                            Qt.MouseButton.NoButton, Qt.MouseButton.LeftButton,
+                            Qt.KeyboardModifier.NoModifier)
+        QApplication.sendEvent(view, event)
+
+    beta = text.index("beta")
+    gamma = text.index("gamma")
+
+    # A real double click is a press and THEN a double-click event; the toolkit's chain counts the pair to a word.
+    point = _row_point(view, 0, beta).toPoint()
+    qtbot.mousePress(view, Qt.MouseButton.LeftButton, pos=point)
+    qtbot.mouseDClick(view, Qt.MouseButton.LeftButton, pos=point)
+    assert view.selected_text() == "beta", f"the double click did not select the word: {view.selected_text()!r}"
+
+    drag_to(_row_point(view, 0, gamma + 2))
+    assert view.selected_text() == "beta gamma", (
+        f"a double-click drag selected by characters: {view.selected_text()!r}")
+
+    # a plain drag still selects characters: same row, a fresh chain
+    view._selection.click_count = 0
+    view._selection._last_time = 0.0
+    view._clear_selection()
+    qtbot.mousePress(view, Qt.MouseButton.LeftButton, pos=_row_point(view, 0, beta).toPoint())
+    drag_to(_row_point(view, 0, beta + 3))
+    selected = view.selected_text()
+    assert selected and selected != "beta" and len(selected) < len("beta"), (
+        f"a plain drag must select characters, not whole words: {selected!r}")

@@ -99,9 +99,20 @@ _EDGE_FADE_HEIGHT = 24
 #: Alpha of the selection wash (the engine's document bodies use 80; the
 #: console shipped 90 and a log's low-contrast rows need it).
 _SELECTION_ALPHA = 90
-#: Bound on the prepared-line layouts. A trimmed log keeps the layouts of
-#: lines it no longer holds, so past this the cache is dropped whole.
+#: Bound on the line-layout LOOKUP dict. The prepared layouts themselves are
+#: owned by the row table (one per live source line, so memory is bounded by
+#: what is on screen); this dict only answers "have I shaped this exact line
+#: before" for a line that arrives new, and a trimmed log leaves keys of lines
+#: it no longer holds, so past this it is dropped whole. A pass no longer
+#: depends on it: see `_ensure_layout`.
 _ROW_CACHE_LIMIT = 4096
+
+#: A row's shaping key: `(text, ink rgba, bold, italic)`. Two lines with the
+#: same key are interchangeable, so a stored layout can be reused verbatim.
+RowKey = tuple[str, int, bool, bool]
+#: One row-table entry: the key that shaped it, the engine layout, its wrapped
+#: row count and its first-line ascent (the two scalars every pass reads).
+RowEntry = tuple[RowKey, QTextLayout, int, float]
 
 
 @dataclass(frozen=True)
@@ -193,6 +204,12 @@ class ConsoleView(ContextMenuMixin, QWidget):
         self._pad = scaled_px(_PADDING)
         self._scroll_reserve = scaled_px(MINIMAL_SCROLLBAR_WIDTH)
         self._layout_dirty = True
+        #: Bumped whenever `_lines` changes. A pass records the version its row
+        #: table was built from, so marking the layout dirty without changing
+        #: the lines (a show, a same-size resize) reuses the table instead of
+        #: rebuilding it - a rebuild is a pass over every row.
+        self._model_version = 0
+        self._rows_version: int | None = None
         self._plain_text_cache: str | None = None
         self._wrap_width: int | None = None
         # Every glyph is shaped and drawn by the text engine: one prepared
@@ -201,6 +218,12 @@ class ConsoleView(ContextMenuMixin, QWidget):
         # is the engine's own geometry table - paint and hit-testing build
         # `TextFragment`s from it on demand, no second painter exists here.
         self._rows: list[tuple[float, float, int, int, QTextLayout]] = []
+        #: Per row `(key, layout, wrapped rows, ascent)`, parallel to `_rows` -
+        #: the prepared layout together with what shaped it. The table is the
+        #: OWNER of the layouts: a pass reuses a row whose line did not change
+        #: instead of re-shaping it (a capped dict used to be the only owner,
+        #: and a pass above the cap re-shaped the whole log).
+        self._row_entries: list[RowEntry] = []
         self._frag_tops: list[float] = []
         self._line_offsets: list[int] = []
         self._row_count = 0
@@ -222,6 +245,15 @@ class ConsoleView(ContextMenuMixin, QWidget):
         self._sel_anchor: tuple[int, int] | None = None
         self._sel_cursor: tuple[int, int] | None = None
         self._dragging = False
+        #: Granularity of the live drag, armed by the press chain: a plain
+        #: press drags by character, a double-click by WORD, a triple-click by
+        #: LINE. The move used to overwrite a word/line press with a bare
+        #: character point, so a double-click drag left the word it started on
+        #: ("beta ga" for a drag from `beta` onto `gamma`, measured 2026-12-08).
+        self._drag_granularity = "char"
+        #: The word/line range the press anchored - the origin a word- or
+        #: line-wise drag grows from in both directions.
+        self._drag_anchor_bounds: tuple[tuple[int, int], tuple[int, int]] | None = None
         #: The SHARED selection core: the multi-click chain (word/line), the platform drag threshold and the word
         #: bounds are the ones the document canvas uses, so one gesture means one thing on every text surface.
         #: Before this the console had no chain at all: a double-click reset the selection twice, a press was a drag
@@ -281,9 +313,9 @@ class ConsoleView(ContextMenuMixin, QWidget):
         )
         self._plain_text_cache = None
         self._lines.append(line)
-        self._trim()
-        self._mark_dirty()
-        self._update_scroll_range()
+        self._lines_changed()
+        trimmed = self._trim()
+        self._grow_layout(1, trimmed)
         if following:
             self.scroll_to_bottom()
         self.update()
@@ -302,9 +334,9 @@ class ConsoleView(ContextMenuMixin, QWidget):
         self._plain_text_cache = None
         for text in texts:
             self._lines.append(ConsoleLine(text))
-        self._trim()
-        self._mark_dirty()
-        self._update_scroll_range()
+        self._lines_changed()
+        trimmed = self._trim()
+        self._grow_layout(len(texts), trimmed)
         if following:
             self.scroll_to_bottom()
         return len(texts)
@@ -321,9 +353,9 @@ class ConsoleView(ContextMenuMixin, QWidget):
         following = self._should_follow()
         self._plain_text_cache = None
         self._lines.extend(pending)
-        self._trim()
-        self._mark_dirty()
-        self._update_scroll_range()
+        self._lines_changed()
+        trimmed = self._trim()
+        self._grow_layout(len(pending), trimmed)
         if following:
             self.scroll_to_bottom()
         return len(pending)
@@ -338,6 +370,7 @@ class ConsoleView(ContextMenuMixin, QWidget):
         prev_value = self._vbar.value()
         self._plain_text_cache = None
         self._lines = list(lines)
+        self._lines_changed()
         self._trim()
         self._clear_selection()
         self._mark_dirty()
@@ -351,6 +384,7 @@ class ConsoleView(ContextMenuMixin, QWidget):
     def clear(self) -> None:
         self._plain_text_cache = None
         self._lines.clear()
+        self._lines_changed()
         self._clear_selection()
         self._mark_dirty()
         self._update_scroll_range()
@@ -360,7 +394,8 @@ class ConsoleView(ContextMenuMixin, QWidget):
     def set_max_lines(self, max_lines: int | None) -> None:
         """Cap the retained lines, trimming oldest first (``None`` = unbounded)."""
         self._max_lines = None if max_lines is None else max(0, int(max_lines))
-        self._trim()
+        if self._trim():
+            self._lines_changed()
         self._mark_dirty()
         self._update_scroll_range()
         self.update()
@@ -601,8 +636,14 @@ class ConsoleView(ContextMenuMixin, QWidget):
     def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802
         super().resizeEvent(event)
         was_bottom = self.is_at_bottom()
-        self._pad = scaled_px(_PADDING)
-        self._scroll_reserve = scaled_px(MINIMAL_SCROLLBAR_WIDTH)
+        pad = scaled_px(_PADDING)
+        reserve = scaled_px(MINIMAL_SCROLLBAR_WIDTH)
+        if pad != self._pad or reserve != self._scroll_reserve:
+            # Row tops are placed from `_pad`: a pad/scale change invalidates
+            # the table even when the content width happens to stay the same.
+            self._rows_version = None
+        self._pad = pad
+        self._scroll_reserve = reserve
         self._mark_dirty()
         self._update_scroll_range()
         if was_bottom:
@@ -656,6 +697,8 @@ class ConsoleView(ContextMenuMixin, QWidget):
         self._selection.press_point = position
         self._selection.dragged = False
         self._dragging = point is not None
+        self._drag_anchor_bounds = None
+        self._drag_granularity = "char"
         if point is None:
             self._clear_selection()
             self.update()
@@ -663,13 +706,47 @@ class ConsoleView(ContextMenuMixin, QWidget):
         line = self._lines[point[0]].text if 0 <= point[0] < len(self._lines) else ""
         if count >= 3 and line:
             lo, hi = TextSelection.line_range(point, line)
+            self._drag_granularity = "line"
         elif count == 2 and line:
             lo, hi = TextSelection.word_range(point, line)
+            self._drag_granularity = "word"
         else:
             lo = hi = point
+        self._drag_anchor_bounds = (lo, hi)
         self._selection.anchor, self._selection.focus = lo, hi
         self._sel_anchor, self._sel_cursor = lo, hi
         self.update()
+
+    def _extend_drag(self, point: tuple[int, int]) -> None:
+        """Extend the live drag by the granularity its press armed.
+
+        A double-click anchored a WORD and a triple-click a LINE; the move used
+        to replace that extent with a bare character point, so a word drag left
+        its word on the first move (`beta ga` for a drag from `beta` onto
+        `gamma`, measured 2026-12-08). The document surface keeps this rule in
+        `DocumentSelection._mode`; a console selects in (line, char)
+        coordinates, so it lives here.
+        """
+        if self._drag_granularity == "char" or self._drag_anchor_bounds is None:
+            self._selection.focus = point
+            self._sel_cursor = point
+            return
+        origin = self._drag_anchor_bounds
+        if self._drag_granularity == "word":
+            target = TextSelection.word_range(point, self._line_text(point[0]))
+        else:
+            target = TextSelection.line_range(point, self._line_text(point[0]))
+        # Both ranges are ordered, so their union is the min of the starts and
+        # the max of the ends - whichever side of the anchor the drag is on.
+        lo = min(origin[0], target[0])
+        hi = max(origin[1], target[1])
+        self._selection.anchor, self._selection.focus = lo, hi
+        self._sel_anchor, self._sel_cursor = lo, hi
+
+    def _line_text(self, index: int) -> str:
+        if 0 <= index < len(self._lines):
+            return self._lines[index].text
+        return ""
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         position = event.position()
@@ -682,8 +759,7 @@ class ConsoleView(ContextMenuMixin, QWidget):
                 self._selection.dragged = True
             point = self._point_at(position.x(), position.y())
             if point is not None:
-                self._selection.focus = point
-                self._sel_cursor = point
+                self._extend_drag(point)
                 self.update()
             super().mouseMoveEvent(event)
             return
@@ -894,6 +970,13 @@ class ConsoleView(ContextMenuMixin, QWidget):
         width = self._content_width()
         if not self._layout_dirty and width == self._wrap_width:
             return
+        if width == self._wrap_width and self._rows_version == self._model_version:
+            # Nothing the table depends on moved since it was built (same
+            # lines, same width, no cache reset): a "dirty" poke that changed
+            # nothing - a show, a same-size resize, a repaint request - must
+            # not rebuild a 50 000-row table.
+            self._layout_dirty = False
+            return
         fm = QFontMetrics(self._font)
         self._row_height = max(1, fm.lineSpacing())
         # A line's layout depends on (text, ink, emphasis, width): a log that grows by a few lines per tick then lays out
@@ -901,8 +984,11 @@ class ConsoleView(ContextMenuMixin, QWidget):
         if self._wrap_width != width:
             self._row_cache = {}
             self._span_cache = {}
+            self._row_entries = []
+            self._rows_version = None
             self._wrap_width = width
         rows: list[tuple[float, float, int, int, QTextLayout]] = []
+        entries: list[RowEntry] = []
         tops: list[float] = []
         offsets: list[int] = []
         row_height = float(self._row_height)
@@ -910,8 +996,45 @@ class ConsoleView(ContextMenuMixin, QWidget):
         y = float(self._pad)
         offset = 0
         rows_total = 0
-        for line in self._lines:
-            layout, line_rows, ascent = self._line_layout(line, width)
+        # The row table already owns one prepared layout per source line, so a pass compares it against the lines and
+        # re-shapes only what changed. An append adds a suffix to the lines and a trim keeps one, so the old table is
+        # aligned from its END; but a key carries the line's text, so a misaligned row can only cost a re-shape - it can
+        # never hand back a layout for other text. This is what removes the cliff: the dict alone was the owner, its
+        # 4096 cap was cleared whole, and every pass above it re-shaped the entire log (3.2 ms at 4096 rows, 277 ms at
+        # 4097, 3.4 s at 50 000 - measured 2026-12-08).
+        old_rows = self._rows
+        old_entries = self._row_entries
+        aligned = len(old_entries) == len(old_rows)
+        start = max(0, len(old_entries) - len(self._lines))
+        default_ink = self._text_ink
+        for index, line in enumerate(self._lines):
+            colour = line.color
+            if colour is not None and colour.isValid():
+                ink = colour.rgba()
+            else:
+                ink = default_ink
+            entry: RowEntry | None = None
+            if aligned:
+                source = start + index
+                if source < len(old_entries):
+                    candidate = old_entries[source]
+                    key = candidate[0]
+                    # Compare the fields, do not build a key tuple: a warm
+                    # pass touches every row, so one allocation per row is
+                    # the difference between 20 ms and 60 ms at 50 000.
+                    if (
+                        key[0] == line.text
+                        and key[1] == ink
+                        and key[2] == line.bold
+                        and key[3] == line.italic
+                    ):
+                        entry = candidate
+            if entry is None:
+                layout, line_rows, ascent = self._line_layout(line, width)
+                entry = ((line.text, ink, line.bold, line.italic), layout, line_rows, ascent)
+            else:
+                layout, line_rows, ascent = entry[1], entry[2], entry[3]
+            entries.append(entry)
             height = line_rows * row_height
             # The engine draws a layout from its top-left, so the layout's own
             # (fractional) ascent decides where the baseline lands. Shift the
@@ -925,11 +1048,80 @@ class ConsoleView(ContextMenuMixin, QWidget):
             offset += len(line.text) + 1
             rows_total += line_rows
         self._rows = rows
+        self._row_entries = entries
         self._frag_tops = tops
         self._line_offsets = offsets
         self._row_count = rows_total
         self._layout_dirty = False
+        self._rows_version = self._model_version
         self._update_scroll_range()
+
+    def _grow_layout(self, added: int, trimmed: int) -> None:
+        """Keep the row table in step with an append: extend its tail, or take a pass.
+
+        An append used to run the whole-log pass through `_update_scroll_range`
+        (0.65 s per line at 10k rows, 3.3 s at 50k), so a drag that met one
+        appended line per move paid it per move - the "selection is barely
+        alive" report (measured 2026-12-08). Only a trim forces the pass here;
+        it re-shapes nothing on its own (see `_ensure_layout`).
+        """
+        if trimmed or not self._extend_layout(added):
+            self._mark_dirty()
+        self._update_scroll_range()
+
+    def _extend_layout(self, added: int) -> bool:
+        """Lay out only the appended tail, in place; ``False`` means "take a pass".
+
+        The table must be valid for exactly the lines that were already there -
+        no pending invalidation, no width the log was not wrapped at, no trim -
+        and then each new line costs one row, not one pass.
+        """
+        if added <= 0 or self._layout_dirty:
+            return False
+        if self._rows_version is None or self._rows_version != self._model_version - 1:
+            return False
+        if not self._rows or self._wrap_width != self._content_width():
+            return False
+        if len(self._rows) != len(self._lines) - added:
+            return False
+        if len(self._row_entries) != len(self._rows):
+            return False
+        rows = self._rows
+        entries = self._row_entries
+        _top, height, _start, end, _layout = rows[-1]
+        # `_frag_tops` holds each row's exact top; the tuple's first field is
+        # the baseline anchor, not the top (see the pass above).
+        y = self._frag_tops[-1] + height
+        offset = end + 1
+        fm = QFontMetrics(self._font)
+        baseline = float(fm.ascent())
+        row_height = float(self._row_height)
+        width = int(self._wrap_width)
+        rows_total = self._row_count
+        for line in self._lines[len(self._lines) - added :]:
+            layout, line_rows, ascent = self._line_layout(line, width)
+            line_height = line_rows * row_height
+            rows.append(
+                (y + baseline - ascent, line_height, offset, offset + len(line.text), layout)
+            )
+            entries.append((self._line_key(line), layout, line_rows, ascent))
+            self._frag_tops.append(y)
+            self._line_offsets.append(offset)
+            y += line_height
+            offset += len(line.text) + 1
+            rows_total += line_rows
+        self._row_count = rows_total
+        self._rows_version = self._model_version
+        return True
+
+    def _line_key(self, line: ConsoleLine) -> RowKey:
+        """The shaping key of one source line: text, resolved ink, emphasis."""
+        ink = (
+            line.color.rgba()
+            if line.color is not None and line.color.isValid()
+            else self._text_ink
+        )
+        return (line.text, ink, line.bold, line.italic)
 
     def _line_layout(
         self, line: ConsoleLine, width: int
@@ -939,11 +1131,23 @@ class ConsoleView(ContextMenuMixin, QWidget):
         Returns ``(layout, wrapped rows, first-line ascent)`` - the two scalars
         are read on every layout pass and cost more than the lookup.
         """
-        ink = line.color if line.color is not None and line.color.isValid() else self._text_color
-        key = (line.text, ink.rgba(), line.bold, line.italic)
+        key = self._line_key(line)
         cached = self._row_cache.get(key)
         if cached is not None:
             return cached
+        entry = self._shape_line(line, width)
+        # A trimmed log keeps the cache keys of lines it no longer holds; drop
+        # the whole thing at the cap rather than evicting per entry.
+        if len(self._row_cache) >= _ROW_CACHE_LIMIT:
+            self._row_cache.clear()
+        self._row_cache[key] = entry
+        return entry
+
+    def _shape_line(
+        self, line: ConsoleLine, width: int
+    ) -> tuple[QTextLayout, int, float]:
+        """Shape one source line through the engine (no cache)."""
+        ink = line.color if line.color is not None and line.color.isValid() else self._text_color
         styles, roles = self._span_styles(len(line.text), line.bold, line.italic)
         layout, _links = build_text_layout(
             line.text,
@@ -964,13 +1168,7 @@ class ConsoleView(ContextMenuMixin, QWidget):
         first = layout.lineAt(0) if rows else None
         if first is not None and first.isValid():
             ascent = float(first.ascent())
-        entry = (layout, rows, ascent)
-        # A trimmed log keeps the cache keys of lines it no longer holds; drop
-        # the whole thing at the cap rather than evicting per entry.
-        if len(self._row_cache) >= _ROW_CACHE_LIMIT:
-            self._row_cache.clear()
-        self._row_cache[key] = entry
-        return entry
+        return (layout, rows, ascent)
 
     def _span_styles(self, length: int, bold: bool, italic: bool) -> tuple[tuple, tuple]:
         """Per-character style runs for a uniformly styled line (cached by shape)."""
@@ -1103,17 +1301,35 @@ class ConsoleView(ContextMenuMixin, QWidget):
 
     # -- helpers ------------------------------------------------------------
 
-    def _trim(self) -> None:
+    def _lines_changed(self) -> None:
+        """The line model changed: the row table no longer describes `_lines`."""
+        self._model_version += 1
+
+    def _trim(self) -> int:
+        """Drop the oldest lines past ``max_lines``; returns how many were dropped.
+
+        The row table is NOT touched here: a dropped line shifts every
+        following row's offset, so the mutation paths that can trim fall back
+        to a layout pass, which reuses every unchanged row's layout (see
+        `_grow_layout`).
+        """
         if self._max_lines is None:
-            return
-        if len(self._lines) > self._max_lines:
-            self._lines = self._lines[-self._max_lines :] if self._max_lines > 0 else []
-            self._clear_selection()
+            return 0
+        excess = len(self._lines) - self._max_lines
+        if excess <= 0:
+            return 0
+        self._lines = self._lines[excess:] if self._max_lines > 0 else []
+        self._clear_selection()
+        return excess
 
     def _reset_layout_cache(self) -> None:
         """Drop the engine layouts - their face, ink or width is about to change."""
         self._row_cache = {}
         self._span_cache = {}
+        # The row table owns prepared layouts too: a face/ink change must drop
+        # them as well, or the next pass would reuse a layout from the old one.
+        self._row_entries = []
+        self._rows_version = None
         self._mark_dirty()
 
     def _refresh_theme(self) -> None:
@@ -1125,6 +1341,9 @@ class ConsoleView(ContextMenuMixin, QWidget):
             self._bg_color = QColor(self.palette().base().color())
             self._border_color = QColor(self.palette().mid().color())
             self._text_color = QColor(self.palette().text().color())
+        # The default ink as an int: a layout pass resolves it once per row and
+        # `QColor.rgba()` is a bound-method call into C++.
+        self._text_ink = self._text_color.rgba()
 
     def _on_theme_changed(self, *_args) -> None:
         self._refresh_theme()
