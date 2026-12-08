@@ -299,6 +299,14 @@
 
 ### Fixed
 
+- **An in-window context menu over a text surface shows the arrow, not the text I-beam.** With no host overlay
+  layer the menu is parented to the widget that was right-clicked, so its panel, rows and submenus inherited that
+  widget's cursor — a `Text` surface correctly sets the I-beam for its own content and the open menu showed it too.
+  `ContextMenu` now states `Qt.CursorShape.ArrowCursor` on its own shell for the in-window surface (submenus run the
+  same constructor), children inherit it, the host cursor is left untouched, and a popup-surface menu is unchanged
+  (the platform owns its window cursor). Tests: `tests/test_context_menu.py::test_in_window_menu_states_arrow_cursor_over_a_text_host`,
+  `tests/test_context_menu.py::test_popup_menu_leaves_its_cursor_to_the_platform`.
+
 - **An open deck card's composite row is one keyboard row.** `TileDeck.nav_rows()` returned the open card's
   focusable leaves as a FLAT list sorted by global (y, x), bypassing `group_visual_rows`: a side-by-side pair built
   in one `QHBoxLayout` became two vertical keyboard rows (measured 2026-12-05: a bare deck with one pair answered
