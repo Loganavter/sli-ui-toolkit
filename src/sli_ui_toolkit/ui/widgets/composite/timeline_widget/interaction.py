@@ -829,6 +829,13 @@ def host_scroll(widget, *args) -> None:
     is no view to commit. A range shrink that clamps the value still reaches
     us as a ``valueChanged`` step, which is a real scroll and commits below.
     """
+    if getattr(widget, "_zoom_scroll_guard", 0):
+        # A zoom commit is moving the bar itself: Qt's own scroll handler has
+        # already moved the content widget, and re-committing the view here
+        # would commit the still-old zoom and shrink the width back (the
+        # reason the bar's signals used to be blocked outright — which also
+        # stopped Qt from scrolling the widget at all).
+        return
     try:
         sa = timeline_viewport.get_scroll_area(widget)
         cur_x = int(sa.horizontalScrollBar().value()) if sa is not None and sa.horizontalScrollBar() is not None else 0
