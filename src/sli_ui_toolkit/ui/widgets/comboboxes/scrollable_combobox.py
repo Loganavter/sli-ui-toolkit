@@ -11,10 +11,9 @@ from PySide6.QtGui import QColor, QFont, QFontMetrics, QPen, QPolygon
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from sli_ui_toolkit.ui.widgets.buttons import Button
-from sli_ui_toolkit.ui.widgets.buttons.layers import (
-    BackgroundLayer,
-    RippleLayer,
-)
+from sli_ui_toolkit.ui.widgets.buttons.layers import RippleLayer
+
+from ._layers import _ComboFieldBgLayer
 from sli_ui_toolkit.ui.widgets.buttons.layers._base import Layer
 from sli_ui_toolkit.ui.widgets.buttons.state import ButtonState
 
@@ -76,19 +75,30 @@ class ScrollableComboBox(Button):
     inspect_spec: ClassVar[InspectSpec]
     widget_descriptor: ClassVar["WidgetDescriptor"]
 
+    #: The field hairline, the same value `ComboBox` states — `_ComboFieldBgLayer` reads it from the widget it
+    #: paints, so a field painted by that layer must name it.
+    FIELD_BORDER_WIDTH = 1.0
+
     currentIndexChanged = Signal(int)
     wheelScrolledToIndex = Signal(int)
 
     def __init__(self, parent=None, *, wheel_requires_focus: bool = False):
         super().__init__(
             text="",
-            variant="surface",
             size=(0, 33),
             corner_radius=6,
             wheel_requires_focus=wheel_requires_focus,
-            layers=[BackgroundLayer(), RippleLayer(), _ComboContentLayer()],
+            # An input field is painted as a FIELD: the input family's plate and hairline (`input.background`,
+            # `input.border.thin`, and their `.disabled` pair). It used to take the `surface` variant — the dialog
+            # CARD plate — which made a field share a colour with every `variant="surface"` button, so a host could
+            # not make one visible without painting the other (measured 2026-12-08: a host's attempt to give its
+            # buttons a plate turned every field grey). `ComboBox` already paints itself this way.
+            layers=[_ComboFieldBgLayer(), RippleLayer(), _ComboContentLayer()],
             parent=parent,
         )
+        # This combo opens an overlay instead of expanding in place; the field layer reads the flag on every
+        # paint (it paints the pressed plate for an open field), so it must exist.
+        self._expanded = False
         self._current_index = -1
         self._count = 0
         self._text = ""
