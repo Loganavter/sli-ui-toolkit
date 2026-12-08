@@ -54,15 +54,10 @@ def default_resolve_bg(prefix: str) -> BackgroundResolver:
         if ButtonState.HOVERED in states:
             return QColor(tm.get_color(f"{prefix}.background.hover"))
 
-        # Same rule as ``resolve_background_layers``: the toggle family's own idle key first, the shared surface
-        # only as its fallback (a palette that predates the key still resolves it through the layered defaults).
-        if prefix == "button.toggle":
-            family_idle = tm.try_get_color(f"{prefix}.background.normal")
-            normal_key = (
-                f"{prefix}.background.normal" if family_idle is not None else "surface.list"
-            )
-        else:
-            normal_key = f"{prefix}.background"
+        normal_key = (
+            "surface.list" if prefix == "button.toggle"
+            else f"{prefix}.background"
+        )
         return QColor(tm.get_color(normal_key))
 
     return _resolve
@@ -122,25 +117,12 @@ def resolve_background_layers(spec: VariantSpec, states: StateSet, tm: ThemeMana
         disabled = tm.try_get_color(f"{prefix}.background.disabled")
         if disabled is not None:
             return [QColor(disabled)]
-        # A family that names no disabled plate keeps its own idle one before the shared surface.
-        family_idle = tm.try_get_color(f"{prefix}.background.normal")
-        return [QColor(family_idle) if family_idle is not None else QColor(tm.get_color("surface.list"))]
+        return [QColor(tm.get_color("surface.list"))]
 
-    if prefix == "button.toggle":
-        # The FAMILY's own idle key first: a host that styles its buttons must keep its plate. `surface.list` is
-        # only the fallback for a palette that predates the key, and the shipped Fluent palettes make the two
-        # equal, so a host that names neither sees exactly what it saw before.
-        #
-        # The alias removal on 2026-09-06 moved this painter from `button.toggle.background.normal` to
-        # `surface.list` outright. That silently turned the host's own button plate into a dead key: the app's
-        # palette says #e1e1e1 for a button and #f0f0f0 for a list surface, so every idle toolbar button started
-        # painting the LIST colour — a ghost plate on a white page (measured 2026-12-08: 240/255 against 255).
-        family_idle = tm.try_get_color(f"{prefix}.background.normal")
-        normal_key = (
-            f"{prefix}.background.normal" if family_idle is not None else "surface.list"
-        )
-    else:
-        normal_key = f"{prefix}.background"
+    normal_key = (
+        "surface.list" if prefix == "button.toggle"
+        else f"{prefix}.background"
+    )
     layers = [QColor(tm.get_color(normal_key))]
 
     if ButtonState.PRESSED in states:

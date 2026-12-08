@@ -120,7 +120,7 @@ def test_capture_real_tokens_unaffected(qapp):
     """Hidden-ness alone suppresses nothing when the repaint records keys."""
     button = Button(text="x")  # not shown; offscreen grab still repaints
     fields = capture_tokens(button, _theme(qapp))
-    assert {f.name for f in fields} >= {"button.toggle.background.normal", "dialog.text"}
+    assert {f.name for f in fields} >= {"surface.list", "dialog.text"}
     assert not any(f.meta.get(CAPTURE_LIMITATION_META) for f in fields)
 
 
