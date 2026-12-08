@@ -560,3 +560,151 @@ def test_a_double_click_drag_extends_by_whole_words(qtbot):
     selected = view.selected_text()
     assert selected and selected != "beta" and len(selected) < len("beta"), (
         f"a plain drag must select characters, not whole words: {selected!r}")
+
+
+# -- the SPAN axis of a selection ----------------------------------------------------------------------------------
+# PR #166 removed a cost proportional to the number of ROWS. A selection's own cost was a second axis: measured
+# 2026-12-08, the drag handler (0.05 ms) and a paint pass (1.5 ms) are flat from a 1-row to a 50 000-row selection,
+# and the only path that grew with the span was the joined selection text (0.21 ms per 1 000 selected rows - 10.5 ms
+# at 50 000), which the right-click menu built just to decide whether Copy is enabled. These pins are counters, not
+# timings: what must not regress is the SHAPE of the work, not a millisecond on a given machine.
+
+
+def _set_span(view, start: tuple[int, int], end: tuple[int, int]) -> None:
+    view._sel_anchor, view._sel_cursor = start, end
+
+
+def test_the_right_click_menu_over_a_long_selection_joins_no_text(qtbot, monkeypatch):
+    """The menu's Copy row asks "is anything selected", not for the text.
+
+    Breaks it: the pre-fix builder's `enabled=bool(view.selected_text())`, which joined every selected row on every
+    right-click (10.5 ms over a 50 000-row selection, measured 2026-12-08).
+    """
+    view = _make_view(qtbot)
+    view.set_lines(
+        [ConsoleLine(f"row {i}: a log line long enough to be worth shaping") for i in range(10_000)]
+    )
+    view._ensure_layout()
+    _set_span(view, (0, 0), (9_999, len(view.lines()[-1].text)))
+
+    calls = {"n": 0}
+    real = view.selected_text
+
+    def counting() -> str:
+        calls["n"] += 1
+        return real()
+
+    monkeypatch.setattr(view, "selected_text", counting)
+    entries, _on_triggered = view.build_context_menu()
+
+    assert calls["n"] == 0, f"the menu builder joined the selected text {calls['n']} time(s)"
+    copy_row = next(e for e in entries if e.action_id == CONSOLE_COPY_ACTION_ID)
+    assert copy_row.enabled is True
+
+
+def test_a_long_selection_slices_the_boundary_lines_only(qtbot):
+    """`selected_text` slices two lines and joins the middle whole, never clamping row by row.
+
+    Breaks it: the pre-fix per-line loop, whose `max`/`min` pair and slice ran once per selected row - 2 000 slices
+    for a 2 000-row selection, and the 10.0 ms (vs 2.2 ms) join at 50 000 rows measured 2026-12-08.
+    """
+
+    class _CountingStr(str):
+        slices = 0
+
+        def __getitem__(self, key):
+            type(self).slices += 1
+            return super().__getitem__(key)
+
+    view = _make_view(qtbot)
+    lines = [ConsoleLine(_CountingStr(f"row {i}: a log line long enough to be worth shaping")) for i in range(2_000)]
+    view.set_lines(lines)
+    view._ensure_layout()
+    _set_span(view, (0, 0), (1_999, len(lines[-1].text)))
+
+    _CountingStr.slices = 0
+    text = view.selected_text()
+
+    assert _CountingStr.slices <= 2, f"selected_text sliced {_CountingStr.slices} rows of a 2 000-row selection"
+    assert text == "\n".join(line.text for line in lines)
+
+
+def test_a_ten_thousand_row_selection_paints_the_visible_band_only(qtbot):
+    """A paint pass materialises fragments for the viewport, not for the selection's span.
+
+    This is the property a span-proportional paint would break; it holds today (`_visible_body` bisects the row tops)
+    and the pin keeps it that way.
+    """
+    view = _make_view(qtbot, width=600, height=400)
+    view.set_lines(
+        [ConsoleLine(f"row {i}: a log line long enough to be worth shaping") for i in range(10_000)]
+    )
+    view._ensure_layout()
+    _set_span(view, (0, 0), (9_999, len(view.lines()[-1].text)))
+
+    body = view._visible_body(0, view.height())
+
+    assert 0 < len(body.text_fragments) <= 40, (
+        f"a 10 000-row selection built {len(body.text_fragments)} fragments for a 400 px viewport")
+    start, end = view._selection_globals()
+    assert start == view._line_offsets[0]
+    assert end == view._line_offsets[-1] + len(view.lines()[-1].text)
+
+
+def test_the_selection_text_and_geometry_follow_the_plain_rule_in_both_directions(qtbot):
+    """Forward, backward and across a line boundary: same text and same two global offsets.
+
+    The console keeps its selection in (line, char) coordinates, so a drag that runs backwards must normalize to the
+    same range the wash and the clipboard use.
+    """
+    view = _make_view(qtbot, width=600, height=200)
+    view.append("alpha beta")
+    view.append("gamma delta")
+    view.append("epsilon")
+    view._ensure_layout()
+
+    def geometry() -> tuple[int, int]:
+        start, end = view._selection_globals()
+        assert start is not None and end is not None
+        return start, end
+
+    # forward, inside one line
+    _set_span(view, (0, 6), (0, 10))
+    assert view.selected_text() == "beta"
+    assert geometry() == (view._line_offsets[0] + 6, view._line_offsets[0] + 10)
+
+    # backward, inside the same line: the same text, the same range
+    _set_span(view, (0, 10), (0, 6))
+    assert view.selected_text() == "beta"
+    assert geometry() == (view._line_offsets[0] + 6, view._line_offsets[0] + 10)
+
+    # forward across a line boundary
+    _set_span(view, (0, 6), (1, 5))
+    assert view.selected_text() == "beta\ngamma"
+    assert geometry() == (view._line_offsets[0] + 6, view._line_offsets[1] + 5)
+
+    # backward across the same boundary
+    _set_span(view, (1, 5), (0, 6))
+    assert view.selected_text() == "beta\ngamma"
+    assert geometry() == (view._line_offsets[0] + 6, view._line_offsets[1] + 5)
+
+
+def test_has_selection_agrees_with_the_selected_text(qtbot):
+    """`has_selection` is the O(1) spelling of `bool(selected_text())`, including the empty edges."""
+    view = _make_view(qtbot)
+    view.append("alpha")
+    view.append("")
+
+    assert view.has_selection() is False            # nothing anchored
+    _set_span(view, (0, 2), (0, 2))
+    assert view.has_selection() is False            # a caret, not a selection
+    assert bool(view.selected_text()) is False
+    _set_span(view, (0, 2), (0, 3))
+    assert view.has_selection() is True             # one character
+    assert bool(view.selected_text()) is True
+    _set_span(view, (0, 5), (1, 0))
+    assert view.has_selection() is True             # the separator is text
+    assert view.selected_text() == "\n"
+    _set_span(view, (1, 0), (1, 0))
+    assert view.has_selection() is False            # an empty line, a caret
+    assert bool(view.selected_text()) is False
