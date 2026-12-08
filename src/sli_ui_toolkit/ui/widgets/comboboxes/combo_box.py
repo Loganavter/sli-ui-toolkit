@@ -1082,6 +1082,15 @@ class ComboBox(Button):
         finally:
             self._press_toggled = False
 
+    def is_editing(self) -> bool:
+        """The value-edit contract (NAVIGATION.md §1.1): arrows belong to the widget while its list is OPEN.
+
+        A closed combo carried no gate, so it took Down for itself and a keyboard walk through the panel stopped on it -
+        the card could not be traversed top to bottom (measured 2026-12-04: Down from the Upscale model combo did not
+        move for thirteen presses). Closed, the arrows must navigate past it.
+        """
+        return bool(getattr(self, "_expanded", False))
+
     def keyPressEvent(self, event):
         if self._expanded and event.key() not in (
             Qt.Key.Key_Control,

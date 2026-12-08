@@ -9,7 +9,8 @@ handling, or a new navigable page/toolbar.
 `NavigationManager` installs an event filter on `QApplication` and owns
 arrow-key consumption on it **exclusively** — no other event filter or
 `keyPressEvent` override may consume arrow keys; they must let events
-propagate to the manager (see the class docstring's stated contract).
+propagate to the manager (`ui/managers/navigation_manager.py:145`, contract at
+`:152`).
 
 Concretely, for any widget with its own `keyPressEvent` override:
 
@@ -53,7 +54,8 @@ the user enters it, arrows navigate the ring.
   its groove border + thumb ring to the accent while editing; it does not
   invent a new look).
 - The gate lives in the sections/flyout, not the control:
-  `navigation_sections.arrow_gate_open(widget)` returns `False` while a
+  `navigation_sections.arrow_gate_open(widget)` (`navigation_sections.py:132`)
+  returns `False` while a
   control with `is_editing()` reports not-editing, so
   `ToolbarRowsSection`/`AutoNavigationSection` and the flyout's
   `_FlyoutNavigationSection` keep the arrow for ring navigation. A control
@@ -86,6 +88,21 @@ the user enters it, arrows navigate the ring.
   them. Any value control must declare one of the two shapes (§1.1's edit mode
   or this typed-field one) and register it in
   `tests/value_controls_allowlist.py`.
+
+**The step gutter is a sub-target of the typed field, not a stop.** The ▲/▼
+gutter on `SpinBox`/`Stepper`/`TimeLineEdit` must be reachable by going
+**Right** (owner, 2026-12-04: "на стрелки должно быть возможным попасть только
+если направиться направо, а не вниз-вверх"). A control names such a region
+with `nav_sub_targets()` returning a `NavSubTarget`; the row sections insert it
+next to the control in the control's own row, so Right at the caret edge enters
+it, Up/Down there step through the control's own `_step`, and Left returns to
+the field (a further Left at the caret edge leaves the control as usual). The
+region is **not** a `QWidget` focus stop: the arrows stay `NoFocus`,
+`nav_rows()` still answers one row, and Qt focus never leaves the field — the
+owner answers the arrows through `nav_sub_target_handles_key(key)`.
+`tests/test_step_gutter_right_entry.py` is the worked example; Up/Down from the
+field still leave the whole control, and a mouse press does not acquire the
+keyboard target.
 
 **Negative example (fixed, kept here as the cautionary case):** `SpinBox`
 used to unconditionally `setValue()` + `event.accept()` on Up/Down, with no
@@ -204,7 +221,7 @@ auto_navigation(calendar_widget)  # finds StrongFocus, clusters by y into rows, 
 declare_navigation_rows(owner, [row1, row2, row3], tag="my-panel")
 ```
 
-Replaces `calendar_manager`/`checkbox_manager` — one generic `AutoNavigationSection` (`ui/managers/navigation_sections.py:548`) instead of 100 managers. For `IconList` use `IconListNavSection` directly.
+Replaces `calendar_manager`/`checkbox_manager` — one generic `AutoNavigationSection` (`ui/managers/navigation_sections.py:1044`, not the old `:548`) instead of 100 managers. For `IconList` use `IconListNavSection` (`navigation_sections.py:940`) directly.
 
 ## 3. Contract test: `assert_yields_arrows_when_idle`
 
@@ -339,6 +356,18 @@ Semantics (the rationale is the `navigation_sections` module docstring's
       declare the shape in `tests/value_controls_allowlist.py`
       (`VALUE_CONTROLS` for edit mode, `KEYBOARD_STEP_CONTROLS` for
       PageUp/PageDown) — the AST scan fails until you do.
+- [ ] Inner affordances are `NoFocus`, never stops of their own: a composite
+      control is ONE row. A focusable child (a step gutter's ▲/▼, a row's close
+      button) becomes a separate landing target in the deck/grid leaf scans, so
+      Up/Down walk INTO the control instead of past it. Report the control's own
+      answer with `nav_rows()` (`StepButtonsMixin` is the worked example) and
+      keep the keyboard path on keys nothing else claims (PageUp/PageDown).
+- [ ] A region inside the control that Right **must** reach is a
+      `NavSubTarget` named by `nav_sub_targets()`, not a focusable child and not
+      a second `nav_rows()` row: the row sections insert it beside the owner,
+      Left/Right walk into it, Up/Down keep the control as one row, and
+      `nav_sub_target_handles_key(key)` answers its arrows
+      (`tests/test_step_gutter_right_entry.py`).
 
 **Adding a new navigable page/toolbar:**
 
@@ -387,6 +416,6 @@ activation is Space/Return/Enter only, and arrival is never activation. The ring
 | `CustomerTitleBar` window controls | Left/Right via the title bar | Enter/Space activate | `windows/custom_title_bar/` |
 | `Slider` / `Switch` / `SpinBox` / `ComboBox` / `Timeline` | see §1.1 and their own docs | Enter enters edit mode where one exists | unchanged |
 
-Discovery rule: `nav_rows.accepts_keyboard_focus(widget)` — enabled, not explicitly hidden, and
+Discovery rule: `nav_rows.accepts_keyboard_focus(widget)` (`ui/managers/nav_rows.py:23`) — enabled, not explicitly hidden, and
 `focusPolicy() & TabFocus` — is the single predicate used by the row/auto/icon sections, click realign, the
 flyout's leaf filters and its own internal arrow walk. `ClickFocus` and `NoFocus` stay out of the arrow ring.

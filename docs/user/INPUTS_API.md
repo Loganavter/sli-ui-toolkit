@@ -14,7 +14,7 @@ widgets. See [BUTTON_API.md](BUTTON_API.md) for `Button` and
 | `Slider` | Custom-painted slider with accent track. |
 | `SpinBox` | Custom-painted compact spinbox. |
 | `Switch` | Custom-painted toggle switch. |
-| `ComboBox` | Full custom-painted combo box with dropdown popup, keyboard typeahead, and keyboard navigation. `showDropdown(focus_index=…)` scrolls a row into view without changing `currentIndex`; `dropdown_row_widget(index)` returns that row for Find Action pulse. `typing_mode="jump"` (default) is file-manager typeahead; `"filter"` narrows the rows — see [Typing into a combo box](#typing-into-a-combo-box). |
+| `ComboBox` | Full custom-painted combo box with dropdown popup, keyboard typeahead, and keyboard navigation (`src/sli_ui_toolkit/ui/widgets/comboboxes/combo_box.py:44`). `showDropdown(focus_index=…)` scrolls a row into view without changing `currentIndex`; `dropdown_row_widget(index)` returns that row for Find Action pulse. `typing_mode="jump"` (default) is file-manager typeahead (`src/sli_ui_toolkit/ui/widgets/comboboxes/combo_box.py:44`); `"filter"` narrows the rows — see [Typing into a combo box](#typing-into-a-combo-box). |
 | `ScrollableComboBox` | Combo box with mouse-wheel cycling. |
 | `TimeLineEdit` | Compact toolkit-painted `HH:mm` input with validation/normalization, two right-side repeatable step buttons, and no native `QTimeEdit` chrome. |
 
@@ -23,7 +23,7 @@ widgets. See [BUTTON_API.md](BUTTON_API.md) for `Button` and
 `ComboBox(typing_mode=…)` / `setTypingMode(…)` picks what typing does:
 
 - **`"jump"` (default)** — file-manager typeahead. The list keeps every row;
-  keys extend a buffer (reset after `TYPEAHEAD_TIMEOUT_MS`, 900 ms) and the
+  keys extend a buffer (reset after `TYPEAHEAD_TIMEOUT_MS`, 900 ms — `src/sli_ui_toolkit/ui/widgets/comboboxes/combo_box.py:64`) and the
   highlight walks to the first row matching the buffer in list order, wrapping
   at the end. Pressing the same key again after the timeout advances to the
   next match. Typing only moves the highlight — `currentIndexChanged` is not
@@ -49,7 +49,7 @@ the gesture moves the pointer (`QCursor.setPos` is a no-op on Wayland) or
 depends on the popup moving under it.
 
 `CustomLineEdit` is a painted single-line editor (rendered by the toolkit
-painter pipeline; no stock text widget). Its public surface is the standard
+painter pipeline; no stock text widget — `src/sli_ui_toolkit/ui/widgets/atomic/custom_line_edit.py:93`). Its public surface is the standard
 line-edit API: `text`/`setText`, `textChanged`/`textEdited`/
 `editingFinished`/`returnPressed`, `setPlaceholderText`,
 `setValidator`/`hasAcceptableInput`, `setEchoMode` (+ `EchoMode`),
@@ -126,7 +126,8 @@ it painted before, so the tokens can land later without a visual change now.
 ### State tokens: the field paints with its own keys
 
 A field's text, plate, placeholder and selection wash are input-family palette
-keys, not the dialog's or the surface's:
+keys, not the dialog's or the surface's (light palette `src/sli_ui_toolkit/palettes.py:75`,
+dark palette `src/sli_ui_toolkit/palettes.py:234`):
 
 | Key | Painted as |
 |---|---|
@@ -183,8 +184,9 @@ host palette degrades instead of breaking.
 
 One control can diverge from its family without recolouring every control
 painted with that token. `TokenOverrideMixin` keeps a per-instance map of
-`palette key -> QColor`; the painters resolve through `resolve_token(widget,
-key)`, which answers, in order:
+`palette key -> QColor` (`src/sli_ui_toolkit/ui/widgets/helpers/token_overrides.py:80`);
+the painters resolve through `resolve_token(widget, key)`
+(`src/sli_ui_toolkit/ui/widgets/helpers/token_overrides.py:152`), which answers, in order:
 
 ```text
 explicit constructor/setter colour  >  instance override  >  family token  >  neutral fallback
@@ -205,7 +207,7 @@ combo.clear_token_overrides("input.background")  # back to the family token
 - The map is repaint-only: `ThemeManager` palettes are untouched, so two
   instances of the same widget can differ and a theme switch keeps the override.
 - A key neither the widget nor the active palette defines logs once and paints
-  `NEUTRAL_TOKEN_FALLBACK` (`#808080`) — never a silent black.
+  `NEUTRAL_TOKEN_FALLBACK` (`#808080`, `src/sli_ui_toolkit/ui/widgets/helpers/token_overrides.py:49`) — never a silent black.
 - Adopted today: `Button` (`background_color` / `set_background_color` write
   `Button.BACKGROUND_TOKEN`), `CustomLineEdit` (text, plate, placeholder,
   selection wash, all three underline states) — and therefore `SpinBox` /
@@ -238,9 +240,11 @@ button = Button(icon="line_weight", wheel_requires_focus=True)
 spin.setWheelRequiresFocus(False)
 ```
 
-`CheckBox(text=None, parent=None, *, tristate=False, row=False)` and
-`RadioButton(text=None, parent=None)` paint themselves through the shared
-`Button` pipeline (there is no stock `QCheckBox`/`QRadioButton` underneath).
+`CheckBox(text=None, parent=None, *, tristate=False, row=False)`
+(`src/sli_ui_toolkit/ui/widgets/atomic/checkbox.py:217`) and
+`RadioButton(text=None, parent=None)` (`src/sli_ui_toolkit/ui/widgets/atomic/radio.py:146`)
+paint themselves through the shared `Button` pipeline (there is no stock
+`QCheckBox`/`QRadioButton` underneath).
 
 `CheckBox` answers Qt's check-state surface. Two-state by default
 (`setChecked`/`isChecked`); with `tristate=True` — or `setTristate(True)` —
@@ -275,7 +279,8 @@ fill. `accent` remains the checked radio dot and the focus ring. Overriding
 those keys restyles the box without touching dialogs.
 
 `Slider` adds track/thumb geometry and an optional custom track painter on
-top of `QSlider`:
+top of `QSlider` (`src/sli_ui_toolkit/ui/widgets/atomic/slider.py:27`; the 5 px track
+and 8 px thumb defaults are `src/sli_ui_toolkit/ui/widgets/atomic/slider.py:43-44`):
 
 ```python
 from PySide6.QtCore import Qt
@@ -308,7 +313,7 @@ the value captured on entry. Ask for the state with `slider.is_editing()`
 control or to the ring — a control without `is_editing()` keeps the older
 behaviour. See `docs/dev/NAVIGATION.md` §1.1.
 
-`SpinBox(parent=None, default_value=0, *, alignment=Qt.AlignmentFlag.AlignCenter, wheel_requires_focus=False, underline_color=None, underline_thickness=None, focused_underline_color=None, focused_underline_thickness=None, single_step=1, show_step_buttons=False, step_button_width=None, field_height=32)`
+`SpinBox(parent=None, default_value=0, *, alignment=Qt.AlignmentFlag.AlignCenter, wheel_requires_focus=False, underline_color=None, underline_thickness=None, focused_underline_color=None, focused_underline_thickness=None, single_step=1, show_step_buttons=False, step_button_width=None, field_height=32)` (`src/sli_ui_toolkit/ui/widgets/atomic/spinbox.py:19`)
 shares the alignment/underline/`wheel_requires_focus` knobs documented above
 for `CustomLineEdit`, plus range/value control:
 
@@ -330,7 +335,7 @@ defaults off, so a token-free `SpinBox` keeps its old geometry.
 count = SpinBox(default_value=4, show_step_buttons=True, field_height=29, step_button_width=20)
 ```
 
-`DoubleSpinBox` takes the same three arguments plus `single_step` / `decimals`
+`DoubleSpinBox` (`src/sli_ui_toolkit/ui/widgets/atomic/spinbox.py:292`) takes the same three arguments plus `single_step` / `decimals`
 and steps by its float `singleStep`. The step is never finer than the field can
 *show*: `setDecimals(0)` on a field built with `single_step=0.1` raises the step
 to `1`, because a press that moves the value by a tenth under a text that stays
@@ -343,7 +348,28 @@ still edited by hand) and an arrow over the ▲/▼ gutter and its edges, decide
 by region on hover, so the pointer stops switching within the non-text part of
 the field.
 
-`Switch(parent=None)` takes no constructor config beyond `parent` — state
+The gutter is part of ONE control, not a row of little ones (owner report
+2026-12-04, the deck's "Upscale Scale" row):
+
+- the bottom underline stops at the gutter's left edge — the same
+  `_step_gutter_width()` the text margins use, clipped rather than re-shaped,
+  so both layouts (and a disabled field's dimmer line) end at the same place
+  and the widget keeps its rect;
+- a step press lights the field with its own focused underline
+  (`input.underline.focused`) while the pointer is on the control and clears on
+  Leave / disable. The light does not take keyboard focus, so no focus ring is
+  raised anywhere; ask with `stepFieldLit()`. A click may still focus the field
+  by Qt's own ancestor rule, with `MouseFocusReason`;
+- ▲/▼ are `NoFocus`: not in the tab chain, invisible to every row scanner, and
+  `nav_rows()` reports the control as one row, so Up/Down from the field leave
+  it. The gutter is still reachable by going **Right** at the field's caret
+  edge (a `NavSubTarget`, not a focus stop): Up/Down there step the value, Left
+  returns to the field, and PageUp/PageDown keep working
+  (`docs/dev/NAVIGATION.md` §1.1). Ask with `stepGutterFocused()` whether the
+  keyboard is in the gutter, distinct from the pointer light
+  (`stepFieldLit()`).
+
+`Switch(parent=None)` (`src/sli_ui_toolkit/ui/widgets/atomic/switch.py:24`) takes no constructor config beyond `parent` — state
 text and its visibility are runtime setters:
 
 ```python
@@ -363,12 +389,13 @@ track), `switch.knob.off` / `switch.knob.on` / `switch.knob.border` and
 |--------|-------------|
 | `MinimalistScrollBar` | Thin minimalist scrollbar for custom scroll areas. |
 | `OverlayScrollArea` | Scroll area with overlay-style thin scrollbars. |
-| `SurfaceScrollArea` | `OverlayScrollArea` that paints its surface from a theme token (default `dialog.background`), or pins viewport + content transparent. |
+| `SurfaceScrollArea` | `OverlayScrollArea` that paints its surface from a theme token (default `surface.background`), or pins viewport + content transparent — `src/sli_ui_toolkit/ui/widgets/atomic/minimalist_scrollbar.py:1228`, `src/sli_ui_toolkit/ui/widgets/atomic/minimalist_scrollbar.py:1256`. |
 
 `MinimalistScrollBar` is a plain `QScrollBar` subclass — `orientation`/
-`parent` only (idle/hover/drag thickness are fixed internally).
-`OverlayScrollArea` takes a declarative policy object plus individual
-kwargs (kwargs win over the config), and every field stays tunable at
+`parent` only (`src/sli_ui_toolkit/ui/widgets/atomic/minimalist_scrollbar.py:99`; idle/hover/drag thickness are fixed internally).
+`OverlayScrollArea` (`src/sli_ui_toolkit/ui/widgets/atomic/minimalist_scrollbar.py:578`) takes a
+declarative policy object (`OverlayScrollbarConfig`, `src/sli_ui_toolkit/ui/widgets/atomic/minimalist_scrollbar.py:52`)
+plus individual kwargs (kwargs win over the config), and every field stays tunable at
 runtime through setters:
 
 ```python
@@ -423,7 +450,8 @@ any state, and hosts don't have to chase the idle/hover/drag thickness. It
 returns `0` when nothing overflows (or when `reserve_scrollbar_space` is on,
 since the bar then gets its own viewport margin).
 
-`SurfaceScrollArea(parent=None, *, surface_token="dialog.background")` is an
+`SurfaceScrollArea(parent=None, *, surface_token="surface.background")`
+(`src/sli_ui_toolkit/ui/widgets/atomic/minimalist_scrollbar.py:1251-1257`) is an
 `OverlayScrollArea` that also owns its surface. Stock `QScrollArea`
 viewports and `setWidget`-flipped content widgets auto-fill the QPalette
 `Window` role, which hosts keep darker than the dialog surface token — the
@@ -434,7 +462,7 @@ widget, survives `QStyle::polish`) and re-tints it on `theme_changed`:
 ```python
 from sli_ui_toolkit.widgets import SurfaceScrollArea
 
-area = SurfaceScrollArea()                 # token fill: dialog.background
+area = SurfaceScrollArea()                 # token fill: surface.background
 area.setWidget(content)
 area.set_surface_token("flyout.background")  # any token; re-tinted live
 area.set_surface_token(None)                 # transparent: ancestor paints
@@ -446,12 +474,12 @@ shows through — the same pattern `SimpleOptionsFlyout` uses for its panel.
 
 The scrollbar's public API is deliberately small:
 
-- `overlay_scrollbar_max_inset()` — the always-on static estimate
-  (bar width + gap + margin) for callers that must reserve space before the
+- `overlay_scrollbar_max_inset()` (`src/sli_ui_toolkit/ui/widgets/atomic/minimalist_scrollbar.py:469`) —
+  the always-on static estimate (bar width + gap + margin) for callers that must reserve space before the
   bar's visibility is known (column counting that also determines overflow),
   or when no live `OverlayScrollArea` instance is available.
-- `MINIMAL_SCROLLBAR_WIDTH` — the bar's fixed widget width, for positioning
-  the bar itself. Gap, margin, thumb thicknesses and track padding are
+- `MINIMAL_SCROLLBAR_WIDTH` (`src/sli_ui_toolkit/ui/widgets/atomic/minimalist_scrollbar.py:42`) —
+  the bar's fixed widget width, for positioning the bar itself. Gap, margin, thumb thicknesses and track padding are
   internal to the bar.
 
 Widgets that lay out around a `MinimalistScrollBar` — combobox dropdown
@@ -465,11 +493,12 @@ hardcoding widths.
 | `LoadingSpinner` | Animated conical-gradient loading spinner. |
 | `CustomGroupWidget` / `CustomGroupBuilder` | Grouped widget container with builder pattern. |
 
-`LoadingSpinner(parent=None)` has no constructor config beyond `parent` —
-size (fixed 40x40 px) and animation speed (15ms tick) are fixed; use
+`LoadingSpinner(parent=None)` (`src/sli_ui_toolkit/ui/widgets/atomic/loading_spinner.py:15`) has no constructor config beyond `parent` —
+size (fixed 40x40 px, `src/sli_ui_toolkit/ui/widgets/atomic/loading_spinner.py:20`) and animation speed
+(15ms tick, `src/sli_ui_toolkit/ui/widgets/atomic/loading_spinner.py:43`) are fixed; use
 `start()`/`stop()`/`is_spinning()` to control the animation.
 
-`CustomGroupWidget(title_text="", parent=None)` draws a titled border frame
+`CustomGroupWidget(title_text="", parent=None)` (`src/sli_ui_toolkit/ui/widgets/atomic/custom_group_widget.py:65`) draws a titled border frame
 around whatever is added via `add_widget(widget)`/`add_layout(layout)`;
 `set_title(title)` updates it at runtime. The frame and the legend read the
 dialog family's `dialog.border` / `dialog.text` over `surface.background` (the

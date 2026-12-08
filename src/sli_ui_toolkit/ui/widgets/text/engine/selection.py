@@ -32,12 +32,31 @@ from sli_ui_toolkit.ui.widgets.text.engine.text_index import (
 Coord = TypeVar("Coord")
 
 #: Distance a press must travel (widget px) before it becomes a drag-select.
+#: Fallback only: the live threshold is `QApplication.startDragDistance()` (see `_drag_threshold_px`). A fixed
+#: 4 px turned a normal click - a hand moves a few pixels between press and release - into a drag, so a link never
+#: fired on a click and a caret click painted a selection (measured 2026-12-08).
 DRAG_THRESHOLD_PX = 4
+
+
+def _drag_threshold_px() -> int:
+    """The platform's own drag distance, or the fallback when no QApplication exists.
+
+    The same rule a browser uses: a press-and-release that never moves past the platform's drag distance is a CLICK
+    (place the caret, follow a link); only a larger move starts a selection.
+    """
+    try:
+        from PySide6.QtWidgets import QApplication
+
+        if QApplication.instance() is not None:
+            return max(1, int(QApplication.startDragDistance()))
+    except Exception:
+        pass
+    return DRAG_THRESHOLD_PX
 #: Triple-click window floor: the third press arrives after the user has
 #: already seen the word selection — give it more slack than the OS.
 MULTI_CLICK_INTERVAL_MIN_MS = 900
 MULTI_CLICK_INTERVAL_SCALE = 2.5
-MULTI_CLICK_DISTANCE_SCALE = 2
+MULTI_CLICK_DISTANCE_SCALE = 1
 
 
 def _multi_click_interval_ms() -> int:
@@ -84,6 +103,8 @@ class SelectionState(Generic[Coord]):
         self.click_count = 0
         self._last_point: Any = None
         self._last_time = 0.0
+        #: The drag threshold in force for this state: the platform's own distance (a browser's rule), not a constant.
+        self.drag_threshold = _drag_threshold_px()
         interval = (
             _multi_click_interval_ms()
             if multi_click_interval_ms is None
@@ -152,14 +173,28 @@ class SelectionState(Generic[Coord]):
         return self.focus
 
     def _same_spot(self, point) -> bool:
-        """Whether ``point`` sits within the chain distance of the previous
-        press. Default: per-axis distance (``(line, col)`` tuples)."""
+        """Whether ``point`` sits within the chain distance of the previous press.
+
+        Coordinate-agnostic on purpose: a PIXEL point (``QPointF``, what every mouse handler passes) and a
+        ``(line, col)`` tuple are both legitimate. It used to index the point as a tuple only, so
+        `TextSelection.press_chain(QPointF(...))` - the console's press path - raised
+        `TypeError: 'QPointF' object is not subscriptable` on the first click (found 2026-12-08 by
+        `tests/test_text_gestures.py`). The pixel distance is the browser's rule; the tuple form stays for callers
+        that chain in text space.
+        """
         if self._last_point is None:
             return False
-        return (
-            abs(point[0] - self._last_point[0]) <= self._distance
-            and abs(point[1] - self._last_point[1]) <= self._distance
-        )
+        try:
+            return (point - self._last_point).manhattanLength() <= self._distance
+        except (TypeError, AttributeError):
+            pass
+        try:
+            return (
+                abs(point[0] - self._last_point[0]) <= self._distance
+                and abs(point[1] - self._last_point[1]) <= self._distance
+            )
+        except (TypeError, IndexError, KeyError):
+            return False
 
     # -- drag ---------------------------------------------------------------
 
@@ -167,7 +202,7 @@ class SelectionState(Generic[Coord]):
         """Whether a move from the press point crossed the drag threshold."""
         if self.press_point is None:
             return False
-        return (point - self.press_point).manhattanLength() >= self.DRAG_THRESHOLD_PX
+        return (point - self.press_point).manhattanLength() >= self.drag_threshold
 
     def end_gesture(self) -> None:
         """Release: the press gesture ends; the painted selection stays."""
@@ -229,9 +264,11 @@ class TextSelection(SelectionState[Position]):
         """The identifier word under ``pos`` (fallback: the single char)."""
         line_index, col = pos
         start = end = col
-        while start > 0 and line[start - 1] in _WORD_CHARS:
+        # `isalnum()` and not an ASCII set: the UI is bilingual and a Russian word used to break at every letter
+        # (measured 2026-12-08 on the log console, whose text is mostly Cyrillic).
+        while start > 0 and (line[start - 1].isalnum() or line[start - 1] == "_"):
             start -= 1
-        while end < len(line) and line[end] in _WORD_CHARS:
+        while end < len(line) and (line[end].isalnum() or line[end] == "_"):
             end += 1
         if start == end and end < len(line):
             end += 1  # non-word char → select it alone

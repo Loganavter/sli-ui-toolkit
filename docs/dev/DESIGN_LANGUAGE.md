@@ -18,7 +18,7 @@ The toolkit implements a custom theme-aware design language with the following p
 - **Smooth animated transitions** — state changes (hover, check, toggle) use `QPropertyAnimation` with `OutCubic` easing and short durations (100–200 ms).
 - **Accent-driven color** — a single accent color (from `ThemeManager`) propagates through all active/focus/selected states.
 - **Light and dark themes** — two palette sets registered at startup; widgets resolve colors from the active palette at paint time. Light mode is a first-class target, and dark mode stays reliable because the same token system drives both palettes.
-- **Compact geometry** — controls are sized for tool-dense UIs (20 px indicators, 22 px track heights, 44 px button defaults).
+- **Compact geometry** — controls are sized for tool-dense UIs (20 px indicators, 22 px track heights, 36 px button defaults, `ui/widgets/buttons/button.py:331`).
 
 ## Not Fluent, Not Material
 
@@ -135,21 +135,21 @@ including `sizeHint`s and fixed sizes — and re-flows live via
 
 | Control | Key dimensions | Source constant |
 |---------|---------------|-----------------|
-| `CheckBox` | 20×20 px indicator, 4 px radius | `CheckBox.INDICATOR_SIZE` / `INDICATOR_RADIUS` |
-| `RadioButton` | 20×20 px indicator, fully round | inherited from `CheckBox` |
-| `Switch` | 44×22 px track, 12 px knob, 2 px knob margin | `Switch.TRACK_WIDTH` / `TRACK_HEIGHT` / `KNOB_DIAMETER` / `KNOB_MARGIN` |
-| `Slider` | 5 px track height, 8 px thumb radius | `Slider.TRACK_HEIGHT` / `RADIUS` |
-| `SpinBox` | Fixed 32 px height (`field_height` overrides; the host's stock row is 29), width based on numeric range + gutter | `setFixedHeight(scaled_px(field_height))`; opt-in ▲/▼ gutter: one `STEP_BUTTON_WIDTH` (20 px) right-hand column, stacked, arrows 10 px |
-| `TimeLineEdit` | Fixed 32 px `HH:mm` input + two right-side 22 px step buttons | `CustomLineEdit.setFixedHeight(32)` |
-| `CustomLineEdit` | Fixed 32 px height | `setFixedHeight(32)` |
-| `ComboBox` | 33 px fixed height, `ComboBox.RADIUS` corner radius (6 design px, scaled by `UiScale`; the dropdown card takes the same radius via `field_corner_radius()`), 24 px arrow area | `ComboBox.BASE_HEIGHT` / `ComboBox.RADIUS` |
-| `ScrollableComboBox` | 33 px fixed height | `setFixedHeight(33)` |
-| `Button` (icon) | 44×44 px default, 22×22 px icon | `Button` constructor `size=` / `icon_size=` |
-| `Button` (icon, dropdown menu trigger) | 36×36 px when used as a flyout anchor | `button.py:435` / `button.py:454` |
+| `CheckBox` | 20×20 px indicator, 4 px radius | `CheckBox.INDICATOR_SIZE` / `INDICATOR_RADIUS` (`checkbox.py:259-260`) |
+| `RadioButton` | 20×20 px indicator, fully round | inherited from `CheckBox` (`radio.py`) |
+| `Switch` | 44×22 px track, 12 px knob, 2 px knob margin | `Switch.TRACK_WIDTH` / `TRACK_HEIGHT` / `KNOB_DIAMETER` / `KNOB_MARGIN` (`switch.py:31-35`) |
+| `Slider` | 5 px track height, 8 px thumb radius | `Slider.TRACK_HEIGHT` / `RADIUS` (`slider.py:43-44`) |
+| `SpinBox` | Fixed 32 px height (`field_height` overrides; the host's stock row is 29), width based on numeric range + gutter | `setFixedHeight(scaled_px(field_height))` (`spinbox.py:82`); opt-in ▲/▼ gutter: one `STEP_BUTTON_WIDTH` (20 px) right-hand column, stacked, `STEP_ARROW_SIZE = 10` (`spinbox.py:41-42`) |
+| `TimeLineEdit` | Fixed 32 px `HH:mm` input + two right-side 22 px step buttons | `sizeHint()` 32 px (`time_line_edit.py:51`), `StepButtonsMixin.STEP_BUTTON_WIDTH = 22` / `STEP_LAYOUT = "horizontal"` (`_step_buttons.py:100,106`) |
+| `CustomLineEdit` | Fixed 32 px height | `HEIGHT = 32` (`custom_line_edit.py:115`), `setFixedHeight(scaled_px(self.HEIGHT))` (`:201`) |
+| `ComboBox` | 33 px fixed height, `ComboBox.RADIUS` corner radius (6 design px, scaled by `UiScale`; the dropdown card takes the same radius via `field_corner_radius()`), 24 px arrow area (no code constant — see DONE.md) | `ComboBox.BASE_HEIGHT` / `ComboBox.RADIUS` (`combo_box.py:51-52`) |
+| `ScrollableComboBox` | 33 px fixed height | `size=(0, 33)` (`scrollable_combobox.py:86`) |
+| `Button` (icon) | 36×36 px default, 22×22 px icon | `Button` ctor `size=(36, 36)` / `icon_size=22` (`button.py:331-332`, `specs.py:49-50`) |
+| `Button` (icon, dropdown menu trigger) | Same 36×36 default — there is no separate "flyout anchor" size | `button.py:331` (old `button.py:435`/`:454` cites were stale) |
 | `InstancesCounterButton` | 36×36 px capsule, 6 px corner radius | Thin `Button` regions subclass with `_OUTER_SIZE` / `_CORNER_RADIUS` |
-| `LoadingSpinner` | 40×40 px design | `LoadingSpinner.SIZE_PX` via `scaled_px()` |
-| `Context menu row` | 40 px row height inside flyout container | `context_menu/` |
-| `TimelineWidget` | 25 px ruler, 72 px thumbnail strip, 180 px left gutter (140–320 px clamp), 18 px playhead handle | constants on `TimelineWidget` |
+| `LoadingSpinner` | 40×40 px design | `LoadingSpinner.SIZE_PX` (`loading_spinner.py:20`) via `scaled_px()` |
+| `Context menu row` | 32 px row height inside the flyout container | `context_menu/rows.py:262` (`ROW_HEIGHT = 32`) |
+| `TimelineWidget` | 25 px ruler, 72 px thumbnail strip, 180 px left gutter (140–320 px clamp), 18 px playhead handle | `widget.py:159-170` (`RULER_HEIGHT`/`STRIP_HEIGHT`/`LEFT_GUTTER`/`MIN_LEFT_GUTTER`/`MAX_LEFT_GUTTER`/`HANDLE_SIZE`) |
 
 ### Density Assumptions
 
@@ -158,21 +158,23 @@ including `sizeHint`s and fixed sizes — and re-flows live via
   layouts (extra `QSpacerItem`, larger margins on parent containers).
 - **Interface scaling** (`UiScale`). Independent of the OS/Qt display
   factor, `UiScale` multiplies all design px — fonts, icons, tokens, and
-  widget geometry — by one factor (safety clamp 0.5–2.5, the same range the
+  widget geometry — by one factor (safety clamp 0.5–2.5,
+  `ui/managers/ui_scale.py:26-27`, the same range the
   Improve-ImgSLI settings UI exposes via "Interface Scale"). `devicePixelRatio`
   stays at the render/pixmap boundary only; chrome never reads DPR. Widgets
   that need relayout on factor change subscribe to `UiScale.scale_changed`
   (same idiom as `ThemedWidget` / `theme_changed`).
 - **Minimum hit target.** 22 px is the smallest interactive size used in the
-  toolkit (slider thumb radius doubled, switch track height, small step
-  buttons). Buttons default to 44 px, which is comfortably above standard
-  pointer-target guidelines and accommodates touch on mixed-input devices.
+  toolkit (slider thumb radius doubled, switch track height, step buttons).
+  Buttons default to 36×36 px (`button.py:331`), above the 22 px floor but
+  below the 44 px touch-target guideline.
 - **Vertical rhythm.** Form rows that mix inputs assume a shared 32–36 px row
   height: `CustomLineEdit` and `SpinBox` are 32 px, `ComboBox` is 33 px,
   flat `Button` and `InstancesCounterButton` are 36 px. Mixing these inside a
   single row keeps baselines visually aligned within ±2 px.
 - **Icon sizing.** Default icon-only `Button` uses a 22×22 px icon inside a
-  44×44 px container (≈50 % padding). When changing button size with
+  36×36 px container (`button.py:331-332`; the icon is ≈61 % of the container
+  width). When changing button size with
   `size=(w, h)`, also pass `icon_size=` to keep the ratio consistent.
 
 ### Extension Points
@@ -215,15 +217,16 @@ changes, `OutQuad` for flyout placement:
 |-----------|----------|
 | Hover in/out | 100–120 ms |
 | Check/toggle | 150–160 ms |
-| Flyout open/close | 150 ms |
-| Slider thumb press | 100 ms |
+| Flyout open/close | 150 ms fade-out (`config.py:20`); slide 160/180 ms (`:17-18`) |
+| Slider thumb press | 140 ms (`slider.py:98`, `innerScale` animation) |
 | Button ripple | 240 ms expand + 75 ms in + 90 ms out (rim blurs to one frame of travel) |
 
 The button ripple is the one animation with its own model: it follows the
 Material 3 reference (Compose `RippleAnimation` / Flutter `InkRipple`) — start
 radius 0.3 × the longest side, end at half the diagonal from the rect centre,
 centre sliding from the press point to the centre, phases 75 / 225 / 150 ms
-(`wave_alpha` / `wave_geometry` in `ui/widgets/buttons/layers/ripple.py`). The
+(`wave_alpha` / `wave_geometry` in `ui/widgets/buttons/layers/ripple.py:88,98`;
+start radius `ripple.py:52`, phases `ripple.py:44-45,175`). The
 expand stays at its base length on every width (stretching it read as slow and
 viscous); instead the rim widens to one 60 Hz frame of the edge's travel
 (10–35 % of the radius), so a fast edge becomes a moving band rather than two
@@ -281,6 +284,9 @@ These tokens drive Qt's `QPalette` plus the toolkit accent. Every widget reads
 at least one of them at paint time, so a host must provide all of them — either
 by registering `FLUENT_LIGHT` / `FLUENT_DARK` from `palettes.py`, or by passing
 its own dict with the same keys to `ThemeManager.register_palettes(...)`.
+
+Defaults verified against `FLUENT_LIGHT` / `FLUENT_DARK` in
+`src/sli_ui_toolkit/palettes.py:20-160` / `:170-310`.
 
 | Token | Light default | Dark default | Read by |
 |-------|---------------|--------------|---------|
@@ -417,5 +423,5 @@ When adding a new custom-painted control:
 2. Resolve colors from `ThemeManager.get_instance()` inside `paintEvent`.
 3. Use `QPropertyAnimation` for state transitions — never `QTimer`-based manual interpolation.
 4. Respect `WidgetStyleTokens` via `read_widget_style()` if the widget needs app-supplied colors.
-5. Use compact geometry (no padding larger than 10 px, no controls taller than 44 px by default).
+5. Use compact geometry: keep default footprints small (`Button` defaults to 36×36, `button.py:331`); some families intentionally exceed that (e.g. `LoadingSpinner.SIZE_PX = 40`).
 6. Connect to `theme.theme_changed` signal to trigger repaint on theme switch.

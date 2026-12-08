@@ -72,6 +72,63 @@
 
 ### Changed
 
+- **The deck's transition is one painted scalar per tile, and it rides the one geometry animation** (rules
+  R1/R7/R8/R11/R12/R16/R20/R21/R22 of `qt-widget-motion-rules-2026-12-05`; supersedes both reverted models). `DeckTile`
+  now paints from a single blend: `morph` interpolates the grid plate's 24 px corner to the 16 px rail plate,
+  dissolves the name/detail block, hands the face content over to the stage band and grows the face slot onto the mini
+  plate. A neighbour that is already `mini` for hit tests and navigation therefore still paints a full card on frame
+  0, and nothing discrete (radius, names, band) changes while the box is still moving. `morph` is DERIVED from the
+  tile's one `geometry` animation in its `valueChanged` - the separate `morph` `QPropertyAnimation` is gone, so a tile
+  cannot run two clocks - and the curve is direction-dependent (`InCubic` closing, the mockup's bezier opening) and chosen ONCE for the whole gesture: a per-tile choice mixed curves inside one transition, so the rail hung
+  for ~100 ms with `InCubic` while the stage grew with the bezier. The
+  deck's height for the destination is set ONCE, BEFORE the clock starts (it used to be the last statement of
+  `_relayout`, i.e. inside the flight, and the page reflowed twice per transition). Hosted previews and the panel are
+  placed once per transition at the box they will occupy, and the moving card clips them: `resizeEvent` no longer
+  re-places anything, and the settle placement runs on the first idle turn after the wave, never inside it. A left
+  press/release on the deck during a transition is swallowed at the surface while keys stay live (the app focuses and
+  measures the panel inside `opened`, and its fast-tier rows press Right/Left the moment a card opens - the deck is
+  never disabled). `DeckTile.RADIUS`/`MINI_RADIUS` (the class aliases the state-based radius read used) are gone with that
+  branch; the exported design numbers are `TILE_RADIUS`/`MINI_RADIUS`. Measured with `.agent/refs/probe_deck_race.py`
+  (5 tiles, one open + one close): `_place_pictures` **4 per tile** (was 39-47), child `setGeometry` **6-10 per tile**
+  (was 42-54) and `setMask` **3 per tile** (was 35-56), hosted child writes while `isAnimating()` **0**, deck height
+  changes **2** - one per transition, both with `isAnimating() == False` (was 2, both inside the clock). Tests:
+  `tests/test_tile_deck.py` (painted radius and name alpha at `morph` 0.25/0.5/0.75 strictly between the end states,
+  the painted corner following the blend, one running animation per tile, one height step per transition before the
+  clock, a click mid-flight changing nothing while Right still navigates, direction easing) and
+  `tests/test_deck_card_fit.py` (the hosted child placed once at its destination slot, zero child writes during the
+  flight).
+
+- **A deck card is one design box; only the interface scale resizes it.** `TileDeck` derived every card's width (and
+  from it the height) from its own width, so the cards grew and shrank with the settings column (owner, 2026-12-04:
+  "нужно убрать скейлинг по ширине и высоте у этих карточек за исключением изменения размера всего интерфейса UI").
+  The card is now the mockup's fixed 190x200 slot (`TILE_WIDTH`/`TILE_HEIGHT`) resolved through `scaled_px` at the
+  live `UiScale` factor: the deck's width only picks how many cards fit a row (`_grid_columns`) and leaves the excess
+  as margin, `_tile_size` reads that one box for every tile, and `minimumSizeHint` declares the card width (or, with
+  a stage open, the rail plus the stage's own `STAGE_MIN_WIDTH`) so a layout cannot squeeze a card into a clip.
+  `TILE_ASPECT` and `TILE_MIN_HEIGHT` are gone with the width-derived height. Tests: `tests/test_deck_card_fit.py`
+  (new), `tests/test_tile_deck.py` and `tests/test_tile_deck_shell.py` (the width-scaled-height row is replaced).
+- **The keyboard focus ring has its own colour token, so a host's `accent` cannot whiten it.** `focus.ring` joins both
+  palettes (`#0078D4` light, `#0096FF` dark - each theme's blue) and `paint_focus_ring` reads it before `accent`. REAL
+  Video Enhancer pins `accent` to pure white in its dark theme, which turned every keyboard ring into a white outline
+  that vanished on a pale card face (owner, 2026-12-04: "нужно использовать акцентный голубой цвет ибо на белом не
+  видно что выбрано"). `accent` stays the fallback for a palette that has no `focus.ring`. Test:
+  `tests/test_focus_ring_token.py` (the white-accent case and the fallback).
+
+- **The deck's close control is a circular icon button with no tooltip.** `DeckTile`'s close control now draws the
+  bundled `close` SVG (added to `resources/assets/icons/{light,dark}/close.svg`) at 18 px inside a 36 px plate whose
+  radius is half its size, and it carries no tooltip - a cross in a bordered circle is its own label, while the "Close"
+  bubble hung over the card header it belonged to (owner, 2026-12-04: "убери тултип у кнопки, сделай её скругленной и
+  вместо текста, используй иконку svg крестика"). The word survives as the accessible name. Test:
+  `tests/test_tile_deck.py::test_the_close_control_is_a_circular_icon_no_tooltip`; `tests/test_icons.py` pins `close`
+  as a resolvable bundled icon.
+
+- **A disabled ComboBox field reads disabled through its own plate and hairline.** `input.background.disabled` and
+  `input.border.thin.disabled` join both palettes (light `#f2f2f2` / `#1A000000`, dark `#262626` / `#24FFFFFF`) and
+  `_ComboFieldBgLayer` answers them under `ButtonState.DISABLED`; the chevron now paints the same ink as the value
+  instead of `input.text` at full strength. Dimming the value's ink was the wrong lever: the label belongs to the host
+  design, so a disabled control is expressed on the control's chrome (owner, 2026-12-04: "Надо было чинить контроллы, а
+  не текст"). Test: `tests/test_painter_family_tokens.py::test_a_disabled_control_paints_disabled_chrome`.
+
 - **Scroll edge fades start at the first clipped pixel, and the ramp cannot overstate what is hidden.**
   `OverlayScrollArea.edge_fade_sides()` used to require `HEIGHT - 1` = 23 px of hidden content, so 10-20 px of clipped
   text showed no cue at all (owner, 2026-12-04). The gate is now `_EDGE_FADE_MIN_OVERFLOW` = 4 px: 1-2 px is panel
@@ -241,6 +298,86 @@
   check that no dialog token moves a single pixel of these painters).
 
 ### Fixed
+
+- **An open deck card's composite row is one keyboard row.** `TileDeck.nav_rows()` returned the open card's
+  focusable leaves as a FLAT list sorted by global (y, x), bypassing `group_visual_rows`: a side-by-side pair built
+  in one `QHBoxLayout` became two vertical keyboard rows (measured 2026-12-05: a bare deck with one pair answered
+  two rows while `group_visual_rows([a, b])` answered one). The open branch now returns `group_visual_rows(leaves)` -
+  the exact grouped shape - so a pair is one row and a vertical stack is one row per control; the host's
+  forward-compatible shim (`GeneralSettingsPage._deck_nav_rows`) passes the grouped answer through unchanged. Test:
+  `tests/test_tile_deck.py::test_an_open_cards_composite_row_is_one_keyboard_row`.
+
+- **The deck's face slot is square, so a 1:1 preview fits whole.** Owner report (2026-12-05, screenshot of the
+  Decompress card: "по высоте немного квадратные гифки не влазят, где-то на пикселей 8 обрезается"). The face
+  picture slot was 174x156 - the name strip was bottom-anchored, so the slot took whatever height was left - and a
+  square loop COVERED into it lost ~10 px top and bottom. `DeckTile._face_parts` now places a SQUARE slot whose side
+  is the face's inner width (`FACE_SLOT = TILE_WIDTH - 2 * FACE_PAD_X = 174`) and anchors the name block BELOW it;
+  `TILE_HEIGHT` is derived from that side plus the pads and the reserved name strip (`8 + 174 + 8 + 38 + 10 = 238`),
+  so the slot cannot drift back out of square. `FACE_NAME_BLOCK` (38 px) reserves the 20 px name line, the 2 px gap
+  and the 15 px detail line at the default metrics plus one spare pixel. The 190 px width is untouched, so five
+  cards still stand in one row. A hosted preview's rounded mask also follows the WIDGET's own size now
+  (`DeckTile.eventFilter`): a preview that corrects its size after placement kept the old, larger `QRegion`, and its
+  bottom/right corners painted square over the card (owner circled the bottom two corners of the face picture).
+  Tests: `tests/test_deck_card_fit.py` (square slot and derived height, five cards in one row, and the four-corner
+  mask probe for a face and a header preview that resize themselves).
+
+- **A hosted preview is placed once, at the slot it will settle in.** Owner report (2026-12-05, screenshot of the
+  open Deblur card: "справа кропнуто, а слева нет... когда эти же карточки слева расположены в столбец, такой
+  проблемы нет"). The first fix made the slot follow the LIVE frame, which re-placed and re-masked the child on
+  every animation frame; the final model places it ONCE per transition, at the slot of the box the card is heading
+  for (`DeckTile.face_picture_rect()`/`header_picture_rect()` resolve against `_box()`), and the moving card CLIPS
+  it - the KDE pattern (`kcollapsiblegroupbox.cpp:284-291` pins the layout to the target height and lets the
+  container clip). `_place_pictures()` runs on a real box change only: `set_final_geometry` (before the clock), the
+  first idle turn after the wave, a metrics change and a new preview - never from an intermediate frame's
+  `resizeEvent`, because a child widget never overhangs its growing card and no child is written to mid-flight. A
+  host that takes its preview back (reparents it elsewhere) is still not fought over: the tile places only widgets
+  that are still its children. The panel keeps its laid-out-once final box - a form revealed by a growing frame is
+  not a crop. Tests: `tests/test_deck_card_fit.py`
+  (`test_a_hosted_picture_is_placed_once_at_the_slot_it_will_settle_in` - a click opens the card, every child is
+  already at its destination slot mid-flight with zero writes while the clock runs, the closing card grows over the
+  slot it is about to occupy, and the settled child rect is the slot exactly, pad included, for face and header).
+- **A hosted preview is clipped to its rounded picture slot from the first paint.** The face and stage-header slots
+  are 16/12 px rounded plates, but the host's preview is a CHILD widget that paints itself after the tile's
+  `paintEvent` returns, and nothing clipped it - so the first frame showed square top-left corners over the plate and
+  only the playing artwork looked correctly rounded (owner, 2026-12-04: "первый кадр как-то криво обрезан - слева и
+  сверху там углы прямоугольные получаются"). `DeckTile` now masks `_face_picture`/`_header_picture` to a `QRegion`
+  built from the slot's rounded rect (`_clip_picture`), with the radius read from `face_picture_radius()`/
+  `header_picture_radius()` - the same numbers `_paint_face`/`_paint_header` fill, and the same hook that re-places
+  the slots on a `UiScale` change rebuilds the mask. Tests: `tests/test_deck_card_fit.py` (mask shape, slot bounds,
+  a real `grab()` where the child does not paint the corner, and the mask following a factor change).
+- **The ▲/▼ step gutter is one control, not three stops.** Owner report (2026-12-04, the deck's "Upscale Scale"
+  row, REAL Video Enhancer): the field's bottom underline ran under the gutter, a step press changed the number
+  but left the field looking unfocused, and Up/Down from the field walked INTO the two arrows because row scans
+  saw ▲ above ▼ as a vertical stack of two stops. `CustomLineEdit` gains `_underline_trim_right()` (how much of
+  the right edge the bottom line must stay out of) and `_underline_active()` (whether it paints the FOCUSED
+  underline), both defaulting to today's behaviour; `StepButtonsMixin` answers them with
+  `_step_gutter_width()` and "focus OR a step press lit it". The line is CLIPPED at the gutter's left edge rather
+  than re-shaped, so the widget keeps its rect, its rounded left cap and its border, and the disabled branch trims
+  identically. A press on ▲/▼ calls `_set_step_lit(True)` (the field's own active look, cleared on Leave and on
+  disable; ask with `stepFieldLit()`) — it paints the field's own focused underline and does NOT take keyboard
+  focus, so no ring is raised and mouse focus keeps `MouseFocusReason`. The two `StepButton`s are `NoFocus` — not
+  in the tab chain, invisible to `accepts_keyboard_focus` — and the mixin reports `nav_rows() == [[self]]`: one
+  row/stop, so Up/Down leave the control and keyboard stepping stays PageUp/PageDown (§1.1). `Stepper` keeps its
+  wide gauge, step size, PageUp/PageDown and wheel; hold-to-repeat and the pressed overlay are untouched. Tests:
+  `tests/test_step_gutter.py` (new — painted pixel proofs for both layouts and both enabled states, the lit state
+  and its clearing, and real `AutoNavigationSection` walks over the deck-style leaf scan);
+  `tests/test_time_line_edit.py` states the sibling focus its wheel-policy test relied on, now that activation
+  focus lands on the field instead of a step arrow.
+- **The ▲/▼ gutter is reachable by going RIGHT, as one target inside the field's stop.** Owner request
+  (2026-12-04, the deck's "Upscale Scale" row, REAL Video Enhancer: "на стрелки должно быть возможным попасть
+  только если направиться направо, а не вниз-вверх") after the one-stop fix made the arrows unreachable
+  entirely. A control can now name a region inside itself that is not a focus stop: `nav_sub_targets()` returns
+  a `NavSubTarget` (`ui/managers/navigation_sections.py`), and `AutoNavigationSection`/`ToolbarRowsSection`
+  insert it next to the owner in the owner's row. `StepButtonsMixin` names the gutter once, so Right at the
+  field's caret edge lands on the gutter, Up/Down there step through the same `_step` the buttons call (the
+  host's own step size; a held key repeats), Left returns to the field, and a further Left at the caret edge
+  leaves the control. Qt focus never moves — the arrows stay `NoFocus`, `nav_rows()` still answers one row,
+  Up/Down from the field still leave it, and a mouse press keeps the pointer light (`stepFieldLit`) instead of
+  acquiring the keyboard target (`stepGutterFocused`). PageUp/PageDown, Home/End keep their existing answers.
+  `Stepper` and `SpinBox(show_step_buttons=True)` share it through the mixin. Tests:
+  `tests/test_step_gutter_right_entry.py` (new — real key events through a registered section for both layouts,
+  the row's named target, stepping, Left return/exit, cross-row leaves, the mouse case, and the ToolbarRowsSection
+  row shape).
 
 - **Keyboard navigation accepts every focus policy that carries `TabFocus`, not just `StrongFocus`.** Recon
   2026-12-04: the row sections, click-realign and the flyout leaf filters all compared `focusPolicy() ==
@@ -922,6 +1059,10 @@
 - **A zoom-in straight from a fitted view no longer loses the centre block.** `viewport.commit_zoom` clamped the anchor target against the host scrollbar range as it was *before* `update_fixed_width` widened the content, and a fitted view has `maximum() == minimum() == 0` — so every anchor target clamped to 0 and the view snapped back to the start of the recording while the zoom itself applied. Measured on the pre-fix tree (`set_zoom(0.2)` from a fitted view of 120 snapshots): scroll stayed at **0** and the block under the viewport centre moved from frame index 1253.05 to 8.28 — **31866 px** of drift, exactly the anchor target that was discarded; the old centring tests could not see it because both of their measurements sat in the same clamped state (the second zoom started from the already-collapsed scroll 0). Same defect on the Ctrl+wheel path from a fitted view (209.7 px under the cursor; it anchors the cursor, not the centre) and on fit-then-zoom (55924.5 px). The order is now widen-then-clamp: `commit_zoom` calls `update_fixed_width(widget, new_zoom)` (a new optional `zoom` argument on `viewport.update_fixed_width`, so the width can follow the commit's target zoom without writing `_zoom_level` outside `commit_state`) before reading the range it clamps against; the QScrollArea widget-resize filter updates the range synchronously, and the bar's signals stay blocked across widen + `setValue` so the range change cannot re-enter `interaction.host_scroll` and re-commit at the still-old zoom. `viewport.logical_width_for_zoom` is the one width formula behind `get_logical_width`, `_snapshot_with_zoom` and `update_fixed_width`. After: scroll **31866**, centre index 1253.05 (**0.0 px**); wheel 0.3 px; fit-then-zoom 0.4 px; a resize after the zoom keeps the anchored scroll value and moves the centre by exactly half the viewport-width change (100.0 px of +200 px), which is host scroll semantics, not an anchor loss. One existing number changed and is the finding: `tests/test_timeline_tokens.py::test_scroll_round_trip_no_thrash` read `home = 0` after `set_zoom(1.0)` from the fitted view (the pre-fix collapse); it is now 52689, so the round-trip target is that home instead of `bar.minimum()`. Tests: `tests/test_timeline_window_contract.py` — `test_zoom_in_from_fitted_view_holds_center`, `test_zoom_in_from_fitted_view_holds_time_under_cursor`, `test_fit_then_zoom_holds_center`, `test_resize_after_zoom_keeps_the_anchored_scroll` (all four red on the pre-fix tree at the numbers above, green after), with the existing centering, emit-count and settle-gate tests unchanged and green.
 
 - **A view the caller has already framed is no longer re-framed 120 ms later by the deferred ingest fit — this is what made `test_set_zoom_anchor_variants_hold_center` fail alone and pass on the same seed.** `set_data` does not fit synchronously: `ingest_data` sets `_needs_fit_view` and arms `_layout_settle` 120 ms out, and nothing retired that fit when the caller (or the user) changed the view inside the window. Measured on the pre-fix tree: `set_data` then `set_zoom(0.5)` snapped back to `min_zoom`, a Ctrl+wheel step from 1.0 to 0.8 snapped back to `min_zoom`, and a scroll jumped to 0 — all ~120 ms after the gesture. The centering tests were the test-side face of it: a runner slow enough to spend 120 ms inside the test's own geometry work got the flush delivered between the two centre measurements (41.5 s of centre drift and a second `zoomChanged`, green on the warm rerun of the same seed, red alone — no seed or order involved). Three retirement sites, each the single funnel for its gesture: `viewport.fit_view` (a completed fit satisfies the deferred one), `viewport.commit_zoom` (an explicit zoom — API and wheel both funnel through it), and `interaction.host_scroll` (an explicit scroll position). With no gesture the deferred fit still runs exactly as before. Tests: `tests/test_timeline_window_contract.py::test_explicit_view_change_retires_the_pending_ingest_fit` (3 — an explicit fit leaves nothing pending, and a zoom / a user scroll committed inside the ingest window survive the flush; red before: `min_zoom` and scroll 0). Red-before on the unmodified test module: the anchor test fails at 41.5 s drift with 2 emits when its pumps are slowed to 150 ms; after: green at drift 0 with 1 emit, both anchors. Full tier 1905 passed / 4 skipped.
+
+### Docs
+
+- **20 documentation files were checked against executable code, and the claims that were false were replaced with `src/…:<line>` citations.** Four lanes read `__init__.py`/`__all__`, signatures, dataclass fields, palettes and the implementing statements before touching a line. Corrected, among others: `Button` defaults to **36×36** px, not 44 (`buttons/button.py:331`); a context-menu row is **32** px (`context_menu/rows.py:262`); the slider's press animation is **140** ms (`atomic/slider.py:98`); `ButtonRegion` has **37** annotated fields and no `menu` (`buttons/regions.py:24`); there is no `Button(menu=…)`, no `Button.getText()`, no `Button._lp_timer`, the implicit region id is `_main`, and `Button(label, …)` passes an icon, not text; `EditableListItem` is a `QWidget`, not a `Button`, with no rating hooks; the toast width has an undocumented 260 px floor (`toast/manager.py:133`); `ContextMenu` is a `BaseFlyout`, not a `QMenu`; a pinned flyout's offset floors at `SHADOW_RADIUS` and the manager repositions it itself (`managers/flyout_manager.py:619`); `titlebar.menu.hover` is declared but never read by `MenuStrip`; `BaseDialog` paints `surface.background` while both dialogs override it; the DPR allowlist holds **three** entries and the tree reports three findings; and the 4.0.0 deletions (`help_document/`, `text_view/`, `inspector/code.py`, `unified_flyout/`, the `custom_title_bar.py` shim) are no longer cited as live paths. `docs/user/API_CATALOG.md` regained the 14 missing top-level exports and an index for the 62 unmentioned `widgets.__all__` names. Two stale source comments in `base_flyout/{widget,placement}.py` were corrected in the same wave (AST-identical, comments only). Documentation and comments only — no behaviour change; suite 3060 passed / 4 skipped.
 
 ## 4.0.1
 

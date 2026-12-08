@@ -26,7 +26,9 @@ from `sli_ui_toolkit.widgets`.
 
 `TopTabBar` / `TopTabItem` / `TopTabHost` — `TopTabBar` is the painted strip;
 `TopTabHost` adds a page stack with folder-tab chrome and a `QTabWidget`-like API
-(`addTab`, `setCurrentIndex`, `setTabText`, …).
+(`addTab`, `setCurrentIndex`, `setTabText`, …)
+(`src/sli_ui_toolkit/ui/widgets/composite/top_tab_bar/host.py:51`,
+`src/sli_ui_toolkit/ui/widgets/composite/top_tab_bar/bar.py`).
 
 The frame between the host and its stack (`TopTabPane`) exists only when there is
 something to paint: the pane fill (`pane_fill_token`), a rounded radius
@@ -78,11 +80,12 @@ or switches a tab; `currentChanged` fires only from clicks, keys and
 programmatic selection. Do not "fix" a wheel that feels wrong by ignoring the
 event when there is nothing to scroll: an ignored wheel propagates to the host,
 where it can be mapped to next/previous tab — the strip must own the gesture
-wherever the pointer is over it.
+wherever the pointer is over it (`src/sli_ui_toolkit/ui/widgets/composite/adaptive_tab_strip/tab_bar.py:737-745`: the wheel event is always accepted).
 
 `AdaptiveTabStrip` exposes common `QTabBar`-style methods such as `addTab`,
 `removeTab`, `count`, `setCurrentIndex`, `setTabData`, and `tabData`. The
-underlying widgets are available as `tab_bar` and `add_button`.
+underlying widgets are available as `tab_bar` and `add_button`
+(`src/sli_ui_toolkit/ui/widgets/composite/adaptive_tab_strip/widget.py:69,73`).
 
 ### Reordering
 
@@ -96,7 +99,9 @@ tabs.moveTab(2, 0)             # same code path the drag uses
 ```
 
 `tabMoved` fires exactly once per reorder, after the move, with
-`QTabBar.tabMoved`'s semantics: `to_index` is the tab's FINAL index. The
+`QTabBar.tabMoved`'s semantics: `to_index` is the tab's FINAL index
+(`src/sli_ui_toolkit/ui/widgets/composite/adaptive_tab_strip/tab_bar.py:104,379-401`;
+`tab_bar._movable` starts `False` at :122). The
 active tab keeps its identity — if the active tab is the one dragged,
 `currentIndex` follows it and `currentChanged` fires because that number
 changed; dragging another tab leaves the same tab active (its index follows).

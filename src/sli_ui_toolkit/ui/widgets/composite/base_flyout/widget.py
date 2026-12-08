@@ -103,9 +103,10 @@ class BaseFlyout(
         # paths: outside click, outside wheel, app/window deactivate, and
         # anchor move/resize no longer hide them (see FlyoutManager._dismiss_passive
         # / _close_flyouts_with_moved_anchors). An explicit close_all() still
-        # closes them. Callers are expected to keep them positioned via
-        # reposition() (e.g. from the host's resize/move handlers) since the
-        # manager will not do it for them.
+        # closes them. On anchor move/resize the manager itself calls
+        # reposition() (FlyoutManager._close_flyouts_with_moved_anchors), so a
+        # host handler is optional: calling it from a host's own resize/move
+        # path is a harmless extra no-op call.
         self.pinned = pinned
 
         # Fade-in/fade-out state. Must exist before attach_in_window_widget()
@@ -504,24 +505,46 @@ class BaseFlyout(
             and hasattr(self, "_grab_focus_target")
             and self._grab_focus_target is not None
         ):
-            if shiboken6.isValid(self._grab_focus_target):
-                import traceback
+            target = self._grab_focus_target
+            if shiboken6.isValid(target):
+                # NEVER REDIRECT INTO A FLYOUT THAT IS GONE, OR INTO A TARGET THAT CANNOT TAKE FOCUS. `setFocus` on a
+                # hidden or disabled widget does nothing, Qt then delivers FocusIn to the next candidate, the guard
+                # fires again - a redirect loop that reaches Python's recursion limit and surfaces as
+                # `SystemError: <ComboBox._on_app_focus_changed> returned a result with an exception set` inside the
+                # next event filter (measured 2026-12-07, while an in-window context menu closed). The guard also must
+                # not re-enter itself: the redirect below moves focus, and that FocusIn lands right back here.
+                if getattr(self, "_focus_redirecting", False) or not self.isVisible() \
+                        or not target.isVisible() or not target.isEnabled():
+                    if not self.isVisible():
+                        self._grab_focus_target = None
+                    return super().eventFilter(obj, event)
+                self._focus_redirecting = True
+                try:
+                    # A diagnostic must never raise, and this one ran on a stack that was already ~1000 frames deep:
+                    # `traceback.format_stack()` imports through `linecache` and the RecursionError escaped through it
+                    # (measured 2026-12-07).
+                    try:
+                        import traceback
 
-                _caller = "".join(traceback.format_stack()[-5:-3])
-                _flyout_debug(
-                    "[flyout-nav] focus guard: redirecting FocusIn(%s id=%s objName=%s) back to %s id=%s (flyout id=%s hide_fade=%s) caller=%s",
-                    type(obj).__name__,
-                    id(obj),
-                    obj.objectName(),
-                    type(self._grab_focus_target).__name__,
-                    id(self._grab_focus_target),
-                    id(self),
-                    getattr(getattr(self, "_fade", None), "hide_fade_in_progress", False),
-                    _caller.strip(),
-                )
-                self._grab_focus_target.setFocus(
-                    self._grab_focus_reason
-                )
+                        _caller = "".join(traceback.format_stack()[-5:-3])
+                    except Exception:
+                        _caller = ""
+                    _flyout_debug(
+                        "[flyout-nav] focus guard: redirecting FocusIn(%s id=%s objName=%s) back to %s id=%s (flyout id=%s hide_fade=%s) caller=%s",
+                        type(obj).__name__,
+                        id(obj),
+                        obj.objectName(),
+                        type(target).__name__,
+                        id(target),
+                        id(self),
+                        getattr(getattr(self, "_fade", None), "hide_fade_in_progress", False),
+                        _caller.strip(),
+                    )
+                    target.setFocus(
+                        self._grab_focus_reason
+                    )
+                finally:
+                    self._focus_redirecting = False
                 return True  # consume the event
         return super().eventFilter(obj, event)
 

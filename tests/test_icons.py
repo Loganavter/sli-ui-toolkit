@@ -21,7 +21,7 @@ def _solid_icon(color: str) -> QIcon:
 
 @pytest.mark.parametrize(
     "name",
-    ["add", "delete", "edit", "save", "check", "chevron-down", "settings"],
+    ["add", "close", "delete", "edit", "save", "check", "chevron-down", "settings"],
 )
 def test_bundled_icons_resolve(qapp, name):
     icon = resolve_icon(name)

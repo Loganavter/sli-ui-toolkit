@@ -443,10 +443,12 @@ class _FlyoutPlacementApi:
         """Re-run the last :meth:`show_aligned` call, without animation.
 
         For ``pinned=True`` flyouts: the manager exempts them from
-        auto-hide-on-anchor-move (unlike regular flyouts, which just close),
-        so the host must call this from its own resize/move handlers to keep
-        the HUD tracking its anchor. No-op if never shown, no longer visible,
-        or the anchor widget was deleted.
+        auto-hide-on-anchor-move (unlike regular flyouts, which just close)
+        and calls this itself when their anchor moves or resizes
+        (``FlyoutManager._close_flyouts_with_moved_anchors``). A host that
+        already calls it from its own resize/move handlers just adds a
+        harmless no-op call. No-op if never shown, no longer visible, or the
+        anchor widget was deleted.
         """
         kwargs = getattr(self, "_last_align_kwargs", None)
         if not kwargs or not self.isVisible():

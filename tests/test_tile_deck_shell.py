@@ -16,7 +16,9 @@ from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
 
 from sli_ui_toolkit import FLUENT_DARK, FLUENT_LIGHT, ThemeManager
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
-from sli_ui_toolkit.ui.widgets.composite.deck import TileDeck
+from sli_ui_toolkit.ui.widgets.composite.deck import (FACE_PAD_X, HEADER_PICTURE_H, HEADER_PICTURE_W,
+                                                          MINI_HEIGHT, MINI_SIZE, TILE_HEIGHT, TILE_WIDTH,
+                                                          TileDeck)
 
 
 def _theme() -> None:
@@ -60,7 +62,9 @@ def test_the_open_tile_strokes_one_border_pixel_on_all_four_edges(qtbot):
     tile = deck.tile("t0")
     qtbot.wait(10)
 
-    border = ThemeManager.get_instance().get_color("dialog.border")
+    # The deck declares no palette family, so it draws the NEUTRAL hairline (`separator.color`) - the same token the
+    # toolkit's other composite frames (list panel, tab bar, context menu) use.
+    border = ThemeManager.get_instance().get_color("separator.color")
     image = _image(tile)
     width, height = image.width(), image.height()
     edges = {"top": (width // 2, 0), "bottom": (width // 2, height - 1),
@@ -88,6 +92,8 @@ def test_the_header_band_contrasts_with_the_body_fill(qtbot):
 
 def test_the_face_and_header_pictures_have_boxes_only_in_their_own_state(qtbot):
     deck = _deck(qtbot)
+    # A settled deck: the swap is measured on the resting states, not mid-flight.
+    deck.set_animated(False)
     tile = deck.tile("t0")
     face, header = QWidget(), QWidget()
     tile.set_face_picture(face)
@@ -100,6 +106,8 @@ def test_the_face_and_header_pictures_have_boxes_only_in_their_own_state(qtbot):
 
     deck.open("t0")
     qtbot.wait(10)
+    # The swap is a CROSSFADE: the outgoing picture stays up while the incoming one ramps in.
+    qtbot.wait(320)
     assert not face.isVisible(), "the face picture is hidden while the tile is open"
     assert header.isVisible() and not header.geometry().isEmpty()
     assert header.geometry().top() < tile.header_height(), "the header picture lives in the header band"
@@ -109,7 +117,8 @@ def test_the_face_and_header_pictures_have_boxes_only_in_their_own_state(qtbot):
         assert header.geometry() == tile.header_picture_rect()
 
     deck.close()
-    qtbot.wait(10)
+    deck._transition_tile = "t0"
+    tile.setMorph(1.0)                       # a settled close: the wide picture hands over to the face at the end
     assert face.isVisible() and not header.isVisible(), "the slots swap back on close"
 
 
@@ -163,15 +172,32 @@ def test_the_mockup_geometry_is_applied_to_the_tiles_and_the_band(qtbot):
     rects = deck.target_rects()
     first, second = rects["t0"], rects["t1"]
 
-    expected = min(scaled_px(200), max(scaled_px(132), round(first.width() * 200 / 190)))
-    assert first.height() == expected, "a grid tile keeps the mockup's 200:190 height-to-width ratio, capped at 200"
+    assert (first.width(), first.height()) == (scaled_px(TILE_WIDTH), scaled_px(TILE_HEIGHT)), (
+        "a grid card is the mockup's fixed 190x200 design slot, whatever the deck's width")
     assert second.left() - (first.left() + first.width()) == scaled_px(16), "the grid gap is 16 design px"
     tile = deck.tile("t0")
-    assert tile.header_height() == scaled_px(80) + 2 * scaled_px(18), "the band fits the 80 px picture + 18 px pads"
+    assert tile.header_height() == scaled_px(84) + 2 * scaled_px(18), "the band fits the 84 px picture + 18 px pads"
 
     deck.open("t0")
     mini = deck.target_rects()["t1"]
-    assert mini.width() == scaled_px(96) and mini.height() == scaled_px(88), "a mini tile is 96x88, not square"
+    assert mini.width() == scaled_px(96) and mini.height() == scaled_px(96), (
+        "a mini tile is SQUARE: a 1:1 render fills its plate whole")
+
+
+def test_the_card_box_follows_the_ui_factor_not_the_column_width(qtbot):
+    """Owner, 2026-12-04: the cards must not scale with the window - only the UI factor may resize them.
+
+    Replaces the previous row, which pinned the retired behaviour (a narrow column gave shorter cards by scaling
+    HEIGHT with the width). The card is one fixed design box now; the column width only decides how many of them
+    fit and how much margin is left.
+    """
+    wide = _deck(qtbot, 5, 1200)
+    narrow = _deck(qtbot, 5, 620)
+    wide_rect = wide.target_rects()["t0"]
+    narrow_rect = narrow.target_rects()["t0"]
+    assert wide_rect.size() == narrow_rect.size(), "a window resize must not resize a card"
+    assert wide_rect.width() == scaled_px(TILE_WIDTH) and wide_rect.height() == scaled_px(TILE_HEIGHT)
+    assert wide._grid_columns() > narrow._grid_columns(), "the width decides the COLUMN COUNT, not the card"
 
 
 def test_the_stage_cap_can_be_overridden_by_the_host(qtbot):
@@ -247,18 +273,6 @@ def test_a_host_that_fills_its_panel_on_opened_gets_a_tall_enough_stage(qapp):
         "the stage must cover the panel the host filled on `opened`")
 
 
-def test_a_narrow_column_gives_shorter_cards_not_tall_ones(qtbot):
-    """Owner, 2026-12-04: the cards were extremely tall. The mockup's tile is 200 high at a 190 px column; a narrow
-    settings column must scale the HEIGHT with the width instead of stacking five 200 px cards."""
-    wide = _deck(qtbot, 5, 1200)
-    narrow = _deck(qtbot, 5, 620)
-    wide_rect = wide.target_rects()["t0"]
-    narrow_rect = narrow.target_rects()["t0"]
-    assert narrow_rect.width() < wide_rect.width()
-    assert narrow_rect.height() < wide_rect.height(), "a narrow tile must not keep the wide tile's height"
-    assert abs(narrow_rect.height() / narrow_rect.width() - 200 / 190) < 0.02, "the ratio stays the mockup's"
-
-
 def test_a_tile_reports_the_pointer_entering_and_leaving(qtbot):
     """A host plays the card's artwork only while it is pointed at, so the tile must say when that starts and stops."""
     from PySide6.QtCore import QEvent
@@ -323,3 +337,28 @@ def test_the_cards_survive_a_width_sweep_with_a_stage_open(qtbot):
             assert picture.geometry() == slot
             assert tile.header_picture().geometry() == tile.header_picture_rect()
         assert deck.height() > 0
+
+
+def test_both_picture_slots_keep_the_shipped_renders_ratios():
+    """The header slot is 3:2 and the mini is 1:1 - the shipped renders' OWN ratios (240x160, 240x240 / 96x96).
+
+    Owner, 2026-12-07: "ассеты видео не встают ровно в шапке карточки и в столбце слева ... в шапке высоты не
+    хватает, в столбце место для ассета почему-то не квадратное". A covering fit at 128x80 (1.6) threw away 5 px of
+    the wide clip's height, and a 96x88 rail card cut 8 px off a square one; with the slots at the renders' own
+    ratios the one uniform scale is the crop-free size. Numbers, not a widget: a slot that drifts off its render's
+    ratio must fail here before it reaches a screenshot.
+    """
+    assert MINI_SIZE == MINI_HEIGHT, f"the rail tile must be square, got {MINI_SIZE}x{MINI_HEIGHT}"
+    assert HEADER_PICTURE_W * 160 == HEADER_PICTURE_H * 240, (
+        f"the header slot {HEADER_PICTURE_W}x{HEADER_PICTURE_H} is not the wide loop's 3:2")
+
+
+def test_a_rail_mini_asks_a_square_picture_slot(qtbot):
+    """The slot INSIDE the rail plate is square too - the plate's 8 px pads must not skew it."""
+    deck = _deck(qtbot, 2)
+    deck.open("t1")
+    qtbot.wait(20)
+    slot = deck.tile("t0").face_picture_rect()
+    assert slot.width() == slot.height() > 0, f"a rail mini's picture slot is {slot.getRect()}, not square"
+    assert slot.width() == scaled_px(MINI_SIZE) - 2 * scaled_px(FACE_PAD_X), (
+        f"the slot should be the plate's inner box, got {slot.getRect()}")

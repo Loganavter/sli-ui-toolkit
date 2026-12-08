@@ -18,7 +18,9 @@ Sunburst/donut charts, a three-level calendar, and a keyframe timeline.
 | `TIMELINE_TOKENS` | Every `timeline.*` color/alpha token (see wash alphas below). Import: `sli_ui_toolkit.ui.widgets.composite.timeline_widget`. |
 
 `SunburstChartWidget(parent=None)` takes no constructor config; appearance
-is set through runtime setters and `set_segments(...)`:
+is set through runtime setters and `set_segments(...)` — its signature is
+`set_segments(segments, *, center_text="", center_sub_text="", center_font_scale=1.0)`
+(`src/sli_ui_toolkit/ui/widgets/composite/sunburst_chart/chart_widget.py:103`).
 
 ```python
 from PySide6.QtGui import QColor
@@ -57,7 +59,8 @@ The defaults are neutral plus one family key: the plate is `surface.background`,
 the ink the `Text` role, the cell hover default `surface.list`, and the chip on
 a day that carries data `calendar.background.data` (the calendar family owns
 that state; the palette ships no `calendar.*` plate or ink because the neutral
-tokens already carry those values).
+tokens already carry those values)
+(`src/sli_ui_toolkit/ui/widgets/composite/calendar_widget/widget.py:27-33,150`).
 
 ```python
 calendar = CalendarWidget(accent_color="#3A7AFE", weekend_bg="#2A2A2A")
@@ -110,7 +113,7 @@ alphas `timeline.group.wash.track.alpha` (22 light, 46 dark),
 via `register_palettes` (for an alpha token the registered `QColor`'s
 alpha channel carries the value); otherwise the per-theme default
 applies via `theme.timeline_alpha(tm, token)`, which is also what
-`render._wash_alpha` collapses to.
+`render._wash_alpha` collapses to (`src/sli_ui_toolkit/ui/widgets/composite/timeline_widget/theme.py:61-69`).
 
 ```python
 timeline = TimelineWidget(
@@ -161,7 +164,11 @@ so `band.view()` and `band.band_rect()` are its inputs.
 `device_pixel_ratio()` (live, unrounded) / `device_pixel_size()`.
 `initialize()` creates nothing and `releaseResources()` forwards to the
 injected `release`: Qt's callbacks are the only entry points, and there is no
-readback (`QImage`/framebuffer grab) anywhere in the band.
+readback (`QImage`/framebuffer grab) anywhere in the band
+(`src/sli_ui_toolkit/ui/widgets/composite/timeline_widget/strip_band.py`). The
+renderer/view/placement API is declared on `StripBand`
+(`src/sli_ui_toolkit/ui/widgets/composite/timeline_widget/strip_band.py`, class
+`StripBand`).
 
 A host that drives its own scroll area (or mutates zoom outside `set_zoom`)
 calls `timeline.sync_strip_band()` after each tick; the widget already does it

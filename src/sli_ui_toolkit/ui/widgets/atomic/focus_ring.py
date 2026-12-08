@@ -52,7 +52,11 @@ def paint_focus_ring(
     )
     path = QPainterPath()
     path.addRoundedRect(ring, radius, radius)
-    color = QColor(theme.get_color("accent"))
+    # `focus.ring` first: a host may pin `accent` to its brand ink (RVE sets it white in the dark theme) and the ring
+    # would then read as a white outline on a light card face. `accent` stays the fallback for a palette without the
+    # token, so an existing host that never sets it keeps its look.
+    ring_token = theme.try_get_color("focus.ring")
+    color = QColor(ring_token if ring_token is not None else theme.get_color("accent"))
     color.setAlpha(220)
     painter.save()
     try:

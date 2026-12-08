@@ -35,7 +35,9 @@ painter.end()
 
 ## Modes
 
-`tests/test_dpr_contract.py` rule ids, in registry order.
+`tests/test_dpr_contract.py` rule ids, in registry order (`DOCUMENTED_RULES`,
+`tests/test_dpr_contract.py:71-80`; enforced by
+`test_rule_registry_matches_the_documented_catalog` at `:896`).
 
 | mode | shape the scanner sees | how it looks on screen | sanctioned answer |
 | --- | --- | --- | --- |
@@ -66,7 +68,7 @@ Two shapes are deliberately **not** detector rules:
 
 ## The positive invariant — `assert_device_sized(pixmap, logical_rect)`
 
-Live in `tests/test_dpr_contract.py`; import it instead of re-writing the
+Live in `tests/test_dpr_contract.py:943`; import it instead of re-writing the
 arithmetic:
 
 ```python
@@ -89,10 +91,13 @@ tolerance absorbs integer rounding of the device size.
 (`src/…`, `tests/…`). Shrink-only: `test_allowlist_is_shrink_only` fails when an
 entry no longer matches a finding, so a fixed site cannot keep its exemption, and
 `test_allowlist_entries_carry_a_reason` refuses an unexplained row. **Empty is the
-normal state.** Today it holds exactly one entry —
-`tests/test_paint_cache.py::test_dpr_change_busts_cache`, which spoofs a device
-ratio on purpose; distinguishing "spoof a change" from "assume the screen" needs
-the live ratio, which no static scan can know.
+normal state.** Today it holds **three** entries: two `icon-app-ratio` sites —
+`src/sli_ui_toolkit/ui/widgets/buttons/content.py::coerce_pixmap` and
+`src/sli_ui_toolkit/ui/managers/icon_manager.py::_get_themed_icon_cached`
+(both rasterize at the app ratio only as a source that is re-rendered at the
+painter's ratio) — and `tests/test_paint_cache.py::test_dpr_change_busts_cache`,
+which spoofs a device ratio on purpose; distinguishing "spoof a change" from
+"assume the screen" needs the live ratio, which no static scan can know.
 
 ## Adding a new mode
 
@@ -106,7 +111,8 @@ the live ratio, which no static scan can know.
    `# provenance: <path>:<line> @ <commit>`, `#@findings: <n>`, and one
    `#@expect: <rule> | <source substring>` per expected finding. If history has
    **no** instance, the header must say `provenance: NONE` and explain the search
-   — and the mode must be added to `_NO_HISTORY_RULES` in the selftest. A
+   — and the mode must be added to `_NO_HISTORY_RULES` in the selftest
+   (`tests/test_dpr_contract_selftest.py:51`). A
    detector calibrated only on an invented snippet is a detector calibrated on a
    drawing of the bug.
 3. **Add the detector.** `Rule(id, scope, summary, detect)` where
@@ -127,7 +133,9 @@ this contract): the pre-#124 files copied to `.probe/prefix/`
 of the 6 files (`content.py` 10 × `pixmap-size-as-logical`, `icon_manager.py` 1 ×
 `ratio-dropped-on-copy`, `button.py` 1 + `marquee_text.py` 1 ×
 `raster-logical-tagged`), and 0 on `rounded_body.py` / `sidebar_nav_list/icons.py`
-— the two working siblings. The current tree reports 1 finding, allowlisted.
+— the two working siblings. The current tree reports **3 findings, all
+allowlisted** (`raw_findings()`: `icon_manager.py:86` and `content.py:113`
+`icon-app-ratio`, `test_paint_cache.py:466` `ratio-hardcoded`).
 
 `test_probe_finds_the_four_shipped_defects_in_whole_files` re-runs that proof when
 `.probe/prefix/` exists and skips otherwise (it is not a committed artifact).

@@ -190,7 +190,14 @@ class HoverCoordinator(QObject):
     def _set_hover(widget: QWidget, has_set_hover: bool, active: bool) -> None:
         if not has_set_hover or not _is_alive(widget):
             return
-        widget.setHoverActive(active)  # type: ignore[attr-defined]
+        try:
+            widget.setHoverActive(active)  # type: ignore[attr-defined]
+        except RuntimeError:
+            # The wrapper is valid but something INSIDE the widget is already torn down (a child, a timer its paint
+            # path touches). A teardown sweep must not raise out of an application-wide event filter: the exception
+            # lands in Qt's event loop and pytest-qt reports the whole test as a CALL ERROR, hiding its real
+            # assertions (measured 2026-12-04: `test_render_queue_tab_rows` passed alone and failed in the full suite).
+            return
 
     @staticmethod
     def _global_pos_from_event(event: QEvent) -> QPoint | None:

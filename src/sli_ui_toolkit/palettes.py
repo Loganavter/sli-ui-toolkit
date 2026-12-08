@@ -29,6 +29,11 @@ FLUENT_LIGHT = {
     "Highlight": QColor("#0078D4"),
     "HighlightedText": QColor("#ffffff"),
     "accent": QColor("#0078D4"),
+    #: The keyboard focus ring's own colour. It is NOT `accent`: a host may pin `accent` to whatever its brand needs
+    #: (REAL Video Enhancer sets it to pure white in the dark theme), and a white ring on a light card face is
+    #: invisible - the ring must stay the blue that reads on both surfaces (owner, 2026-12-04: "нужно использовать
+    #: акцентный голубой цвет ибо на белом не видно что выбрано").
+    "focus.ring": QColor("#0078D4"),
     #: Anchor colour for rich text (a `QLabel` used `QPalette.Link`): a host that keeps one text colour still needs links
     #: to read as links, so this is a token like any other.
     "link": QColor("#0a66c2"),
@@ -69,6 +74,11 @@ FLUENT_LIGHT = {
     #: text-selection wash (an alpha overlay, like `button.default.background` — it composites over the field).
     "input.background": QColor("#ffffff"),
     "input.background.hover": QColor("#f5f5f5"),
+    #: A disabled field reads disabled through its OWN plate and line, not through a dimmer text: the field is drawn
+    #: with a recessed plate and a washed hairline while the value keeps the family's disabled ink (owner, 2026-12-04:
+    #: "Надо было чинить контроллы, а не текст").
+    "input.background.disabled": QColor("#f2f2f2"),
+    "input.border.thin.disabled": QColor("#1A000000"),
     "input.border": QColor("#8c8c8c"),
     "input.text": QColor("#1f1f1f"),
     "input.text.disabled": QColor("#9e9e9e"),
@@ -185,6 +195,8 @@ FLUENT_DARK = {
     "Highlight": QColor("#0078D4"),
     "HighlightedText": QColor("#ffffff"),
     "accent": QColor("#0096FF"),
+    #: See FLUENT_LIGHT - the ring keeps the blue accent even when a host turns `accent` white.
+    "focus.ring": QColor("#0096FF"),
     #: See FLUENT_LIGHT["link"] - a lighter blue on a dark surface (the palette is what a host overlays).
     "link": QColor("#4da3ff"),
     "checkbox.check": QColor("#ffffff"),
@@ -221,6 +233,9 @@ FLUENT_DARK = {
     #: See FLUENT_LIGHT - the field plate matches `surface.background`; the disabled line is dimmer than the idle one.
     "input.background": QColor("#2b2b2b"),
     "input.background.hover": QColor("#333333"),
+    #: See FLUENT_LIGHT - the disabled plate sinks toward the surface instead of standing out of it.
+    "input.background.disabled": QColor("#262626"),
+    "input.border.thin.disabled": QColor("#24FFFFFF"),
     "input.border": QColor("#8a8a8a"),
     "input.text": QColor("#dfdfdf"),
     "input.text.disabled": QColor("#7a7a7a"),

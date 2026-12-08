@@ -5,30 +5,32 @@ a host-owned list/flyout, not a generic list container itself.
 
 | Widget | Description |
 |--------|-------------|
-| `EditableListItem` | Row with inline-editable text, an optional checkbox, and a delete button. |
+| `EditableListItem` | Row with inline-editable text, an optional checkbox, and a delete button (`src/sli_ui_toolkit/ui/widgets/list_items/editable_list_item.py:20`). |
 
-Both import from `sli_ui_toolkit.widgets`.
+It imports from `sli_ui_toolkit.widgets` (`src/sli_ui_toolkit/widgets.py:176`).
 
-`EditableListItem` is a `Button` subclass (regions/layers-based row, see
-[BUTTON_API.md](BUTTON_API.md)):
+`EditableListItem` is a plain `QWidget`, not a `Button` subclass: its layout
+holds a `CustomLineEdit`, a `CheckBox` and a trailing delete `Button`
+(`src/sli_ui_toolkit/ui/widgets/list_items/editable_list_item.py:20,34-63`).
+It has no rating hooks or rating-persistence API — `get_rating`,
+`increment_rating`, `decrement_rating` and `create_rating_gesture` do not exist
+on this class. The drag-indicator callbacks
+`on_update_drop_indicator` / `on_clear_drop_indicator` belong to `ListPanel`'s
+row factory (`src/sli_ui_toolkit/ui/widgets/composite/list_panel/rows.py:40-41`),
+not to `EditableListItem`:
 
 ```python
 from sli_ui_toolkit.widgets import EditableListItem
 
-row = EditableListItem(
-    decrement_rating=lambda path: ...,
-)
+row = EditableListItem("Preset A", placeholder="Unnamed preset")
 ```
 
-`get_rating`/`increment_rating`/`decrement_rating`/`create_rating_gesture`/
-`on_update_drop_indicator`/`on_clear_drop_indicator` are host-supplied hooks
-(all default to `None`); the row has no built-in rating persistence of its
-own.
-
 `EditableListItem(text="", *, enabled=True, placeholder="", checkbox_tooltip="", delete_icon="delete", delete_tooltip="", parent=None)`
-pairs a leading checkbox, an inline-editable `CustomLineEdit`, and a
-trailing delete `Button` (28×28, `variant="surface"`). It has one signal —
-`delete_clicked` — plus plain getters for the other two rows' state:
+(`src/sli_ui_toolkit/ui/widgets/list_items/editable_list_item.py:22-32`) pairs a
+leading checkbox, an inline-editable `CustomLineEdit`, and a
+trailing delete `Button` (28×28, `variant="surface"`)
+(`src/sli_ui_toolkit/ui/widgets/list_items/editable_list_item.py:39-63`). It has
+one signal — `delete_clicked` (`src/sli_ui_toolkit/ui/widgets/list_items/editable_list_item.py:21`) — plus plain getters for the other two rows' state:
 
 ```python
 from sli_ui_toolkit.widgets import EditableListItem
