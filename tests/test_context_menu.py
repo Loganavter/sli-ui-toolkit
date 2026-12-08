@@ -428,3 +428,95 @@ def test_submenu_rows_get_the_scaled_ui_font(qtbot):
             )
     finally:
         UiScale.get_instance().set_factor(1.0)
+
+
+def test_in_window_menu_states_arrow_cursor_over_a_text_host(qtbot):
+    """A menu parented to a text surface must not inherit its I-beam.
+
+    With no overlay layer to re-parent it, an in-window menu is a child of the
+    widget that was right-clicked. A child with no cursor of its own inherits
+    the nearest ancestor's, so a menu over a text surface (which correctly
+    sets the I-beam for its text) showed that I-beam over its own panel, rows
+    and submenus. The menu states the arrow once on its shell; the host keeps
+    the cursor it was given.
+    """
+    from PySide6.QtCore import Qt
+
+    from sli_ui_toolkit.config import configure_toolkit, reset_toolkit_config
+
+    configure_toolkit(context_menu_surface="in_window")
+    parent = QWidget()
+    parent.resize(640, 480)
+    qtbot.addWidget(parent)
+    parent.show()
+
+    text_surface = QWidget(parent)
+    text_surface.setGeometry(20, 20, 560, 320)
+    text_surface.setCursor(Qt.CursorShape.IBeamCursor)
+    text_surface.show()
+
+    menu = ContextMenu(
+        text_surface,
+        entries=(
+            ContextMenuAction(
+                "more",
+                "More",
+                children=(ContextMenuAction("more.copy", "Copy"),),
+            ),
+            ContextMenuAction("select_all", "Select all"),
+        ),
+        surface="in_window",
+    )
+    qtbot.addWidget(menu)
+    try:
+        menu.show_aligned(
+            text_surface, "bottom-left", "top-left", offset=2, animation="none"
+        )
+        qtbot.wait(10)
+
+        # No overlay resolver in this suite: the menu really is the anchor's
+        # child, which is exactly the inheritance path that leaked the I-beam.
+        assert menu.parentWidget() is text_surface
+        assert menu.cursor().shape() == Qt.CursorShape.ArrowCursor
+        assert menu.container.cursor().shape() == Qt.CursorShape.ArrowCursor
+        for row in menu._rows:
+            assert row.cursor().shape() == Qt.CursorShape.ArrowCursor
+
+        # Submenus are separate in-window ContextMenus parented to the same
+        # host, so they must state the arrow too.
+        menu._rows[0].clicked.emit()
+        submenu = menu._open_submenu
+        assert submenu is not None
+        assert submenu.cursor().shape() == Qt.CursorShape.ArrowCursor
+        for row in submenu._rows:
+            assert row.cursor().shape() == Qt.CursorShape.ArrowCursor
+
+        # The host's own cursor is untouched — the fix never clears it.
+        assert text_surface.cursor().shape() == Qt.CursorShape.IBeamCursor
+    finally:
+        menu.hide()
+        reset_toolkit_config()
+
+
+def test_popup_menu_leaves_its_cursor_to_the_platform(qtbot):
+    """A popup-surface menu is a real window; the toolkit must not state a cursor.
+
+    Setting ``ArrowCursor`` on the popup shell would override whatever the
+    platform/compositor resolves for its own window, so the in-window fix must
+    not touch this surface.
+    """
+    from PySide6.QtCore import Qt
+
+    parent = QWidget()
+    parent.resize(640, 480)
+    qtbot.addWidget(parent)
+    parent.show()
+
+    menu = ContextMenu(
+        parent,
+        entries=(ContextMenuAction("rename", "Rename"),),
+        surface="popup",
+    )
+    assert menu.is_popup_surface()
+    assert not menu.testAttribute(Qt.WidgetAttribute.WA_SetCursor)
+    assert not menu.container.testAttribute(Qt.WidgetAttribute.WA_SetCursor)

@@ -138,6 +138,17 @@ class ContextMenu(BaseFlyout):
         # off their geometry. Keep the QWidget parent so Wayland gets a
         # transient parent (parentless popups are compositor-centered).
         super().__init__(parent, attach_overlay=not (self._surface == "popup"))
+        # An in-window menu is a child of the overlay layer, or (when the host
+        # has no overlay) of the widget that was right-clicked. A child with no
+        # cursor of its own inherits the nearest ancestor's, so a menu opened
+        # over a text surface showed that surface's I-beam over its own panel,
+        # rows and submenus. The menu is not text: it states the arrow once on
+        # its shell, and container/rows/section titles inherit it. The host's
+        # cursor is never cleared, so the I-beam is back the moment the pointer
+        # leaves. A popup surface is a real window whose cursor is the
+        # platform's business, so it is left untouched.
+        if not self.is_popup_surface():
+            self.setCursor(Qt.CursorShape.ArrowCursor)
         self._on_triggered = on_triggered
         self._rows: list[ContextMenuRow] = []
         # Type-ahead: the last single letter and when it was typed. Only a REPEAT of that letter inside the window
