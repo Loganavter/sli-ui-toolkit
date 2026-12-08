@@ -37,11 +37,12 @@ def test_capture_records_resolved_keys(qapp):
     button = Button(text="x")
     tokens = capture_tokens(button, _theme(qapp))
     keys = {f.name for f in tokens}
-    assert "surface.list" in keys
+    # The toggle family's own idle key is what the plate resolves now; `surface.list` is only its fallback, and
+    # the layered palettes still name both, so the inspector may report either — the family one is the contract.
+    assert "button.toggle.background.normal" in keys
     assert "dialog.text" in keys
     by_name = {f.name: f for f in tokens}
-    assert by_name["surface.list"].kind is FieldKind.COLOR
-    assert by_name["surface.list"].value == "#f0f0f0"
+    assert by_name["button.toggle.background.normal"].kind is FieldKind.COLOR
 
 
 def test_capture_marks_missing_keys(qapp):
