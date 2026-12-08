@@ -120,3 +120,39 @@ def test_set_list_padding_controls_inner_inset(qtbot):
     m2 = flyout.content_layout.contentsMargins()
     assert (m2.left(), m2.top(), m2.right(), m2.bottom()) == (8, 4, 8, 4)
     assert flyout.container.height() == 32 + 8
+
+
+def test_the_rows_take_the_anchors_font(qtbot):
+    """A flyout opened under a trigger continues THAT trigger's text size.
+
+    Rows resolve `ui_font()` by default (`widget.py`), so a host whose trigger is sized away from the UI font
+    got rows in the process font: the field painted 23 px of text over 20 px rows (measured 2026-12-08 in the
+    gallery's AI page). `show_below(anchor)` now adopts the anchor's design font.
+    """
+    from PySide6.QtGui import QFont, QFontMetrics
+
+    from sli_ui_toolkit.ui.managers.ui_font import rebase_font
+
+    host = QWidget()
+    qtbot.addWidget(host)
+    host.resize(400, 300)
+    host.show()
+
+    trigger = QWidget(host)
+    sized = QFont(trigger.font())
+    sized.setPixelSize(max(14, sized.pixelSize() + 6) if sized.pixelSize() > 0 else 18)
+    trigger.setFont(sized)
+    trigger.resize(200, 33)
+    trigger.show()
+
+    flyout = SimpleOptionsFlyout(parent_widget=host)
+    qtbot.addWidget(flyout)
+    flyout.populate(["Original", "512 px", "1024 px"], current_index=0)
+    flyout.show_below(trigger)
+    qtbot.wait(30)
+
+    row = flyout.row_widget(0)
+    assert row is not None
+    assert row.label.font() == rebase_font(trigger.font()), "the row carries the trigger's font"
+    assert QFontMetrics(row.label.font()).height() == QFontMetrics(rebase_font(trigger.font())).height()
+    flyout.hide()
