@@ -7,8 +7,9 @@ max-length, echo mode, clear button, and the QLineEdit-compatible signals.
 
 from __future__ import annotations
 
+import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QFontMetrics, QGuiApplication, QIntValidator
+from PySide6.QtGui import QFont, QFontMetrics, QGuiApplication, QIntValidator, QTextLayout, QTextOption
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QLineEdit
 
@@ -490,3 +491,222 @@ def test_a_click_lands_on_the_character_the_painter_put_under_it(qapp, qtbot):
     centre = start + fm.horizontalAdvance(text[:last]) + fm.horizontalAdvance(text[last]) / 2.0
     assert field._index_at(centre) in (last, last + 1), (
         f"a click on the last glyph put the caret at {field._index_at(centre)} instead of {last}")
+
+
+# -- the field takes its single-line geometry from the text engine ----------
+
+
+def _reference_layout(text: str, font: QFont) -> QTextLayout:
+    """Independent unwrapped layout of the painted string.
+
+    The layout is returned, not the ``QTextLine``: a line is only a view into
+    its layout's C++ store, so dropping the layout leaves the line dangling.
+    """
+    layout = QTextLayout(text, font)
+    option = QTextOption()
+    option.setWrapMode(QTextOption.WrapMode.NoWrap)
+    layout.setTextOption(option)
+    layout.beginLayout()
+    line = layout.createLine()
+    line.setLineWidth(10_000_000)
+    layout.endLayout()
+    assert line.isValid()
+    return layout
+
+
+def _with_pixel_size(field: CustomLineEdit, pixel_size: int) -> None:
+    font = QFont(field.font())
+    font.setPixelSize(pixel_size)
+    field.setFont(font)
+
+
+@pytest.mark.parametrize("pixel_size", [12, 14, 18])
+def test_click_two_px_left_of_every_painted_boundary_returns_the_painted_column(
+    qtbot, qapp, pixel_size
+):
+    """The hit test answers from the shaped line at the three UI font sizes.
+
+    ``cursorToX`` of an independent layout is the painted boundary; a click
+    2 px left of one must return the column that laid-out line assigns to
+    that point. Prefix-advance sums drift from the shaped line on a
+    proportional face (the encoder row below), so this is red on the old
+    binary search and green through the engine.
+    """
+    _register_palettes(qapp)
+    text = (
+        "-c:v hevc_nvenc -cq:v 10 -preset p1 -pix_fmt yuv420p10le "
+        "-colorspace bt709 -color_primaries bt709 -c:a copy -c:s copy"
+    )
+    field = CustomLineEdit()
+    qtbot.addWidget(field)
+    field.resize(900, field.height())
+    _with_pixel_size(field, pixel_size)
+    field.setText(text)
+    field.show()
+    qtbot.waitExposed(field)
+
+    layout = _reference_layout(text, field.font())
+    line = layout.lineAt(0)
+    start = field._text_start_x(field._content_rect())
+
+    def expected(local_x: float) -> int:
+        col = line.xToCursor(local_x)
+        return int(col[0] if isinstance(col, tuple) else col)
+
+    for index in range(1, len(text) + 1):
+        boundary = start + float(line.cursorToX(index)[0])
+        click = boundary - 2.0
+        assert field._index_at(click) == expected(click - start), (
+            f"{pixel_size}px: click 2 px left of painted boundary {index} "
+            f"({text[index - 1:index + 1]!r}) answered {field._index_at(click)}, "
+            f"the painted line says {expected(click - start)}"
+        )
+    field.deleteLater()
+
+
+@pytest.mark.parametrize("pixel_size", [12, 14, 18])
+def test_caret_at_the_line_end_stands_on_the_painted_end(qtbot, qapp, pixel_size):
+    """The caret rectangle comes from the shaped line, not a prefix advance."""
+    _register_palettes(qapp)
+    text = "abcdefghij"
+    field = CustomLineEdit()
+    qtbot.addWidget(field)
+    field.resize(320, field.height())
+    _with_pixel_size(field, pixel_size)
+    field.setText(text)
+    field.setCursorPosition(len(text))
+    field.show()
+    qtbot.waitExposed(field)
+
+    rect = field._content_rect()
+    start = field._text_start_x(rect)
+    layout = _reference_layout(text, field.font())
+    line = layout.lineAt(0)
+    painted_end = start + float(line.naturalTextWidth())
+    assert field._caret_x(rect) == pytest.approx(painted_end, abs=0.01), (
+        f"{pixel_size}px: caret at the end stands at {field._caret_x(rect)} "
+        f"against the painted end {painted_end}"
+    )
+    # The shaped end and the painter's own advance agree within rounding.
+    assert field._caret_x(rect) - start == pytest.approx(
+        QFontMetrics(field.font()).horizontalAdvance(text), abs=1.5
+    )
+    field.deleteLater()
+
+
+def test_overflowed_line_scrolls_to_keep_the_caret_where_it_paints(qtbot, qapp):
+    """Long line: the caret stays inside the field and on the painted x."""
+    edit = _overflowed_edit(qtbot, qapp)
+    text = edit.text()
+    rect = edit._content_rect()
+    layout = _reference_layout(text, edit.font())
+    line = layout.lineAt(0)
+
+    edit.setCursorPosition(len(text))
+    start = edit._text_start_x(rect)
+    caret = edit._caret_x(rect)
+    assert edit._h_offset > 0
+    # The visible span is the field's own box, not the text origin.
+    assert rect.left() <= caret <= rect.right() + 0.01, (
+        f"the caret at the end ({caret}) is outside the visible box "
+        f"[{rect.left()}, {rect.right()}]"
+    )
+    assert caret == pytest.approx(start + float(line.cursorToX(len(text))[0]), abs=0.01)
+
+    # Back to the start: the view rewinds and the caret sits on the left edge.
+    edit.setCursorPosition(0)
+    assert edit._h_offset == 0
+    assert edit._caret_x(rect) == pytest.approx(edit._text_start_x(rect))
+    edit.deleteLater()
+
+
+def test_the_field_asks_the_engine_for_its_line_geometry(qapp, monkeypatch):
+    """Click and caret both reach the shared engine helper (not QFontMetrics)."""
+    import sli_ui_toolkit.ui.widgets.atomic.custom_line_edit as field_module
+
+    seen: list[tuple[str, str]] = []
+    original = field_module.single_line
+
+    def spy(text, font):
+        seen.append((text, font.key()))
+        return original(text, font)
+
+    monkeypatch.setattr(field_module, "single_line", spy)
+    _register_palettes(qapp)
+    edit = CustomLineEdit()
+    edit.setText("hello")
+    edit.resize(200, edit.height())
+    rect = edit._content_rect()
+
+    edit._index_at(rect.left() + 20)
+    assert seen and seen[-1] == ("hello", edit.font().key())
+
+    seen.clear()
+    edit.setCursorPosition(3)
+    caret = edit._caret_x(rect)
+    assert seen and seen[-1] == ("hello", edit.font().key())
+    assert caret > rect.left()
+    edit.deleteLater()
+
+
+def test_placeholder_and_echo_modes_keep_their_painted_geometry(qapp):
+    """The engine swap must not leak into placeholder/echo surfaces."""
+    _register_palettes(qapp)
+    edit = CustomLineEdit()
+    edit.resize(240, edit.height())
+    edit.setPlaceholderText("Type here…")
+    rect = edit._content_rect()
+
+    # Empty field: the placeholder is the measured string and a click is column 0.
+    assert edit._text_start_x(rect) == pytest.approx(float(rect.left()))
+    assert edit._index_at(rect.left() + 20) == 0
+    placeholder_layout = _reference_layout(edit.placeholderText(), edit.font())
+    assert edit._line_text_width(edit.placeholderText()) == pytest.approx(
+        float(placeholder_layout.lineAt(0).naturalTextWidth())
+    )
+
+    # Password echo: the drawn string is bullets, so the geometry is bullets.
+    edit.setText("secret")
+    edit.setEchoMode(CustomLineEdit.EchoMode.Password)
+    shown = edit._display_text_painted()
+    assert shown == "\u2022" * len("secret")
+    edit.setCursorPosition(len("secret"))
+    bullets_layout = _reference_layout(shown, edit.font())
+    bullets_end = edit._text_start_x(rect) + float(
+        bullets_layout.lineAt(0).naturalTextWidth()
+    )
+    assert edit._caret_x(rect) == pytest.approx(bullets_end, abs=0.01)
+
+    # NoEcho while unfocused draws nothing, so there is no line to measure.
+    other = CustomLineEdit()
+    other.setEchoMode(CustomLineEdit.EchoMode.NoEcho)
+    other.setText("hidden")
+    assert other._display_text_painted() == ""
+    assert other._index_at(other._content_rect().left() + 20) == 0
+    edit.deleteLater()
+    other.deleteLater()
+
+
+def test_rtl_click_round_trips_through_the_painted_boundaries(qapp):
+    """Bidi: a click on a caret's own x returns that column (or its neighbour).
+
+    ``cursorToX`` returns the left edge of the caret in visual order, so the
+    round trip is the honest check on an RTL sample — not an LTR arithmetic
+    assumption.
+    """
+    _register_palettes(qapp)
+    text = "שלום עולם"
+    edit = CustomLineEdit()
+    edit.resize(240, edit.height())
+    edit.setText(text)
+    rect = edit._content_rect()
+    start = edit._text_start_x(rect)
+    layout = _reference_layout(text, edit.font())
+    line = layout.lineAt(0)
+    for index in range(len(text) + 1):
+        x = start + float(line.cursorToX(index)[0])
+        got = edit._index_at(x + 1.0)
+        assert abs(got - index) <= 1, (
+            f"caret column {index} painted at {x} but a click there answered {got}"
+        )
+    edit.deleteLater()

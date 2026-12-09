@@ -48,6 +48,7 @@ from PySide6.QtGui import (
     QPainter,
     QPaintEvent,
     QPen,
+    QTextLine,
     QValidator,
     QWheelEvent,
 )
@@ -60,6 +61,12 @@ from sli_ui_toolkit.ui.inspector.spec import InspectSpec, SpecField
 from sli_ui_toolkit.ui.managers.ui_font import apply_text_color, apply_ui_font
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
+from sli_ui_toolkit.ui.widgets.text.engine.layout.single_line import (
+    index_at as line_index_at,
+    single_line,
+    text_width as line_text_width,
+    x_at as line_x_at,
+)
 from sli_ui_toolkit.ui.widgets.helpers import (
     TokenOverrideMixin,
     UnderlineConfig,
@@ -182,7 +189,7 @@ class CustomLineEdit(QWidget, TokenOverrideMixin):
         self._validator: QValidator | None = None
         self._clear_button_enabled = False
         self._clear_button_hover = False
-        self._h_offset = 0
+        self._h_offset = 0.0
         self._undo: list[tuple[str, int]] = []
         self._redo: list[tuple[str, int]] = []
         self._text_on_focus = ""
@@ -556,9 +563,8 @@ class CustomLineEdit(QWidget, TokenOverrideMixin):
         return QSize(0, scaled_px(self.HEIGHT))
 
     def sizeHint(self) -> QSize:  # noqa: N802
-        fm = self.fontMetrics()
         basis = self._text or self._placeholder or "x"
-        width = fm.horizontalAdvance(basis) + self._margins[0] + self._margins[2] + 4
+        width = int(round(self._line_text_width(basis))) + self._margins[0] + self._margins[2] + 4
         return QSize(max(scaled_px(40), width), scaled_px(self.HEIGHT))
 
     # -- geometry helpers ---------------------------------------------------
@@ -759,7 +765,6 @@ class CustomLineEdit(QWidget, TokenOverrideMixin):
             return
         lo, hi = bounds
         start_x = self._text_start_x(rect)
-        fm = self.fontMetrics()
         # The PAINTED string is the geometry basis, never the model text: in
         # password mode the field draws ``len(text)`` bullets, whose advance
         # differs from the real characters, so measuring ``_display_text()``
@@ -768,8 +773,15 @@ class CustomLineEdit(QWidget, TokenOverrideMixin):
         shown = self._display_text_painted()
         lo = max(0, min(lo, len(shown)))
         hi = max(lo, min(hi, len(shown)))
-        x0 = start_x + fm.horizontalAdvance(shown[:lo])
-        x1 = start_x + fm.horizontalAdvance(shown[:hi])
+        line_geo = self._painted_line(shown)
+        if line_geo is None:
+            return
+        x0 = start_x + line_x_at(line_geo, lo)
+        x1 = start_x + line_x_at(line_geo, hi)
+        if x1 < x0:
+            # Bidi paints the later logical index further LEFT; a fill needs
+            # the box, not the logical order.
+            x0, x1 = x1, x0
         # The wash is the family's own token, which carries its own alpha (it composites over the plate, like
         # `button.default.background`). A palette that predates it keeps the accent wash at the pre-token alpha;
         # an instance override is consulted first either way.
@@ -824,7 +836,7 @@ class CustomLineEdit(QWidget, TokenOverrideMixin):
                 placeholder = QColor(placeholder)
             painter.setFont(self.font())
             painter.setPen(placeholder)
-            start_x = self._text_start_x(rect, for_width=fm.horizontalAdvance(self._placeholder))
+            start_x = self._text_start_x(rect, for_width=self._line_text_width(self._placeholder))
             y = rect.top() + (rect.height() + fm.ascent() - fm.descent()) // 2
             painter.drawText(QPointF(start_x, y), self._placeholder)
 
@@ -833,11 +845,12 @@ class CustomLineEdit(QWidget, TokenOverrideMixin):
             return
         if not self._caret_on:
             return
-        fm = self.fontMetrics()
         start_x = self._text_start_x(rect)
         # Same basis as the painted text (see _paint_selection).
-        shown = self._display_text_painted()
-        cx = start_x + fm.horizontalAdvance(shown[: max(0, min(self._cursor, len(shown)))])
+        line_geo = self._painted_line(self._display_text_painted())
+        if line_geo is None:
+            return
+        cx = start_x + line_x_at(line_geo, self._cursor)
         color = resolve_token(self, "input.text")
         line = self._text_line_rect(rect)
         painter.fillRect(
@@ -880,9 +893,22 @@ class CustomLineEdit(QWidget, TokenOverrideMixin):
     def _max_text_width(self, rect: QRect) -> int:
         return rect.width()
 
-    def _text_start_x(self, rect: QRect, *, for_width: int | None = None) -> float:
-        fm = self.fontMetrics()
-        full = fm.horizontalAdvance(self._display_text_painted() or self._placeholder)
+    def _painted_line(self, text: str) -> QTextLine | None:
+        """The engine's unwrapped line for *text* in this field's font.
+
+        The painter draws the whole string in one ``drawText`` call; this is
+        the same shape, so a click, the caret and the line width all answer
+        from the geometry that was actually painted (see
+        ``text/engine/layout/single_line.py``). ``None`` for empty text.
+        """
+        return single_line(text, self.font())
+
+    def _line_text_width(self, text: str) -> float:
+        line = self._painted_line(text)
+        return 0.0 if line is None else line_text_width(line)
+
+    def _text_start_x(self, rect: QRect, *, for_width: float | None = None) -> float:
+        full = self._line_text_width(self._display_text_painted() or self._placeholder)
         total = full if for_width is None else for_width
         avail = rect.width()
         if total <= avail:
@@ -896,17 +922,23 @@ class CustomLineEdit(QWidget, TokenOverrideMixin):
         return float(rect.left()) - self._h_offset
 
     def _caret_x(self, rect: QRect) -> float:
-        fm = self.fontMetrics()
-        return self._text_start_x(rect) + fm.horizontalAdvance(self._display_text_painted()[: self._cursor])
+        start_x = self._text_start_x(rect)
+        line = self._painted_line(self._display_text_painted())
+        if line is None:
+            return start_x
+        return start_x + line_x_at(line, self._cursor)
 
     def _ensure_caret_visible(self) -> None:
         rect = self._content_rect()
-        fm = self.fontMetrics()
-        total = fm.horizontalAdvance(self._display_text_painted())
+        line = self._painted_line(self._display_text_painted())
+        if line is None:
+            self._h_offset = 0
+            return
+        total = line_text_width(line)
         if total <= rect.width():
             self._h_offset = 0
             return
-        caret = fm.horizontalAdvance(self._display_text_painted()[: self._cursor])
+        caret = line_x_at(line, self._cursor)
         left = self._h_offset
         right = left + rect.width()
         if caret < left:
@@ -1116,34 +1148,23 @@ class CustomLineEdit(QWidget, TokenOverrideMixin):
     def _index_at(self, x: float) -> int:
         """The caret index a click at `x` (widget coordinates) means.
 
-        Measured with the PAINTED line, not with a sum of per-character advances: the painter lays the whole string out
-        (`drawText(QPointF, shown)`, and the caret uses `horizontalAdvance(shown[:cursor])`), while this test used to add
-        `horizontalAdvance(ch)` one character at a time. The two disagree because shaping/kerning is a property of the
-        pair, not of each glyph alone: on an encoder command at 14 px the sums stood 8 px apart - almost exactly one
-        character - and the caret landed LEFT of the click (owner's report, 2026-12-09; the field scrolls, so the drift
-        is visible on a long command). Prefix advances are what the paint and the caret already use.
+        Answered by the engine's unwrapped line (``QTextLayout`` + ``xToCursor``) — the same shape the painter's
+        single ``drawText`` call lays down. Per-character ``horizontalAdvance`` sums are not the painted geometry:
+        shaping/kerning belongs to the pair, not to each glyph, so the sums stood 8 px apart from the painted
+        boundaries on an encoder command at 14 px and the caret landed LEFT of the click (reported 2026-12-09; the
+        field scrolls, so the drift shows on a long command).
         """
-        rect = self._content_rect()
-        start_x = self._text_start_x(rect)
-        fm = self.fontMetrics()
         text = self._display_text_painted()
-        local = x - start_x
-        if local <= 0.0 or not text:
+        if not text:
             return 0
-        # last boundary whose prefix is still left of the click
-        lo, hi = 0, len(text)
-        while lo < hi:
-            mid = (lo + hi + 1) // 2
-            if fm.horizontalAdvance(text[:mid]) <= local:
-                lo = mid
-            else:
-                hi = mid - 1
-        if lo >= len(text):
-            return len(text)
-        # the nearest of the two boundaries the click sits between
-        left = fm.horizontalAdvance(text[:lo])
-        right = fm.horizontalAdvance(text[: lo + 1])
-        return lo + 1 if (local - left) > (right - local) else lo
+        rect = self._content_rect()
+        local = x - self._text_start_x(rect)
+        if local <= 0.0:
+            return 0
+        line = self._painted_line(text)
+        if line is None:
+            return 0
+        return max(0, min(len(text), line_index_at(line, local)))
 
     # -- events -------------------------------------------------------------
 
@@ -1223,7 +1244,7 @@ class CustomLineEdit(QWidget, TokenOverrideMixin):
         is ignored so an enclosing scroller can take it.
         """
         rect = self._content_rect()
-        total = self.fontMetrics().horizontalAdvance(self._display_text_painted())
+        total = self._line_text_width(self._display_text_painted())
         span = total - rect.width()
         if span <= 0:
             event.ignore()

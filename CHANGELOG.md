@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Fixed:** the painted line field takes its horizontal geometry from the toolkit's text engine, so click, caret,
+  line width and scroll bound share the shape the painter draws. `CustomLineEdit` measured with `horizontalAdvance`
+  prefixes (and kept its own copy of the canvas's unwrapped-line cache); a prefix advance is not the shaped line —
+  measured 2026-12-09 on an encoder command, a click 2 px left of the first painted boundary answered column 0 where
+  the laid-out line says 1 (3 of 117 boundaries disagreed at 14 px, 1 at 12 px). The one unwrapped `QTextLayout` per
+  (text, font key) now lives in `text/engine/layout/single_line.py`: the canvas hit test and the field both ask it for
+  point→column, caret→x and the line width. Echo modes, placeholder, selection wash and the clear button keep their
+  painted behaviour. Tests: `tests/test_custom_line_edit.py` (boundaries at 12/14/18 px against an independent layout,
+  caret at the painted end, overflow scroll, a monkeypatched engine helper reached by click and caret, RTL round trip).
 - **Fixed:** an open stage keeps ONE height for panel, tile and deck. A stage form that changed its own size hint
   after the open settled (a deferred row, a custom-model combo) left the panel shorter than its own hint while the
   tile and the deck kept the old box - the deck then reserved the difference as an empty band under the card and
