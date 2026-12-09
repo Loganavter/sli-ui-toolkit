@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, cast
 
 from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt
-from PySide6.QtGui import QBrush, QColor, QFontMetrics, QMouseEvent, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QBrush, QColor, QMouseEvent, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QApplication, QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
@@ -24,6 +24,7 @@ from sli_ui_toolkit.ui.widgets.helpers import (
     calculate_centered_overlay_geometry,
     field_row_offset,
 )
+from sli_ui_toolkit.ui.widgets.text.elide import elide_to_width
 from sli_ui_toolkit.ui.widgets.virtual_list import RowPool, visible_window
 
 if TYPE_CHECKING:
@@ -43,7 +44,9 @@ def apply_elided_tooltip(widget: QWidget, text: str, available_width: int) -> No
     The caller passes the same ``text``, font (``paint_font``) and text-rect
     width its paint layer uses, so the tooltip appears exactly when an
     ellipsis does and is cleared as soon as the whole text fits again — a
-    short label must behave exactly as before.
+    short label must behave exactly as before. The elision verdict comes from
+    :func:`~sli_ui_toolkit.ui.widgets.text.elide.elide_to_width`, the same
+    helper the paint layers use, so the two cannot disagree at any UiScale.
 
     Explicit wins: a tooltip this helper did not write (the host's own, e.g.
     ``combo.setToolTip(...)``) is left untouched in both directions. Never
@@ -55,8 +58,10 @@ def apply_elided_tooltip(widget: QWidget, text: str, available_width: int) -> No
         return
     desired = ""
     if text and available_width > 0:
-        fm = QFontMetrics(paint_font(widget))
-        if fm.elidedText(text, Qt.TextElideMode.ElideRight, available_width) != text:
+        _shown, elided = elide_to_width(
+            text, paint_font(widget), available_width, Qt.TextElideMode.ElideRight
+        )
+        if elided:
             desired = text
     if current != desired:
         widget.setToolTip(desired)
@@ -186,12 +191,13 @@ class _SlotContentLayer(Layer):
         p.setPen(QPen(tm.get_color("dialog.text")))
         font = paint_font(widget)
         p.setFont(font)
-        fm = QFontMetrics(font)
-        elided = fm.elidedText(widget._text, Qt.TextElideMode.ElideRight, text_rect.width())
+        shown, _elided = elide_to_width(
+            widget._text, font, text_rect.width(), Qt.TextElideMode.ElideRight
+        )
         p.drawText(
             text_rect,
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-            elided,
+            shown,
         )
 
 

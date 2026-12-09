@@ -11,13 +11,14 @@ list surface and keeps its ``list_item`` reads.
 from __future__ import annotations
 
 from PySide6.QtCore import QRect, QRectF, Qt
-from PySide6.QtGui import QBrush, QColor, QFontMetrics, QPainter, QPen
+from PySide6.QtGui import QBrush, QColor, QPainter, QPen
 
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.ui_font import paint_font
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from sli_ui_toolkit.ui.widgets.buttons.layers._base import Layer
 from sli_ui_toolkit.ui.widgets.buttons.state import ButtonState
+from sli_ui_toolkit.ui.widgets.text.elide import elide_to_width
 
 
 class _ComboFieldBgLayer(Layer):
@@ -84,7 +85,7 @@ class _ComboFieldContentLayer(Layer):
         else:
             text_color = QColor(tm.get_color("input.text"))
         field = widget.field_rect()
-        fm = QFontMetrics(paint_font(widget))
+        font = paint_font(widget)
         # The label's box is the field's ROW box (``ComboBox.field_row_rect``):
         # the popup parks its anchored row in that same box, so the painted
         # value and the row's own text sit on one line at every scale (see
@@ -102,13 +103,16 @@ class _ComboFieldContentLayer(Layer):
         query = widget._typing_query_text()
         if query and widget._expanded:
             display_text = f"{query} -> {current_text}"
+        shown, _elided = elide_to_width(
+            display_text, font, text_rect.width(), Qt.TextElideMode.ElideRight
+        )
         p = ctx.painter
-        p.setFont(paint_font(widget))
+        p.setFont(font)
         p.setPen(QPen(text_color))
         p.drawText(
             text_rect,
             Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-            fm.elidedText(display_text, Qt.TextElideMode.ElideRight, text_rect.width()),
+            shown,
         )
         # The affordance: a chevron at the right edge, the same glyph `ScrollableComboBox` draws. Without it the field
         # reads as a text input - the plain `ComboBox` had no arrow at all (measured against a stock QComboBox, which
