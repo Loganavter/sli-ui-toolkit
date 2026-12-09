@@ -50,6 +50,9 @@ FLUENT_LIGHT = {
     "surface.background": QColor("#ffffff"),
     "surface.page": QColor("#f5f5f5"),
     "surface.list": QColor("#f0f0f0"),
+    #: A plate SUNK into the page: a log console, a picture's own mat, anything that reads as recessed rather than
+    #: raised. It is not `surface.page` (that is the ground) and not `surface.background` (a card on top of it).
+    "surface.inset": QColor("#ffffff"),
     #: The ground a page COLUMN sits on - the nav rail and the working column beside it, as wide as the column and
     #: behind everything in it. It is its own surface, not a card and not a progress track: a host that wants its
     #: columns to read as one family states it once here, and both plates wear the same token.
@@ -218,6 +221,9 @@ FLUENT_DARK = {
     "surface.background": QColor("#2b2b2b"),
     "surface.page": QColor("#1e1e1e"),
     "surface.list": QColor("#3c3c3c"),
+    #: A plate SUNK into the page: a log console, a picture's own mat, anything that reads as recessed rather than
+    #: raised. It is not `surface.page` (that is the ground) and not `surface.background` (a card on top of it).
+    "surface.inset": QColor("#343b47"),
     #: The ground a page COLUMN sits on - the nav rail and the working column beside it, as wide as the column and
     #: behind everything in it. It is its own surface, not a card and not a progress track: a host that wants its
     #: columns to read as one family states it once here, and both plates wear the same token.
