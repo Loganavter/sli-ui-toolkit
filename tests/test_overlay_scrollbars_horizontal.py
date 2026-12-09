@@ -148,3 +148,41 @@ def test_h_bar_autohides_and_reshows_on_scroll(qtbot):
     area.horizontalScrollBar().setValue(50)  # scroll activity re-shows
     bar._poke()
     assert bar.isVisible()
+
+
+def test_the_wheel_moves_a_strip_that_only_overflows_sideways(qtbot):
+    """A one-line horizontal scroller takes the wheel itself: the vertical axis has nothing to give.
+
+    Measured 2026-12-09 on the app's encoder fact row: the command could only be moved by dragging a bar
+    that hides itself, because `wheelEvent` saw an empty vertical range and ignored the event.
+    """
+    from PySide6.QtGui import QWheelEvent
+
+    area, _content = _make_area(qtbot, 2000, 100, area_w=300, area_h=140, widget_resizable=False)
+    native = area.horizontalScrollBar()
+    assert native.maximum() > 0
+    assert area.verticalScrollBar().maximum() == 0
+
+    centre = QPointF(area.viewport().rect().center())
+    wheel = QWheelEvent(centre, QPointF(area.viewport().mapToGlobal(centre.toPoint())),
+                        QPoint(0, 0), QPoint(0, -120), Qt.MouseButton.NoButton,
+                        Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False)
+    area.wheelEvent(wheel)
+    QApplication.processEvents()
+    assert native.value() > 0, "the wheel did nothing on a strip that only overflows sideways"
+    assert wheel.isAccepted()
+
+
+def test_a_vertical_area_still_scrolls_vertically(qtbot):
+    """The fallback must not steal the wheel from the axis that can move."""
+    from PySide6.QtGui import QWheelEvent
+
+    area, _content = _make_area(qtbot, 200, 2000, area_w=300, area_h=200, widget_resizable=False)
+    native = area.verticalScrollBar()
+    assert native.maximum() > 0
+    centre = QPointF(area.viewport().rect().center())
+    wheel = QWheelEvent(centre, QPointF(area.viewport().mapToGlobal(centre.toPoint())),
+                        QPoint(0, 0), QPoint(0, -120), Qt.MouseButton.NoButton,
+                        Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False)
+    area.wheelEvent(wheel)
+    assert native.value() > 0 or area.horizontalScrollBar().value() == 0

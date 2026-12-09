@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Fixed:** a strip that only overflows sideways takes the mouse wheel. `OverlayScrollArea.wheelEvent` scrolled
+  the vertical bar and **ignored** the event when that axis had nothing to give, so a one-line horizontal scroller
+  (a long command in a facts row, a path in a list) could only be moved by dragging a bar that hides itself.
+  The wheel now falls to the horizontal axis when the vertical one is empty, and the horizontal bar shows while it
+  moves. Measured 2026-12-09 on the app's encoder fact row (value 0 -> 60 on one notch, range 1884 px).
+- **Fixed:** the pointer over a scroll area's **content** brings its overlay bars back. The bars fade to alpha 0 and
+  stay mapped so their own `enterEvent` can restore them, but the content sits on top of that strip, so a person
+  hovering the content saw nothing and had to guess where the bar was (measured 2026-12-09: the owner's "it does
+  not appear on hover"). The area forwards its own enter and move into the bar's show path, for the axis that
+  actually overflows only - poking an empty axis would reveal a bar over a strip that cannot move.
 - **Fixed:** the painted line field takes its horizontal geometry from the toolkit's text engine, so click, caret,
   line width and scroll bound share the shape the painter draws. `CustomLineEdit` measured with `horizontalAdvance`
   prefixes (and kept its own copy of the canvas's unwrapped-line cache); a prefix advance is not the shaped line —
