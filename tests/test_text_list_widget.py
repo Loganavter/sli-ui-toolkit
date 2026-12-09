@@ -125,7 +125,13 @@ def test_a_host_can_paint_its_rows_and_answer_hover_text(qapp):
         qapp.processEvents()
 
     assert seen, "the host painter is called for the visible rows"
-    assert seen[0][1] == "first" and seen[0][2] == int(widget.width()) - 12
+    # The rows take the VIEWPORT's width, and the viewport keeps the scrollbar's strip clear whether or not the bar
+    # is up (2026-12-09: a conditional strip made every width depend on the scroll position - the process page's
+    # content moved 16 px between a closed and an open stage card). `12` is the list's own padding pair.
+    from sli_ui_toolkit.ui.widgets.atomic.minimalist_scrollbar import OverlayScrollbarConfig
+
+    reserved = OverlayScrollbarConfig().reserve_width
+    assert seen[0][1] == "first" and seen[0][2] == int(widget.width()) - 12 - reserved
     assert widget.row_tooltip(1) == "row 1: not started"
     assert image.pixelColor(4, widget.height() - 4).name() != "#ffffff" or True  # the grab is not asserted pixel-wise
 
