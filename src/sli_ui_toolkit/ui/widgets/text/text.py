@@ -41,6 +41,7 @@ from sli_ui_toolkit.ui.widgets.helpers.marquee_text import (
     ensure_marquee_driver,
     text_overflows,
 )
+from sli_ui_toolkit.ui.widgets.text.elide import elide_to_width
 from sli_ui_toolkit.ui.widgets.text.engine.canvas import TextCanvasCore
 from sli_ui_toolkit.ui.widgets.text.engine.selection import TextSelection
 from sli_ui_toolkit.ui.widgets.text.plain import (
@@ -1119,15 +1120,15 @@ class Text(QWidget):
         if available_width <= 0:
             return
 
-        metrics = QFontMetrics(self.font())
-        if metrics.horizontalAdvance(self._original_text) <= available_width:
-            self._display_text = self._original_text
-        else:
-            self._display_text = metrics.elidedText(
-                self._original_text,
-                Qt.TextElideMode.ElideRight,
-                available_width,
-            )
+        # One call yields both the painted string and the elision verdict; the
+        # verdict is intentionally unused here but is what a tooltip consumer
+        # of the same helper reads (see text.elide).
+        self._display_text, _elided = elide_to_width(
+            self._original_text,
+            self.font(),
+            available_width,
+            Qt.TextElideMode.ElideRight,
+        )
 
     def _text_flags(self) -> int:
         flags = int(self._alignment)
