@@ -50,6 +50,10 @@ FLUENT_LIGHT = {
     "surface.background": QColor("#ffffff"),
     "surface.page": QColor("#f5f5f5"),
     "surface.list": QColor("#f0f0f0"),
+    #: The ground a page COLUMN sits on - the nav rail and the working column beside it, as wide as the column and
+    #: behind everything in it. It is its own surface, not a card and not a progress track: a host that wants its
+    #: columns to read as one family states it once here, and both plates wear the same token.
+    "surface.column": QColor("#f0f0f0"),
     "list_item.background.selected": QColor("#0078D4"),
     "list_item.icon.selected": QColor("#ffffff"),
     "button.default.background": QColor("#140078D7"),
@@ -210,6 +214,10 @@ FLUENT_DARK = {
     "surface.background": QColor("#2b2b2b"),
     "surface.page": QColor("#1e1e1e"),
     "surface.list": QColor("#3c3c3c"),
+    #: The ground a page COLUMN sits on - the nav rail and the working column beside it, as wide as the column and
+    #: behind everything in it. It is its own surface, not a card and not a progress track: a host that wants its
+    #: columns to read as one family states it once here, and both plates wear the same token.
+    "surface.column": QColor("#2b2b2b"),
     "list_item.background.selected": QColor("#0078D4"),
     "list_item.icon.selected": QColor("#ffffff"),
     "button.default.background": QColor("#1E0096FF"),

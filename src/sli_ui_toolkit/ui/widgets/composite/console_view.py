@@ -197,8 +197,19 @@ def _build_console_menu(
 class ConsoleView(ContextMenuMixin, QWidget):
     """Painted, read-only console surface (no stock text widget)."""
 
-    def __init__(self, parent: QWidget | None = None, *, max_lines: int | None = None) -> None:
+    def __init__(self, parent: QWidget | None = None, *, max_lines: int | None = None,
+                 surface_token: str | None = "surface.background",
+                 corner_radius: int | None = None, border: bool = True) -> None:
         super().__init__(parent)
+        #: Which theme token the console's own plate is filled with, and its radius. A host that
+        #: places the console on a page whose other panes paint `dialog.background` says so here
+        #: instead of the console answering with a second plate (2026-12-09: the Logs pane and the
+        #: Render Queue pane are the same page and looked like two different surfaces).
+        self._surface_token = surface_token
+        self._surface_radius = None if corner_radius is None else int(corner_radius)
+        #: Whether the plate is outlined. A console placed beside panes that paint a fill only
+        #: (a table, a card) reads as a different surface when it keeps its own outline.
+        self._surface_border = bool(border)
         self.theme_manager = ThemeManager.get_instance()
         self._lines: list[ConsoleLine] = []
         self._max_lines: int | None = None if max_lines is None else max(0, int(max_lines))
@@ -855,7 +866,7 @@ class ConsoleView(ContextMenuMixin, QWidget):
             return
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         rect = self.rect()
-        radius = scaled_px(_RADIUS)
+        radius = scaled_px(self._surface_radius if self._surface_radius is not None else _RADIUS)
         rounded = QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5)
         painter.setBrush(self._bg_color)
         painter.setPen(Qt.PenStyle.NoPen)
@@ -891,6 +902,8 @@ class ConsoleView(ContextMenuMixin, QWidget):
         self._paint_edge_fade(painter, rounded)
         painter.restore()
 
+        if not self._surface_border:
+            return
         pen = QPen(QColor(self._border_color))
         pen.setWidthF(0.66)
         painter.setPen(pen)
@@ -1378,7 +1391,7 @@ class ConsoleView(ContextMenuMixin, QWidget):
 
     def _refresh_theme(self) -> None:
         try:
-            self._bg_color = QColor(self.theme_manager.get_color("surface.background"))
+            self._bg_color = QColor(self.theme_manager.get_color(self._surface_token or "surface.background"))
             self._border_color = QColor(self.theme_manager.get_color("input.border.thin"))
             self._text_color = QColor(self.theme_manager.get_color("dialog.text"))
         except Exception:

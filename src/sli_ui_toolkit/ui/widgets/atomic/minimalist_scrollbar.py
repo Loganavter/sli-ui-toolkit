@@ -743,6 +743,21 @@ class OverlayScrollArea(QScrollArea):
             QEvent.Type.LayoutRequest,
         ):
             self._queue_scrollbar_sync()
+        if watched in (self.viewport(), self.widget()) and event.type() in (
+            QEvent.Type.Enter,
+            QEvent.Type.HoverMove,
+            QEvent.Type.MouseMove,
+        ):
+            # The POINTER over the content is what a person does before reaching for the bar, and until
+            # 2026-12-09 it woke nothing: the bars fade to alpha 0 and stay mapped precisely so their own
+            # `enterEvent` can bring them back, but the content sits on top of the bar's strip, so that
+            # enter never came (owner: "it does not appear on hover"). The area forwards its own pointer
+            # into the same `_poke` the bar uses, which shows the bar and restarts its idle timer.
+            for _bar in (self.custom_v_scrollbar, self.custom_h_scrollbar):
+                # only the axis that actually overflows: poking an empty one would show a bar over a
+                # strip that cannot move, which is the state `set_available(False)` exists to prevent
+                if _bar.scrub_report().get("available"):
+                    _bar._poke()
         return super().eventFilter(watched, event)
 
     def set_reserve_scrollbar_space(self, reserve: bool) -> None:
@@ -975,7 +990,26 @@ class OverlayScrollArea(QScrollArea):
         """
         native = self.verticalScrollBar()
         if native.minimum() == native.maximum():
-            event.ignore()
+            # A strip that only overflows SIDEWAYS takes the wheel itself. Without this the vertical
+            # axis had nothing to give and the event was ignored, so a one-line horizontal scroller -
+            # a long command in a facts row, a path in a list - could only be moved by dragging a bar
+            # that auto-hides (measured 2026-12-09: the owner's "wheel does not work on it").
+            horizontal = self.horizontalScrollBar()
+            if horizontal.minimum() == horizontal.maximum():
+                event.ignore()
+                return
+            pixel = event.pixelDelta().y() or event.pixelDelta().x()
+            if pixel:
+                delta = -int(round(pixel))
+            else:
+                angle = event.angleDelta().y() or event.angleDelta().x()
+                if not angle:
+                    event.ignore()
+                    return
+                delta = -int(round(angle / 120.0 * max(1, horizontal.singleStep()) * 3))
+            horizontal.setValue(horizontal.value() + delta)
+            self.custom_h_scrollbar._poke()   # the same module owns both; the bar shows while it moves
+            event.accept()
             return
         now = time.monotonic()
         if event.phase() == Qt.ScrollPhase.ScrollBegin:
