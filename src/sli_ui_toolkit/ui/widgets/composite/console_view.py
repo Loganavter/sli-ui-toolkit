@@ -485,6 +485,15 @@ class ConsoleView(ContextMenuMixin, QWidget):
         """No-op: the console wraps lines and never scrolls horizontally."""
         self._h_scroll_policy = policy
 
+    def set_scrollbar_auto_hide(self, seconds: float | None) -> None:
+        """Hide the bar after ``seconds`` without scroll activity (``None`` = always visible).
+
+        The bar a console owns is a `MinimalistScrollBar`, and a log pane that is read rather than scrubbed does not need
+        a permanent strip down its right edge; the facade `verticalScrollBar()` returns deliberately exposes only the
+        value/maximum surface a host pins to the tail with, so the option is stated here (owner, 2026-12-09).
+        """
+        self._vbar.set_auto_hide(seconds)
+
     def verticalScrollBar(self) -> "_ConsoleScrollBar":  # noqa: N802
         """A `QScrollBar`-shaped facade over the console's own scroll.
 
