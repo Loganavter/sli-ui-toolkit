@@ -25,6 +25,11 @@ _STROKE = re.compile(r'stroke-width="[0-9.]+"')
 ICON_STROKE_WIDTH: float | None = None
 
 
+def icon_stroke_width() -> float | None:
+    """The weight in force. A re-exported CONSTANT would be a snapshot of the import, not this value."""
+    return ICON_STROKE_WIDTH
+
+
 def set_icon_stroke_width(width: float | None) -> None:
     """State the glyph weight for the whole process and drop the caches that were built with the old one."""
     global ICON_STROKE_WIDTH
