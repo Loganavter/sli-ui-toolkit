@@ -1793,3 +1793,49 @@ def test_a_grid_card_shows_one_picture_and_the_stage_header_waits_for_the_open(q
     assert tile.state() == "open"
     qtbot.waitUntil(lambda: header.isVisible(), timeout=2000)
     assert header.isVisible(), "the open stage paints its header picture"
+
+
+def test_the_stage_keeps_one_height_for_panel_tile_and_deck(qapp, qtbot):
+    """The deck's empty band and the panel's stale height are one defect: three numbers, one measurement.
+
+    Measured 2026-12-09 (row rve-deck-stage-height-2026-12-05): after an open settled, a row added to the panel left it
+    `86` tall against a `109` hint while the tile stayed at its old box - the deck reserved the difference as an empty
+    band under the card, and nothing re-synced any of the three. The panel's own LayoutRequest now re-states panel, tile
+    and deck from ONE measured hint.
+    """
+    from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
+    from sli_ui_toolkit.ui.widgets.composite.deck.deck import BODY_PAD
+
+    deck = TileDeck()
+    qtbot.addWidget(deck)
+    deck.resize(650, 400)
+    deck.set_stacking(False)
+    deck.set_animated(False)          # the offscreen stand has no frame clock: a flight would never settle
+
+    panel = QWidget()
+    layout = QVBoxLayout(panel)
+    layout.setContentsMargins(0, 0, 0, 0)
+    for index in range(4):
+        layout.addWidget(QLabel(f"row {index}"))
+
+    tile = deck.add_tile("a")
+    tile.set_panel(panel)
+    deck.show()
+    qtbot.wait(30)
+    deck.open("a")
+    qtbot.wait(30)
+
+    def expected() -> int:
+        return tile.header_height() + panel.sizeHint().height() + 2 * scaled_px(BODY_PAD)
+
+    assert tile.height() == expected(), f"the stage box is not header + panel + padding ({tile.height()} vs {expected()})"
+    assert deck.height() == expected(), (
+        f"the deck reserves {deck.height() - tile.height()} px of empty band under the stage")
+
+    # the form grows AFTER the settle: all three follow the one measured hint
+    layout.addWidget(QLabel("row added after the settle"))
+    qtbot.wait(50)
+    assert panel.height() == panel.sizeHint().height(), "the panel kept its stale height"
+    assert tile.height() == expected(), "the tile kept the old stage box"
+    assert deck.height() == expected(), (
+        f"the deck kept {deck.height() - expected()} px the panel no longer needs")

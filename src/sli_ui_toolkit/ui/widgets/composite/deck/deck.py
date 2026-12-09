@@ -617,6 +617,7 @@ class DeckTile(QWidget):
                 scroll.takeWidget()     # never let Qt destroy the host's previous widget
                 scroll.setWidget(panel)
             panel.setVisible(self._state == "open")
+            panel.installEventFilter(self)      # its own LayoutRequest re-states the stage's height (see eventFilter)
             self._place_panel()
         elif self._scroll is not None:
             self._scroll.hide()
@@ -1088,6 +1089,21 @@ class DeckTile(QWidget):
                 self._clip_picture(obj, self.face_picture_radius())
             elif obj is self._header_picture:
                 self._clip_picture(obj, self.header_picture_radius())
+        _deck = self.parentWidget()
+        if (obj is self._panel and event.type() == QEvent.Type.LayoutRequest
+                and self._state == "open"
+                and (isinstance(_deck, TileDeck)
+                     and not _deck.isAnimating() and _deck._transition_tile is None)):
+            # The stage form changed its own hint AFTER the open settled (a deferred row, a custom-model combo). The panel
+            # was placed once at the old `sizeHint`, and the tile and the deck kept that number: measured 2026-12-09, a
+            # row added after settle left the panel 23 px shorter than its own hint and the tile 8 px below its
+            # `target_rects` box, with nothing re-syncing any of the three (row rve-deck-stage-height-2026-12-05).
+            # ONE measured number drives panel, tile and deck: re-place the panel, then lay the deck out again.
+            self._place_panel()
+            deck = self.parentWidget()
+            if isinstance(_deck, TileDeck) and not _deck._place_guard:
+                _deck._relayout(animate=False)
+            return False
         if obj is self._add and event.type() in (QEvent.Type.Enter, QEvent.Type.Leave):
             # The parent/child hover sandwich: the tile was told "left" when the pointer stepped onto its own control.
             # Entering the control keeps the card hovered; leaving it hands the decision back to the pointer.

@@ -29,6 +29,8 @@ from sli_ui_toolkit.ui.widgets.helpers.marquee_text import (
     text_overflows,
 )
 
+from sli_ui_toolkit.ui.widgets.text.elide import elide_to_width
+
 # The variant spec and its preset table live in ``text/variants.py`` now: the
 # surviving widget must not depend on the class being retired. These names are
 # back-compat aliases of that single definition/table, kept until ``Label`` and
@@ -514,15 +516,14 @@ class Label(QLabel):
         if available_width <= 0:
             return
 
-        metrics = QFontMetrics(self.font())
-        if metrics.horizontalAdvance(self._original_text) <= available_width:
-            display_text = self._original_text
-        else:
-            display_text = metrics.elidedText(
-                self._original_text,
-                Qt.TextElideMode.ElideRight,
-                available_width,
-            )
+        # Same helper as Text and the combobox painters: the painted string and
+        # the "was it cut" verdict cannot come from different measurements.
+        display_text, _elided = elide_to_width(
+            self._original_text,
+            self.font(),
+            available_width,
+            Qt.TextElideMode.ElideRight,
+        )
         if self.text() != display_text:
             super().setText(display_text)
 
