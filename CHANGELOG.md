@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Fixed:** an open stage keeps ONE height for panel, tile and deck. A stage form that changed its own size hint
+  after the open settled (a deferred row, a custom-model combo) left the panel shorter than its own hint while the
+  tile and the deck kept the old box - the deck then reserved the difference as an empty band under the card and
+  nothing re-synced any of the three (measured 2026-12-09: panel 86 against a 109 hint, tile 8 px under its
+  `target_rects`). The panel's own `LayoutRequest` now re-places it and lays the deck out again, once, when the card
+  is settled; a request during a flight is left to the flight's settle. Tests: `test_tile_deck.py`
+  (`test_the_stage_keeps_one_height_for_panel_tile_and_deck`).
+
 - **Fixed:** interpreter shutdown no longer crashes through the translation events. `_detach()` now also catches `SystemError` (what PySide6 raises when a slot ran during teardown and left the exception set), and `PathTooltip.hide_tooltip()` stops its timers only while they are alive. Measured on a leased display: a host script that had succeeded still exited 1 with a traceback from `_hide_timer.stop()` on a deleted `QTimer`.
 
 ### Added
