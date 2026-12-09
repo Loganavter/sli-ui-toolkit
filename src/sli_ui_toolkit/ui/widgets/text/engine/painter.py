@@ -40,6 +40,51 @@ def _cached_advance(metrics: QFontMetrics, text: str, bold: bool) -> int:
     return val
 
 
+def _iter_painted_segments(
+    line: str,
+    spans: Iterable[Span],
+    colors: dict[str, QColor],
+    bold_kinds: frozenset[str] = _BOLD_KINDS,
+):
+    """Yield ``(start, end, bold, color)`` for each substring drawn as one
+    ``drawText`` call. Painting and geometry share this walk so a caret or
+    selection edge can never be measured with a different segmentation than
+    the glyphs it is supposed to sit next to: shaping is a property of the
+    substring, so ``advance("def ")`` is not ``advance("def") + advance(" ")``.
+    """
+    pos = 0
+    for start, end, kind in spans:
+        if start > pos:
+            if line[pos:start]:
+                yield (pos, start, False, None)
+        color = colors.get(kind)
+        if color is None:
+            # Preserve the legacy walk: an uncolored span leaves ``pos`` where
+            # it was, so the following gap repaints it. Every span kind used
+            # by the code view is colored, but geometry must agree regardless.
+            continue
+        is_bold = kind in bold_kinds
+        seg_text = line[start:end]
+        if not seg_text:
+            pos = end
+            continue
+        yield (start, end, is_bold, color)
+        pos = end
+    if pos < len(line) and line[pos:]:
+        yield (pos, len(line), False, None)
+
+
+def _bold_metrics_for(font: QFont, span_list: list[Span], bold_kinds: frozenset[str]):
+    """Pre-created bold font/metrics for a line, or ``(None, None)`` when no
+    segment is bold. One allocation per line instead of one per segment.
+    """
+    if not any(k in bold_kinds for _, _, k in span_list):
+        return None, None
+    bold_font = QFont(font)
+    bold_font.setBold(True)
+    return bold_font, QFontMetrics(bold_font)
+
+
 def draw_text_line(
     painter: QPainter,
     x: int,
@@ -57,18 +102,9 @@ def draw_text_line(
     Batching: ``setFont``/``setPen`` are called only when the font or color
     actually changes (was 78 calls per 25-line frame → now ~2-3).
     """
-    # Pre-create bold font + metrics once per line — the old version
-    # allocated a new QFont + QFontMetrics per segment (expensive at 60fps
-    # for 40 visible lines). Editors cache glyph advances per font.
-    bold_font: QFont | None = None
     regular_metrics = QFontMetrics(font)
-    bold_metrics: QFontMetrics | None = None
-    # materialize spans to avoid double iteration over generator
     span_list = list(spans)
-    if any(k in bold_kinds for _, _, k in span_list):
-        bold_font = QFont(font)
-        bold_font.setBold(True)
-        bold_metrics = QFontMetrics(bold_font)
+    bold_font, bold_metrics = _bold_metrics_for(font, span_list, bold_kinds)
     # batch state — seed from painter's current font/pen to allow cross-line batching
     try:
         cur_font = painter.font()
@@ -94,37 +130,57 @@ def draw_text_line(
             painter.setPen(c)
             cur_pen = c
 
-    pos = 0
-    for start, end, kind in span_list:
-        if start > pos:
-            seg_text = line[pos:start]
-            if seg_text:
-                _ensure_font(font)
-                _ensure_pen(base_color)
-                painter.drawText(x, y, seg_text)
-                x += _cached_advance(regular_metrics, seg_text, False)
-        color = colors.get(kind)
-        if color is None:
-            continue
-        is_bold = kind in bold_kinds
+    for start, end, is_bold, color in _iter_painted_segments(
+        line, span_list, colors, bold_kinds
+    ):
+        seg_text = line[start:end]
         seg_font = bold_font if is_bold else font
         seg_metrics = bold_metrics if is_bold else regular_metrics
-        seg_text = line[start:end]
-        if not seg_text:
-            pos = end
-            continue
         _ensure_font(seg_font)  # type: ignore[arg-type]
-        _ensure_pen(color)
+        _ensure_pen(color if color is not None else base_color)
         painter.drawText(x, y, seg_text)
         x += _cached_advance(seg_metrics, seg_text, bool(is_bold))  # type: ignore[arg-type]
-        pos = end
-    if pos < len(line):
-        seg_text = line[pos:]
-        if seg_text:
-            _ensure_font(font)
-            _ensure_pen(base_color)
-            painter.drawText(x, y, seg_text)
-            x += _cached_advance(regular_metrics, seg_text, False)
+    return x
+
+
+def offset_to_x(
+    line: str,
+    offset: int,
+    spans: Iterable[Span],
+    colors: dict[str, QColor],
+    font: QFont,
+    *,
+    bold_kinds: frozenset[str] = _BOLD_KINDS,
+) -> int:
+    """x of text *offset* from the line's left edge, measured exactly the way
+    :func:`draw_text_line` paints that line.
+
+    The caret and selection used to take one ``horizontalAdvance(line[:col])``
+    with the regular font: a bold ``defclass`` segment advanced wider, and
+    even plain text drifted because Qt shapes a whole substring differently
+    from the concatenation of per-segment advances (measured 2026-12-09:
+    105 px caret against 106 px painted end of ``class Renderer(Base):``).
+    Walking the same painted segments with their own fonts keeps both ends of
+    the line in the same coordinate space without moving painting onto
+    QTextLayout — the per-segment advance is what makes 100 Hz drag cheap.
+    """
+    if offset <= 0 or not line:
+        return 0
+    offset = min(offset, len(line))
+    regular_metrics = QFontMetrics(font)
+    span_list = list(spans)
+    _, bold_metrics = _bold_metrics_for(font, span_list, bold_kinds)
+    x = 0
+    for start, end, is_bold, _color in _iter_painted_segments(
+        line, span_list, colors, bold_kinds
+    ):
+        if start >= offset:
+            break
+        part_end = min(end, offset)
+        if part_end <= start:
+            continue
+        metrics = bold_metrics if is_bold else regular_metrics
+        x += _cached_advance(metrics, line[start:part_end], is_bold)  # type: ignore[arg-type]
     return x
 
 
