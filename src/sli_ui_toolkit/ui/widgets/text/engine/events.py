@@ -18,11 +18,12 @@ from typing import Any, Callable
 from sli_ui_toolkit.core.debug_flags import any_flag
 
 from PySide6.QtCore import QEvent, QRect, Qt
-from PySide6.QtGui import QFont, QFontMetrics, QKeySequence, QTextLayout, QTextLine, QTextOption
+from PySide6.QtGui import QFont, QFontMetrics, QKeySequence
 from PySide6.QtWidgets import QWidget
 
 from . import constants
 from .editing import Position
+from .layout.single_line import single_line as _painted_line
 from .selection import TextSelection
 
 _logger = logging.getLogger(__name__)
@@ -31,44 +32,9 @@ _logger = logging.getLogger(__name__)
 # legacy alias) — call-time check, off by default even under host --debug.
 _TEXTVIEW_DEBUG_VARS = ("SLI_TEXTVIEW_DEBUG", "IMGSLI_TRACE")
 
-# Rendered-line geometry cache for hit-testing: (line text, QFont.key()) ->
-# QTextLayout. Rebuilding a layout per mouse-move was never needed — a drag
-# revisits the same lines — and the painter's per-glyph ``_advance_cache``
-# cannot answer this question at all (see ``_pos_from_point``). Bounded;
-# oldest entry is dropped when full. The layouts are also what keeps the
-# ``QTextLine`` alive: a line is only a view into its layout's C++ store.
-_line_layout_cache: dict[tuple[str, str], QTextLayout] = {}
-_LINE_LAYOUT_CACHE_MAX = 512
-# NoWrap needs a width the line can never exceed; the value is only a cap for
-# graceful degradation, not a wrap point.
-_LINE_LAYOUT_WIDTH = 10_000_000
-
-
-def _painted_line(text: str, font: QFont) -> QTextLine | None:
-    """The ``QTextLine`` the painter's ``drawText`` shapes for *text*.
-
-    Same font, one unwrapped line — i.e. the glyph positions the canvas
-    actually paints. ``None`` when the layout produced no valid line.
-    """
-    key = (text, font.key())
-    layout = _line_layout_cache.get(key)
-    if layout is None:
-        layout = QTextLayout(text, font)
-        option = QTextOption()
-        option.setWrapMode(QTextOption.WrapMode.NoWrap)
-        layout.setTextOption(option)
-        layout.beginLayout()
-        line = layout.createLine()
-        if line.isValid():
-            line.setLineWidth(_LINE_LAYOUT_WIDTH)
-        layout.endLayout()
-        if len(_line_layout_cache) >= _LINE_LAYOUT_CACHE_MAX:
-            _line_layout_cache.pop(next(iter(_line_layout_cache)))
-        _line_layout_cache[key] = layout
-    if layout.lineCount() <= 0:
-        return None
-    line = layout.lineAt(0)
-    return line if line.isValid() else None
+# The rendered line (one unwrapped QTextLayout per (text, font key), bounded)
+# is shared with the painted line edit, which needs the same point → column
+# answer; ``layout/single_line.py`` is the one owner of that cache.
 
 
 def _textview_debug_enabled() -> bool:
