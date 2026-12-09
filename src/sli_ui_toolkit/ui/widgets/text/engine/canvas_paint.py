@@ -24,7 +24,7 @@ from .document import paint_layout
 from .editing import Position
 from .highlight import python_line_spans, python_span_colors
 from .selection import TextSelection
-from .painter import _cached_advance, draw_text_line
+from .painter import _cached_advance, draw_text_line, offset_to_x
 
 _logger = logging.getLogger(__name__)
 
@@ -306,13 +306,16 @@ class _CanvasPaintApi:
         selection_color: QColor,
     ) -> None:
         sel_lo, sel_hi = self._selection_range_for_line(line_index, line)
+        spans = python_line_spans(line)
         # No per-line getenv — _debug_enabled already checked per paint
         if self._editing and sel_lo < sel_hi:
-            # Accurate prefix advance (variable-width font: 'l'=3 vs 'm'=7)
-            # Use cached per-char sum via metrics to avoid slicing overhead for long lines
-            # but keep correctness vs char_w * col.
-            x0 = self._text_x() + self._metrics.horizontalAdvance(line[:sel_lo])
-            x1 = self._text_x() + self._metrics.horizontalAdvance(line[:sel_hi])
+            # Same measurement as the painted segments: a bold defclass name
+            # advances wider than the regular font, and Qt shapes a segment
+            # differently from the concatenation of its glyph advances.
+            # A plain horizontalAdvance(line[:col]) put the highlight edge
+            # 1-4 px inside the glyphs it was meant to cover.
+            x0 = self._text_x() + offset_to_x(line, sel_lo, spans, colors, self._font)
+            x1 = self._text_x() + offset_to_x(line, sel_hi, spans, colors, self._font)
             painter.fillRect(
                 QRect(x0, y - self._metrics.ascent(), x1 - x0, self._line_height),
                 selection_color,
@@ -322,7 +325,7 @@ class _CanvasPaintApi:
             self._text_x(),
             y,
             line,
-            python_line_spans(line),
+            spans,
             base_color,
             colors,
             self._font,
@@ -341,7 +344,9 @@ class _CanvasPaintApi:
             and getattr(self, "_caret_on", True)
             and self._cursor[0] == line_index
         ):
-            cx = self._text_x() + self._metrics.horizontalAdvance(line[: self._cursor[1]])
+            cx = self._text_x() + offset_to_x(
+                line, self._cursor[1], spans, colors, self._font
+            )
             painter.fillRect(
                 QRect(cx, y - self._metrics.ascent(), 2, self._line_height),
                 base_color,
