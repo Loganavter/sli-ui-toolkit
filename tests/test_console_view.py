@@ -708,3 +708,23 @@ def test_has_selection_agrees_with_the_selected_text(qtbot):
     _set_span(view, (1, 0), (1, 0))
     assert view.has_selection() is False            # an empty line, a caret
     assert bool(view.selected_text()) is False
+
+
+def test_the_console_plate_is_the_token_the_host_named(qtbot):
+    """A console on a page whose other panes paint `dialog.background` says so, instead of a second plate.
+
+    Measured 2026-12-09: the Logs tab and the Render Queue tab are one page, and an empty Logs tab showed
+    `surface.background` at the console's own radius beside the queue's `dialog.background`. Two tokens on
+    one page read as two surfaces.
+    """
+    from sli_ui_toolkit.ui.managers.theme_manager import ThemeManager
+
+    view = ConsoleView(surface_token="dialog.background")
+    qtbot.addWidget(view)
+    theme = ThemeManager.get_instance()
+    assert view._surface_token == "dialog.background"           # noqa: SLF001 - the token is the assertion
+    assert view._bg_color.name() == theme.get_color("dialog.background").name()   # noqa: SLF001
+
+    default = ConsoleView()
+    qtbot.addWidget(default)
+    assert default._surface_token == "surface.background"       # noqa: SLF001 - unchanged default
