@@ -50,6 +50,8 @@ FLUENT_LIGHT = {
     "deck.plate": QColor("#161922"),
     "scrollbar.handle": QColor(0, 0, 0, 70),
     "scrollbar.handle.hover": QColor(0, 0, 0, 100),
+    "queue.row.selected": QColor("#f7f4ed"),
+    "card.chip.background": QColor("#f7f4ed"),
     "surface.background": QColor("#ffffff"),
     "surface.page": QColor("#f5f5f5"),
     "surface.list": QColor("#f0f0f0"),
@@ -230,6 +232,11 @@ FLUENT_DARK = {
     #: token is the same defect as a plate with no token, just smaller.
     "scrollbar.handle": QColor(255, 255, 255, 60),
     "scrollbar.handle.hover": QColor(255, 255, 255, 90),
+    #: A SELECTED row in a host table: its own surface, so a change for the queue cannot repaint an unrelated chip that
+    #: happens to borrow the same token (measured 2026-12-09: the fps chip and the queue row shared one).
+    "queue.row.selected": QColor("#343b47"),
+    #: A chip on a card (the run card's fps): a step above the card, its own name for the same reason.
+    "card.chip.background": QColor("#343b47"),
     "surface.background": QColor("#2b2b2b"),
     "surface.page": QColor("#1e1e1e"),
     "surface.list": QColor("#3c3c3c"),
