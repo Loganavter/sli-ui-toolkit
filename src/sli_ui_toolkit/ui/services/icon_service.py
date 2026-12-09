@@ -7,6 +7,7 @@ from typing import Dict, Type, TypeVar, Union
 from PySide6.QtGui import QIcon
 
 from sli_ui_toolkit.theme import ThemeManager
+from sli_ui_toolkit.ui.services.svg_icon import weighted_icon
 
 T = TypeVar("T", bound=Enum)
 
@@ -78,7 +79,9 @@ class IconService:
         for path in candidates:
             try:
                 if os.path.exists(str(path)):
-                    icon = QIcon(str(path))
+                    # `weighted_icon` states the stroke weight the host asked for; with no weight stated it is the
+                    # plain `QIcon(path)` it always was.
+                    icon = weighted_icon(str(path))
                     self._icon_cache[cache_key] = icon
                     self._miss_cache.pop(cache_key, None)
                     return icon
@@ -90,7 +93,7 @@ class IconService:
         return self._fallback_icon(icon_name_with_ext, cache_key)
 
     def _fallback_icon(self, icon_name_with_ext: str, cache_key: tuple[str, bool]) -> QIcon:
-        icon = QIcon(str(self.icons_path / "light" / icon_name_with_ext))
+        icon = weighted_icon(str(self.icons_path / "light" / icon_name_with_ext))
         self._icon_cache[cache_key] = icon
         return icon
 
@@ -122,6 +125,12 @@ _services: Dict[str, IconService] = {}
 def _default_toolkit_root() -> str:
     # sli_ui_toolkit/ui/services/icon_service.py → sli_ui_toolkit/
     return str(Path(__file__).resolve().parents[2])
+
+
+def invalidate_all() -> None:
+    """Drop every cached icon of every service - what a changed stroke weight needs, since the cache keys carry no weight."""
+    for service in list(_services.values()):
+        service.invalidate()
 
 
 def get_icon_service(
