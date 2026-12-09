@@ -18,7 +18,7 @@ from typing import Any, Callable
 from sli_ui_toolkit.core.debug_flags import any_flag
 
 from PySide6.QtCore import QEvent, QRect, Qt
-from PySide6.QtGui import QFont, QFontMetrics, QKeySequence
+from PySide6.QtGui import QFont, QFontMetrics, QKeySequence, QTextLayout, QTextLine, QTextOption
 from PySide6.QtWidgets import QWidget
 
 from . import constants
@@ -30,6 +30,45 @@ _logger = logging.getLogger(__name__)
 # Same TextCanvas trace stream as canvas.py (SLI_TEXTVIEW_DEBUG, IMGSLI_TRACE
 # legacy alias) — call-time check, off by default even under host --debug.
 _TEXTVIEW_DEBUG_VARS = ("SLI_TEXTVIEW_DEBUG", "IMGSLI_TRACE")
+
+# Rendered-line geometry cache for hit-testing: (line text, QFont.key()) ->
+# QTextLayout. Rebuilding a layout per mouse-move was never needed — a drag
+# revisits the same lines — and the painter's per-glyph ``_advance_cache``
+# cannot answer this question at all (see ``_pos_from_point``). Bounded;
+# oldest entry is dropped when full. The layouts are also what keeps the
+# ``QTextLine`` alive: a line is only a view into its layout's C++ store.
+_line_layout_cache: dict[tuple[str, str], QTextLayout] = {}
+_LINE_LAYOUT_CACHE_MAX = 512
+# NoWrap needs a width the line can never exceed; the value is only a cap for
+# graceful degradation, not a wrap point.
+_LINE_LAYOUT_WIDTH = 10_000_000
+
+
+def _painted_line(text: str, font: QFont) -> QTextLine | None:
+    """The ``QTextLine`` the painter's ``drawText`` shapes for *text*.
+
+    Same font, one unwrapped line — i.e. the glyph positions the canvas
+    actually paints. ``None`` when the layout produced no valid line.
+    """
+    key = (text, font.key())
+    layout = _line_layout_cache.get(key)
+    if layout is None:
+        layout = QTextLayout(text, font)
+        option = QTextOption()
+        option.setWrapMode(QTextOption.WrapMode.NoWrap)
+        layout.setTextOption(option)
+        layout.beginLayout()
+        line = layout.createLine()
+        if line.isValid():
+            line.setLineWidth(_LINE_LAYOUT_WIDTH)
+        layout.endLayout()
+        if len(_line_layout_cache) >= _LINE_LAYOUT_CACHE_MAX:
+            _line_layout_cache.pop(next(iter(_line_layout_cache)))
+        _line_layout_cache[key] = layout
+    if layout.lineCount() <= 0:
+        return None
+    line = layout.lineAt(0)
+    return line if line.isValid() else None
 
 
 def _textview_debug_enabled() -> bool:
@@ -99,35 +138,22 @@ class _CanvasEventsApi:
         text = self._lines[line]
         if not text:
             return (line, 0)
-        # Incremental per-char advance (no slicing) — previous version did
-        # text[:i] slicing + dict cache per prefix (O(L^2) alloc for 100-char
-        # line). Use single-char horizontalAdvance cached per glyph.
-        # For this font fixedPitch is False (variable width: 'l'=3, 'm'=7),
-        # so monospace division fails; sum of single-char advances equals
-        # prefix advance (verified: 'alpha' 31 == sum chars).
-        width = 0
-        col = 0
-        # local bind for speed
-        metrics = self._metrics
-        # simple per-char cache dict (module-level) to avoid repeated QFontMetrics call
-        # Use painter's _advance_cache for single chars if available, else metrics
-        try:
-            from .painter import _advance_cache as _ac
-        except Exception:
-            _ac = {}
-        for idx, ch in enumerate(text):
-            # cache key (ch, False) for regular font
-            key = (ch, False)
-            w = _ac.get(key)
-            if w is None:
-                w = metrics.horizontalAdvance(ch)
-                if len(_ac) < 8192:
-                    _ac[key] = w
-            width += w
-            if width > x:
-                break
-            col = idx + 1
-        return (line, col)
+        # Ask the geometry the canvas PAINTS. The old per-glyph sum of
+        # ``horizontalAdvance(ch)`` ignored the kerning/contextual shaping a
+        # single ``drawText`` applies to the whole line, so the summed
+        # boundaries drifted right along the line (measured on an encoder
+        # row at ``ui_font(14)``: 890 px summed vs 866 px painted, 17 of 18
+        # boundaries answering one column left). ``QTextLayout`` with the same
+        # font shapes exactly what the painter draws, and ``xToCursor`` maps
+        # the pointer to the nearest painted boundary. The layout is cached per
+        # (text, font key) — see ``_painted_line``.
+        geometry = _painted_line(text, self._font)
+        if geometry is None:
+            return (line, 0)
+        col = geometry.xToCursor(float(x))
+        if isinstance(col, tuple):  # some PySide6 builds return (pos, edge)
+            col = col[0]
+        return (line, max(0, min(int(col), len(text))))
 
     def _hit_text(self, point) -> bool:
         """True when *point* lands on actual glyphs (code mode).
