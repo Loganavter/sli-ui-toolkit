@@ -47,6 +47,9 @@ FLUENT_LIGHT = {
     "checkbox.border": QColor("#8c8c8c"),
     "checkbox.background.hover": QColor("#f5f5f5"),
     "checkbox.background.pressed": QColor("#ebebeb"),
+    "deck.plate": QColor("#161922"),
+    "scrollbar.handle": QColor(0, 0, 0, 70),
+    "scrollbar.handle.hover": QColor(0, 0, 0, 100),
     "surface.background": QColor("#ffffff"),
     "surface.page": QColor("#f5f5f5"),
     "surface.list": QColor("#f0f0f0"),
@@ -218,6 +221,15 @@ FLUENT_DARK = {
     "checkbox.border": QColor("#8a8a8a"),
     "checkbox.background.hover": QColor("#333333"),
     "checkbox.background.pressed": QColor("#3a3a3a"),
+    #: The well a hosted picture sits in (`DeckTile`). Theme-independent ON PURPOSE: a dark artwork on a white well
+    #: shows a sharp white wedge at its rounded corners (owner, 2026-12-05), so both looks state the same value - as a
+    #: token, because the constant it replaces was a colour no table owned.
+    "deck.plate": QColor("#161922"),
+    #: The overlay scroll bar's handle, at rest and under the pointer. The values were literals inside
+    #: `MinimalistScrollBar._update_colors` (alpha over whatever surface the bar floats on); a control colour with no
+    #: token is the same defect as a plate with no token, just smaller.
+    "scrollbar.handle": QColor(255, 255, 255, 60),
+    "scrollbar.handle.hover": QColor(255, 255, 255, 90),
     "surface.background": QColor("#2b2b2b"),
     "surface.page": QColor("#1e1e1e"),
     "surface.list": QColor("#3c3c3c"),

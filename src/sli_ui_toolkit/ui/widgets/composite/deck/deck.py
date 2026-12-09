@@ -597,7 +597,18 @@ class DeckTile(QWidget):
     PLATE = "#161922"
 
     def _plate(self) -> QColor:
-        return self._plate_colour or QColor(self.PLATE)
+        """The host's override, then the `deck.plate` token, then the constant.
+
+        The constant stays as the last resort so a host running against an older palette keeps the same colour instead
+        of painting nothing; the token exists because a literal here was a colour no table owned (2026-12-09).
+        """
+        if self._plate_colour is not None:
+            return self._plate_colour
+        try:
+            colour = ThemeManager.get_instance().try_get_color("deck.plate")
+        except Exception:  # pragma: no cover - a manager without a theme
+            colour = None
+        return QColor(colour) if colour is not None else QColor(self.PLATE)
 
     def set_panel(self, panel: QWidget | None) -> None:
         """Hand the stage widget over; it is reparented into the internal scroll area, identity preserved.

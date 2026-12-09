@@ -140,7 +140,17 @@ class MinimalistScrollBar(QScrollBar):
         register_hover_widget(self)
 
     def _update_colors(self):
-        if self.theme_manager.is_dark():
+        """The palette states the handle (`scrollbar.handle` / `.hover`); the literals stay as the last resort.
+
+        The two alphas used to live here, which made the scroll bar the one control whose colour no table could
+        restyle - the same defect as a plate with no token, one sliver wide (2026-12-09).
+        """
+        idle = self.theme_manager.try_get_color("scrollbar.handle")
+        hover = self.theme_manager.try_get_color("scrollbar.handle.hover")
+        if idle is not None and hover is not None:
+            self._idle_color = QColor(idle)
+            self._hover_color = QColor(hover)
+        elif self.theme_manager.is_dark():
             self._idle_color = QColor(255, 255, 255, 60)
             self._hover_color = QColor(255, 255, 255, 90)
         else:
