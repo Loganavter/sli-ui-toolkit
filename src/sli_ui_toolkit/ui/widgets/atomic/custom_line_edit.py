@@ -1206,6 +1206,7 @@ class CustomLineEdit(QWidget, TokenOverrideMixin):
         if event.buttons() & Qt.MouseButton.LeftButton and self._press_pos is not None:
             if not self._dragging:
                 if (event.position() - self._press_pos).manhattanLength() < 4:
+                    event.accept()
                     return
                 self._dragging = True
                 if self._anchor is None:
@@ -1215,6 +1216,14 @@ class CustomLineEdit(QWidget, TokenOverrideMixin):
             self._sync_selection_state()
             self._ensure_caret_visible()
             self.update()
+            # A move this widget acted on is ITS event. Letting it fall through to
+            # QWidget.mouseMoveEvent (which ignores) makes Qt re-deliver the same
+            # physical move to every ancestor, and an application-wide hover filter
+            # reconciles the whole registry once per delivery (measured 2026-12-09:
+            # seven passes for a five-deep tree). The label engine accepts its moves
+            # and never had this cost.
+            event.accept()
+            return
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802

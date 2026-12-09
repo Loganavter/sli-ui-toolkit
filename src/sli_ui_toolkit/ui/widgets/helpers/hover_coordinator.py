@@ -53,6 +53,16 @@ class HoverCoordinator(QObject):
             WeakKeyDictionary()
         )
         self._installed_app: QCoreApplication | None = None
+        # Identity of the last physical input event reconciled. A widget that
+        # ignores a mouse move does not stop it: Qt walks the event up the
+        # parent chain, and an application filter sees EVERY hop, so one drag
+        # step over a text field reconciled the whole registry once per
+        # ancestor (measured 2026-12-09: 21 hops x 152 registered widgets =
+        # 3344 hover checks per step, ~10.5 ms, constant in text length).
+        # Every hop of one physical event carries the same timestamp, global
+        # position and window, and reconcile() is a pure function of exactly
+        # those, so the tail of the chain is repetition.
+        self._last_event_key: tuple[int, int, int, int, int] | None = None
 
     def register(self, widget: QWidget) -> None:
         self._install()
@@ -118,6 +128,10 @@ class HoverCoordinator(QObject):
             source_window = (
                 watched.window() if isinstance(watched, QWidget) else None
             )
+            key = self._physical_event_key(event, source_window)
+            if key is not None and key == self._last_event_key:
+                return False
+            self._last_event_key = key
             self.reconcile(
                 self._global_pos_from_event(event),
                 source_window=source_window,
@@ -198,6 +212,33 @@ class HoverCoordinator(QObject):
             # lands in Qt's event loop and pytest-qt reports the whole test as a CALL ERROR, hiding its real
             # assertions (measured 2026-12-04: `test_render_queue_tab_rows` passed alone and failed in the full suite).
             return
+
+    @staticmethod
+    def _physical_event_key(
+        event: QEvent, source_window: QWidget | None
+    ) -> tuple[int, int, int, int, int] | None:
+        """Identity of the physical input event behind one delivery.
+
+        Returns ``None`` when the event carries no timestamp (nothing to
+        correlate against), which disables the skip for that delivery rather
+        than risking a wrong one.
+        """
+        timestamp = getattr(event, "timestamp", None)
+        if not callable(timestamp):
+            return None
+        position = getattr(event, "globalPosition", None)
+        point = (
+            position().toPoint()
+            if callable(position)
+            else QCursor.pos()
+        )
+        return (
+            int(event.type().value),
+            int(timestamp()),
+            int(point.x()),
+            int(point.y()),
+            id(source_window),
+        )
 
     @staticmethod
     def _global_pos_from_event(event: QEvent) -> QPoint | None:

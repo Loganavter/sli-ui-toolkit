@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **Fixed:** the painted line field **accepts** the mouse move it drags. It ended in `super()` while a drag was in
+  progress, so `QWidget.mouseMoveEvent` ignored the event and Qt re-delivered the same physical move to every ancestor
+  (measured 2026-12-09: seven deliveries for a five-deep tree). The label engine accepts its moves and never had the
+  cost; the field now does the same and the drag still selects.
+- **Fixed:** one physical mouse move reconciles the hover registry **once**, however deep the widget tree is. Qt
+  walks a move that a widget ignored up the parent chain, and an application filter sees every hop; `reconcile()` is
+  a pure function of the pointer position, so each hop re-ran the same sweep over every registered widget. Measured
+  2026-12-09: a drag step over a text field in a five-deep tree reconciled seven times, and in the app's real shell
+  (152 registered widgets) 21 hops x 152 widgets = 3344 hover checks per step, ~10.5 ms of work that did not depend
+  on the length of the text being selected — the selection in a two-word field stalled like the selection in a huge
+  label. Deliveries of one physical event share a timestamp, global position and window, and only the first of them
+  now reconciles.
 - **Added:** `ConsoleView(surface_token=..., corner_radius=..., border=...)`. The console filled and outlined its
   own plate with values fixed at construction, so a host that composes it beside a surface built on another token
   and without an outline (a table, a card) got a second plate painted inside the first, outlined, with no
