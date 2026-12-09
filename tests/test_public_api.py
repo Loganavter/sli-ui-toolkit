@@ -169,9 +169,13 @@ def test_public_reexports_the_internal_object(public_module, name, source_module
     ids=[f"{name}@{module}" for module, name, _source in PUBLIC_REEXPORT_IDENTITIES],
 )
 def test_public_reexport_star_import_resolves(public_module, name, _source):
-    # A star import in a fresh interpreter is the shape the host migration uses.
+    # A star import in a fresh interpreter is the shape the host migration uses. The child leaves with `os._exit`:
+    # CPython + PySide6 can crash in interpreter FINALISATION (SIGSEGV inside `Py_FinalizeEx`, measured 2026-12-09 as
+    # one `-11` in ~300 spawns under a loaded machine - the app answers the same class with `os._exit`). The claim this
+    # test makes is the import, not the child's shutdown, so the child does not run one.
     result = subprocess.run(
-        [sys.executable, "-c", f"from {public_module} import *\nassert {name!r} in dir()"],
+        [sys.executable, "-c",
+         f"from {public_module} import *\nassert {name!r} in dir()\nimport os; os._exit(0)"],
         capture_output=True,
         text=True,
     )
