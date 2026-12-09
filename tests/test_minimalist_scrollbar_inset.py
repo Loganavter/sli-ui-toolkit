@@ -108,3 +108,37 @@ def test_reserve_mode_reports_nothing(qtbot):
     bar.setHoverActive(True)
     assert bar.width() == area._scrollbar_width
     assert area.overlay_scrollbar_inset() == 0
+
+
+def test_the_reserved_strip_is_the_same_width_whether_or_not_the_bar_is_up(qtbot):
+    """A reserved strip is a CONSTANT: the viewport may not shrink the moment the content outgrows it.
+
+    Measured 2026-12-09 on the process page: the General tab's rows stood 8 design px apart between a closed and an
+    open stage card, because the area reserved the bar's width only while the axis overflowed - i.e. the width of
+    every row depended on the scroll position. The reserve is a promise to the columns BESIDE the bar: one width.
+    """
+    host = QWidget()
+    qtbot.addWidget(host)
+    host.resize(400, 400)
+
+    area = OverlayScrollArea(host, reserve_scrollbar_space=True, scrollbar_width=10)
+    qtbot.addWidget(area)
+    area.setGeometry(0, 0, 300, 200)
+    content = QWidget()
+    content.setMinimumHeight(120)          # fits: no bar
+    area.setWidget(content)
+    host.show()
+    qtbot.wait(30)
+    fitting = area.viewport().width()
+
+    content.setMinimumHeight(900)          # overflows: the bar is up
+    qtbot.wait(30)
+    overflowing = area.viewport().width()
+
+    assert area.custom_v_scrollbar.isVisible() or area.verticalScrollBar().maximum() > 0, (
+        "the second state must actually overflow, or this proves nothing")
+    assert overflowing == fitting, (
+        f"the reserved strip must not appear with the bar: viewport {fitting} px while it fitted, "
+        f"{overflowing} px once it overflows")
+    assert area.width() - overflowing == area._scrollbar_width, (
+        "the strip is what the difference used to be - it must be held in BOTH states")

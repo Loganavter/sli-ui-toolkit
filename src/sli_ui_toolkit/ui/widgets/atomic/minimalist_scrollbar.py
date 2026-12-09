@@ -647,6 +647,13 @@ class OverlayScrollArea(QScrollArea):
             0, int(cfg.gap if scrollbar_gap is None else scrollbar_gap)
         )
         self._content_inset = max(0, int(content_inset))
+        # State the strip NOW, before the first layout: the visibility pass otherwise waits for the first
+        # range change, and the content is painted at the full width for that first frame (the same jump the
+        # constant is meant to remove, just earlier and harder to see).
+        self.setViewportMargins(
+            self._content_inset, self._content_inset, self._content_inset + self._scrollbar_width,
+            self._content_inset,
+        )
         self._stored_items_count = 0
         self._update_timer = QTimer(self)
         self._update_timer.setSingleShot(True)
@@ -1160,16 +1167,17 @@ class OverlayScrollArea(QScrollArea):
         # widget itself only appears once the user actually scrolls/hovers it.
         self.custom_v_scrollbar.set_available(v_show)
         self.custom_h_scrollbar.set_available(h_show)
-        # Reserve the bar's gap only while that axis actually overflows.
-        # When everything fits there is no bar to make room for, so the
-        # viewport takes the full size instead of holding a dead gutter.
-        # A disabled overlay bar (host-owned axis) reserves nothing even
-        # on overflow.
-        # Margins only ever grow the other axis's need (a narrower viewport
-        # cannot un-overflow horizontal, a shorter one cannot un-overflow
-        # vertical), so no oscillate at the fits boundary.
+        # The reserved strip is a CONSTANT, not a courtesy: reserving it only while the axis overflowed
+        # made every width depend on the scroll position. Measured 2026-12-09 on the process page: the
+        # General tab's content ended 16 px further out with a stage card closed than with it open,
+        # because opening the card made the page overflow and the bar then took its 10 design px. A host
+        # that asks for a reserve gets one whether or not the bar is up - that is the only way the
+        # columns beside it can have one width.
+        # The BOTTOM strip stays conditional on purpose: a permanent gutter under content that never
+        # scrolls sideways is visible dead space, and the width was the reported defect. A disabled
+        # overlay bar (host-owned axis) reserves nothing even on overflow.
         try:
-            _rm = self._scrollbar_width if (self._reserve_scrollbar_space and v_show) else 0
+            _rm = self._scrollbar_width if self._reserve_scrollbar_space else 0
             _bm = self._scrollbar_width if (self._reserve_scrollbar_space and h_show) else 0
             _i = self._content_inset
             self.setViewportMargins(_i, _i, _i + _rm, _i + _bm)
