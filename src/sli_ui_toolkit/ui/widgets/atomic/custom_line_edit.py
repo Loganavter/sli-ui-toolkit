@@ -1114,17 +1114,36 @@ class CustomLineEdit(QWidget, TokenOverrideMixin):
     # -- position <-> index -------------------------------------------------
 
     def _index_at(self, x: float) -> int:
+        """The caret index a click at `x` (widget coordinates) means.
+
+        Measured with the PAINTED line, not with a sum of per-character advances: the painter lays the whole string out
+        (`drawText(QPointF, shown)`, and the caret uses `horizontalAdvance(shown[:cursor])`), while this test used to add
+        `horizontalAdvance(ch)` one character at a time. The two disagree because shaping/kerning is a property of the
+        pair, not of each glyph alone: on an encoder command at 14 px the sums stood 8 px apart - almost exactly one
+        character - and the caret landed LEFT of the click (owner's report, 2026-12-09; the field scrolls, so the drift
+        is visible on a long command). Prefix advances are what the paint and the caret already use.
+        """
         rect = self._content_rect()
         start_x = self._text_start_x(rect)
         fm = self.fontMetrics()
         text = self._display_text_painted()
-        width = 0.0
-        for i, ch in enumerate(text):
-            advance = fm.horizontalAdvance(ch)
-            if x < start_x + width + advance / 2.0:
-                return i
-            width += advance
-        return len(text)
+        local = x - start_x
+        if local <= 0.0 or not text:
+            return 0
+        # last boundary whose prefix is still left of the click
+        lo, hi = 0, len(text)
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            if fm.horizontalAdvance(text[:mid]) <= local:
+                lo = mid
+            else:
+                hi = mid - 1
+        if lo >= len(text):
+            return len(text)
+        # the nearest of the two boundaries the click sits between
+        left = fm.horizontalAdvance(text[:lo])
+        right = fm.horizontalAdvance(text[: lo + 1])
+        return lo + 1 if (local - left) > (right - local) else lo
 
     # -- events -------------------------------------------------------------
 

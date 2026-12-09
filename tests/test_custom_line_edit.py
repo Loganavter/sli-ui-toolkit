@@ -450,3 +450,43 @@ def test_tab_adopt_in_filter_before_focus_travel(qapp):
     assert edit.text() == ""
     edit.deleteLater()
     plain.deleteLater()
+
+
+def test_a_click_lands_on_the_character_the_painter_put_under_it(qapp, qtbot):
+    """The hit test measures the line the way the painter lays it out - prefix by prefix, never glyph by glyph.
+
+    Measured 2026-12-09 on the app's encoder command: summing `horizontalAdvance(ch)` per character stood 8 px from
+    `horizontalAdvance(text[:i])` at 14 px (almost exactly one character), so a click landed one character LEFT of the
+    glyph under the pointer. The field scrolls, so the user meets it on a long command.
+    """
+    from sli_ui_toolkit.widgets import CustomLineEdit
+
+    text = ("-c:v hevc_nvenc -cq:v 10 -preset p1 -pix_fmt yuv420p10le -colorspace bt709 "
+            "-color_primaries bt709 -color_trc bt709 -c:a copy -c:s copy")
+    field = CustomLineEdit()
+    qtbot.addWidget(field)
+    field.resize(400, 30)
+    field.setText(text)
+    field.show()
+    qtbot.wait(30)
+
+    fm = field.fontMetrics()
+    start = field._text_start_x(field._content_rect())
+    # The BOUNDARY the painter draws: `horizontalAdvance(text[:i])`. A click a couple of pixels LEFT of it belongs to
+    # the previous character; a per-glyph sum drifts by almost a whole character deep into a long line and answers
+    # one index further left. The centres are too forgiving - the drift hides inside half a glyph - so the check
+    # sits just left of each boundary.
+    checked = 0
+    for index in range(10, len(text) - 2, 7):
+        boundary = start + fm.horizontalAdvance(text[:index])
+        got = field._index_at(boundary - 2.0)
+        assert got in (index - 1, index), (
+            f"2 px left of the painted boundary {index} ({text[index - 1:index + 1]!r}) put the caret at {got}")
+        checked += 1
+    assert checked >= 8, "the sample must cross the whole line, or this proves nothing"
+
+    # and the far end of the line, where the drift is largest: the glyph under the pointer is the one the painter put
+    last = len(text) - 1
+    centre = start + fm.horizontalAdvance(text[:last]) + fm.horizontalAdvance(text[last]) / 2.0
+    assert field._index_at(centre) in (last, last + 1), (
+        f"a click on the last glyph put the caret at {field._index_at(centre)} instead of {last}")
