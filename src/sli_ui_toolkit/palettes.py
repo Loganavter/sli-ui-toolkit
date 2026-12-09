@@ -54,6 +54,10 @@ FLUENT_LIGHT = {
     #: behind everything in it. It is its own surface, not a card and not a progress track: a host that wants its
     #: columns to read as one family states it once here, and both plates wear the same token.
     "surface.column": QColor("#f0f0f0"),
+    #: The ground a NAVIGATION RAIL sits on: the strip of app-level destinations beside the working columns. Its own
+    #: role, one step below `surface.column`, because a rail is not a workspace (measured 2026-12-09 against the
+    #: original 2.4.2 look, where the rail is the page and the column is the lighter panel).
+    "surface.rail": QColor("#f0f0f0"),
     "list_item.background.selected": QColor("#0078D4"),
     "list_item.icon.selected": QColor("#ffffff"),
     "button.default.background": QColor("#140078D7"),
@@ -218,6 +222,10 @@ FLUENT_DARK = {
     #: behind everything in it. It is its own surface, not a card and not a progress track: a host that wants its
     #: columns to read as one family states it once here, and both plates wear the same token.
     "surface.column": QColor("#2b2b2b"),
+    #: The ground a NAVIGATION RAIL sits on: the strip of app-level destinations beside the working columns. Its own
+    #: role, one step below `surface.column`, because a rail is not a workspace (measured 2026-12-09 against the
+    #: original 2.4.2 look, where the rail is the page and the column is the lighter panel).
+    "surface.rail": QColor("#2b2b2b"),
     "list_item.background.selected": QColor("#0078D4"),
     "list_item.icon.selected": QColor("#ffffff"),
     "button.default.background": QColor("#1E0096FF"),
