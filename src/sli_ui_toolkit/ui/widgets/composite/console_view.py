@@ -32,6 +32,7 @@ from PySide6.QtGui import (
     QKeySequence,
     QMouseEvent,
     QPainter,
+    QPainterPath,
     QPaintEvent,
     QPen,
     QResizeEvent,
@@ -861,7 +862,14 @@ class ConsoleView(ContextMenuMixin, QWidget):
         painter.drawRoundedRect(rounded, radius, radius)
 
         self._ensure_layout()
-        painter.setClipRect(QRect(0, 0, self.width(), self.height()))
+        # The BODY is clipped to the plate's rounded path, not to the square rect: a row that reaches the corner
+        # painted over the rounded plate and past it into the page (measured 2026-12-09 on the Logs tab: the plate's
+        # corner read the row's background where the page colour belongs). The border is painted after this block,
+        # on the path itself, so it is not cut.
+        plate = QPainterPath()
+        plate.addRoundedRect(rounded, radius, radius)
+        painter.save()
+        painter.setClipPath(plate)
         offset = self._vbar.value()
         start, end = self._selection_globals()
         if self._rows:
@@ -881,6 +889,7 @@ class ConsoleView(ContextMenuMixin, QWidget):
             painter.restore()
 
         self._paint_edge_fade(painter, rounded)
+        painter.restore()
 
         pen = QPen(QColor(self._border_color))
         pen.setWidthF(0.66)
