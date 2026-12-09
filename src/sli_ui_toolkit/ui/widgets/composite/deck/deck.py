@@ -323,6 +323,21 @@ def _tint(surface: QColor, accent: QColor, fraction: float) -> QColor:
     )
 
 
+def _set_shown(widget: QWidget | None, shown: bool) -> None:
+    """Show or hide a CHILD by its OWN flag, never by `isVisible()`.
+
+    `isVisible()` is False for every child of a window that is not up yet, so a hide gated on `isVisible() != shown`
+    is silently skipped and Qt then shows the child the moment the window appears - and `_sync_*` runs once at build,
+    so nothing corrects it until the next state flip. Measured 2026-12-09: every grid card carried its stage header's
+    picture (a second copy of the artwork at the header slot) until a card was opened and closed.
+    """
+    if widget is None:
+        return
+    if shown == (not widget.isHidden()):
+        return
+    widget.setVisible(shown)
+
+
 class DeckTile(QWidget):
     """ONE tile: a face that opens it, and the panel it opens into.
 
@@ -778,10 +793,8 @@ class DeckTile(QWidget):
             # visibility cut at BODY_HANDOVER_AT deleted the form at ~40% of a close while the card was still large
             # (owner, 2026-12-07: "во время закрытия карточки - пан снизу удаляется практически сразу").
             shown = bool(is_card) and self._morph < 1.0 - 1e-6
-        if self._panel is not None and self._panel.isVisible() != shown:
-            self._panel.setVisible(shown)
-        if self._scroll is not None and self._scroll.isVisible() != shown:
-            self._scroll.setVisible(shown)
+        _set_shown(self._panel, shown)
+        _set_shown(self._scroll, shown)
 
     def _sync_panel_alpha(self) -> None:
         """Fade the stage's CONTENT by compositing its own snapshot at an alpha - no effect, no coloured plate.
@@ -1014,10 +1027,7 @@ class DeckTile(QWidget):
         return False, True
 
     def _show_picture(self, widget: QWidget | None, shown: bool) -> None:
-        if widget is None:
-            return
-        if widget.isVisible() != shown:
-            widget.setVisible(shown)
+        _set_shown(widget, shown)
         setter = getattr(widget, "set_paint_alpha", None)
         if setter is not None and shown:
             setter(1.0)
@@ -1549,8 +1559,7 @@ class DeckTile(QWidget):
         wanted = self._state == "mini" and self._hover and not self._flying()
         if wanted:
             self._place_add()
-        if self._add.isVisible() != wanted:
-            self._add.setVisible(wanted)
+        _set_shown(self._add, wanted)
         if wanted:
             self._add.raise_()
 

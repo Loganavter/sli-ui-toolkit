@@ -1762,3 +1762,34 @@ def test_the_close_targets_the_form_it_lands_in_grid_or_rail(qtbot):
     grid_plate = tile._face_parts(tile._box(), 1.0)[0]
     assert abs(grid_end.height() - grid_plate.height()) > 4 or abs(grid_end.width() - grid_plate.width()) > 4, (
         "the GRID destination must not be the mini's plate (that is the bug the owner saw)")
+
+
+def test_a_grid_card_shows_one_picture_and_the_stage_header_waits_for_the_open(qapp, qtbot):
+    """The stage header's picture must be HIDDEN on a grid card - including the very first time the deck is shown.
+
+    Measured 2026-12-09 (owner: every card showed its artwork AND the stage header's copy of it until a card was
+    opened and closed): `_sync_picture_visibility` ran once at build, while the window was not up yet, and its hide
+    was gated on `isVisible()` - False for any child of a window that is not up, so `setVisible(False)` never ran and
+    Qt showed both pictures the moment the deck appeared. Nothing re-ran the sync until a state flip.
+    """
+    deck = TileDeck()
+    qtbot.addWidget(deck)
+    deck.resize(620, 420)
+    tile = deck.add_tile("a")
+    face, header = QWidget(), QWidget()
+    tile.set_face_picture(face)
+    tile.set_header_picture(header)
+    deck.show()
+    qtbot.wait(40)
+
+    assert tile.state() == "grid"
+    assert face.isVisible(), "the face is the grid card's picture"
+    assert not header.isVisible(), "the stage header's picture belongs to the OPEN card, not to the grid"
+    assert header.isHidden(), "hidden by its own flag, so it cannot reappear with the window"
+
+    # The open really shows the header (the pin above is not 'always hidden'): the header takes over at the flight's
+    # handover, so wait for the card to arrive rather than for one tick.
+    deck.open("a")
+    assert tile.state() == "open"
+    qtbot.waitUntil(lambda: header.isVisible(), timeout=2000)
+    assert header.isVisible(), "the open stage paints its header picture"
