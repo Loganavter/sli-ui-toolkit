@@ -2,10 +2,11 @@
 
 ## Unreleased
 
-- **Added:** `ConsoleView(surface_token=..., corner_radius=...)`. The console fills its own plate from a token
-  fixed at construction, so a host that composes it into a surface built on another token (a panel, a dialog
-  body, a card) got a second plate painted inside the first and had no supported way to say otherwise. The host
-  now names the token and the radius; both default to the previous values, so nothing that names neither changes.
+- **Added:** `ConsoleView(surface_token=..., corner_radius=..., border=...)`. The console filled and outlined its
+  own plate with values fixed at construction, so a host that composes it beside a surface built on another token
+  and without an outline (a table, a card) got a second plate painted inside the first, outlined, with no
+  supported way to say otherwise. The host now names the token, the radius and whether the plate is outlined;
+  all three default to the previous values, so a console that names none of them is unchanged.
 - **Fixed:** a strip that only overflows sideways takes the mouse wheel. `OverlayScrollArea.wheelEvent` scrolled
   the vertical bar and **ignored** the event when that axis had nothing to give, so a one-line horizontal scroller
   (a long command in a facts row, a path in a list) could only be moved by dragging a bar that hides itself.

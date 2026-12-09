@@ -199,7 +199,7 @@ class ConsoleView(ContextMenuMixin, QWidget):
 
     def __init__(self, parent: QWidget | None = None, *, max_lines: int | None = None,
                  surface_token: str | None = "surface.background",
-                 corner_radius: int | None = None) -> None:
+                 corner_radius: int | None = None, border: bool = True) -> None:
         super().__init__(parent)
         #: Which theme token the console's own plate is filled with, and its radius. A host that
         #: places the console on a page whose other panes paint `dialog.background` says so here
@@ -207,6 +207,9 @@ class ConsoleView(ContextMenuMixin, QWidget):
         #: Render Queue pane are the same page and looked like two different surfaces).
         self._surface_token = surface_token
         self._surface_radius = None if corner_radius is None else int(corner_radius)
+        #: Whether the plate is outlined. A console placed beside panes that paint a fill only
+        #: (a table, a card) reads as a different surface when it keeps its own outline.
+        self._surface_border = bool(border)
         self.theme_manager = ThemeManager.get_instance()
         self._lines: list[ConsoleLine] = []
         self._max_lines: int | None = None if max_lines is None else max(0, int(max_lines))
@@ -899,6 +902,8 @@ class ConsoleView(ContextMenuMixin, QWidget):
         self._paint_edge_fade(painter, rounded)
         painter.restore()
 
+        if not self._surface_border:
+            return
         pen = QPen(QColor(self._border_color))
         pen.setWidthF(0.66)
         painter.setPen(pen)

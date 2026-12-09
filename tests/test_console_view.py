@@ -728,3 +728,36 @@ def test_the_console_plate_is_the_token_the_host_named(qtbot):
     default = ConsoleView()
     qtbot.addWidget(default)
     assert default._surface_token == "surface.background"       # noqa: SLF001 - unchanged default
+
+
+def test_the_console_can_drop_its_outline(qtbot):
+    """A console beside panes that paint a fill only must not draw its own outline.
+
+    Measured 2026-12-09: the Logs pane and the Render Queue pane share one page; the console kept a
+    0.66 px `input.border.thin` outline the table beside it does not have, so the two read as different
+    surfaces. The assertion is the DIFF between the same widget painted with and without the outline: the
+    pixels that change must be the edge itself, not the plate.
+    """
+    view = ConsoleView()
+    view.resize(240, 120)
+    qtbot.addWidget(view)
+    view.show()
+    qtbot.waitExposed(view)
+
+    with_border = view.grab().toImage()
+    view._surface_border = False          # noqa: SLF001 - the toggle is the subject
+    view.update()
+    qtbot.wait(10)
+    without_border = view.grab().toImage()
+
+    changed = []
+    for y in range(with_border.height()):
+        for x in range(with_border.width()):
+            if with_border.pixel(x, y) != without_border.pixel(x, y):
+                changed.append((x, y))
+    assert changed, "border=False painted pixel-identical to the outlined console"
+
+    inset = 12  # the rounded plate's edge zone: the pen is 0.66 px on a 6 px radius
+    inside = [(x, y) for x, y in changed
+              if inset < x < view.width() - inset and inset < y < view.height() - inset]
+    assert not inside, f"the outline toggle changed {len(inside)} interior pixels: {inside[:5]}"
