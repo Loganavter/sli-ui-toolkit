@@ -89,6 +89,7 @@ class SplitterHandle(QSplitterHandle):
         super().__init__(orientation, parent)
         self._surface_color = QColor()
         self._line_color = QColor()
+        self._divider_visible = True
         #: Y (in this handle's own space) of a horizontal rule that must MEET
         #: the divider line. Qt clamps negative layout margins to zero, so a
         #: flush rule in the neighbouring pane cannot simply overhang; the
@@ -172,6 +173,16 @@ class SplitterHandle(QSplitterHandle):
         self._footer_rule_y = y
         self.update()
 
+    def set_divider_visible(self, visible: bool) -> None:
+        """Paint nothing at all when False - the handle still drags, it just stops being a surface.
+
+        A host whose two panes sit on the same plate (RVE's Process page: the column and the preview are one ground)
+        wants no divider line and no handle fill; without this the handle paints `surface.background`, which is a bar
+        the design never draws (owner, 2026-12-09: "сплиттер стоит сделать невидимым").
+        """
+        self._divider_visible = bool(visible)
+        self.update()
+
     def _paint_divider(self, painter: QPainter) -> None:
         """Paint the handle surface and its 1-device-px divider line.
 
@@ -180,6 +191,8 @@ class SplitterHandle(QSplitterHandle):
         the widget's own ratio, so it cannot exercise a 125 % screen
         offscreen (measured 2026-10-28).
         """
+        if not getattr(self, "_divider_visible", True):
+            return
         painter.fillRect(self.rect(), self._surface_color)
         vertical = self.orientation() == Qt.Orientation.Horizontal
         extents = self.width() if vertical else self.height()
@@ -238,6 +251,7 @@ class Splitter(QSplitter):
     ) -> None:
         super().__init__(orientation, parent)
         self._handle_width = int(handle_width)
+        self._divider_visible = True
         self.setChildrenCollapsible(children_collapsible)
         self._apply_handle_width()
         connect_ui_metrics(
@@ -245,10 +259,23 @@ class Splitter(QSplitter):
         )
 
     def createHandle(self) -> QSplitterHandle:  # noqa: N802
-        return SplitterHandle(self.orientation(), self)
+        handle = SplitterHandle(self.orientation(), self)
+        # A host states the divider once, at build; Qt creates the handles lazily, so the flag has to travel with each
+        # new handle or the statement lands before there is anything to apply it to (measured 2026-12-09: the call ran
+        # at `count() == 0` and the bar painted anyway).
+        handle.set_divider_visible(getattr(self, "_divider_visible", True))
+        return handle
 
     def handle(self, index: int) -> SplitterHandle:  # type: ignore[override]
         return super().handle(index)  # type: ignore[return-value]
+
+    def set_divider_visible(self, visible: bool) -> None:
+        """Show or hide the divider on EVERY handle, now and on every handle created later."""
+        self._divider_visible = bool(visible)
+        for index in range(1, self.count()):
+            handle = self.handle(index)
+            if handle is not None:
+                handle.set_divider_visible(visible)
 
     def handle_width(self) -> int:
         """The configured handle width in design px."""
