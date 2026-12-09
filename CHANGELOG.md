@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Fixed:** the painted line field **accepts** the mouse move it drags. It ended in `super()` while a drag was in
+  progress, so `QWidget.mouseMoveEvent` ignored the event and Qt re-delivered the same physical move to every ancestor
+  (measured 2026-12-09: seven deliveries for a five-deep tree). The label engine accepts its moves and never had the
+  cost; the field now does the same and the drag still selects.
 - **Fixed:** one physical mouse move reconciles the hover registry **once**, however deep the widget tree is. Qt
   walks a move that a widget ignored up the parent chain, and an application filter sees every hop; `reconcile()` is
   a pure function of the pointer position, so each hop re-ran the same sweep over every registered widget. Measured

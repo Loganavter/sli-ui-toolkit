@@ -16,11 +16,14 @@ def test_one_physical_mouse_move_reconciles_the_registry_once(qapp, monkeypatch)
     2026-12-09 before the skip: one drag step over a five-deep tree reconciled
     the registry seven times. The assertion on hops first keeps the test from
     passing vacuously when the platform stops propagating.
+
+    The leaf is a plain QWidget on purpose: a widget that ACCEPTS its move (the
+    line field does since the same change) never fans out, so it could not show
+    this path.
     """
     from PySide6.QtCore import QPoint, Qt
     from PySide6.QtTest import QTest
 
-    from sli_ui_toolkit.ui.widgets.atomic.custom_line_edit import CustomLineEdit
     from sli_ui_toolkit.widgets import Button
 
     root = QWidget()
@@ -32,10 +35,9 @@ def test_one_physical_mouse_move_reconciles_the_registry_once(qapp, monkeypatch)
         level.setGeometry(2, 2, 500, 400)
         level.show()
         parent = level
-    field = CustomLineEdit(parent)
-    field.setGeometry(10, 10, 320, 30)
-    field.setText("two words here")
-    field.show()
+    leaf = QWidget(parent)
+    leaf.setGeometry(10, 10, 320, 30)
+    leaf.show()
     for index in range(8):
         Button(text=f"b{index}", parent=root).setGeometry(10 + index * 5, 450, 66, 30)
     qapp.processEvents()
@@ -61,13 +63,13 @@ def test_one_physical_mouse_move_reconciles_the_registry_once(qapp, monkeypatch)
         lambda *args, **kwargs: (passes.append(args), real_reconcile(*args, **kwargs))[1],
     )
 
-    center = field.rect().center()
-    QTest.mousePress(field, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, center)
+    center = leaf.rect().center()
+    QTest.mousePress(leaf, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, center)
     qapp.processEvents()
     hops.clear()
     passes.clear()
 
-    QTest.mouseMove(field, center + QPoint(40, 0))
+    QTest.mouseMove(leaf, center + QPoint(40, 0))
     qapp.processEvents()
 
     qapp.removeEventFilter(counter)
@@ -77,10 +79,71 @@ def test_one_physical_mouse_move_reconciles_the_registry_once(qapp, monkeypatch)
         # The surviving pass must be the physical one: offscreen QCursor.pos()
         # never moves, so only the event's own position can be right here.
         kept_position = passes[0][0]
-        assert kept_position == field.mapToGlobal(center + QPoint(40, 0))
+        assert kept_position == leaf.mapToGlobal(center + QPoint(40, 0))
     finally:
         QTest.mouseRelease(
-            field, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, center
+            leaf, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, center
+        )
+        root.deleteLater()
+
+
+def test_the_line_field_accepts_the_move_it_drags(qapp):
+    """A widget that acted on a move must not hand it to its ancestors.
+
+    Qt re-delivers an ignored MouseMove to every ancestor and an application
+    filter sees each hop, so an inline field ending in super() made the whole
+    app pay the hover sweep once per ancestor (measured 2026-12-09: seven
+    deliveries for a five-deep tree). The label engine accepts its moves and
+    never had that cost; the field now does the same, and the drag must still
+    select.
+    """
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
+    from sli_ui_toolkit.ui.widgets.atomic.custom_line_edit import CustomLineEdit
+
+    root = QWidget()
+    root.resize(600, 500)
+    root.show()
+    parent = root
+    for _ in range(5):
+        level = QWidget(parent)
+        level.setGeometry(2, 2, 500, 400)
+        level.show()
+        parent = level
+    field = CustomLineEdit(parent)
+    field.setGeometry(10, 10, 320, 30)
+    field.setText("two words here")
+    field.show()
+    qapp.processEvents()
+
+    hops: list[QWidget] = []
+
+    class _HopCounter(QObject):
+        def eventFilter(self, watched, event):
+            if event.type() == QEvent.Type.MouseMove:
+                hops.append(watched)
+            return False
+
+    counter = _HopCounter()
+    qapp.installEventFilter(counter)
+
+    start = QPoint(4, field.rect().center().y())
+    QTest.mousePress(field, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, start)
+    qapp.processEvents()
+    hops.clear()
+    QTest.mouseMove(field, start + QPoint(80, 0))
+    qapp.processEvents()
+    qapp.removeEventFilter(counter)
+    try:
+        assert len(hops) == 1, "the field handed its own drag on to the ancestors"
+        assert field.selectedText(), "the drag stopped selecting"
+    finally:
+        QTest.mouseRelease(
+            field,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            start + QPoint(80, 0),
         )
         root.deleteLater()
 
