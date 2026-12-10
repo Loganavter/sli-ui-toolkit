@@ -515,11 +515,20 @@ class _EdgeFade(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self._colour = QColor(0, 0, 0)
+        #: The area's corner radius: the ramp is clipped to it, so it can never square a rounded plate (reported
+        #: 2026-12-10: the band's solid end painted over the plate's bottom corners).
+        self._radius = 0
         self._top = False
         self._bottom = False
         self._top_px = 0
         self._bottom_px = 0
         self.hide()
+
+    def set_radius(self, radius: int) -> None:
+        radius = max(0, int(radius))
+        if radius != self._radius:
+            self._radius = radius
+            self.update()
 
     def set_colour(self, colour) -> None:
         colour = QColor(colour)
@@ -566,6 +575,15 @@ class _EdgeFade(QWidget):
 
     def paintEvent(self, event) -> None:  # noqa: N802 - Qt API
         painter = QPainter(self)
+        if self._radius > 0:
+            # The plate's own shape, not the widget's rect: the band's solid end would otherwise paint over the
+            # rounded corners and square them.
+            from PySide6.QtCore import QRectF
+            from PySide6.QtGui import QPainterPath
+
+            path = QPainterPath()
+            path.addRoundedRect(QRectF(self.rect()), float(self._radius), float(self._radius))
+            painter.setClipPath(path)
         solid = QColor(self._colour)
         solid.setAlpha(255)
         clear = QColor(self._colour)
@@ -885,6 +903,7 @@ class OverlayScrollArea(QScrollArea):
         if force or geometry != fade.geometry():
             fade.setGeometry(geometry)
         fade.set_colour(self.edge_fade_colour())
+        fade.set_radius(self._corner_radius)
         fade.set_overflow(*self.edge_fade_hidden_amounts())
         # The bars own the right/bottom edge; keep them above the ramp.
         self.custom_v_scrollbar.raise_()
@@ -1311,6 +1330,7 @@ class SurfaceScrollArea(OverlayScrollArea):
         *,
         surface_token: str | None = "surface.background",
         fade_token: str | None = None,
+        corner_radius: int = 0,
         **scroll_area_options,
     ) -> None:
         # Everything OverlayScrollArea accepts (content_inset, reserve policy,
@@ -1319,7 +1339,9 @@ class SurfaceScrollArea(OverlayScrollArea):
         # that replaces a stock scroll area needs both the surface answer and
         # the stock geometry.
         super().__init__(parent, **scroll_area_options)
-        self.set_corner_radius(0)
+        # The host states the PLATE's radius: the viewport mask and the edge ramp both follow it, so a rounded plate
+        # stays rounded under the fade. A host with a square plate passes 0 (the default).
+        self.set_corner_radius(corner_radius)
         self._surface_token: str | None = None
         self.viewport().setAutoFillBackground(False)
         try:
