@@ -60,6 +60,18 @@ an overflowed line horizontally (ignoring the event when the text fits so
 an enclosing scroller can take it). `SpinBox`,
 `DoubleSpinBox` and `TimeLineEdit` build on it.
 
+The mouse follows the platform's click model. The double-click window and
+distance gate are `QGuiApplication.styleHints().mouseDoubleClickInterval()` /
+`mouseDoubleClickDistance()`, read at press time (the built-in 900 ms / 8 px
+are only the fallback when no platform hints exist); the chain breaks on a
+different button, on a press further than that gate, and on a press after a
+drag, and it keeps counting past three — a fourth click selects the whole
+value. A drag out of a double click extends the selection by whole words, out
+of a third click and above by the whole value; a drag out of a single click
+stays by character. Ctrl (Cmd on macOS) plus a double click adds the word to
+the existing selection instead of replacing it. A click's caret lands at the
+nearest glyph boundary, past the halfway point of a glyph's advance.
+
 Opt-in submit preset — the standard single-shot submit-field contract
 (`CustomLineEdit(submit_preset=True)` or `setSubmitPreset(True)`, off by
 default): `Tab` on an empty field accepts the placeholder as starting text

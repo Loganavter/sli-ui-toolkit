@@ -84,8 +84,48 @@ _UNDO_LIMIT = 100
 _WORD_CHARS = frozenset(
     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"
 )
+#: Fallback only: the live window is the platform's own (see ``_multi_click_interval_ms``).
 _MULTI_CLICK_INTERVAL_MS = 900
+#: Fallback only: the live gate is the platform's own (see ``_multi_click_distance_px``).
 _MULTI_CLICK_DISTANCE_PX = 8
+
+
+def _multi_click_interval_ms() -> int:
+    """The platform's double-click window, in milliseconds.
+
+    Firefox asks the OS for the timing instead of keeping its own number (`widget/windows/nsWindow.cpp:4410`), and so
+    does every Qt text control. A hardcoded 900 ms made the same 500 ms second press a word selection in every other
+    editor and a caret move here (measured 2026-12-10: this machine reports 400 ms). Read at press time, so a host or
+    desktop setting change lands on the next click; the constant is only the no-platform fallback.
+    """
+    if QGuiApplication.instance() is None:
+        return _MULTI_CLICK_INTERVAL_MS
+    try:
+        hints = QGuiApplication.styleHints()
+        if hints is not None:
+            return max(1, int(hints.mouseDoubleClickInterval()))
+    except Exception:
+        pass
+    return _MULTI_CLICK_INTERVAL_MS
+
+
+def _multi_click_distance_px() -> int:
+    """The platform's double-click distance, in pixels.
+
+    The same source as the window: Firefox takes the gate from the OS (`SM_CXDOUBLECLK`, `widget/windows/nsWindow.cpp:4365-4367`)
+    and Qt exposes it as ``QStyleHints.mouseDoubleClickDistance``. It is 5 px on this host against the field's old 8,
+    so a second press 6 px away was a word selection here and a new click in every other editor (measured 2026-12-10).
+    The constant is only the no-platform fallback.
+    """
+    if QGuiApplication.instance() is None:
+        return _MULTI_CLICK_DISTANCE_PX
+    try:
+        hints = QGuiApplication.styleHints()
+        if hints is not None:
+            return max(1, int(hints.mouseDoubleClickDistance()))
+    except Exception:
+        pass
+    return _MULTI_CLICK_DISTANCE_PX
 
 
 class EchoMode:
@@ -175,6 +215,10 @@ class CustomLineEdit(QWidget, TokenOverrideMixin):
         self._last_click_time = 0.0
         self._last_click_x = 0.0
         self._last_click_y = 0.0
+        self._last_click_button: Qt.MouseButton | None = None
+        self._drag_happened = False
+        self._drag_mode: Literal["char", "word", "all"] = "char"
+        self._drag_word_anchor: tuple[int, int] | None = None
         self._margins = [
             scaled_px(self.H_PADDING),
             self.V_PADDING,
@@ -981,23 +1025,73 @@ class CustomLineEdit(QWidget, TokenOverrideMixin):
             end += 1
         return (start, end)
 
-    def _press_chain(self, x: float, y: float) -> int:
+    def _press_chain(self, x: float, y: float, button: Qt.MouseButton) -> int:
+        """Count a press; the count decides what it selects.
+
+        The window and the distance gate are the platform's, read now (see ``_multi_click_interval_ms`` and
+        ``_multi_click_distance_px``). The chain breaks on a different button, on a press past that gate, and on a press
+        after a drag — the resets Firefox's own counter applies
+        (`widget/windows/nsWindow.cpp:4358-4374`) — so a drag that happened to end under the pointer never turns the
+        next press into a word selection. A fourth press keeps counting instead of restarting: Firefox reads 4 as the
+        paragraph (`layout/generic/nsIFrame.cpp:5191-5196`); here 4 and above are the whole value.
+        """
         now = time.monotonic()
-        interval = _MULTI_CLICK_INTERVAL_MS / 1000.0
+        interval = _multi_click_interval_ms() / 1000.0
+        distance = _multi_click_distance_px()
         near = (
-            abs(x - self._last_click_x) <= _MULTI_CLICK_DISTANCE_PX
-            and abs(y - self._last_click_y) <= _MULTI_CLICK_DISTANCE_PX
+            not self._drag_happened
+            and button == self._last_click_button
+            and abs(x - self._last_click_x) <= distance
+            and abs(y - self._last_click_y) <= distance
         )
         if near and now - self._last_click_time <= interval:
             self._click_count += 1
-            if self._click_count > 3:
-                self._click_count = 1
         else:
             self._click_count = 1
         self._last_click_time = now
         self._last_click_x = x
         self._last_click_y = y
+        self._last_click_button = button
+        self._drag_happened = False
         return self._click_count
+
+    def _set_drag_mode(self, chain: int) -> None:
+        """Record the granularity a drag out of this press carries.
+
+        Firefox's MaintainedRange keeps the selecting amount for the whole drag
+        (`layout/generic/nsFrameSelection.cpp:1237-1305`): a drag out of a double click grows word by word, out of a
+        third press by the whole value, out of a single press by characters.
+        """
+        if chain >= 3:
+            self._drag_mode = "all"
+        elif chain == 2:
+            self._drag_mode = "word"
+        else:
+            self._drag_mode = "char"
+
+    def _extend_drag_word(self, pos: int) -> None:
+        """Grow a drag that started on a double click to the word the pointer reached."""
+        anchor = self._drag_word_anchor
+        if anchor is None:
+            self._cursor = pos
+            return
+        reach = self._word_range(pos)
+        if pos >= anchor[1]:
+            self._anchor = min(anchor[0], reach[0])
+            self._cursor = max(anchor[1], reach[1])
+        elif pos <= anchor[0]:
+            self._anchor = max(anchor[1], reach[1])
+            self._cursor = min(anchor[0], reach[0])
+        else:
+            self._anchor, self._cursor = anchor
+
+    def _accumulate_range(self, rng: tuple[int, int]) -> None:
+        """Ctrl+double click ADDS the word to the selection; with one range that is the union of the two."""
+        bounds = self._selection_bounds()
+        if bounds is None:
+            self._set_selection(rng[0], rng[1])
+            return
+        self._set_selection(min(bounds[0], rng[0]), max(bounds[1], rng[1]))
 
     def _replace_selection(self, insert: str) -> None:
         bounds = self._selection_bounds()
@@ -1175,21 +1269,32 @@ class CustomLineEdit(QWidget, TokenOverrideMixin):
                 event.accept()
                 return
         if event.button() != Qt.MouseButton.LeftButton:
+            # Any other button breaks the chain: a right press between two left ones is not a double click.
+            self._last_click_button = event.button()
             super().mousePressEvent(event)
             return
         self.setFocus(Qt.FocusReason.MouseFocusReason)
         point = event.position()
         pos = self._index_at(point.x())
-        chain = self._press_chain(point.x(), point.y())
+        chain = self._press_chain(point.x(), point.y(), event.button())
         self._press_pos = point
         self._dragging = False
+        self._set_drag_mode(chain)
         if chain >= 3:
             self._set_selection(0, len(self._text))
         elif chain == 2:
             rng = self._word_range(pos)
+            self._drag_word_anchor = rng
             self._set_selection(rng[0], rng[1])
         elif event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
             self._set_caret(pos, extend=True)
+        elif (
+            event.modifiers() & Qt.KeyboardModifier.ControlModifier
+            and self._selection_bounds() is not None
+        ):
+            # Qt delivers the press before the double click it belongs to; dropping the range here would leave that
+            # Ctrl+double click nothing to add to.
+            pass
         else:
             self._cursor = pos
             self._clear_selection()
@@ -1209,10 +1314,16 @@ class CustomLineEdit(QWidget, TokenOverrideMixin):
                     event.accept()
                     return
                 self._dragging = True
+                self._drag_happened = True
                 if self._anchor is None:
                     self._anchor = self._cursor
             pos = self._index_at(event.position().x())
-            self._cursor = pos
+            if self._drag_mode == "all":
+                self._anchor, self._cursor = 0, len(self._text)
+            elif self._drag_mode == "word":
+                self._extend_drag_word(pos)
+            else:
+                self._cursor = pos
             self._sync_selection_state()
             self._ensure_caret_visible()
             self.update()
@@ -1233,13 +1344,23 @@ class CustomLineEdit(QWidget, TokenOverrideMixin):
 
     def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         if event.button() == Qt.MouseButton.LeftButton:
-            pos = self._index_at(event.position().x())
-            chain = self._press_chain(event.position().x(), event.position().y())
+            point = event.position()
+            pos = self._index_at(point.x())
+            chain = self._press_chain(point.x(), point.y(), event.button())
+            # Qt turns the second press of a sequence into this event, so it has to arm the drag itself — otherwise a
+            # drag that follows the double click never starts (and could not keep the word granularity).
+            self._press_pos = point
+            self._dragging = False
+            self._set_drag_mode(chain)
             if chain >= 3:
-                rng = (0, len(self._text))
+                self._set_selection(0, len(self._text))
             else:
                 rng = self._word_range(pos)
-            self._set_selection(rng[0], rng[1])
+                self._drag_word_anchor = rng
+                if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+                    self._accumulate_range(rng)
+                else:
+                    self._set_selection(rng[0], rng[1])
             event.accept()
             return
         super().mouseDoubleClickEvent(event)
