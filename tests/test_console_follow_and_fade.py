@@ -11,7 +11,9 @@ from __future__ import annotations
 import pytest
 
 from sli_ui_toolkit import FLUENT_DARK, FLUENT_LIGHT, ThemeManager
-from sli_ui_toolkit.ui.widgets.composite.console_view import ConsoleView
+from PySide6.QtGui import QColor, QImage
+
+from sli_ui_toolkit.ui.widgets.composite.console_view import ConsoleLine, ConsoleView
 
 
 @pytest.fixture(autouse=True)
@@ -95,3 +97,45 @@ def test_content_that_fits_has_no_edge_to_fade(qapp):
     qapp.processEvents()
     view.set_edge_fade_enabled(True)
     assert view.edge_fade_sides() == (False, False)
+
+
+def test_the_ramp_covers_the_pixel_row_the_edge_cuts(qapp):
+    """The outermost row at a faded edge IS the surface, not content showing through half a ramp.
+
+    The ramp used to be clipped to the plate path built for the BORDER, which is inset half a pixel (a 0.66 px stroke
+    must not be cut), so the first pixel row of the edge was only half covered and the row the edge cuts kept its ink
+    at half strength - the fade read as if it began a pixel below the boundary it exists to soften (measured
+    2026-12-10 on the Logs tab, where the cut line stayed legible above the ramp).
+
+    The image is filled with the console's own surface, so the plate's antialiased edge cannot be mistaken for content:
+    any deviation from that colour is ink the ramp did not wash. `border=False` is the placement the Logs tab uses -
+    a console owning its own outline would paint a stroke in the very row this test reads.
+    """
+    view = ConsoleView(border=False)
+    view.resize(320, 120)
+    view.append_console_lines([ConsoleLine(f"line {index} the quick brown fox jumps over the lazy dog")
+                               for index in range(200)])
+    view._ensure_layout()                          # noqa: SLF001 - the paint path lays out on paint, the test states it
+    view.set_edge_fade_enabled(True)
+    view.set_scroll_value(view._vbar.maximum())
+    qapp.processEvents()
+
+    surface = view._bg_color                       # noqa: SLF001 - the surface the ramp is painted in
+    image = QImage(320, 120, QImage.Format.Format_ARGB32_Premultiplied)
+    image.fill(surface)
+    view.render(image)
+
+    def deviation(row: int) -> int:
+        worst = 0
+        for x in range(10, image.width() - 10):
+            pixel = image.pixelColor(x, row)
+            worst = max(worst, abs(pixel.red() - surface.red()), abs(pixel.green() - surface.green()),
+                        abs(pixel.blue() - surface.blue()))
+        return worst
+
+    assert any(deviation(row) > 60 for row in range(6, image.height())), (
+        "the console painted no text - an empty view would pass this measurement for the wrong reason")
+    # 8 levels in any channel is this repo's noise bar: the ramp's own edge is antialiased by half a pixel, and what
+    # the fix removed was a leak an order of magnitude larger (a half-covered row shows its ink at ~50 %).
+    assert deviation(0) <= 8, (
+        f"the row at the edge is {deviation(0)} levels away from the surface: the ramp does not cover it")
