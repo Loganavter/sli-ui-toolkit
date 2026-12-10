@@ -58,6 +58,11 @@ FLUENT_LIGHT = {
     #: A plate SUNK into the page: a log console, a picture's own mat, anything that reads as recessed rather than
     #: raised. It is not `surface.page` (that is the ground) and not `surface.background` (a card on top of it).
     "surface.inset": QColor("#ffffff"),
+    #: The ground of a control plate laid OVER content that is not the page - a transport bar floating on a picture.
+    #: Its own role, because the two halves have to contrast with the CONTENT, not with the host: on a light host the
+    #: plate is the page's paper, on a dark one it is a raised card (measured 2026-12-10: a plate on the button fill
+    #: dissolved into a light picture, and it cannot borrow `surface.page` on both sides - that value sinks in dark).
+    "overlay.plate": QColor("#ebebeb"),
     #: The ground a page COLUMN sits on - the nav rail and the working column beside it, as wide as the column and
     #: behind everything in it. It is its own surface, not a card and not a progress track: a host that wants its
     #: columns to read as one family states it once here, and both plates wear the same token.
@@ -243,6 +248,9 @@ FLUENT_DARK = {
     #: A plate SUNK into the page: a log console, a picture's own mat, anything that reads as recessed rather than
     #: raised. It is not `surface.page` (that is the ground) and not `surface.background` (a card on top of it).
     "surface.inset": QColor("#343b47"),
+    #: The ground of a control plate laid OVER content that is not the page (see the light map): here it is the raised
+    #: card colour, not the page - the page value would sink into a dark picture.
+    "overlay.plate": QColor("#2b2b2b"),
     #: The ground a page COLUMN sits on - the nav rail and the working column beside it, as wide as the column and
     #: behind everything in it. It is its own surface, not a card and not a progress track: a host that wants its
     #: columns to read as one family states it once here, and both plates wear the same token.
