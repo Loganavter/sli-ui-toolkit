@@ -48,6 +48,8 @@ from PySide6.QtGui import (
     QPainter,
     QPaintEvent,
     QPen,
+    QResizeEvent,
+    QShowEvent,
     QTextLine,
     QValidator,
     QWheelEvent,
@@ -979,6 +981,13 @@ class CustomLineEdit(QWidget, TokenOverrideMixin):
             self._h_offset = 0
             return
         total = line_text_width(line)
+        if rect.width() <= 0:
+            # Laid out at zero width (a page that fills its fields before the layout
+            # gives them one): there is no viewport to keep the caret inside, and the
+            # clamp below would pin the offset to the END of the value. Leave it at
+            # the start; the show/resize path settles it.
+            self._h_offset = 0
+            return
         if total <= rect.width():
             self._h_offset = 0
             return
@@ -1514,6 +1523,28 @@ class CustomLineEdit(QWidget, TokenOverrideMixin):
             return self._anchor if self._anchor is not None else self._cursor
         return super().inputMethodQuery(query)
 
+    # -- first paint --------------------------------------------------------
+
+    def _rest_view_at_start(self) -> None:
+        """An unfocused field shows the START of its value.
+
+        A page fills its fields before it is shown and before the layout gives them a
+        width, and `setText` puts the caret at the end (as Qt's own line edit does). The
+        offset derived from that caret then survives the layout, so the field opened on
+        the TAIL of a value (measured 2026-12-09: a 668 px path first painted in a 495 px
+        field at offset 173 of 173). Nothing is lost while editing - the view follows
+        the caret again as soon as the field takes focus.
+        """
+        if self.hasFocus():
+            return
+        if self._h_offset:
+            self._h_offset = 0
+            self.update()
+
+    def showEvent(self, event: QShowEvent) -> None:  # noqa: N802 - Qt API
+        super().showEvent(event)
+        self._rest_view_at_start()
+
     def focusInEvent(self, event: QFocusEvent) -> None:  # noqa: N802
         self._text_on_focus = self._text
         self._caret_on = True
@@ -1538,9 +1569,12 @@ class CustomLineEdit(QWidget, TokenOverrideMixin):
         if event.type() == QEvent.Type.EnabledChange:
             self.update()
 
-    def resizeEvent(self, event) -> None:  # noqa: N802
+    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802
         super().resizeEvent(event)
-        self._ensure_caret_visible()
+        if self.hasFocus():
+            self._ensure_caret_visible()
+        else:
+            self._rest_view_at_start()
         self.update()
 
     def leaveEvent(self, event) -> None:  # noqa: N802
