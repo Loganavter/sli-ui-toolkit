@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Added:** `ComboBox.set_chevron_muted(bool)`. The field's chevron is its affordance, and a host that lets the user
+  overwrite a value the combo built needs to say so on the FIELD rather than by greying the control: the arrow is drawn
+  at a lower alpha, the combo stays usable, and a value picked from it takes the line back. RVE's encoder rows use it
+  while the command line is the user's own (2026-12-10).
 - **Changed:** the painted line field takes its multi-click model from the platform, the way Firefox does. Its chain
   window was a hardcoded 900 ms, so a second press 400-500 ms after the first moved the caret where every other editor
   selected a word (the platform reports 400 ms on this host, measured 2026-12-10). Both numbers now come from
