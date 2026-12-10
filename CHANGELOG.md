@@ -4,15 +4,17 @@
 
 - **Changed:** the painted line field takes its multi-click model from the platform, the way Firefox does. Its chain
   window was a hardcoded 900 ms, so a second press 400-500 ms after the first moved the caret where every other editor
-  selected a word (the platform reports 400 ms on this host, measured 2026-12-10). The field now reads
-  `QGuiApplication.styleHints().mouseDoubleClickInterval()` at press time — the constant stays as the no-platform
-  fallback — and the chain breaks on a different button, a press past the 8 px gate, and a press after a drag. A fourth
-  press keeps counting instead of restarting, so 4 and above select the whole value; a drag out of a double click
-  extends by whole words (out of a third press, the whole value; out of a single press, by character, unchanged); and
-  Ctrl/Cmd plus a double click adds the word to the existing selection as the union of the two ranges. The caret's
-  past-the-halfway rule already came from `QTextLine.xToCursor` and is now pinned by a test rather than reimplemented.
-  Tests: `tests/test_line_edit_click_model.py` (platform window vs the constant, the three resets and the fourth press,
-  drag granularity after 1/2/3 clicks, Ctrl accumulation, 49 %/51 % of a glyph's advance).
+  selected a word (the platform reports 400 ms on this host, measured 2026-12-10). Both numbers now come from
+  `QGuiApplication.styleHints()` at press time — `mouseDoubleClickInterval` for the window and
+  `mouseDoubleClickDistance` for the gate (5 px here) — with the old constants left as the no-platform fallbacks, so a
+  second press 6 px away is now a new click where the field used to count it as the same gesture at 8 px. The chain
+  also breaks on a different button and on a press after a drag, and a fourth press keeps counting instead of
+  restarting, so 4 and above select the whole value. A drag out of a double click extends by whole words (out of a
+  third press, the whole value; out of a single press, by character, unchanged), and Ctrl/Cmd plus a double click adds
+  the word to the existing selection as the union of the two ranges. The caret's past-the-halfway rule already came
+  from `QTextLine.xToCursor` and is now pinned by a test rather than reimplemented. Tests:
+  `tests/test_line_edit_click_model.py` (platform window and gate vs the constants, the three resets and the fourth
+  press, drag granularity after 1/2/3 clicks, Ctrl accumulation, 49 %/51 % of a glyph's advance).
 
 - **Fixed:** the painted line field **accepts** the mouse move it drags. It ended in `super()` while a drag was in
   progress, so `QWidget.mouseMoveEvent` ignored the event and Qt re-delivered the same physical move to every ancestor

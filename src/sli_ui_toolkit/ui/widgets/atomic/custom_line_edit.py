@@ -86,6 +86,7 @@ _WORD_CHARS = frozenset(
 )
 #: Fallback only: the live window is the platform's own (see ``_multi_click_interval_ms``).
 _MULTI_CLICK_INTERVAL_MS = 900
+#: Fallback only: the live gate is the platform's own (see ``_multi_click_distance_px``).
 _MULTI_CLICK_DISTANCE_PX = 8
 
 
@@ -106,6 +107,25 @@ def _multi_click_interval_ms() -> int:
     except Exception:
         pass
     return _MULTI_CLICK_INTERVAL_MS
+
+
+def _multi_click_distance_px() -> int:
+    """The platform's double-click distance, in pixels.
+
+    The same source as the window: Firefox takes the gate from the OS (`SM_CXDOUBLECLK`, `widget/windows/nsWindow.cpp:4365-4367`)
+    and Qt exposes it as ``QStyleHints.mouseDoubleClickDistance``. It is 5 px on this host against the field's old 8,
+    so a second press 6 px away was a word selection here and a new click in every other editor (measured 2026-12-10).
+    The constant is only the no-platform fallback.
+    """
+    if QGuiApplication.instance() is None:
+        return _MULTI_CLICK_DISTANCE_PX
+    try:
+        hints = QGuiApplication.styleHints()
+        if hints is not None:
+            return max(1, int(hints.mouseDoubleClickDistance()))
+    except Exception:
+        pass
+    return _MULTI_CLICK_DISTANCE_PX
 
 
 class EchoMode:
@@ -1008,19 +1028,21 @@ class CustomLineEdit(QWidget, TokenOverrideMixin):
     def _press_chain(self, x: float, y: float, button: Qt.MouseButton) -> int:
         """Count a press; the count decides what it selects.
 
-        The window is the platform's, read now (see ``_multi_click_interval_ms``). The chain breaks on a different
-        button, on a press past the 8 px gate, and on a press after a drag — the resets Firefox's own counter applies
+        The window and the distance gate are the platform's, read now (see ``_multi_click_interval_ms`` and
+        ``_multi_click_distance_px``). The chain breaks on a different button, on a press past that gate, and on a press
+        after a drag — the resets Firefox's own counter applies
         (`widget/windows/nsWindow.cpp:4358-4374`) — so a drag that happened to end under the pointer never turns the
         next press into a word selection. A fourth press keeps counting instead of restarting: Firefox reads 4 as the
         paragraph (`layout/generic/nsIFrame.cpp:5191-5196`); here 4 and above are the whole value.
         """
         now = time.monotonic()
         interval = _multi_click_interval_ms() / 1000.0
+        distance = _multi_click_distance_px()
         near = (
             not self._drag_happened
             and button == self._last_click_button
-            and abs(x - self._last_click_x) <= _MULTI_CLICK_DISTANCE_PX
-            and abs(y - self._last_click_y) <= _MULTI_CLICK_DISTANCE_PX
+            and abs(x - self._last_click_x) <= distance
+            and abs(y - self._last_click_y) <= distance
         )
         if near and now - self._last_click_time <= interval:
             self._click_count += 1

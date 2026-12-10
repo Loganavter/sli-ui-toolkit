@@ -18,8 +18,9 @@ from sli_ui_toolkit.ui.widgets.atomic import custom_line_edit as click_model
 from sli_ui_toolkit.widgets import CustomLineEdit
 
 LEFT = Qt.MouseButton.LeftButton
-#: Pinned platform double-click window; the host's own value is never asserted.
+#: Pinned platform double-click window and distance; the host's own values are never asserted.
 PLATFORM_MS = 400
+PLATFORM_PX = 5
 CTRL = Qt.KeyboardModifier.ControlModifier
 
 
@@ -38,10 +39,11 @@ class _Clock:
 
 @pytest.fixture
 def click(qapp, monkeypatch):
-    """Pin the click window at ``PLATFORM_MS`` and the clock; return the clock the test drives."""
+    """Pin the click window and the distance gate; return the clock the test drives."""
     clock = _Clock()
     monkeypatch.setattr(click_model, "time", types.SimpleNamespace(monotonic=clock))
     monkeypatch.setattr(click_model, "_multi_click_interval_ms", lambda: PLATFORM_MS)
+    monkeypatch.setattr(click_model, "_multi_click_distance_px", lambda: PLATFORM_PX)
     return clock
 
 
@@ -125,10 +127,13 @@ def test_the_platform_supplies_the_click_window_not_a_constant(click, qtbot, mon
     assert field.selectedText() == "alpha"
 
 
-def test_the_interval_helper_reads_the_platform_and_falls_back_to_the_constant(monkeypatch):
+def test_the_click_helpers_read_the_platform_and_fall_back_to_the_constants(monkeypatch):
     class _Hints:
         def mouseDoubleClickInterval(self) -> int:
             return 250
+
+        def mouseDoubleClickDistance(self) -> int:
+            return 7
 
     class _App:
         @staticmethod
@@ -141,6 +146,7 @@ def test_the_interval_helper_reads_the_platform_and_falls_back_to_the_constant(m
 
     monkeypatch.setattr(click_model, "QGuiApplication", _App)
     assert click_model._multi_click_interval_ms() == 250
+    assert click_model._multi_click_distance_px() == 7
 
     class _NoApp:
         @staticmethod
@@ -149,6 +155,7 @@ def test_the_interval_helper_reads_the_platform_and_falls_back_to_the_constant(m
 
     monkeypatch.setattr(click_model, "QGuiApplication", _NoApp)
     assert click_model._multi_click_interval_ms() == click_model._MULTI_CLICK_INTERVAL_MS
+    assert click_model._multi_click_distance_px() == click_model._MULTI_CLICK_DISTANCE_PX
 
 
 # -- 2. chain hygiene -------------------------------------------------------
@@ -190,6 +197,21 @@ def test_the_chain_resets_on_another_button_a_far_press_and_a_drag(click, qtbot)
     _release(field, alpha + 60)
     _press(field, alpha)
     assert field.selectedText() == "", "a drag breaks the chain"
+
+
+def test_the_distance_gate_is_the_platforms_too(click, qtbot):
+    """The platform's gate is 5 px here, not the field's old 8: a 6 px second press is a new click."""
+    field = _field(qtbot, "alpha beta")
+    x = _painted_x(field, 2)
+
+    _press(field, x)
+    _press(field, x + 3)  # inside the platform's 5 px
+    assert field.selectedText() == "alpha"
+
+    click.advance(2000)
+    _press(field, x)
+    _press(field, x + 6)  # past the platform's 5 px, inside the old 8
+    assert field.selectedText() == "", "6 px is a new click at the platform's gate"
 
 
 # -- 3. drag granularity ----------------------------------------------------
