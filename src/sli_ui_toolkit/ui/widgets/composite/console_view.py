@@ -908,7 +908,13 @@ class ConsoleView(ContextMenuMixin, QWidget):
             )
             painter.restore()
 
-        self._paint_edge_fade(painter, rounded)
+        # The ramp is clipped to the plate's shape built on the FULL rect, not on the 0.5-inset stroke path: the inset
+        # left the outermost pixel row half covered, so the row cut by the edge showed at half strength while the ramp
+        # below it was solid - the fade read as if it started a pixel below the boundary it is there to soften
+        # (measured 2026-12-10 on the Logs tab: the clipped line's own top row painted its ink through).
+        outer = QPainterPath()
+        outer.addRoundedRect(QRectF(rect), radius, radius)
+        self._paint_edge_fade(painter, outer)
         painter.restore()
 
         if not self._surface_border:
@@ -920,8 +926,13 @@ class ConsoleView(ContextMenuMixin, QWidget):
         painter.drawRoundedRect(rounded, radius, radius)
         painter.end()
 
-    def _paint_edge_fade(self, painter: QPainter, bounds: QRectF) -> None:
-        """Ramp the surface over the edge that continues (see ``set_edge_fade_enabled``)."""
+    def _paint_edge_fade(self, painter: QPainter, clip: QPainterPath) -> None:
+        """Ramp the surface over the edge that continues (see ``set_edge_fade_enabled``).
+
+        `clip` is the console's own shape on its FULL rect: a ramp clipped to the inset stroke path leaves the
+        outermost pixel row of the edge uncovered, and the row the edge cuts then shows its ink at half strength - the
+        exact "the fade starts a little below the boundary" the ramp exists to prevent (measured 2026-12-10).
+        """
         if not self._edge_fade:
             return
         top, bottom = self.edge_fade_sides()
@@ -936,18 +947,19 @@ class ConsoleView(ContextMenuMixin, QWidget):
         clear = QColor(colour)
         clear.setAlpha(0)
         painter.save()
-        painter.setClipRect(bounds)
+        painter.setClipPath(clip)
+        width = float(self.width())
         if top:
             gradient = QLinearGradient(0, 0, 0, height)
             gradient.setColorAt(0.0, solid)
             gradient.setColorAt(1.0, clear)
-            painter.fillRect(QRectF(0, 0, bounds.width(), height), gradient)
+            painter.fillRect(QRectF(0, 0, width, height), gradient)
         if bottom:
             gradient = QLinearGradient(0, self.height() - height, 0, self.height())
             gradient.setColorAt(0.0, clear)
             gradient.setColorAt(1.0, solid)
             painter.fillRect(
-                QRectF(0, self.height() - height, bounds.width(), height), gradient
+                QRectF(0, self.height() - height, width, height), gradient
             )
         painter.restore()
 
