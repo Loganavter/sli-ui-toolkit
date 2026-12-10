@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Fixed:** a painted line field at rest shows the **beginning** of its value, not the tail. Pages fill their fields
+  before the layout gives them a width, and `setText` puts the caret at the end (as Qt's own line edit does), so the
+  offset derived from that caret survived the layout: measured 2026-12-09, a 668 px path first painted in a 495 px
+  field showed the slice that starts at 173 px - the file name, never the directory. The view now rests at the start
+  until the CARET MOVES: show and resize no longer keep a stale offset, and the offset is never computed against a
+  zero-width viewport. Focus alone does not scroll (Qt focuses a freshly shown page's first field, so "focus scrolls"
+  would put the tail back); a click, a key or `setCursorPosition` still bring the caret into view exactly as before.
 - **Fixed:** the painted line field **accepts** the mouse move it drags. It ended in `super()` while a drag was in
   progress, so `QWidget.mouseMoveEvent` ignored the event and Qt re-delivered the same physical move to every ancestor
   (measured 2026-12-09: seven deliveries for a five-deep tree). The label engine accepts its moves and never had the
