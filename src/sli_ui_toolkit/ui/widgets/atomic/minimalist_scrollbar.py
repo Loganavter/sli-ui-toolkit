@@ -877,7 +877,11 @@ class OverlayScrollArea(QScrollArea):
         if fade is None:
             return
         viewport = self.viewport()
-        geometry = viewport.geometry()
+        # The ramp spans the area's own width, not the viewport's: the strip reserved for the overlay bar is INSIDE the
+        # block and the content scrolls under it, so a ramp that stopped at the viewport left a bare column of text
+        # beside the bar (reported 2026-12-10). The bar is raised above the ramp on the next two lines, so the bar
+        # still paints over it.
+        geometry = QRect(viewport.x(), viewport.y(), max(0, self.width() - viewport.x()), viewport.height())
         if force or geometry != fade.geometry():
             fade.setGeometry(geometry)
         fade.set_colour(self.edge_fade_colour())
@@ -1306,6 +1310,7 @@ class SurfaceScrollArea(OverlayScrollArea):
         parent: QWidget | None = None,
         *,
         surface_token: str | None = "surface.background",
+        fade_token: str | None = None,
         **scroll_area_options,
     ) -> None:
         # Everything OverlayScrollArea accepts (content_inset, reserve policy,
@@ -1323,7 +1328,9 @@ class SurfaceScrollArea(OverlayScrollArea):
             )
         except Exception:
             pass
+        self._fade_token: str | None = None
         self.set_surface_token(surface_token)
+        self.set_fade_token(fade_token)
 
     def set_surface_token(self, token: str | None) -> None:
         """Switch the surface between token fill and transparent mode."""
@@ -1343,6 +1350,29 @@ class SurfaceScrollArea(OverlayScrollArea):
         # role again.
         self._pin_content_transparent()
 
+    def set_fade_token(self, token: str | None) -> None:
+        """State the colour the edge ramp ends in, as a THEME TOKEN (``None`` = derive it from the surface).
+
+        A scroll area whose content sits on a plate it does not own - a transparent body inside a table that paints the
+        frame - cannot derive that colour from itself: the ancestor chain answers with whatever page the pane hangs in,
+        and a ramp in that colour reads as a veil over the content instead of the content fading into its plate
+        (reported 2026-12-10). The host that owns the plate states the token ONCE here, and the area re-resolves it on
+        every theme switch, next to its own surface.
+        """
+        self._fade_token = token
+        self._restate_fade_token()
+
+    def _restate_fade_token(self) -> None:
+        token = getattr(self, "_fade_token", None)
+        if not token:
+            return
+        try:
+            colour = ThemeManager.get_instance().try_get_color(token)
+        except Exception:
+            colour = None
+        if colour is not None:
+            self.set_edge_fade_colour(colour)
+
     def setWidget(self, widget):  # noqa: N802
         super().setWidget(widget)
         self._pin_content_transparent()
@@ -1359,5 +1389,6 @@ class SurfaceScrollArea(OverlayScrollArea):
         # would survive the widget and raise on the deleted C++ view.
         try:
             self.set_surface_token(self._surface_token)
+            self._restate_fade_token()
         except RuntimeError:
             pass
