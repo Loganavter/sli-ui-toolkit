@@ -122,7 +122,11 @@ class _ComboFieldContentLayer(Layer):
 
         # The chevron is part of the field's chrome: it answers the same ink the value does, so a disabled field's
         # affordance is not left at full strength.
-        p.setPen(QPen(QColor(text_color), 1.5))
+        chevron_colour = QColor(text_color)
+        if getattr(widget, "chevron_muted", lambda: False)():
+            # The value is the user's now (an editable command the combo used to build); the arrow goes pale with it.
+            chevron_colour.setAlpha(90 if chevron_colour.lightness() > 128 else 110)
+        p.setPen(QPen(chevron_colour, 1.5))
         center_x = field.x() + field.width() - pad_x
         center_y = field.center().y()
         p.drawPolyline(QPolygon([

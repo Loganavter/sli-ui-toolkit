@@ -93,6 +93,9 @@ class ComboBox(Button):
         # While expanded, optional scroll/center target that does not change
         # ``currentIndex`` (Find Action "show me this option" without applying).
         self._dropdown_focus_index: int | None = None
+        #: The chevron is the field's affordance, and a host may want it to say "not driving this value any
+        #: more": the app dims it when the user hand-edits a command the combo used to build (RVE, 2026-12-10).
+        self._chevron_muted = False
         self._expanded = False
         self._max_visible_items = 12
         self._minimum_contents_length = 0
@@ -411,6 +414,22 @@ class ComboBox(Button):
 
     def currentIndex(self) -> int:
         return self._current_index
+
+    def chevron_muted(self) -> bool:
+        """Whether the field's chevron is drawn pale (the combo no longer drives the value beside it)."""
+        return self._chevron_muted
+
+    def set_chevron_muted(self, muted: bool) -> None:
+        """Draw the affordance pale without disabling the field.
+
+        A host that lets the user overwrite a value the combo built needs to say so on the FIELD, not by greying the
+        whole control: the combo still works, it simply is not the source of what is shown any more.
+        """
+        muted = bool(muted)
+        if muted == self._chevron_muted:
+            return
+        self._chevron_muted = muted
+        self.update()
 
     def currentText(self) -> str:
         if 0 <= self._current_index < len(self._items):
