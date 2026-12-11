@@ -56,6 +56,37 @@ def _area(app, rows: int = 40, row_height: int = 20):
     return host, area
 
 
+def _solid_area(app, *, height: int = 800):
+    """The same overlay area over a SOLID dark block instead of rows of labels.
+
+    The ramp modulates the CONTENT's alpha, so a band of glyphs measures two
+    things at once: the ramp and where this font happened to put its ink. A
+    solid block leaves only the ramp - measured Windows 11 / PySide6 6.8
+    (2026-12-11): both bands read 0 because a fully opaque glyph sat outside
+    the ramp in each of them.
+    """
+    host = QWidget()
+    host.resize(320, 220)
+    host.setAutoFillBackground(True)
+    palette = host.palette()
+    palette.setColor(palette.ColorRole.Window, QColor("#ff00ff"))
+    host.setPalette(palette)
+
+    area = OverlayScrollArea(host)
+    area.setGeometry(10, 10, 300, 200)
+    # A plain label with a painted background, like the label rows above: a
+    # bare QWidget with `autoFillBackground` painted nothing in a grab.
+    content = QLabel()
+    content.setStyleSheet("background: #000000;")
+    content.setMinimumSize(280, height)
+    area.setWidget(content)
+    area.setWidgetResizable(True)
+    host.show()
+    for _ in range(8):
+        app.processEvents()
+    return host, area
+
+
 def _darkest_glyph(host, band: int = 22) -> int:
     image = host.grab().toImage()
     bottom = image.height() - 12
@@ -114,20 +145,23 @@ def test_the_fade_works_by_alpha(qapp):
 
 def test_the_fade_follows_the_scroll_position(qapp):
     """The bands must move with the scroll - the failure the owner reported was a ramp pinned to the first frame."""
-    host, area = _area(qapp)
+    host, area = _solid_area(qapp)
     area.set_edge_fade_enabled(True)
     for _ in range(8):
         qapp.processEvents()
 
     def bands() -> tuple[int, int]:
         image = host.grab().toImage()
-        height = image.height()
+        geometry = area.geometry()
+        top, bottom = geometry.top(), geometry.bottom()
 
         def darkest(y0: int, y1: int) -> int:
             return min(QColor(image.pixelColor(x, y)).lightness()
                        for y in range(y0, y1) for x in range(20, 280))
 
-        return darkest(20, 40), darkest(height - 30, height - 12)
+        # The outer end of each ramp: the block is solid, so anything darker than
+        # the host colour there means the ramp is not applied on that side.
+        return darkest(top + 2, top + 8), darkest(bottom - 7, bottom - 1)
 
     top_band, bottom_band = bands()
     assert bottom_band > top_band, "at the top only the bottom edge may be faded"

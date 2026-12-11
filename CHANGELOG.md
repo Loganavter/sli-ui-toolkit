@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- **Changed:** the PySide6 ceiling moves to `<6.13`, with **6.12.0 excluded**. The suite is green on 6.12.1 -
+  `3173 passed / 4 skipped` in 110 s, run twice, exit 0 and no `SIGABRT`, on CPython 3.14 offscreen (measured
+  2026-12-11) - and the two files the old cap blamed for the core dump (`test_combo_focus_reveal.py`,
+  `test_button_regions.py`) pass in place, in the full run and alone. 6.12.0 itself stays out: the abort was measured
+  on that release (3.10/3.11) and only the patch has been re-verified.
+- **Fixed:** the console maps a point to its SOURCE line through the middle of the visual row. `_frag_tops` is a float
+  accumulator while `_pad + row * _row_height` is not, so with a fractional row height (DirectWrite, measured
+  Windows 11 / PySide6 6.8 on 2026-12-11) a click one pixel into a row answered the line above it.
+- **Fixed:** a gate baseline authored with backslashes matches. Findings are keyed in `as_posix()` spelling, so a
+  baseline written on Windows (or by hand with `str(path)`) matched no file and every entry reported "a new file with
+  findings".
+- **Docs:** the `gates` and `RichTextView` examples read files with `encoding="utf-8"`, so a host that copies them does
+  not decode a UTF-8 source with the platform's ANSI code page (cp1251 on the measured Windows box).
+
 - **Added:** `ComboBox.set_chevron_muted(bool)`. The field's chevron is its affordance, and a host that lets the user
   overwrite a value the combo built needs to say so on the FIELD rather than by greying the control: the arrow is drawn
   at a lower alpha, the combo stays usable, and a value picked from it takes the line back. RVE's encoder rows use it

@@ -12,6 +12,9 @@ breaks fall on `/` and `-`, which is what a reader expects from a path.
 
 from __future__ import annotations
 
+import re
+
+from PySide6.QtGui import QFontMetricsF
 from PySide6.QtWidgets import QApplication
 import pytest
 
@@ -45,6 +48,25 @@ def _rows(qapp, text: str, width: int) -> list[str]:
     return rows
 
 
+#: A run of non-soft characters plus the soft character that may end a row.
+_SOFT_SEGMENT = re.compile(r"[^-_/\\.,:; ]*[-_/\\.,:;]?")
+
+
+def _widest_soft_segment(text: str, font) -> float:
+    """Width of the widest piece a row may legitimately end on.
+
+    If the font is so wide that one such piece does not fit a row, the engine
+    has no soft point to break at and must cut mid-token - the contract below
+    cannot hold at that width (measured Windows 11 / PySide6 6.8 at 140 px:
+    ``b4_tiling-`` did not fit and the row broke after ``g``).
+    """
+    metrics = QFontMetricsF(font)
+    return max(
+        (metrics.horizontalAdvance(segment) for segment in _SOFT_SEGMENT.findall(text) if segment),
+        default=0.0,
+    )
+
+
 def _assert_natural_breaks(text: str, rows: list[str]) -> None:
     """Every break follows a space or a soft point; the rows rebuild the source."""
     assert rows, "a line always yields at least one row"
@@ -59,6 +81,21 @@ def _assert_natural_breaks(text: str, rows: list[str]) -> None:
 @pytest.mark.parametrize("width", [140, 200, 300])
 def test_an_engine_path_breaks_on_its_own_separators(qapp, width):
     """The widths where the path does not fit; at 462 it fits on one row, which proves nothing about breaks."""
+    probe = ConsoleView()
+    probe.resize(width, 420)
+    try:
+        widest = _widest_soft_segment(_ENGINE, probe._font)
+        capacity = probe.width() - 2 * probe._pad
+    finally:
+        probe.deleteLater()
+        qapp.processEvents()
+    if widest > capacity:
+        pytest.skip(
+            f"this host's font makes the shortest legitimate row wider than the "
+            f"body ({widest:.0f} px for one soft segment vs {capacity} px at "
+            f"{width} px), so no wrap can end every row on a soft point; a font "
+            f"whose soft segments fit restores the check"
+        )
     rows = _rows(qapp, _ENGINE, width)
     _assert_natural_breaks(_ENGINE, rows)
     assert len(rows) > 1, f"the path must not fit at {width} px - the test would prove nothing"

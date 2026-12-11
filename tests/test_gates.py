@@ -309,6 +309,17 @@ def test_counts_group_by_rule_then_path() -> None:
 # ------------------------------------------------------------------ baseline
 
 
+def _key(path: Path) -> str:
+    """The baseline key the CLI records: the resolved path in POSIX spelling.
+
+    `str(path)` does not survive the border: on Windows it carries backslashes
+    and a drive letter, and the scan keys findings through
+    `Path.as_posix()` - so a baseline compared against `str(source)` reads as
+    "a new file with findings" (measured Windows 11 / PySide6 6.8, 2026-12-11).
+    """
+    return path.resolve().as_posix()
+
+
 def _write_bad_file(path: Path, count: int) -> None:
     calls = "\n".join(f"    w.setFixedWidth({10 + index})" for index in range(count))
     path.write_text(f"def build(w):\n{calls}\n", encoding="utf-8")
@@ -320,7 +331,7 @@ def test_baseline_accepts_a_shrinking_count(tmp_path: Path) -> None:
     baseline = tmp_path / "baseline.json"
     baseline.write_text(
         json.dumps(
-            {"version": 1, "counts": {"raw-chrome-px": {str(source): 2}}}
+            {"version": 1, "counts": {"raw-chrome-px": {_key(source): 2}}}
         ),
         encoding="utf-8",
     )
@@ -335,7 +346,7 @@ def test_baseline_rejects_a_growing_count(
     baseline = tmp_path / "baseline.json"
     baseline.write_text(
         json.dumps(
-            {"version": 1, "counts": {"raw-chrome-px": {str(source): 1}}}
+            {"version": 1, "counts": {"raw-chrome-px": {_key(source): 1}}}
         ),
         encoding="utf-8",
     )
@@ -351,7 +362,7 @@ def test_baseline_rejects_a_new_file_with_findings(
     baseline = tmp_path / "baseline.json"
     baseline.write_text(
         json.dumps(
-            {"version": 1, "counts": {"raw-chrome-px": {str(tmp_path / "other.py"): 1}}}
+            {"version": 1, "counts": {"raw-chrome-px": {_key(tmp_path / "other.py"): 1}}}
         ),
         encoding="utf-8",
     )
@@ -364,7 +375,27 @@ def test_write_baseline_round_trips(tmp_path: Path) -> None:
     _write_bad_file(source, count=2)
     baseline = tmp_path / "nested" / "baseline.json"
     assert main([str(source), "--write-baseline", str(baseline)]) == 0
-    assert load_baseline(baseline) == {"raw-chrome-px": {str(source): 2}}
+    assert load_baseline(baseline) == {"raw-chrome-px": {_key(source): 2}}
+    assert main([str(source), "--baseline", str(baseline)]) == 0
+
+
+def test_a_baseline_written_with_backslashes_still_matches(tmp_path: Path) -> None:
+    """A baseline authored on Windows (`str(Path)`) must ratchet, not read as a new file.
+
+    The scan keys findings with `as_posix()`, so the same file spelled with
+    backslashes used to match nothing and every entry reported "new file with
+    findings" (measured Windows 11 / PySide6 6.8, 2026-12-11).
+    """
+    source = tmp_path / "app.py"
+    _write_bad_file(source, count=1)
+    baseline = tmp_path / "baseline.json"
+    windows_spelling = str(source).replace("/", "\\")
+    assert windows_spelling != str(source), "the fixture must actually change the spelling"
+    baseline.write_text(
+        json.dumps({"version": 1, "counts": {"raw-chrome-px": {windows_spelling: 2}}}),
+        encoding="utf-8",
+    )
+    assert load_baseline(baseline) == {"raw-chrome-px": {_key(source): 2}}
     assert main([str(source), "--baseline", str(baseline)]) == 0
 
 

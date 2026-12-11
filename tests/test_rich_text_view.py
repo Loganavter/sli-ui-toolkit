@@ -9,7 +9,7 @@ follows the engine's painted content at the viewport width (so a short body neve
 from __future__ import annotations
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
-from PySide6.QtGui import QContextMenuEvent, QFontInfo, QMouseEvent
+from PySide6.QtGui import QContextMenuEvent, QFontInfo, QFontMetricsF, QMouseEvent
 
 
 def _view(qapp, size=(400, 120)):
@@ -26,6 +26,20 @@ def _canvas(view):
     canvas = view.label.canvas()
     assert canvas is not None
     return canvas
+
+
+def _pixel_size(font) -> int:
+    """The font's pixel size, however the platform reports it.
+
+    `QFontInfo` resolves the font through the platform engine, and DirectWrite
+    (Windows, PySide6 6.8, measured 2026-12-11) answers -1 for a font that
+    carries an explicit pixel size - five assertions here read -1 while the
+    pane's own `QFont` still says 12/15/16. The fallback keeps the guard: a
+    pane that converted the size to POINTS has `pointSize()` set and
+    `pixelSize()` -1 on every platform, so the assertion still fails.
+    """
+    resolved = QFontInfo(font).pixelSize()
+    return font.pixelSize() if resolved < 0 else resolved
 
 
 def _mouse(kind, point, *, button, buttons):
@@ -211,8 +225,18 @@ def test_label_height_follows_the_painted_ink(qapp):
     ]
     assert ink_rows, "the body painted nothing"
     empty_below = view.label.height() - (max(ink_rows) + 1)
-    assert 0 <= empty_below <= view.padding()[3] + 4, (
-        f"{empty_below} px of empty band below the last ink row"
+    # The band under the last ink row is what the last line reserves below its
+    # own glyph box - leading plus descent - not a constant: a fixed 4 px was
+    # FreeType's descent for this font, and DirectWrite leaves more of the line
+    # below the ink (measured Windows 11 / PySide6 6.8: 11 px against the 9 px
+    # the constant allowed). The falsification this guards (a 2844 px body
+    # against 1776 px of ink) is a whole page, not two pixels.
+    metrics = QFontMetricsF(_canvas(view)._rich.font())
+    leading = max(0.0, metrics.height() - metrics.ascent() - metrics.descent())
+    allowed = view.padding()[3] + metrics.descent() + leading + 1
+    assert 0 <= empty_below <= allowed, (
+        f"{empty_below} px of empty band below the last ink row "
+        f"(the line reserves {allowed:.1f} px: padding + descent + leading)"
     )
 
 
@@ -225,9 +249,9 @@ def test_text_size_in_pixels_is_not_converted_through_dpi(qapp):
     view = _view(qapp)
     view.setText("body")
     view.setTextPixelSize(12)
-    assert QFontInfo(_canvas(view)._rich.font()).pixelSize() == 12
+    assert _pixel_size(_canvas(view)._rich.font()) == 12
     view.setTextPixelSize(15)
-    assert QFontInfo(_canvas(view)._rich.font()).pixelSize() == 15
+    assert _pixel_size(_canvas(view)._rich.font()) == 15
 
 
 def test_a_size_set_before_the_content_still_reaches_the_body(qapp):
@@ -235,7 +259,7 @@ def test_a_size_set_before_the_content_still_reaches_the_body(qapp):
     view = _view(qapp)
     view.setTextPixelSize(13)
     view.setText("body")
-    assert QFontInfo(_canvas(view)._rich.font()).pixelSize() == 13
+    assert _pixel_size(_canvas(view)._rich.font()) == 13
 
 
 def test_host_call_surface_still_answers(qapp):
@@ -294,7 +318,7 @@ def test_markdown_converts_with_the_pane_font_not_qts_default(qapp):
     html = _canvas(view)._rich.document().toHtml()
     assert "font-size:16px" in html, "the markdown body must be baked at the pane's 16 px"
     assert "font-size:12px" not in html, "a conversion at Qt's 9 pt default overrode the pane's own size"
-    assert QFontInfo(_canvas(view)._rich.document().defaultFont()).pixelSize() == 16
+    assert _pixel_size(_canvas(view)._rich.document().defaultFont()) == 16
 
 
 def test_a_scale_change_moves_the_markdown_body(qapp):
@@ -355,7 +379,7 @@ def test_the_old_conversion_path_reproduces_the_report(qapp):
     # The old path pins EACH body block at 9 pt = 12 px, overriding the pane's
     # own 16 px default - exactly the mismatch the owner saw between panes.
     assert '<span style=" font-size:9pt;">body text</span>' in html
-    assert QFontInfo(_canvas(view)._rich.document().defaultFont()).pixelSize() == 16, (
+    assert _pixel_size(_canvas(view)._rich.document().defaultFont()) == 16, (
         "the pane's own default is right - the inline block size is what overrides it"
     )
 
@@ -386,13 +410,13 @@ def test_a_host_point_pin_follows_the_scale(qapp):
     view = _view(qapp)
     view.setFontPointSize(12.0)  # 12 pt = 16 px at 1.0
     view.setText("body")  # creates the rich surface
-    before = QFontInfo(_canvas(view)._rich.document().defaultFont()).pixelSize()
+    before = _pixel_size(_canvas(view)._rich.document().defaultFont())
     scale = UiScale.get_instance()
     old = scale.factor()
     try:
         scale.set_factor(1.5)
         qapp.processEvents()
-        after = QFontInfo(_canvas(view)._rich.document().defaultFont()).pixelSize()
+        after = _pixel_size(_canvas(view)._rich.document().defaultFont())
         assert before == 16
         assert after == 24, f"the point pin bypassed UiScale: {before} -> {after}"
     finally:

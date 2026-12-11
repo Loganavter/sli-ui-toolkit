@@ -474,9 +474,12 @@ def test_caret_hidden_while_selection_active(qapp):
     canvas = view.editor()
     canvas.setFocus()
     qapp.processEvents()
-    # select "beta" (cols 6..10) and park the cursor inside the selection
+    # select "beta" (cols 6..10) and park the cursor at its end, on the space
+    # that follows it: the caret column must be free of other ink, or the probe
+    # counts the NEXT glyph's ascender (measured Windows 11 / PySide6 6.8: the
+    # caret column carried 't' and the top rows read 3 dark pixels).
     canvas._selection.set_range((0, 6), (0, 10))
-    canvas._cursor = (0, 8)
+    canvas._cursor = (0, 10)
     # The canvas is transparent by default (the host paints the surface) —
     # composite it over white so unpainted pixels read as white instead of
     # transparent black when probing for the caret.
@@ -489,7 +492,7 @@ def test_caret_hidden_while_selection_active(qapp):
     canvas.render(painter, QPoint(0, 0))
     painter.end()
     adv = canvas._metrics.horizontalAdvance
-    caret_x = canvas._text_x() + adv("alpha be")
+    caret_x = canvas._text_x() + adv("alpha beta")
     # a caret bar spans the FULL line height (top and bottom rows included);
     # glyph strokes stay within the text band — sample the top/bottom rows
     top = sum(

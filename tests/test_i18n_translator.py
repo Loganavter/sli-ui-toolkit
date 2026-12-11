@@ -30,7 +30,10 @@ from sli_ui_toolkit.widgets import (
     ContextMenuAction,
     Text,
 )
+
 from sli_ui_toolkit.ui.widgets.atomic.text_labels import Label  # internal: documented Label exception (queue task-text-unification-retirement-2026-10-21)
+
+from tests._raster_parity import glyph_coverage_reason
 
 
 @pytest.fixture(autouse=True)
@@ -91,13 +94,25 @@ def test_button_rows_retranslate_updates_painted_text(qapp, qtbot):
 
     emit_language_changed("ru")
     assert btn._rows[0].text == "ru:row.key"
-    before = bytes(_render().constBits())
+    # The image is bound to a LOCAL before its bits are read: `bytes(_render().constBits())`
+    # copies out of a temporary QImage, and on PySide6 6.8 (Windows) the two captures came
+    # back byte-identical with heap/stack junk at the head - both reads landed on the same
+    # freed buffer (measured 2026-12-11).
+    first = _render()
+    before = bytes(first.constBits())
 
     emit_language_changed("de")
     assert btn._rows[0].text == "de:row.key"
-    after = bytes(_render().constBits())
+    second = _render()
+    after = bytes(second.constBits())
     # The rows actually repaint (base: translatable_text no-ops on a rows
-    # button, so the pixels would be identical).
+    # button, so the pixels would be identical). The comparison needs a host
+    # whose font paints the two translations differently - measured Windows 11
+    # / PySide6 6.8 (2026-12-11): both renders came back byte-identical, so this
+    # contract measured nothing there.
+    reason = glyph_coverage_reason("de:row.key", "ru:row.key")
+    if reason:
+        pytest.skip(reason)
     assert before != after
 
 

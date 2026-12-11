@@ -43,6 +43,8 @@ from sli_ui_toolkit.ui.widgets.buttons.capabilities import LongPressCapability
 from sli_ui_toolkit.ui.widgets.buttons.content import RowsContent
 from sli_ui_toolkit.ui.widgets.buttons.layers._base import Layer
 
+from tests._raster_parity import glyph_coverage_reason
+
 LONG_TEXT = "Comparison gallery filename number 12345 " * 3
 
 
@@ -659,6 +661,13 @@ def test_overlay_state_change_busts(qapp, monkeypatch) -> None:
         assert calls, "busted cache must run the full pipeline"
         after = render_full(btn)
         assert btn._static_cache is not None, "full repaint must re-snapshot"
+        # The overlay's own badge text is the only pixel that may move between
+        # the two frames; a host whose font paints "ov:0" and "ov:7" identically
+        # (measured Windows 11 / PySide6 6.8, 2026-12-11: byte-identical frames)
+        # measures nothing here.
+        reason = glyph_coverage_reason("ov:0", "ov:7")
+        if reason:
+            pytest.skip(reason)
         assert any(
             before.pixel(x, y) != after.pixel(x, y)
             for y in range(before.height())

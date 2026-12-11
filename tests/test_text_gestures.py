@@ -27,6 +27,7 @@ from PySide6.QtWidgets import QApplication
 
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.widgets.composite.console_view import ConsoleLine, ConsoleView
+from sli_ui_toolkit.ui.widgets.text.engine.constants import PAD
 from sli_ui_toolkit.ui.widgets.text.engine.selection import (
     SelectionState,
     TextSelection,
@@ -118,7 +119,13 @@ def _link_point(engine) -> QPointF:
     for frag in engine._document_layout.text_fragments:
         for link in frag.links:
             if link.href == LINK_HREF:
-                return frag.rect.topLeft() + link.rect.center()
+                # Fragment and link rects are LAYOUT coordinates; the canvas
+                # paints them translated by `PAD` and hit-tests by subtracting
+                # it (``_doc_layout_pos``). Without the offset the point is a
+                # pad-width up and left of the glyphs: it still landed inside a
+                # wide link on FreeType, and missed on a wider font (measured
+                # Windows 11 / PySide6 6.8: five gestures, one root cause).
+                return frag.rect.topLeft() + link.rect.center() + QPointF(PAD, PAD)
     raise AssertionError("the document rendered no link")
 
 

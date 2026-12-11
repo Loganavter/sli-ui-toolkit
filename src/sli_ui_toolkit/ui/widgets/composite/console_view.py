@@ -1313,7 +1313,13 @@ class ConsoleView(ContextMenuMixin, QWidget):
         if not self._frag_tops:
             return 0
         row = max(0, min(row, self._row_count - 1))
-        y = self._pad + row * self._row_height
+        # The MIDDLE of the visual row, not its top: `_frag_tops` is a float
+        # accumulator (`y += rows * row_height`) and `_pad + row*row_height`
+        # is not, so with a fractional row height (measured on Windows,
+        # PySide6 6.8/DirectWrite: every row of a 20-row log mapped to the
+        # previous line) the row's own top can land one ULP BELOW its stored
+        # top and bisect to the line above.
+        y = self._pad + (row + 0.5) * self._row_height
         index = bisect.bisect_right(self._frag_tops, float(y)) - 1
         return max(0, min(index, len(self._frag_tops) - 1))
 
