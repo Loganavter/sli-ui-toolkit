@@ -835,7 +835,7 @@ def test_no_is_dark_in_owned_paint_paths():
 
     base = Path(timeline_render.__file__).resolve().parent
     for name in ("render.py", "primitives.py", "segments.py"):
-        source = (base / name).read_text()
+        source = (base / name).read_text(encoding="utf-8")
         assert "is_dark" not in source, name
 
 
@@ -895,12 +895,12 @@ def test_damage_pad_singular_across_paint_passes():
     """
     from pathlib import Path
 
-    render_src = Path(timeline_render.__file__).read_text()
+    render_src = Path(timeline_render.__file__).read_text(encoding="utf-8")
     assert "DAMAGE_PAD" in render_src
     assert timeline_viewport.damage_pad() == timeline_layout.DAMAGE_PAD == 12.0
     for literal in ("start_x - 20", "end_x + 20", "start_x - 50", "end_x + 50"):
         assert literal not in render_src, literal
-    layout_src = Path(timeline_layout.__file__).read_text()
+    layout_src = Path(timeline_layout.__file__).read_text(encoding="utf-8")
     assert layout_src.count("12.0") == 1, layout_src.count("12.0")
     assert "_RULER_LABEL_EXTENT" in render_src
 
@@ -915,7 +915,7 @@ def test_no_qt_allocations_inside_paint_loops():
     from pathlib import Path
 
     for module in (timeline_render, timeline_primitives):
-        tree = ast.parse(Path(module.__file__).read_text())
+        tree = ast.parse(Path(module.__file__).read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if isinstance(node, (ast.For, ast.While)):
                 for child in ast.walk(node):

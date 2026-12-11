@@ -621,10 +621,17 @@ def test_the_card_waits_for_its_neighbours_and_leads_them_on_close(qtbot):
     deck.open("t0")
     card = deck._tile_anims["t0"].easingCurve()
     others = [anim.easingCurve() for tile_id, anim in deck._tile_anims.items() if tile_id != "t0"]
-    expected = (QEasingCurve.Type.BezierSpline if hasattr(QEasingCurve, "fromCubicBezier")
-                else QEasingCurve.Type.OutQuint)
+    # The two roles do not share one fallback: the neighbours travel on the
+    # mockup's OutQuint, while the morphing card must stay near its grid box for
+    # the first ~40 % (`InOutQuint`). PySide6 before 6.12 has no
+    # `fromCubicBezier`, and the old single `expected` demanded OutQuint of the
+    # card too, so the file only held on the 6.12 bindings (measured on the
+    # Windows box's PySide6 6.8, 2026-12-11).
+    has_cubic = hasattr(QEasingCurve, "fromCubicBezier")
+    expected = QEasingCurve.Type.BezierSpline if has_cubic else QEasingCurve.Type.OutQuint
+    card_expected = QEasingCurve.Type.BezierSpline if has_cubic else QEasingCurve.Type.InOutQuint
     assert others and all(curve.type() == expected for curve in others), "the neighbours take the mockup curve"
-    assert all(curve.type() == expected for curve in others) and card.type() == expected
+    assert all(curve.type() == expected for curve in others) and card.type() == card_expected
     assert hold(card) < 0.10, f"the opening card must still be near its grid box at 20 %: {hold(card)}"
     assert hold(others[0]) > 0.3, f"a neighbour must already be on its way at 20 %: {hold(others[0])}"
 

@@ -10,7 +10,7 @@ drag selection and Ctrl+C. A `QLabel`-derived pane had none of those: selected t
 blinking caret, and the caret was still there after the pane lost focus.
 
     view = RichTextView(parent)
-    view.setMarkdown(open("CHANGELOG.md").read())
+    view.setMarkdown(open("CHANGELOG.md", encoding="utf-8").read())
 
 The content height comes from the ENGINE (`canvas().minimumHeight()` after the body is laid out at the viewport
 width), applied to the inner widget as a FIXED height: with ``widgetResizable`` the scroll area fixes the width and
