@@ -23,7 +23,9 @@ baseline image per platform).
 
 from __future__ import annotations
 
+import json
 import sys
+from pathlib import Path
 
 from PySide6.QtCore import QPointF
 from PySide6.QtGui import QColor, QFont, QImage, QPainter
@@ -81,3 +83,57 @@ def glyph_coverage_reason(*texts: str, font: QFont | None = None) -> str | None:
                 f"these strings restores the contract"
             )
     return None
+
+#: Where a per-rasteriser budget lives. One JSON per contract, named after the
+#: test that owns it, so a captured number cannot drift onto another contract.
+_BUDGET_ROOT = Path(__file__).resolve().parent / "fixtures" / "raster"
+
+
+def rasteriser_profile() -> str:
+    """The glyph rasteriser this host paints with: the fact a budget belongs to."""
+    return "directwrite" if sys.platform == "win32" else "freetype"
+
+
+def budget_path(name: str, profile: str | None = None) -> Path:
+    """``tests/fixtures/raster/<profile>/<name>.json`` for one measured contract."""
+    return _BUDGET_ROOT / (profile or rasteriser_profile()) / f"{name}.json"
+
+
+def diff_budget(name: str, profile: str | None = None) -> dict[str, int] | None:
+    """The captured numbers for this rasteriser, or ``None`` when none exist.
+
+    A budget is a RATCHET: the test asserts the measurement stays at or below
+    the captured value, so a regression on a platform that cannot be re-measured
+    on demand is still caught. ``None`` means "this host has not been measured" -
+    the caller keeps its old behaviour (assert where the premise holds, skip
+    with the reason where it does not).
+    """
+    path = budget_path(name, profile)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    return {key: int(value) for key, value in data.items() if isinstance(value, (int, float))}
+
+
+def record_diff(name: str, values: dict[str, int], profile: str | None = None) -> Path:
+    """Write this rasteriser's measured numbers; used by ``--capture-raster``."""
+    path = budget_path(name, profile)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {key: int(value) for key, value in sorted(values.items())}
+    payload["captured_by"] = rasteriser_profile()
+    path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    return path
+
+
+def differing_pixels(a: QImage, b: QImage) -> int:
+    """How many pixels differ at all between two same-sized images."""
+    assert (a.width(), a.height()) == (b.width(), b.height())
+    count = 0
+    for y in range(a.height()):
+        for x in range(a.width()):
+            if a.pixelColor(x, y) != b.pixelColor(x, y):
+                count += 1
+    return count

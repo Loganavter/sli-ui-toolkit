@@ -21,7 +21,13 @@ from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.widgets.composite.console_view import ConsoleLine, ConsoleView
 from sli_ui_toolkit.ui.widgets.text.engine.layout.paint import paint_layout
 
-from tests._raster_parity import pixel_parity_reason
+from tests._raster_parity import (
+    diff_budget,
+    differing_pixels,
+    pixel_parity_reason,
+    rasteriser_profile,
+    record_diff,
+)
 
 WIDTH = 420
 HEIGHT = 300
@@ -112,17 +118,33 @@ def _paint_draw_text_reference(view: ConsoleView, dpr: float = 1.0) -> QImage:
 
 
 @pytest.mark.parametrize("dpr", [1.0, 2.0])
-def test_engine_paint_is_pixel_identical_to_draw_text(qtbot, dpr):
+def test_engine_paint_is_pixel_identical_to_draw_text(qtbot, dpr, request):
     view = _make_view()
     qtbot.addWidget(view)
 
     engine = _paint_body(view, dpr)
     reference = _paint_draw_text_reference(view, dpr)
 
+    # A budget captured on THIS rasteriser turns the contract into a ratchet: the
+    # two paths may disagree by exactly as much as they did when measured, never
+    # more. Without one the old rule holds - assert where FreeType owns the
+    # rounding, skip with the measurement where it does not.
+    name = f"console_engine_paint_dpr{int(dpr)}"
+    differing = differing_pixels(engine, reference)
+    if request.config.getoption("--capture-raster"):
+        path = record_diff(name, {"max_differing_pixels": differing})
+        pytest.skip(f"captured {differing} differing pixels for {rasteriser_profile()} into {path}")
+    budget = diff_budget(name)
+    if budget is not None:
+        assert differing <= budget["max_differing_pixels"], (
+            f"{differing} pixels differ; the {rasteriser_profile()} budget is "
+            f"{budget['max_differing_pixels']} (captured on {budget.get('captured_by')})"
+        )
+        return
     reason = pixel_parity_reason("the whole-image digest differed on Windows 11 / PySide6 6.8")
     if reason:
         pytest.skip(reason)
-    assert _digest(engine) == _digest(reference)
+    assert differing == 0
 
 
 def test_widget_paint_is_stable_across_repeats(qtbot):

@@ -27,7 +27,7 @@ from sli_ui_toolkit.ui.widgets.helpers.marquee_text import (
     ensure_marquee_driver,
 )
 
-from tests._raster_parity import pixel_parity_reason
+from tests._raster_parity import diff_budget, pixel_parity_reason, record_diff
 
 #: The strip blits a cached pixmap and the legacy path draws text: byte identity
 #: between the two is a FreeType property (the reasons live in `_raster_parity`).
@@ -266,7 +266,7 @@ def test_strip_pixel_parity_with_direct_path(qapp) -> None:
 
 
 @pytest.mark.parametrize("phase", [0.0, 7.0])
-def test_strip_integer_phases_exact(qapp, phase: float) -> None:
+def test_strip_integer_phases_exact(qapp, phase: float, request) -> None:
     """Integer offsets blit on pixel boundaries: at most 1-LSB raster noise.
 
     (The strip renders through an integer QRect while the legacy path uses
@@ -289,9 +289,34 @@ def test_strip_integer_phases_exact(qapp, phase: float) -> None:
         painter.end()
         return image
 
+    # A captured budget (tests/fixtures/raster/<profile>/) makes this a ratchet on
+    # a rasteriser whose rounding differs; without one the old rule stands.
+    name = f"marquee_strip_exact_phase{int(phase)}"
+    diffs = _channel_diff(render(False), render(True))
+    if request.config.getoption("--capture-raster"):
+        path = record_diff(
+            name,
+            {
+                "max_channel_delta": max(diffs),
+                "sum_channel_delta": sum(diffs),
+                "pixel_count": len(diffs),
+            },
+        )
+        pytest.skip(f"captured the strip budget into {path}")
+    budget = diff_budget(name)
+    if budget is not None:
+        assert max(diffs) <= budget["max_channel_delta"], (
+            f"max channel delta {max(diffs)} exceeded the captured "
+            f"{budget['max_channel_delta']}"
+        )
+        assert sum(diffs) <= budget["sum_channel_delta"], (
+            f"total channel delta {sum(diffs)} exceeded the captured "
+            f"{budget['sum_channel_delta']}"
+        )
+        host.deleteLater()
+        return
     if _STRIP_PARITY:
         pytest.skip(_STRIP_PARITY)
-    diffs = _channel_diff(render(False), render(True))
     assert max(diffs) <= 1
     assert sum(diffs) / len(diffs) < 0.01
     host.deleteLater()
