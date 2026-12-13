@@ -230,7 +230,9 @@ def draw_bottom_underline(
             seg_start = left + i * segment_width
             seg_end = left + (i + 1) * segment_width
             painter.save()
-            painter.setClipRect(QRectF(seg_start, top, seg_end - seg_start, bottom - top))
+            # Intersect, never replace: a caller clip (the field's gutter trim) must survive the segmenting.
+            painter.setClipRect(QRectF(seg_start, top, seg_end - seg_start, bottom - top),
+                                Qt.ClipOperation.IntersectClip)
 
             # Ordinary SourceOver blending only — deliberately never touches
             # the destination's own alpha (e.g. via CompositionMode_DestinationIn).

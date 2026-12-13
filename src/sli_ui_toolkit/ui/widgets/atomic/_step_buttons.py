@@ -45,6 +45,7 @@ from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
+from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from sli_ui_toolkit.ui.widgets.buttons import Button
 from sli_ui_toolkit.ui.widgets.buttons.context import DrawContext
 from sli_ui_toolkit.ui.widgets.buttons.layers import ContentLayer, RippleLayer
@@ -100,6 +101,9 @@ class StepButtonsMixin(_StepMixinBase):
     STEP_BUTTON_WIDTH = 22
     STEP_BUTTON_GAP = 0
     STEP_BUTTON_OVERLAP = 1
+    #: Air (design px) kept between the field underline's clipped end and the gutter's left edge, so the
+    #: line stops visibly short of the arrows instead of running into their divider.
+    STEP_UNDERLINE_GAP = 4
     STEP_ARROW_SIZE = 22
     #: "horizontal" = ▲/▼ side by side (the width is ``2 × STEP_BUTTON_WIDTH``);
     #: "vertical" = ▲ above ▼ in one ``STEP_BUTTON_WIDTH`` wide column.
@@ -235,14 +239,18 @@ class StepButtonsMixin(_StepMixinBase):
         self.update()
 
     def _underline_trim_right(self) -> int:
-        """The field's line stops where the gutter starts — one width, both layouts.
+        """The field's line stops short of the gutter — its width plus a small air gap, both layouts.
 
         ``_step_gutter_width()`` is the same number the text margins and the
-        button rects use, so ``"vertical"`` (one narrow column) and
-        ``"horizontal"`` (two square buttons) both trim exactly to the gutter's
-        left edge, and a disabled field's dimmer line trims the same way.
+        button rects use; the extra ``STEP_UNDERLINE_GAP`` keeps the line from
+        running into the gutter's divider (reported 2026-12-13 on a spinbox
+        row: the underline touched the arrow column). A disabled field's
+        dimmer line trims the same way; no gutter, no trim.
         """
-        return self._step_gutter_width()
+        gutter = self._step_gutter_width()
+        if gutter <= 0:
+            return 0
+        return gutter + scaled_px(self.STEP_UNDERLINE_GAP)
 
     def _underline_active(self) -> bool:
         """Active = keyboard focus OR a step press lighting the field.

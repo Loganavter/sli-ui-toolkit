@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Changed:** a step-gutter field's underline now stops a small air gap
+  (`STEP_UNDERLINE_GAP`, 4 design px) short of the gutter instead of ending
+  exactly at its divider (2026-12-13). The painter's per-segment clip now
+  INTERSECTS the caller's clip instead of replacing it, so the field's
+  gutter trim actually engages (before, a segment clip replaced it and the
+  band ran the full width under the arrows; the gutter's own wash merely
+  masked the last pixels).
 - **Added:** the field underline's drawing gap is configurable. `CustomLineEdit` (and
   `SpinBox`/`DoubleSpinBox` through it) accept `underline_vertical_offset` (design px
   the band floats above the bottom edge) and `underline_inset_x` (design px shaved
