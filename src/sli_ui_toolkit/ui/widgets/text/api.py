@@ -227,13 +227,12 @@ class _NoContextMenu(QObject):
 
 
 class _RichTypography(QObject):
-    """Keep a rich (``set_html``) body's font resolved from design options.
+    """Keep a document body's font resolved from design options.
 
-    ``RichDocumentSurface`` paints with one ``QFont`` (a ``QTextDocument``
-    default font), which does not re-resolve on its own, so this is the one
-    place in the facade where a font object exists. It is built by
-    ``ui_font`` — design size multiplied by the scale exactly once — and
-    rebuilt whenever the UI face or the factor changes.
+    The body font does not re-resolve on its own, so this is the one place
+    in the facade where a font object exists. It is built by ``ui_font`` -
+    design size multiplied by the scale exactly once - and rebuilt whenever
+    the UI face or the factor changes.
     """
 
     def __init__(
@@ -315,9 +314,10 @@ class TextFacade:
 
         ``surface="text"`` is the painted ``Text`` (plain, markdown/html/blocks
         document, or a read-only code buffer); ``surface="rich"`` is the
-        ``QTextDocument`` body a `QLabel`-derived rich pane needs — HTML, or
-        plain text escaped into it. A format the chosen surface cannot render
-        is rejected here rather than converted by guesswork.
+        document body a `QLabel`-derived rich pane needs — HTML, or plain text
+        escaped into it (both adapted into the engine's blocks). A format the
+        chosen surface cannot render is rejected here rather than converted
+        by guesswork.
         """
         if not isinstance(options, TextOptions):
             raise TypeError(
@@ -330,7 +330,7 @@ class TextFacade:
         fmt = options.format
         if surface == "rich" and fmt not in ("plain", "html"):
             raise ValueError(
-                f'surface="rich" renders a QTextDocument body; format={fmt!r} '
+                f'surface="rich" renders an HTML body; format={fmt!r} '
                 'needs a converter the facade will not guess — use '
                 'surface="text" or format="html"/"plain"'
             )
@@ -362,7 +362,7 @@ class TextFacade:
 
         if surface == "rich":
             # The body font must be in place before the document is built:
-            # `set_rich_html` creates the QTextDocument with the stored face.
+            # the HTML adaptation lays out with the stored face.
             typography = _RichTypography(
                 handle,
                 size=options.size,

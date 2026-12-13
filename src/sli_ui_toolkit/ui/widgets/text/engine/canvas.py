@@ -41,7 +41,7 @@ from sli_ui_toolkit.ui.widgets.text.engine.layout.hit_test import (
 from .canvas_paint import _CanvasPaintApi
 from .editing import Position, _CanvasEditingApi
 from .events import _CanvasEventsApi
-from .rich_surface import RichDocumentSurface
+from .html_blocks import parse_html_blocks
 
 _canvas_logger = logging.getLogger(__name__)
 
@@ -143,15 +143,19 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
         self._document_blocks: Any = None
         self._document_index: Any = None
         self._document_layout: Any = None
+        #: Fragment tops of the current document layout, for the paint-time
+        #: visible slice (bisect, no full walk - see `_paint_document`).
+        self._document_tops: list[float] = []
         self._document_asset_resolver: Any = None
-        #: rich (HTML) content for document mode — see ``set_rich_html``
-        self._rich: RichDocumentSurface | None = None
-        #: buffered until the first ``set_rich_html`` (see ``set_rich_inset``)
-        self._rich_inset: tuple[int, int, int, int] = (0, 0, 0, 0)
-        self._rich_font: QFont | None = None
+        #: Document-mode content inset (left, top, right, bottom); the page pad
+        #: until a host states its own (`set_doc_inset`). HTML and markdown both
+        #: land here as blocks - there is one document path now.
+        self._doc_inset: tuple[int, int, int, int] = (constants.PAD, constants.PAD,
+                                                      constants.PAD, constants.PAD)
         self._doc_selection = DocumentSelection()
         self._body_pixel_size: int | None = None
         self._body_family: str | None = None
+        self._body_bold: bool = False
         self._text_color: QColor | None = None
         self._last_selection_key: tuple[Any, Any] = (None, None)
         self._sync_height()
@@ -227,16 +231,12 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
 
     def plain_text(self) -> str:
         """Full plain text of the current content (document or code)."""
-        if self._rich is not None:
-            return self._rich.plain_text()
         if self._document_index is not None:
             return self._document_index.text
         return self.text()
 
     def selected_plain_text(self) -> str:
         """Selected plain text in either mode ("" when nothing is selected)."""
-        if self._rich is not None:
-            return self._rich.selected_text()
         if self._document_index is not None:
             rng = self._doc_selection.copy_range()
             if rng is None:
@@ -275,9 +275,7 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
 
     def select_all_text(self) -> None:
         """Select the whole content in either mode."""
-        if self._rich is not None:
-            self._rich.select_all()
-        elif self._document_index is not None:
+        if self._document_index is not None:
             self._doc_selection.select_all(len(self._document_index.text))
         else:
             self.select_all()
@@ -287,18 +285,13 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
     def reset_selection(self) -> None:
         """Drop the selection in either mode (document or code)."""
         self._doc_selection.reset()
-        if self._rich is not None:
-            self._rich.clear_selection()
         self._selection.clear()
         self._chain_selecting = None
         self._notify_selection()
         self.update()
 
     def _selection_key(self) -> tuple[Any, ...]:
-        rich = (
-            self._rich.selected_text() if self._rich is not None else None
-        )
-        return (self._doc_selection.range(), self._selection.range(), rich)
+        return (self._doc_selection.range(), self._selection.range())
 
     def _notify_selection(self) -> None:
         """Emit ``selectionChanged`` when the effective selection value moved."""
@@ -324,9 +317,6 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
         self._document_index = None
         self._document_layout = None
         self._document_asset_resolver = None
-        self._rich = None
-        #: Host-chosen link colour for the rich surface (`None` = Qt's palette link colour).
-        self._rich_link_color = None
         self._doc_selection.reset()
         self._gutter_cache = None
         self._sync_height()
@@ -350,7 +340,7 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
         y = self._document_layout.anchors.get(name)
         if y is None:
             return None
-        return max(0, int(round(y)) + constants.PAD)
+        return max(0, int(round(y)) + self._doc_inset[1])
 
     def set_document(
         self, markdown: str, *, resolve_asset=None
@@ -375,7 +365,6 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
         self._doc_selection.index = self._document_index
         self._document_asset_resolver = resolve_asset
         self._document_layout = None
-        self._rich = None
         self._doc_selection.reset()
         self.unsetCursor()
         self._relayout_document()
@@ -387,124 +376,47 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
         if self._document_blocks is not None:
             self._relayout_document()
 
-    # -- rich (HTML) content --------------------------------------------
+    # -- HTML content (adapted into the same blocks) ------------------------
 
     def set_rich_html(self, html: str) -> None:
-        """Document mode: show a rich HTML body (the QLabel-equivalent path).
+        """Document mode: host HTML, adapted into this engine's own blocks.
 
-        The body is a real ``QTextDocument`` (what ``QLabel`` renders rich
-        text with), so an HTML pane keeps its colours, tables and line
-        breaks — and gains what the label never had: a blinking caret, drag
-        selection and Ctrl+C. Rich content and the markdown block path are
-        mutually exclusive; this clears the parse/layout state the document
-        branches test first.
+        HTML used to render through a raw ``QTextDocument`` painted without
+        any viewport clip, so a long body paid a full-document draw per
+        frame while scrolling; the adapter (``html_blocks``) lands the same
+        markup in the blocks the markdown path paints - headers, lists,
+        tables, code, links - through the one clipped painter. Inline
+        colours have no home in the block model and paint as plain runs.
         """
-        if self._rich is None:
-            self._rich = RichDocumentSurface()
-            self._rich.set_inset(self._rich_inset)
-            if self._rich_font is not None:
-                self._rich.set_font(self._rich_font)
-        link_color = getattr(self, "_rich_link_color", None)
-        if link_color is not None:
-            self._rich.set_link_color(link_color)
-        self._document_blocks = None
-        self._document_index = None
-        self._document_layout = None
-        self._document_asset_resolver = None
-        self._doc_selection.reset()
-        self._lines = []
-        self._editing = False
-        self._gutter_cache = None
-        self._rich.set_html(html)
-        self.relayout_rich()
-        self._notify_selection()
-
-    def set_rich_markdown(self, markdown: str) -> None:
-        """Document mode: parse markdown straight into the rich document."""
-        if self._rich is None:
-            self.set_rich_html("")  # creates the surface with font, inset and link colour
-        self._rich.set_markdown(markdown)
-        self.relayout_rich()
-        self._notify_selection()
-
-    def set_rich_link_color(self, color) -> None:
-        """Link colour for the rich surface; `None` keeps Qt's palette link colour."""
-        self._rich_link_color = color
-        if getattr(self, "_rich", None) is not None:
-            self._rich.set_link_color(color)
+        self.set_blocks(parse_html_blocks(html))
 
     def set_rich_font(self, font) -> None:
-        """Rich body font for text the HTML does not style itself."""
-        self._rich_font = QFont(font)
-        if self._rich is None:
-            return
-        self._rich.set_font(font)
-        self.relayout_rich()
+        """Document body font (the face unstyled runs inherit)."""
+        face = QFont(font)
+        pixel = face.pixelSize()
+        if pixel <= 0 and face.pointSizeF() > 0:
+            # A point-sized face (ui_font(point_size=...)) reports pixelSize
+            # -1: the blocks lay out in pixels, so convert at the screen DPI
+            # (the retired QTextDocument surface accepted the point size as
+            # it stood and scaled it itself).
+            screen = QGuiApplication.primaryScreen()
+            dpi = screen.logicalDotsPerInch() if screen is not None else 96.0
+            pixel = max(1, round(face.pointSizeF() * dpi / 72.0))
+        self._body_pixel_size = pixel if pixel > 0 else None
+        self._body_family = face.family() or None
+        self._body_bold = bool(face.bold())
+        if self._document_blocks is not None:
+            self._relayout_document()
 
-    def set_rich_inset(self, inset: tuple[int, int, int, int]) -> None:
-        """Content inset (left, top, right, bottom) around the rich body.
+    def set_doc_inset(self, inset: tuple[int, int, int, int]) -> None:
+        """Content inset (left, top, right, bottom) around the document body.
 
-        The pane owns its padding; the markdown path's page pad
-        (``constants.PAD``) is not applied to rich content. Buffered until
-        the first ``set_rich_html`` so setting it never switches a canvas
-        out of its markdown mode by accident.
+        The pane owns its padding; until a host states one the page pad
+        (``constants.PAD``) applies.
         """
-        self._rich_inset = inset
-        if self._rich is None:
-            return
-        self._rich.set_inset(inset)
-        if self._document_blocks is None:
-            self.relayout_rich()
-
-    def is_rich(self) -> bool:
-        return self._rich is not None
-
-    def relayout_rich(self, width: int | None = None) -> None:
-        """Lay the rich body out at ``width`` (default: this widget's) and
-        re-derive the content height.
-
-        A host scroll area fixes the width AFTER the resize event, so the
-        pane re-runs this one event-loop turn later with the real width.
-        """
-        if self._rich is None:
-            return
-        self._rich.set_outer_width(
-            max(1, int(width if width is not None else self.width()))
-        )
-        self._sync_height()
-        self.update()
-
-    def _rich_mouse_press(self, event, *, word: bool = False) -> None:
-        if self._rich is None:
-            return
-        self.setFocus()
-        self._rich.press(event.position().toPoint())
-        if word:
-            self._rich.select_word_at(event.position().toPoint())
-        self._caret_on = True
-        self._notify_selection()
-        self.update()
-
-    def _rich_mouse_move(self, event) -> None:
-        if self._rich is None:
-            return
-        self._rich.drag_to(event.position().toPoint())
-        self._notify_selection()
-        self.update()
-
-    def _rich_key(self, event) -> bool:
-        """Selection keys of the rich body; True when consumed."""
-        if self._rich is None:
-            return False
-        if event.matches(QKeySequence.StandardKey.SelectAll):
-            self._rich.select_all()
-            self._notify_selection()
-            self.update()
-            return True
-        if event.matches(QKeySequence.StandardKey.Copy):
-            self.copy_selection()
-            return True
-        return False
+        self._doc_inset = tuple(max(0, int(v)) for v in inset)  # type: ignore[assignment]
+        if self._document_blocks is not None:
+            self._relayout_document()
 
     def set_body_style(self, *, pixel_size: int | None, family: str | None) -> None:
         """Document mode: body text pixel size / family (``None`` keeps the
@@ -575,11 +487,11 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
             return None
         for frag in self._document_layout.text_fragments:
             if frag.global_start <= offset <= frag.global_end:
-                return max(0, int(round(frag.rect.top())) + constants.PAD)
+                return max(0, int(round(frag.rect.top())) + self._doc_inset[1])
         return None
 
     def _doc_layout_pos(self, point) -> QPointF:
-        return QPointF(point) - QPointF(constants.PAD, constants.PAD)
+        return QPointF(point) - QPointF(self._doc_inset[0], self._doc_inset[1])
 
     def _doc_offset_at(self, event) -> int | None:
         if self._document_layout is None:
@@ -668,7 +580,8 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
         """(Re)build the document layout for the current width."""
         if self._document_blocks is None:
             return
-        width = max(1, self.width() - 2 * constants.PAD)
+        left, _top, right, _bottom = self._doc_inset
+        width = max(1, self.width() - left - right)
         self._document_layout = layout_document(
             self._document_blocks,
             self._document_index,
@@ -677,7 +590,9 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
             resolve_asset=self._document_asset_resolver,
             body_pixel_size=self._body_pixel_size,
             body_family=self._body_family,
+            body_bold=self._body_bold,
         )
+        self._document_tops = [frag.rect.top() for frag in self._document_layout.text_fragments]
         self._sync_height()
         self.update()
 
@@ -799,11 +714,10 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
 
     def focusInEvent(self, event) -> None:  # noqa: N802 - Qt API
         self._caret_on = True
-        # A rich body is read-only but still carries a caret: it blinks
+        # A document body is read-only but still carries a caret: it blinks
         # while the surface owns focus, exactly like an editing canvas.
         if (
             getattr(self, "_editing", False)
-            or getattr(self, "_rich", None) is not None
             or getattr(self, "_document_layout", None) is not None
         ):
             try:
@@ -857,13 +771,9 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
         # height forced the renderer to expand to the whole document.
         _dbg = _textview_debug_enabled()
         t0 = time.perf_counter() if _dbg else 0
-        if self._rich is not None:
-            # The rich body's height is its own laid-out extent; the pane
-            # applies it as a FIXED height, so a short body reports a short
-            # widget (zero scroll range) instead of the viewport's.
-            self.setMinimumHeight(self._rich.content_height())
-        elif self._document_layout is not None:
-            h = int(self._document_layout.height) + 2 * constants.PAD
+        if self._document_layout is not None:
+            _left, top, _right, bottom = self._doc_inset
+            h = int(self._document_layout.height) + top + bottom
             self.setMinimumHeight(h)
         else:
             lines = max(1, len(self._lines))
@@ -885,7 +795,5 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
-        if self._rich is not None:
-            self.relayout_rich()
-        elif self._document_blocks is not None:
+        if self._document_blocks is not None:
             self._relayout_document()

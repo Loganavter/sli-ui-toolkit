@@ -465,13 +465,12 @@ class ConsoleView(ContextMenuMixin, QWidget):
 
         A painted console has no rich-text engine: a log pane's HTML is the Designer's empty paragraph, and a host that
         passed real markup would lose its formatting here rather than at paint time. Stated in the docstring, not
-        silently truncated.
+        silently truncated. The flattening runs on the stdlib HTML parser
+        (``html_to_plain_text``) - no Qt text document for a string conversion.
         """
-        from PySide6.QtGui import QTextDocument
+        from sli_ui_toolkit.ui.widgets.text.engine.html_blocks import html_to_plain_text
 
-        document = QTextDocument()
-        document.setHtml(str(html))
-        self.setPlainText(document.toPlainText())
+        self.setPlainText(html_to_plain_text(str(html)))
 
     def setReadOnly(self, read_only: bool) -> None:  # noqa: N802
         """No-op: a console is always read-only. Present so a migrated `QTextEdit` keeps its call."""

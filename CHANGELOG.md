@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- **Changed:** the text engine no longer carries a `QTextDocument` surface. HTML
+  is adapted into the engine's own blocks by a new stdlib-`html.parser`
+  adapter (`engine/html_blocks.py`, PSF licence - no new dependency), so
+  `RichTextView.setHtml`/`setMarkdown`, the `Text` rich body and
+  `ConsoleView.setHtml` all paint through the one engine - and
+  `RichDocumentSurface` is deleted. Inline colours have no home in the block
+  model (`InlineSpan` carries kind/text/href/bold) and paint as ordinary
+  runs from now on; links paint with the theme accent like every document.
+  Measured 2026-12-13 offscreen: a 2 520-line markdown body repainted in
+  ~19 ms a frame before (a full-document draw per scroll frame) and ~5 ms
+  after (the viewport slice below); a 5 000-line console was already ~1 ms.
+- **Fixed:** a document body no longer pays a full-document walk per scroll
+  frame. `paint_layout` gained a `clip` (content coordinates) and the
+  document paint cuts its fragment slice by bisect over the layout's tops -
+  the same shape the console always had - so scrolling a long markdown body
+  paints only what the viewport shows.
+
 - **Changed:** the PySide6 ceiling moves to `<6.13`, with **6.12.0 excluded**. The suite is green on 6.12.1 -
   `3173 passed / 4 skipped` in 110 s, run twice, exit 0 and no `SIGABRT`, on CPython 3.14 offscreen (measured
   2026-12-11) - and the two files the old cap blamed for the core dump (`test_combo_focus_reveal.py`,

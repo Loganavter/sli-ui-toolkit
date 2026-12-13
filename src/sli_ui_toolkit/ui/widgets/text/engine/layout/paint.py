@@ -34,12 +34,21 @@ def paint_layout(
     selection_end: int | None,
     theme: ThemeManager,
     selection_color: QColor | None = None,
+    clip: QRectF | None = None,
 ) -> None:
     """Paint a laid-out body.
 
     ``selection_color`` lets a caller paint its own selection wash (the
     console's accent at its own alpha) instead of the document default;
     ``None`` keeps the accent-at-80 the document bodies use.
+
+    ``clip`` (content coordinates) is the viewport's slice: fragments,
+    pixmaps, tables and code boxes outside it are not painted at all.
+    Without it a long document body paid a full walk - save/translate/
+    restore per fragment - on EVERY frame, scroll included, which is
+    what made a modest changelog lag harder than a sliced console log
+    many times its size (measured 2026-12-13). Callers that already
+    hand over a slice (the console) pass ``None``.
     """
     sel_a, sel_b = normalized_range(selection_start, selection_end)
     highlight = selection_color
@@ -53,10 +62,12 @@ def paint_layout(
     else:
         highlight = QColor(highlight)
 
-    _paint_tables(painter, layout, theme)
-    _paint_code_boxes(painter, layout, theme)
+    _paint_tables(painter, layout, theme, clip)
+    _paint_code_boxes(painter, layout, theme, clip)
 
     for frag in layout.text_fragments:
+        if clip is not None and not frag.rect.intersects(clip):
+            continue
         painter.save()
         painter.translate(frag.rect.topLeft())
         frag.layout.draw(painter, QPointF(0, 0))
@@ -65,6 +76,8 @@ def paint_layout(
         painter.restore()
 
     for pix in layout.pixmaps:
+        if clip is not None and not pix.rect.intersects(clip):
+            continue
         if pix.pixmap is not None and not pix.pixmap.isNull():
             painter.drawPixmap(pix.rect.topLeft().toPoint(), pix.pixmap)
         else:
@@ -79,12 +92,13 @@ def paint_layout(
 
 
 def _paint_code_boxes(
-    painter: QPainter, layout: LayoutResult, theme: ThemeManager
+    painter: QPainter, layout: LayoutResult, theme: ThemeManager, clip: QRectF | None = None
 ) -> None:
     """Shaded rounded box behind fenced code fragments + the fence language
     label in the box header (``help.code.background`` token; the token
     predates this painter and is only consumed here)."""
-    boxes = [f for f in layout.text_fragments if f.code and f.code_box is not None]
+    boxes = [f for f in layout.text_fragments
+             if f.code and f.code_box is not None and (clip is None or f.code_box.intersects(clip))]
     if not boxes:
         return
     background = theme.try_get_color("help.code.background")
@@ -131,7 +145,7 @@ def _paint_code_boxes(
     painter.restore()
 
 
-def _paint_tables(painter: QPainter, layout: LayoutResult, theme: ThemeManager) -> None:
+def _paint_tables(painter: QPainter, layout: LayoutResult, theme: ThemeManager, clip: QRectF | None = None) -> None:
     if not layout.tables:
         return
     border = theme.try_get_color("help.separator")
@@ -145,6 +159,8 @@ def _paint_tables(painter: QPainter, layout: LayoutResult, theme: ThemeManager) 
     pen.setWidthF(1.0)
     painter.setPen(pen)
     for table in layout.tables:
+        if clip is not None and not table.rect.intersects(clip):
+            continue
         painter.drawRect(table.rect)
         for row_y in table.row_ys:
             painter.drawLine(

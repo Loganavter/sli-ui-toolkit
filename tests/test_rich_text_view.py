@@ -78,18 +78,25 @@ def test_html_passes_through(qapp):
 
 
 def test_html_styling_survives_as_rich_text(qapp):
-    """HTML is rendered by Qt's rich layout, not shown as tags or flattened to plain."""
+    """HTML is adapted into the engine's blocks, not shown as tags or flattened to plain.
+
+    Inline colour has no home in the block model (``InlineSpan`` carries
+    kind/text/href/bold only), so a coloured run paints as ordinary text -
+    bold/italic/link survive, colour does not. Pinned on the blocks the
+    adapter produced, which is what the painter consumes.
+    """
+    from sli_ui_toolkit.ui.widgets.text.engine.markdown import InlineKind, ParagraphBlock
+
     view = _view(qapp)
-    view.setHtml('<p><span style="color:#ff0000">red</span> plain</p>')
+    view.setHtml('<p><b>bold</b> and <i>italic</i> <span style="color:#ff0000">red</span></p>')
     qapp.processEvents()
-    image = view.label.grab().toImage()
-    reds = sum(
-        1
-        for y in range(image.height())
-        for x in range(image.width())
-        if image.pixelColor(x, y).red() > 180 and image.pixelColor(x, y).green() < 90
-    )
-    assert reds > 20, "the inline colour of the HTML body must reach the painted surface"
+
+    blocks = _canvas(view)._document_blocks
+    assert blocks and isinstance(blocks[0], ParagraphBlock), blocks
+    kinds = {span.kind for span in blocks[0].spans}
+    texts = "".join(span.text for span in blocks[0].spans)
+    assert InlineKind.BOLD in kinds and InlineKind.ITALIC in kinds, kinds
+    assert "bold" in texts and "italic" in texts and "red" in texts, texts
 
 
 def test_plain_text_reads_through_the_markup(qapp):
@@ -117,6 +124,13 @@ def test_caret_blinks_while_focused_and_is_gone_after_focus_out(qapp):
     qapp.processEvents()
     canvas = _canvas(view)
     canvas.setFocus()
+    # The document caret exists once a click places it (the read-only body
+    # has no ambient cursor position, unlike the retired rich surface).
+    left, top, _right, _bottom = view.padding()
+    canvas.mousePressEvent(_mouse(QEvent.Type.MouseButtonPress, QPoint(left + 3, top + 8),
+                                  button=Qt.MouseButton.LeftButton, buttons=Qt.MouseButton.LeftButton))
+    canvas.mouseReleaseEvent(_mouse(QEvent.Type.MouseButtonRelease, QPoint(left + 3, top + 8),
+                                    button=Qt.MouseButton.LeftButton, buttons=Qt.MouseButton.NoButton))
     qapp.processEvents()
     assert canvas.hasFocus()
     assert canvas._caret_blink.isActive(), "focus starts the 500 ms blink timer"
@@ -171,14 +185,18 @@ def test_double_click_selects_a_word(qapp):
     qapp.processEvents()
     canvas = _canvas(view)
     left, top, _right, _bottom = view.padding()
-    canvas._rich_mouse_press(
+    point = QPoint(left + 3, top + 8)
+    canvas.mousePressEvent(_mouse(QEvent.Type.MouseButtonPress, point,
+                                  button=Qt.MouseButton.LeftButton, buttons=Qt.MouseButton.LeftButton))
+    canvas.mouseReleaseEvent(_mouse(QEvent.Type.MouseButtonRelease, point,
+                                    button=Qt.MouseButton.LeftButton, buttons=Qt.MouseButton.NoButton))
+    canvas.mouseDoubleClickEvent(
         _mouse(
-            QEvent.Type.MouseButtonPress,
-            QPoint(left + 3, top + 8),
+            QEvent.Type.MouseButtonDblClick,
+            point,
             button=Qt.MouseButton.LeftButton,
             buttons=Qt.MouseButton.LeftButton,
-        ),
-        word=True,
+        )
     )
     assert canvas.selected_plain_text().strip() in ("alpha", "beta")
 
@@ -231,9 +249,13 @@ def test_label_height_follows_the_painted_ink(qapp):
     # below the ink (measured Windows 11 / PySide6 6.8: 11 px against the 9 px
     # the constant allowed). The falsification this guards (a 2844 px body
     # against 1776 px of ink) is a whole page, not two pixels.
-    metrics = QFontMetricsF(_canvas(view)._rich.font())
+    from sli_ui_toolkit.ui.widgets.text.engine.layout.constants import BLOCK_SPACING
+
+    metrics = QFontMetricsF(_canvas(view)._font)
     leading = max(0.0, metrics.height() - metrics.ascent() - metrics.descent())
-    allowed = view.padding()[3] + metrics.descent() + leading + 1
+    # The block layout's height includes the trailing block spacing after the
+    # last block (the same spacing that separates blocks above it).
+    allowed = view.padding()[3] + metrics.descent() + leading + 1 + BLOCK_SPACING
     assert 0 <= empty_below <= allowed, (
         f"{empty_below} px of empty band below the last ink row "
         f"(the line reserves {allowed:.1f} px: padding + descent + leading)"
@@ -249,9 +271,9 @@ def test_text_size_in_pixels_is_not_converted_through_dpi(qapp):
     view = _view(qapp)
     view.setText("body")
     view.setTextPixelSize(12)
-    assert _pixel_size(_canvas(view)._rich.font()) == 12
+    assert _canvas(view)._body_pixel_size == 12
     view.setTextPixelSize(15)
-    assert _pixel_size(_canvas(view)._rich.font()) == 15
+    assert _canvas(view)._body_pixel_size == 15
 
 
 def test_a_size_set_before_the_content_still_reaches_the_body(qapp):
@@ -259,7 +281,7 @@ def test_a_size_set_before_the_content_still_reaches_the_body(qapp):
     view = _view(qapp)
     view.setTextPixelSize(13)
     view.setText("body")
-    assert _pixel_size(_canvas(view)._rich.font()) == 13
+    assert _canvas(view)._body_pixel_size == 13
 
 
 def test_host_call_surface_still_answers(qapp):
@@ -305,24 +327,24 @@ def test_no_stylesheet(qapp):
 # -- the pane's own face and right-click menu (owner, 2026-12-01) ----------
 
 
-def test_markdown_converts_with_the_pane_font_not_qts_default(qapp):
-    """`setMarkdown` bakes the conversion document's font into the HTML body style.
+def test_markdown_renders_at_the_pane_font_not_qts_default(qapp):
+    """`setMarkdown` lays out with the pane's own size, never a conversion default.
 
-    With Qt's stock 9 pt the changelog body landed at 12 px while the system
-    pane beside it was 16 px, so the two home panes disagreed even after both
-    set the same body size through the right channel.
+    The retired path converted markdown through a temporary document at Qt's
+    stock 9 pt, so the changelog body landed at 12 px while the system pane
+    beside it was 16 px. Blocks carry no baked size: the body pixel size the
+    pane stated is what layout uses.
     """
     view = _view(qapp)
     view.setTextPixelSize(16)
     view.setMarkdown("# Heading\n\nbody text")
-    html = _canvas(view)._rich.document().toHtml()
-    assert "font-size:16px" in html, "the markdown body must be baked at the pane's 16 px"
-    assert "font-size:12px" not in html, "a conversion at Qt's 9 pt default overrode the pane's own size"
-    assert _pixel_size(_canvas(view)._rich.document().defaultFont()) == 16
+    assert _canvas(view)._body_pixel_size == 16, "the markdown body must lay out at the pane's 16 px"
+    assert _canvas(view)._document_blocks, "markdown must land as engine blocks"
+    assert "Heading" in view.toPlainText() and "body" in view.toPlainText()
 
 
 def test_a_scale_change_moves_the_markdown_body(qapp):
-    """Markdown is parsed in place, so changing the document font moves every body block."""
+    """Blocks carry no baked size, so changing the document font moves every body block."""
     from sli_ui_toolkit.managers import UiScale
 
     view = _view(qapp)
@@ -333,8 +355,7 @@ def test_a_scale_change_moves_the_markdown_body(qapp):
     try:
         scale.set_factor(1.5)
         qapp.processEvents()
-        html = _canvas(view)._rich.document().toHtml()
-        assert "font-size:24px" in html, "the baked markdown size did not follow the scale"
+        assert _canvas(view)._body_pixel_size == 24, "the body size did not follow the scale"
     finally:
         scale.set_factor(before)
 
@@ -362,28 +383,6 @@ def test_right_click_opens_the_pane_menu(qapp, monkeypatch):
     assert ids == ["rich_text.copy", "rich_text.select_all", "rich_text.copy_all"]
 
 
-def test_the_old_conversion_path_reproduces_the_report(qapp):
-    """Control case: converting at Qt's 9 pt default pins the body at 12 px.
-
-    This is the red side of the fix above - feeding `setHtml` the output of a
-    default-font `setMarkdown` gives 12 px even when the pane asked for 16.
-    """
-    from PySide6.QtGui import QTextDocument
-
-    view = _view(qapp)
-    view.setTextPixelSize(16)
-    temp = QTextDocument()
-    temp.setMarkdown("# Heading\n\nbody text")
-    view.setHtml(temp.toHtml())
-    html = _canvas(view)._rich.document().toHtml()
-    # The old path pins EACH body block at 9 pt = 12 px, overriding the pane's
-    # own 16 px default - exactly the mismatch the owner saw between panes.
-    assert '<span style=" font-size:9pt;">body text</span>' in html
-    assert _pixel_size(_canvas(view)._rich.document().defaultFont()) == 16, (
-        "the pane's own default is right - the inline block size is what overrides it"
-    )
-
-
 def test_the_pane_menu_entries_perform_the_copy_actions(qapp):
     """Select all + Copy, and Copy all, write the visible text to the clipboard."""
     from PySide6.QtGui import QGuiApplication
@@ -409,14 +408,14 @@ def test_a_host_point_pin_follows_the_scale(qapp):
 
     view = _view(qapp)
     view.setFontPointSize(12.0)  # 12 pt = 16 px at 1.0
-    view.setText("body")  # creates the rich surface
-    before = _pixel_size(_canvas(view)._rich.document().defaultFont())
+    view.setText("body")
+    before = _canvas(view)._body_pixel_size
     scale = UiScale.get_instance()
     old = scale.factor()
     try:
         scale.set_factor(1.5)
         qapp.processEvents()
-        after = _pixel_size(_canvas(view)._rich.document().defaultFont())
+        after = _canvas(view)._body_pixel_size
         assert before == 16
         assert after == 24, f"the point pin bypassed UiScale: {before} -> {after}"
     finally:
