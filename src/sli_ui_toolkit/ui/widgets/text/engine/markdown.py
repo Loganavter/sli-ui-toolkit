@@ -353,6 +353,25 @@ def _scan_spans(
             put(ch, pos)
             pos += 1
             continue
+        if ch == "<":
+            auto = _parse_angle_autolink(text, pos)
+            if auto is not None:
+                href, new_pos = auto
+                flush()
+                spans.append(InlineSpan(InlineKind.LINK, href, href=href))
+                sources.append((base + pos + 1, base + new_pos - 1, base + pos, base + new_pos))
+                pos = new_pos
+                continue
+        if (pos == 0 or not (text[pos - 1].isalnum() or text[pos - 1] == "_")) and _is_autolink_start(text, pos):
+            new_pos = _autolink_end(text, pos)
+            if new_pos > pos:
+                url = text[pos:new_pos]
+                href = ("http://" + url) if url.startswith("www.") else url
+                flush()
+                spans.append(InlineSpan(InlineKind.LINK, url, href=href))
+                sources.append((base + pos, base + new_pos, base + pos, base + new_pos))
+                pos = new_pos
+                continue
         put(ch, pos)
         pos += 1
 
@@ -412,6 +431,51 @@ def _as_italic(
             [(text[0], text[1], full[0], full[1])],
         )
     return spans, list(sources)
+
+
+_AUTOLINK_PREFIXES = ("http://", "https://", "www.")
+_AUTOLINK_TRAILING = ".,;:!?"
+
+
+def _is_autolink_start(text: str, pos: int) -> bool:
+    return text.startswith(_AUTOLINK_PREFIXES, pos)
+
+
+def _autolink_end(text: str, pos: int) -> int:
+    """End index of the bare URL at *pos* (GFM tail trimming).
+
+    Runs to the next whitespace or ``<``; trailing sentence punctuation and
+    unbalanced closing brackets stay outside the link, so ``(see
+    https://e.com/x)`` keeps its closing paren as prose.
+    """
+    n = len(text)
+    j = pos
+    while j < n and not text[j].isspace() and text[j] != "<":
+        j += 1
+    while j > pos and text[j - 1] in _AUTOLINK_TRAILING:
+        j -= 1
+    segment = text[pos:j]
+    while segment.endswith(")") and segment.count(")") > segment.count("("):
+        j -= 1
+        segment = segment[:-1]
+    return j
+
+
+def _parse_angle_autolink(text: str, pos: int) -> tuple[str, int] | None:
+    """``<scheme:...>`` at *pos* -> (href, index past ``>``), or None."""
+    if pos >= len(text) or text[pos] != "<":
+        return None
+    close = text.find(">", pos + 1)
+    if close == -1:
+        return None
+    inner = text[pos + 1:close]
+    if not inner or any(c.isspace() for c in inner):
+        return None
+    scheme, sep, _rest = inner.partition(":")
+    if not sep or not scheme or not (scheme[0].isalpha() and all(
+            c.isalnum() or c in "+-." for c in scheme)):
+        return None
+    return inner, close + 1
 
 
 def _parse_link(
