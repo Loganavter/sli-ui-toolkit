@@ -820,8 +820,9 @@ def install_translator(
             # To a file next to the app, not the logging tree: hosts do not
             # configure the toolkit logger into their log file, and a warning
             # lost to stderr is a measurement nobody reads.
+            kinds = ",".join(type(c).__name__ for c in (children or ())[:3])
             line = (
-                f"i18n late_cover #{_late_cover_counter[0]} children={len(children or ())} "
+                f"i18n late_cover #{_late_cover_counter[0]} children={len(children or ())} [{kinds}] "
                 f"targets~{walked} walk={walk_ms:.2f}ms "
                 f"fan={(time.perf_counter() - t_fan) * 1000.0:.2f}ms covered={len(covered)}\n"
             )
