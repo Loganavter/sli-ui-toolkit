@@ -221,21 +221,28 @@ def _ensure_visible(widget: QWidget) -> None:
         # A widget that owns a caret (the text canvas) answers for its own
         # visible rect: ensureWidgetVisible on a full-height document widget
         # can only ever show its top edge, so every focus landing scrolled
-        # the pane back to its very beginning.
+        # the pane back to its very beginning. Its rect is in ITS coordinates,
+        # valid only for the nearest scroll area - outer areas get neither
+        # the rect (wrong coordinate system) nor the whole-widget fallback.
         rect_fn = getattr(widget, "nav_ensure_visible_rect", None)
-        rect = None
         if callable(rect_fn):
             try:
                 rect = rect_fn()
             except Exception:
                 rect = None
-        area: QWidget | None = widget.parentWidget()
+            if rect is None:
+                return                      # nothing to show: do not scroll at all
+            area = widget.parentWidget()
+            while area is not None:
+                if isinstance(area, QScrollArea):
+                    area.ensureVisible(rect.x(), rect.y(), rect.width(), rect.height())
+                    return
+                area = area.parentWidget()
+            return
+        area = widget.parentWidget()
         while area is not None:
             if isinstance(area, QScrollArea):
-                if rect is not None:
-                    area.ensureVisible(rect.x(), rect.y(), rect.width(), rect.height())
-                else:
-                    area.ensureWidgetVisible(widget, 0, 40)
+                area.ensureWidgetVisible(widget, 0, 40)
             area = area.parentWidget()
     except Exception:
         pass
