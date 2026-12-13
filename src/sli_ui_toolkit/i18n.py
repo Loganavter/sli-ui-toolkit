@@ -776,11 +776,19 @@ def install_translator(
         t_fan = time.perf_counter()
         _fan(get_current_language())
         if trace:
-            logger.warning(
-                "i18n late_cover #%d children=%d targets~%d walk=%.2fms fan=%.2fms covered=%d",
-                _late_cover_counter[0], len(children or ()), walked,
-                walk_ms, (time.perf_counter() - t_fan) * 1000.0, len(covered),
+            # To a file next to the app, not the logging tree: hosts do not
+            # configure the toolkit logger into their log file, and a warning
+            # lost to stderr is a measurement nobody reads.
+            line = (
+                f"i18n late_cover #{_late_cover_counter[0]} children={len(children or ())} "
+                f"targets~{walked} walk={walk_ms:.2f}ms "
+                f"fan={(time.perf_counter() - t_fan) * 1000.0:.2f}ms covered={len(covered)}\n"
             )
+            try:
+                with open(os.path.join(os.getcwd(), "i18n-trace.log"), "a", encoding="utf-8") as fh:
+                    fh.write(line)
+            except OSError:
+                pass
 
     #: One late cover per event-loop turn, not one per ChildAdded. The window
     #: builds thousands of widgets, every ChildAdded queued its own zero-timer,
