@@ -506,6 +506,15 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
         self._doc_selection.press(
             self._doc_offset_at(event), event.position().toPoint()
         )
+        # Remembered for the release: a link activates when press and release
+        # land on the same href, however far apart the pointer wandered
+        # between them (a real click jitters past the selection drag
+        # threshold on Wayland - the release used to read as a drag and the
+        # link died silently, reported 2026-12-13 on the home changelog).
+        self._doc_press_href = (
+            hit_test_link(self._document_layout, self._doc_layout_pos(event.position().toPoint()))
+            if self._document_layout is not None else None
+        )
         self.setFocus()
         self.update()
 
@@ -547,14 +556,22 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
 
     def _document_mouse_release(self, event) -> None:
         sel = self._doc_selection
-        if sel.dragged:
-            sel.end_gesture()
-            return
         if self._document_layout is None:
             sel.end_gesture()
             return
         pos = self._doc_layout_pos(event.position().toPoint())
         href = hit_test_link(self._document_layout, pos)
+        # Same-link press/release activates even when the pointer wandered
+        # past the drag threshold between them (see `_document_mouse_press`):
+        # a drag that leaves the link still ends the gesture as a drag.
+        press_href = getattr(self, "_doc_press_href", None)
+        if href and press_href == href:
+            self.linkActivated.emit(href)
+            sel.end_gesture()
+            return
+        if sel.dragged:
+            sel.end_gesture()
+            return
         if href:
             self.linkActivated.emit(href)
             sel.end_gesture()
