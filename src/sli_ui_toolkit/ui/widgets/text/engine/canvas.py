@@ -498,6 +498,33 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
         self.update()
         return self._fragment_top(start)
 
+    def nav_ensure_visible_rect(self):
+        """The rect navigation should keep visible when this canvas takes focus.
+
+        The canvas is a full-height widget inside its scroll area, so the
+        generic ``ensureWidgetVisible`` could only ever show its top edge -
+        every focus landing scrolled the document back to its beginning.
+        The caret is the visible part: its rect, in widget coordinates.
+        """
+        from PySide6.QtCore import QRect
+
+        if self._document_layout is not None:
+            from .layout.caret import caret_rect
+
+            caret = self._doc_selection.caret()
+            rect = caret_rect(self._document_layout, caret) if caret is not None else None
+            if rect is None:
+                return None
+            left, top, _right, _bottom = self._doc_inset
+            return QRect(int(rect.x()) + left, int(rect.y()) + top,
+                         max(1, int(rect.width())), max(1, int(rect.height())))
+        if self._lines:
+            line, _col = self._cursor
+            y = constants.PAD + int(line) * max(1, self._line_height)
+            return QRect(self._text_x(), y,
+                         max(1, self.width() - self._text_x()), max(1, self._line_height))
+        return None
+
     def _fragment_top(self, offset: int) -> int | None:
         if self._document_layout is None:
             return None
