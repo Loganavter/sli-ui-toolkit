@@ -16,6 +16,7 @@ from sli_ui_toolkit.ui.widgets.buttons.layers import RippleLayer
 from ._layers import _ComboFieldBgLayer
 from sli_ui_toolkit.ui.widgets.buttons.layers._base import Layer
 from sli_ui_toolkit.ui.widgets.buttons.state import ButtonState
+from sli_ui_toolkit.ui.widgets.helpers.token_overrides import resolve_token
 
 
 class _ComboContentLayer(Layer):
@@ -33,10 +34,10 @@ class _ComboContentLayer(Layer):
             if disabled is not None:
                 text_color = QColor(disabled)
             else:
-                text_color = QColor(tm.get_color("input.text"))
+                text_color = resolve_token(widget, "input.text")
                 text_color.setAlpha(140 if tm.is_dark() else 120)
         else:
-            text_color = QColor(tm.get_color("input.text"))
+            text_color = resolve_token(widget, "input.text")
 
         font = widget.getItemFont()
         p.setFont(font)

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Changed:** the combo field layers resolve their `input.*` tokens
+  through `resolve_token`, so the generic per-instance token
+  overrides (`set_token_overrides`) pale or recolour one field
+  without disabling it - no combo-specific muting API is needed
+  (2026-12-13).
 - **Fixed:** tooltips wrap at a width cap instead of painting one line
   across the window. The bubble body is now a `Text(mode="document")`
   (HTML by that one setting, plain lines escaped), its column capped at

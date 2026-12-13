@@ -18,6 +18,7 @@ from sli_ui_toolkit.ui.managers.ui_font import paint_font
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from sli_ui_toolkit.ui.widgets.buttons.layers._base import Layer
 from sli_ui_toolkit.ui.widgets.buttons.state import ButtonState
+from sli_ui_toolkit.ui.widgets.helpers.token_overrides import resolve_token
 from sli_ui_toolkit.ui.widgets.text.elide import elide_to_width
 
 
@@ -41,16 +42,16 @@ class _ComboFieldBgLayer(Layer):
         if ButtonState.DISABLED in states:
             # A disabled field reads disabled through its OWN plate and hairline - never by dimming the value's ink,
             # which is the host's design surface (owner, 2026-12-04: "Надо было чинить контроллы, а не текст").
-            bg_color = QColor(tm.get_color("input.background.disabled"))
+            bg_color = resolve_token(widget, "input.background.disabled")
         elif ButtonState.PRESSED in states or widget._expanded:
             # Still the input plate: an open dropdown is the field's own pressed state, not a second surface.
-            bg_color = QColor(tm.get_color("input.background"))
+            bg_color = resolve_token(widget, "input.background")
         elif ButtonState.HOVERED in states:
             # No input hover token exists yet, so the field still takes the row plate here (accepted debt in
             # tests/token_ownership_baseline.json); a host that restyles `list_item` moves this hover with it.
-            bg_color = QColor(tm.get_color("input.background.hover"))
+            bg_color = resolve_token(widget, "input.background.hover")
         else:
-            bg_color = QColor(tm.get_color("input.background"))
+            bg_color = resolve_token(widget, "input.background")
         radius = scaled_px(widget.field_corner_radius())
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QBrush(bg_color))
@@ -60,7 +61,7 @@ class _ComboFieldBgLayer(Layer):
             if ButtonState.DISABLED in states
             else "input.border.thin"
         )
-        pen_border = QPen(QColor(tm.get_color(border_token)))
+        pen_border = QPen(resolve_token(widget, border_token))
         pen_border.setWidthF(border)
         p.setPen(pen_border)
         p.setBrush(Qt.BrushStyle.NoBrush)
@@ -80,10 +81,10 @@ class _ComboFieldContentLayer(Layer):
             if disabled is not None:
                 text_color = QColor(disabled)
             else:
-                text_color = QColor(tm.get_color("input.text"))
+                text_color = resolve_token(widget, "input.text")
                 text_color.setAlpha(140 if tm.is_dark() else 120)
         else:
-            text_color = QColor(tm.get_color("input.text"))
+            text_color = resolve_token(widget, "input.text")
         field = widget.field_rect()
         font = paint_font(widget)
         # The label's box is the field's ROW box (``ComboBox.field_row_rect``):
