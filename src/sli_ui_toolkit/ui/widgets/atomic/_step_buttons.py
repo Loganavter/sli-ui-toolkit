@@ -50,6 +50,7 @@ from sli_ui_toolkit.ui.widgets.buttons.context import DrawContext
 from sli_ui_toolkit.ui.widgets.buttons.layers import ContentLayer, RippleLayer
 from sli_ui_toolkit.ui.widgets.buttons.layers._base import Layer
 from sli_ui_toolkit.ui.widgets.buttons.state import ButtonState
+from sli_ui_toolkit.ui.widgets.helpers import resolve_token
 
 
 class StepButtonOverlayLayer(Layer):
@@ -57,7 +58,7 @@ class StepButtonOverlayLayer(Layer):
         return ButtonState.HOVERED in ctx.states or ButtonState.PRESSED in ctx.states
 
     def draw(self, ctx: DrawContext, tm: ThemeManager) -> None:
-        color = QColor(tm.get_color("accent"))
+        color = resolve_token(ctx.widget, "accent")
         color.setAlpha(36 if ButtonState.PRESSED in ctx.states else 22)
         rect = ctx.rect.adjusted(0.0, 0.0, 0.0, -2.0)
         ctx.painter.setPen(Qt.PenStyle.NoPen)
@@ -402,13 +403,13 @@ class StepButtonsMixin(_StepMixinBase):
             return
         theme_manager = getattr(self, "theme_manager", None) or ThemeManager.get_instance()
         button_area = self._button_area_rect()
-        bg = QColor(theme_manager.get_color("accent"))
+        bg = resolve_token(self, "accent")
         bg.setAlpha(22 if self.isEnabled() else 10)
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(bg)
         painter.drawRect(button_area)
 
-        divider = QColor(theme_manager.get_color("input.border.thin"))
+        divider = resolve_token(self, "input.border.thin")
         divider.setAlpha(max(32, int(divider.alpha() * 0.75)))
         painter.setPen(QPen(divider, 0.66))
         painter.drawLine(button_area.left(), 4, button_area.left(), self.height() - 5)

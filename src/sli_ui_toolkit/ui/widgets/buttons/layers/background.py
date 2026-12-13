@@ -9,6 +9,8 @@ from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 
 from sli_ui_toolkit.theme import ThemeManager
 
+from sli_ui_toolkit.ui.widgets.helpers import resolve_token
+
 from ..context import DrawContext
 from ..specs import CornerRadii, is_uniform_radii
 from ..state import ButtonState, StateSet
@@ -102,30 +104,42 @@ class BgResolveParams:
     hovered_region_id: str | None = None
     group: str | None = None
     widget_enabled: bool = True
+    #: The painted widget, for per-instance token overrides (`resolve_token` lookup).
+    widget: object | None = None
 
 
-def _variant_standard_hover(variant: VariantSpec, tm: ThemeManager) -> QColor | None:
+def _instance_color(widget, key: str) -> QColor | None:
+    """The widget's own override for *key*, or None (the try-get semantics the variant reads keep)."""
+    getter = getattr(widget, "_token_override", None)
+    if callable(getter):
+        colour = getter(key)
+        if colour is not None:
+            return QColor(colour)
+    return None
+
+
+def _variant_standard_hover(variant: VariantSpec, tm: ThemeManager, widget=None) -> QColor | None:
     if variant.resolve_bg is not None:
         # Custom resolvers (e.g. ghost) return the hover result for HOVERED-only.
         color = variant.resolve_bg(frozenset({ButtonState.HOVERED}), tm)
         return color if color.alpha() > 0 else None
     prefix = variant.token_prefix
     key = f"{prefix}.background.hover"
-    theme_color = tm.try_get_color(key)
+    theme_color = _instance_color(widget, key) or tm.try_get_color(key)
     return QColor(theme_color) if theme_color is not None else None
 
 
-def _variant_standard_pressed(variant: VariantSpec, tm: ThemeManager) -> QColor | None:
+def _variant_standard_pressed(variant: VariantSpec, tm: ThemeManager, widget=None) -> QColor | None:
     if variant.resolve_bg is not None:
         color = variant.resolve_bg(frozenset({ButtonState.PRESSED}), tm)
         return color if color.alpha() > 0 else None
     prefix = variant.token_prefix
     key = f"{prefix}.background.pressed"
-    theme_color = tm.try_get_color(key)
+    theme_color = _instance_color(widget, key) or tm.try_get_color(key)
     return QColor(theme_color) if theme_color is not None else None
 
 
-def _variant_normal(variant: VariantSpec, tm: ThemeManager) -> QColor:
+def _variant_normal(variant: VariantSpec, tm: ThemeManager, widget=None) -> QColor:
     layers = resolve_background_layers(variant, frozenset(), tm)
     if layers:
         return layers[0]
@@ -134,7 +148,7 @@ def _variant_normal(variant: VariantSpec, tm: ThemeManager) -> QColor:
     # permanently tinted against their host surface.
     if variant.resolve_bg is not None:
         return QColor(0, 0, 0, 0)
-    return QColor(tm.get_color("surface.list"))
+    return resolve_token(widget, "surface.list") if widget is not None else QColor(tm.get_color("surface.list"))
 
 
 def resolve_button_background(
@@ -169,9 +183,11 @@ def resolve_button_background(
     else:
         if ButtonState.DISABLED in states:
             return resolve_background_layers(variant, states, tm), None
-        base = _variant_normal(variant, tm)
+        base = _variant_normal(variant, tm, params.widget)
         if params.widget_enabled:
-            theme_border = tm.try_get_color(f"{variant.token_prefix}.border")
+            theme_border = _instance_color(
+                params.widget, f"{variant.token_prefix}.border") or tm.try_get_color(
+                f"{variant.token_prefix}.border")
             if theme_border is not None:
                 border = QColor(theme_border)
 
@@ -244,7 +260,7 @@ def resolve_button_background(
         if custom_pal is not None and params.override_bg is None:
             standard_hover = custom_pal.hover
         else:
-            standard_hover = _variant_standard_hover(variant, tm)
+            standard_hover = _variant_standard_hover(variant, tm, params.widget)
 
         local_hover = (
             QColor(params.hover_color)
@@ -274,7 +290,7 @@ def resolve_button_background(
         if custom_pal is not None and params.override_bg is None:
             pressed = custom_pal.pressed
         else:
-            pressed = _variant_standard_pressed(variant, tm)
+            pressed = _variant_standard_pressed(variant, tm, params.widget)
         if pressed is not None and pressed.alpha() > 0:
             layers.append(pressed)
 
@@ -394,6 +410,7 @@ class BackgroundLayer(Layer):
                 hovered_region_id=ctx.hovered_region_id,
                 group=ctx.effective_group,
                 widget_enabled=ctx.widget.isEnabled(),
+                widget=ctx.widget,
             ),
             tm,
         )

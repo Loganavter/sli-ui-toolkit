@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Changed:** painter token reads across the adopting families now
+  resolve through `resolve_token`, so per-instance overrides reach
+  the parts that used to read the palette directly: button
+  background hover/pressed/border, badge, divider, focus ring,
+  underline and text content, radio indicator, combo dropdown slot
+  layers (resolved on the owner combo), and the spinbox step gutter.
+  `ProgressBar` adopts `TokenOverrideMixin` (2026-12-13).
 - **Changed:** the combo field layers resolve their `input.*` tokens
   through `resolve_token`, so the generic per-instance token
   overrides (`set_token_overrides`) pale or recolour one field

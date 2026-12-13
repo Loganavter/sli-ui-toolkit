@@ -31,7 +31,10 @@ class DividerLayer(Layer):
         )
         if divider is None or split is None or len(rects) < 2:
             return
-        color = tm.try_get_color(divider.color_token)
+        override = getattr(ctx.widget, "_token_override", None)
+        color = override(divider.color_token) if callable(override) else None
+        if color is None:
+            color = tm.try_get_color(divider.color_token)
         if color is None:
             color = tm.get_color(divider.fallback_token)
         p = ctx.painter

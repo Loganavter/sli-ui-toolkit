@@ -23,6 +23,7 @@ from sli_ui_toolkit.ui.widgets.composite.base_flyout import BaseFlyout
 from sli_ui_toolkit.ui.widgets.helpers import (
     calculate_centered_overlay_geometry,
     field_row_offset,
+    resolve_token,
 )
 from sli_ui_toolkit.ui.widgets.text.elide import elide_to_width
 from sli_ui_toolkit.ui.widgets.virtual_list import RowPool, visible_window
@@ -93,7 +94,8 @@ class _SlotBgLayer(Layer):
         p = ctx.painter
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QBrush(tm.get_color("list_item.background.hover")))
+        # Overrides live on the OWNER combo (the widget the host holds), not on pooled slots.
+        p.setBrush(QBrush(resolve_token(ctx.widget._overlay._owner, "list_item.background.hover")))
         # The wash IS the row's cell: no fixed vertical inset. The old
         # ``adjusted(0, 1, 0, -1)`` shrank only the highlight (2 px above, 3 px
         # below in the owner's build) while the row itself kept its full pitch,
@@ -160,7 +162,7 @@ class _CurrentIndexRingLayer(Layer):
         path = QPainterPath()
         path.addRoundedRect(ring, design_radius, design_radius)
 
-        color = QColor(tm.get_color("accent"))
+        color = resolve_token(owner, "accent")
         color.setAlpha(220)
 
         p = ctx.painter
@@ -188,7 +190,7 @@ class _SlotContentLayer(Layer):
         padding = scaled_px(widget._text_padding)
         text_rect = rect.adjusted(padding, 0, -padding, 0)
         p = ctx.painter
-        p.setPen(QPen(tm.get_color("dialog.text")))
+        p.setPen(QPen(resolve_token(widget._overlay._owner, "dialog.text")))
         font = paint_font(widget)
         p.setFont(font)
         shown, _elided = elide_to_width(

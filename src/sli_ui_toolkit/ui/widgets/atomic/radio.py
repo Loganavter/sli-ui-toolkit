@@ -13,6 +13,7 @@ from sli_ui_toolkit.ui.widgets.buttons import Button
 from sli_ui_toolkit.ui.widgets.buttons.layers import FocusLayer
 from sli_ui_toolkit.ui.widgets.buttons.layers._base import Layer
 from sli_ui_toolkit.ui.widgets.buttons.state import ButtonState
+from sli_ui_toolkit.ui.widgets.helpers import resolve_token
 
 if TYPE_CHECKING:
     from sli_ui_toolkit.ui.widget_descriptor import WidgetDescriptor
@@ -38,15 +39,16 @@ class _RadioIndicatorLayer(Layer):
         is_hovered = ButtonState.HOVERED in states
         is_checked = ButtonState.CHECKED in states
 
-        accent = tm.get_color("accent")
-        border = tm.get_color("checkbox.border")
-        text_color = tm.get_color("checkbox.text")
-        disabled_text_color = tm.get_color("checkbox.text.disabled")
+        accent = resolve_token(widget, "accent")
+        border = resolve_token(widget, "checkbox.border")
+        text_color = resolve_token(widget, "checkbox.text")
+        disabled_text_color = resolve_token(widget, "checkbox.text.disabled")
         # Radio and check box share the box family: the indicator's hover/pressed plate is the box's own state, not
         # the dialog button's (a host restyling buttons must not repaint a radio).
         is_pressed = ButtonState.PRESSED in states
-        plate = tm.get_color(
-            "checkbox.background.pressed" if is_pressed else "checkbox.background.hover"
+        plate = resolve_token(
+            widget,
+            "checkbox.background.pressed" if is_pressed else "checkbox.background.hover",
         )
         disabled_alpha = 110
 

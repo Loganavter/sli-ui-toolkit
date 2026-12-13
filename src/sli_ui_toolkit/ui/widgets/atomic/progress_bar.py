@@ -22,6 +22,7 @@ from PySide6.QtWidgets import QSizePolicy, QWidget
 from sli_ui_toolkit.ui.managers.ui_font import apply_ui_font
 from sli_ui_toolkit.ui.managers.ui_metrics import connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
+from sli_ui_toolkit.ui.widgets.helpers.token_overrides import TokenOverrideMixin
 from sli_ui_toolkit.ui.widgets.themed import ThemedWidget
 
 if TYPE_CHECKING:
@@ -34,7 +35,7 @@ _STATE_TOKENS: dict[str, str] = {
 }
 
 
-class ProgressBar(ThemedWidget, QWidget):
+class ProgressBar(ThemedWidget, QWidget, TokenOverrideMixin):
     """Horizontal painted progress bar with optional centred text.
 
     ``height`` is design px (default 6) resolved through ``UiScale`` at paint/size-hint time; the rounded ends use
@@ -204,6 +205,9 @@ class ProgressBar(ThemedWidget, QWidget):
     # -- painting -------------------------------------------------------
 
     def _colour(self, token: str, fallback: str) -> QColor:
+        override = self._token_override(token)
+        if override is not None:
+            return override
         colour = self._theme_manager.try_get_color(token)
         if colour is not None and colour.isValid():
             return QColor(colour)
