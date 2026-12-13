@@ -112,6 +112,8 @@ def build_text_layout(
             fmt.setFontWeight(QFont.Weight.Bold)
         if style.kind == InlineKind.ITALIC:
             fmt.setFontItalic(True)
+        if style.kind == InlineKind.STRIKE:
+            fmt.setFontStrikeOut(True)
         elif style.kind == InlineKind.CODE:
             fmt.setFontFamilies(["monospace"])
             if code_tint:

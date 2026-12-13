@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from enum import Enum
 
 from sli_ui_toolkit.ui.widgets.text.engine.markdown import (
+    BlockquoteBlock,
     CodeBlock,
     FigureBlock,
     HeadingBlock,
@@ -245,7 +246,8 @@ class _TextIndexBuilder:
                 )
             )
 
-    def add_heading(self, block: HeadingBlock, block_index: int) -> None:
+    def add_heading(self, block: HeadingBlock, block_index: int,
+                    list_item_index: int | None = None) -> None:
         self.add_block_separator()
         start = self._begin_segment(heading_level=block.level)
         role = TextRole(TextRoleKind.HEADING, heading_level=block.level)
@@ -254,11 +256,13 @@ class _TextIndexBuilder:
         self._end_segment(
             start,
             block_index=block_index,
+            list_item_index=list_item_index,
             heading_level=block.level,
             source=_source_at(block.sources, 0),
         )
 
-    def add_code(self, block: CodeBlock, block_index: int) -> None:
+    def add_code(self, block: CodeBlock, block_index: int,
+                 list_item_index: int | None = None) -> None:
         self.add_block_separator()
         start = self._begin_segment()
         role = TextRole(TextRoleKind.BODY)
@@ -267,13 +271,16 @@ class _TextIndexBuilder:
             if line_index:
                 self._append_char("\n", style=style, role=role)
             self._append_plain(line, style=style, role=role)
-        self._end_segment(start, block_index=block_index, source=_source_at(block.sources, 0))
+        self._end_segment(start, block_index=block_index, list_item_index=list_item_index,
+                          source=_source_at(block.sources, 0))
 
-    def add_paragraph(self, block: ParagraphBlock, block_index: int) -> None:
+    def add_paragraph(self, block: ParagraphBlock, block_index: int,
+                      list_item_index: int | None = None) -> None:
         self.add_block_separator()
         start = self._begin_segment()
         self._append_spans(block.spans)
-        self._end_segment(start, block_index=block_index, source=_source_at(block.sources, 0))
+        self._end_segment(start, block_index=block_index, list_item_index=list_item_index,
+                          source=_source_at(block.sources, 0))
 
     def add_list_item(
         self,
@@ -344,13 +351,16 @@ class _TextIndexBuilder:
 def build_text_index(blocks: tuple[HelpBlock, ...]) -> DocumentTextIndex:
     """Build a unified selectable text stream matching ``blocks_to_plain_text``."""
     builder = _TextIndexBuilder()
-    for block_index, block in enumerate(blocks):
+
+    def _add(block: HelpBlock, block_index: int, base: int = 0) -> None:
+        # `base` namespaces segment keys inside a quote (see BlockquoteBlock
+        # below): the i-th quoted child keys at base + i*10000 (+ item).
         if isinstance(block, HeadingBlock):
-            builder.add_heading(block, block_index)
+            builder.add_heading(block, block_index, list_item_index=base or None)
         elif isinstance(block, CodeBlock):
-            builder.add_code(block, block_index)
+            builder.add_code(block, block_index, list_item_index=base or None)
         elif isinstance(block, ParagraphBlock):
-            builder.add_paragraph(block, block_index)
+            builder.add_paragraph(block, block_index, list_item_index=base or None)
         elif isinstance(block, ListBlock):
             for item_index, item in enumerate(block.items, start=1):
                 builder.add_list_item(
@@ -358,7 +368,7 @@ def build_text_index(blocks: tuple[HelpBlock, ...]) -> DocumentTextIndex:
                     index=item_index,
                     spans=item,
                     block_index=block_index,
-                    list_item_index=item_index - 1,
+                    list_item_index=base + item_index - 1,
                     source=_source_at(block.sources, item_index - 1),
                 )
         elif isinstance(block, ImageBlock):
@@ -377,6 +387,13 @@ def build_text_index(blocks: tuple[HelpBlock, ...]) -> DocumentTextIndex:
                         cell_index=cell_index,
                         source=_source_at(block.sources, cell_index),
                     )
+        elif isinstance(block, BlockquoteBlock):
+            for child_no, child in enumerate(block.children):
+                _add(child, block_index, base=(child_no + 1) * 10000)
+        # HrBlock carries no text and no segment.
+
+    for block_index, block in enumerate(blocks):
+        _add(block, block_index)
     return builder.build()
 
 

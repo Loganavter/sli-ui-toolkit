@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Added:** `RichTextView` markdown is full CommonMark+GFM now (via
+  `markdown-it-py` tokens adapted into engine blocks, with the toolkit's own
+  `:::figure` blocks and `{#anchor}` headings layered on top). Blockquotes,
+  thematic breaks, task lists, strikethrough, autolinks and reference links
+  render instead of degrading to plain text; the help corpus keeps its own
+  controlled parser (and its copy-as-Markdown geometry) untouched.
 - **Changed:** the text engine no longer carries a `QTextDocument` surface. HTML
   is adapted into the engine's own blocks by a new stdlib-`html.parser`
   adapter (`engine/html_blocks.py`, PSF licence - no new dependency), so

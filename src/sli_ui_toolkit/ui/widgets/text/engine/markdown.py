@@ -82,6 +82,7 @@ class InlineKind(str, Enum):
     ITALIC = "italic"
     CODE = "code"
     LINK = "link"
+    STRIKE = "strike"
 
 
 @dataclass(frozen=True, slots=True)
@@ -211,8 +212,24 @@ class TableBlock:
     sources: tuple[SegmentSource, ...] = ()
 
 
+@dataclass(frozen=True, slots=True)
+class BlockquoteBlock:
+    """A quoted run: its blocks render indented under a left rule (CommonMark ``>``)."""
+
+    children: tuple[HelpBlock, ...]
+    sources: tuple[SegmentSource, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class HrBlock:
+    """A thematic break (``---``): a horizontal rule, no text."""
+
+    sources: tuple[SegmentSource, ...] = ()
+
+
 HelpBlock = (
     HeadingBlock | CodeBlock | ParagraphBlock | ListBlock | ImageBlock | FigureBlock | TableBlock
+    | BlockquoteBlock | HrBlock
 )
 
 
@@ -766,7 +783,9 @@ def parse_help_blocks(markdown: str) -> tuple[HelpBlock, ...]:
 
     Every block also carries ``sources`` — the source geometry copy-as-Markdown
     uses to map a selection back to the page source (``SegmentSource``), aligned
-    one-to-one with the text-index segments the block produces.
+    one-to-one with the text-index segments the block produces. This is the
+    help corpus's parser; general CommonMark/GFM documents (changelogs,
+    notes) go through ``mdit_blocks`` from ``RichTextView`` instead.
     """
     _source, lines, starts = _line_layout(markdown)
     blocks: list[HelpBlock] = []
@@ -1190,4 +1209,9 @@ def blocks_to_plain_text(blocks: Iterable[HelpBlock]) -> str:
                 # ``build_text_index`` emits per cell (see ``add_table_cell``).
                 for cell in row:
                     parts.append(spans_to_plain(cell))
+        elif isinstance(block, BlockquoteBlock):
+            # Children flatten like top-level blocks (the quote's own text,
+            # no marker) - the text index emits the same segments.
+            parts.append(blocks_to_plain_text(block.children))
+        # HrBlock carries no text and contributes no part.
     return "\n\n".join(part for part in parts if part.strip())

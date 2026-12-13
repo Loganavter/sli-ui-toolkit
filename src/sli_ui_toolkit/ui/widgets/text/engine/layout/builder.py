@@ -11,10 +11,12 @@ from PySide6.QtGui import QFont, QFontMetrics, QPixmap, QTextOption
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.ui_font import ui_font
 from sli_ui_toolkit.ui.widgets.text.engine.markdown import (
+    BlockquoteBlock,
     CodeBlock,
     FigureBlock,
     HeadingBlock,
     HelpBlock,
+    HrBlock,
     ImageBlock,
     InlineSpan,
     ListBlock,
@@ -37,8 +39,11 @@ from sli_ui_toolkit.ui.widgets.text.engine.layout.constants import (
     H4_FONT_PX,
     H5_FONT_PX,
     H6_FONT_PX,
+    HR_HEIGHT,
+    HR_MARGIN,
     LIST_INDENT,
     PARAGRAPH_TAB_STOP_PX,
+    QUOTE_INDENT,
     SIDE_FIGURE_SPACING,
     SIDE_FIGURE_V_MARGIN,
     TABLE_CELL_PAD_X,
@@ -331,39 +336,98 @@ class _LayoutBuilder:
                 self._layout_figure(item)
             elif isinstance(item, TableBlock):
                 self._layout_table(item)
+            elif isinstance(item, BlockquoteBlock):
+                self._layout_blockquote(item)
+            elif isinstance(item, HrBlock):
+                self._layout_hr(item)
 
-    def _layout_heading(self, block: HeadingBlock) -> None:
+    def _layout_heading(self, block: HeadingBlock, *, x_offset: float = 0.0,
+                        item_base: int = 0, block_index: int | None = None) -> None:
         if block.anchor:
             self.anchors[block.anchor] = self.y
-        segment = self._segment_for(self._block_index(block))
+        segment = self._segment_for(
+            self._block_index(block) if block_index is None else block_index,
+            list_item_index=item_base or None)
         if segment is None:
             return
         h = self._layout_segment(
             segment,
-            x=0.0,
-            max_width=self.width,
+            x=x_offset,
+            max_width=max(1.0, self.width - x_offset),
             base_font=self._heading_font(block.level),
         )
         self._advance(h)
 
-    def _layout_paragraph(self, block: ParagraphBlock) -> None:
-        segment = self._segment_for(self._block_index(block))
+    def _layout_paragraph(self, block: ParagraphBlock, *, x_offset: float = 0.0,
+                          item_base: int = 0, block_index: int | None = None) -> None:
+        segment = self._segment_for(
+            self._block_index(block) if block_index is None else block_index,
+            list_item_index=item_base or None)
         if segment is None:
             return
         h = self._layout_segment(
             segment,
-            x=0.0,
-            max_width=self.width,
+            x=x_offset,
+            max_width=max(1.0, self.width - x_offset),
             base_font=self._body_font(),
         )
         self._advance(h)
 
-    def _layout_code(self, block: CodeBlock) -> None:
+    def _layout_blockquote(self, block: BlockquoteBlock, *, x_offset: float = 0.0,
+                           block_index: int | None = None) -> None:
+        """Quoted children, indented by QUOTE_INDENT (accumulating if nested).
+
+        Segment keys mirror the text index's namespacing (child ``i`` at
+        ``(i+1)*10000`` under the quote's own block index) so selection and
+        caret resolve through the same layout.
+        """
+        parent_index = self._block_index(block) if block_index is None else block_index
+        for child_no, child in enumerate(block.children):
+            base = (child_no + 1) * 10000
+            nested = x_offset + QUOTE_INDENT
+            if isinstance(child, ParagraphBlock):
+                self._layout_paragraph(child, x_offset=nested, item_base=base,
+                                       block_index=parent_index)
+            elif isinstance(child, HeadingBlock):
+                self._layout_heading(child, x_offset=nested, item_base=base,
+                                     block_index=parent_index)
+            elif isinstance(child, CodeBlock):
+                self._layout_code(child, x_offset=nested, item_base=base,
+                                  block_index=parent_index)
+            elif isinstance(child, ListBlock):
+                self._layout_list(child, x_offset=nested, item_base=base,
+                                  block_index=parent_index)
+            elif isinstance(child, BlockquoteBlock):
+                self._layout_blockquote(child, x_offset=nested, block_index=parent_index)
+            elif isinstance(child, ImageBlock):
+                self._layout_image(child)
+            elif isinstance(child, FigureBlock):
+                self._layout_figure(child, block_index=parent_index)
+            elif isinstance(child, TableBlock):
+                self._layout_table(child, block_index=parent_index)
+            elif isinstance(child, HrBlock):
+                self._layout_hr(child)
+
+    def _layout_hr(self, block: HrBlock) -> None:
+        """A thematic break: one hairline across the column, block spacing around."""
+        from .types import TableGeometry
+
+        self.tables.append(TableGeometry(
+            rect=QRectF(0.0, self.y + HR_MARGIN, self.width, HR_HEIGHT),
+            row_ys=(), col_xs=(),
+        ))
+        self.y += HR_MARGIN + HR_HEIGHT
+        self._finish_block()
+
+    def _layout_code(self, block: CodeBlock, *, x_offset: float = 0.0,
+                     item_base: int = 0, block_index: int | None = None) -> None:
         """Fenced code block: monospace text inside a shaded rounded box
         (``help.code.background`` token), fence language label in the box
         header. Non-wrapping layout so indentation and line structure
         survive; long lines wrap anywhere rather than being clipped."""
-        segment = self._segment_for(self._block_index(block))
+        segment = self._segment_for(
+            self._block_index(block) if block_index is None else block_index,
+            list_item_index=item_base or None)
         if segment is None:
             return
         language = block.language
@@ -373,8 +437,8 @@ class _LayoutBuilder:
         frag_start = len(self.text_fragments)
         text_h = self._layout_segment(
             segment,
-            x=CODE_PAD_X,
-            max_width=max(1.0, self.width - 2 * CODE_PAD_X),
+            x=x_offset + CODE_PAD_X,
+            max_width=max(1.0, self.width - x_offset - 2 * CODE_PAD_X),
             base_font=self._code_font(),
             wrap_mode=QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere,
             # The box is the fence's background — no per-character CODE tint,
@@ -385,9 +449,9 @@ class _LayoutBuilder:
         from dataclasses import replace
 
         box = QRectF(
-            0.0,
+            x_offset,
             box_top,
-            self.width,
+            self.width - x_offset,
             header_h + text_h + 2 * CODE_PAD_Y,
         )
         for index in range(frag_start, len(self.text_fragments)):
@@ -400,21 +464,23 @@ class _LayoutBuilder:
         self.y = box_top + header_h + text_h + 2 * CODE_PAD_Y
         self._finish_block()
 
-    def _layout_list(self, block: ListBlock) -> None:
-        block_index = self._block_index(block)
+    def _layout_list(self, block: ListBlock, *, x_offset: float = 0.0,
+                     item_base: int = 0, block_index: int | None = None) -> None:
+        resolved_index = self._block_index(block) if block_index is None else block_index
         for item_index, _item in enumerate(block.items):
-            segment = self._segment_for(block_index, list_item_index=item_index)
+            segment = self._segment_for(
+                resolved_index, list_item_index=item_base + item_index)
             if segment is None:
                 continue
             h = self._layout_segment(
                 segment,
-                x=LIST_INDENT,
-                max_width=max(1.0, self.width - LIST_INDENT),
+                x=x_offset + LIST_INDENT,
+                max_width=max(1.0, self.width - x_offset - LIST_INDENT),
                 base_font=self._body_font(),
             )
             self._advance(h)
 
-    def _layout_table(self, block: TableBlock) -> None:
+    def _layout_table(self, block: TableBlock, *, block_index: int | None = None) -> None:
         """Bordered N-column table with an optional bold header row.
 
         Column widths come from the widest cell per column (header cells
@@ -429,7 +495,8 @@ class _LayoutBuilder:
         all_rows.extend(block.rows)
         if not all_rows:
             return
-        block_index = self._block_index(block)
+        if block_index is None:
+            block_index = self._block_index(block)
         font = self._body_font()
         bold_font = self._bold_body_font()
         body_metrics = QFontMetrics(font)
@@ -513,7 +580,7 @@ class _LayoutBuilder:
         self.y += pix_h
         self._finish_block()
 
-    def _layout_figure(self, block: FigureBlock) -> None:
+    def _layout_figure(self, block: FigureBlock, *, block_index: int | None = None) -> None:
         center = block.side == "center"
         max_w, max_h = self._figure_target_box(block)
         pix_w, pix_h = self._place_pixmap_sized(
@@ -525,7 +592,8 @@ class _LayoutBuilder:
             center=center,
         )
         self.y += pix_h
-        segment = self._segment_for(self._block_index(block), caption=True)
+        segment = self._segment_for(
+            self._block_index(block) if block_index is None else block_index, caption=True)
         if segment is not None:
             self.y += CAPTION_SPACING
             cap_x = 0.0

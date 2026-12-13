@@ -204,7 +204,11 @@ class RichTextView(ContextMenuMixin, SurfacePanel):
         assert engine is not None  # mode="document" always hosts the engine
         self._markup = str(markdown)
         self._is_markdown = True
-        engine.set_document(self._markup)
+        # Full CommonMark+GFM via the token adapter (the help corpus keeps
+        # its own controlled parser - see `parse_help_blocks`).
+        from sli_ui_toolkit.ui.widgets.text.engine.mdit_blocks import parse_markdown_blocks
+
+        engine.set_blocks(parse_markdown_blocks(self._markup))
         self._sync_height()
 
     def setReadOnly(self, read_only: bool) -> None:  # noqa: N802
