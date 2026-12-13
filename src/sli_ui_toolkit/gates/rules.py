@@ -28,6 +28,7 @@ RULE_SILENT_SWALLOW = "silent-swallow"
 RULE_TOKEN_OWNERSHIP = "token-ownership"
 RULE_TOKEN_OWNERSHIP_DYNAMIC = "token-ownership-dynamic"
 RULE_TOKEN_OWNERSHIP_UNRESOLVED = "token-ownership-unresolved"
+RULE_PAINTER_TOKEN_RESOLVE = "painter-token-resolve"
 
 #: Path fragment -> widget family that owns the palette keys the file paints
 #: with. First match wins, so the order is the precedence: a rule that reads a
@@ -1056,6 +1057,86 @@ def check_token_ownership_unresolved(
     )
 
 
+#: Path fragments (``/``-normalised) whose painters belong to widget families that
+#: adopted `TokenOverrideMixin`: their colour reads must go through
+#: `resolve_token(widget, key)` so a host's per-instance `set_token_overrides`
+#: reaches the paint. A direct `get_color` read in these files bypasses the
+#: override map - measured 2026-12-13 on the combo field layers, which read the
+#: palette directly while `ComboBox` already carried the mixin via `Button`.
+PAINTER_TOKEN_PATHS: tuple[str, ...] = (
+    "buttons/layers/",
+    "buttons/content.py",
+    "comboboxes/_layers.py",
+    "comboboxes/_overlay.py",
+    "comboboxes/scrollable_combobox.py",
+    "atomic/custom_line_edit.py",
+    "atomic/spinbox.py",
+    "atomic/time_line_edit.py",
+    "atomic/switch.py",
+    "atomic/checkbox.py",
+    "atomic/radio.py",
+    "atomic/slider.py",
+    "atomic/_step_buttons.py",
+    "atomic/progress_bar.py",
+    "atomic/stepper.py",
+)
+
+#: Exact reads a scoped painter may still make through `get_color`: fragment ->
+#: literal token keys allowed (``None`` = a dynamic key from a spec field, not a
+#: literal). Each entry is a fallback arm whose primary read already honours the
+#: override; keep this list to those arms.
+PAINTER_TOKEN_ALLOW: dict[str, frozenset[str | None]] = {
+    # `_variant_normal`'s widget-less fallback (direct resolver calls in tests).
+    "buttons/layers/background.py": frozenset({"surface.list"}),
+    # The divider's fallback token is a spec field (`divider.fallback_token`).
+    "buttons/layers/divider.py": frozenset({None}),
+    # `_colour(token, fallback)` threads the fallback name through its caller.
+    "atomic/progress_bar.py": frozenset({None}),
+}
+
+
+def check_painter_token_resolve(
+    tree: ast.Module, source: str, path: str = "<memory>"
+) -> list[Finding]:
+    """``painter-token-resolve``: a direct palette read in an adopting painter.
+
+    Scoped painters must resolve colours through `resolve_token(widget, key)`
+    (see `helpers/token_overrides.py`): a direct `get_color` bypasses the
+    per-instance override map, so `set_token_overrides` silently does nothing
+    there. `try_get_color` probes stay legal - they are optional-token
+    fallbacks, not colour decisions.
+    """
+    normalised = path.replace("\\", "/")
+    if not any(frag in normalised for frag in PAINTER_TOKEN_PATHS):
+        return []
+    allowed: frozenset[str | None] = frozenset().union(
+        *(tokens for frag, tokens in PAINTER_TOKEN_ALLOW.items() if normalised.endswith(frag)),
+        frozenset(),
+    )
+    findings: list[Finding] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        if not isinstance(func, ast.Attribute) or func.attr != "get_color":
+            continue
+        token: str | None = None
+        if node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
+            token = node.args[0].value
+        if token in allowed:
+            continue
+        findings.append(
+            Finding(
+                RULE_PAINTER_TOKEN_RESOLVE,
+                path,
+                node.lineno,
+                "read the token through resolve_token(widget, ...) — a direct "
+                "get_color bypasses per-instance set_token_overrides in adopting painters",
+            )
+        )
+    return sorted(findings)
+
+
 #: Rule registry, in the CLI/`--rule` order.
 RULES: dict[str, Rule] = {
     RULE_TOOLKIT_QSS: check_toolkit_qss,
@@ -1067,6 +1148,7 @@ RULES: dict[str, Rule] = {
     RULE_TOKEN_OWNERSHIP: check_token_ownership,
     RULE_TOKEN_OWNERSHIP_DYNAMIC: check_token_ownership_dynamic,
     RULE_TOKEN_OWNERSHIP_UNRESOLVED: check_token_ownership_unresolved,
+    RULE_PAINTER_TOKEN_RESOLVE: check_painter_token_resolve,
 }
 
 __all__ = [
@@ -1081,14 +1163,18 @@ __all__ = [
     "RULE_TOKEN_OWNERSHIP",
     "RULE_TOKEN_OWNERSHIP_DYNAMIC",
     "RULE_TOKEN_OWNERSHIP_UNRESOLVED",
+    "RULE_PAINTER_TOKEN_RESOLVE",
     "RULE_TOOLKIT_QSS",
     "RULES",
     "Rule",
     "TABLE_PATHS",
     "TOKEN_FAMILIES",
     "TOKEN_OWNERS",
+    "PAINTER_TOKEN_ALLOW",
+    "PAINTER_TOKEN_PATHS",
     "check_double_scaled_px",
     "check_empty_stylesheet",
+    "check_painter_token_resolve",
     "check_qcolor_at_import",
     "check_raw_chrome_px",
     "check_silent_swallow",

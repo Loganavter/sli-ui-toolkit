@@ -44,6 +44,7 @@ exit codes are in `src/sli_ui_toolkit/gates/cli.py:36-84,149-213`.
 | `token-ownership` | A literal palette key from another widget family (`"dialog.text"` in an input widget) | Read the file family's own token (or a neutral one), or declare the file's family with `# token-family: <name>` |
 | `token-ownership-dynamic` | An f-string token key (`f"{prefix}.border"`) whose prefix variable is assigned a literal from another family | Point the prefix at the file's own family, or declare the file's family |
 | `token-ownership-unresolved` | An f-string token key whose prefix variable has no literal assignment in the file | Bind `prefix = "<family>.<variant>"` (or `token_prefix=`) so the family is checkable, or declare what the runtime prefix means with `# token-prefix: <expression> -> <family>` |
+| `painter-token-resolve` | A direct `get_color(...)` palette read in a painter of a `TokenOverrideMixin`-adopting family (`resolve_token` bypassed, so `set_token_overrides` silently does nothing there) | Read through `resolve_token(widget, key)`; `try_get_color` probes for optional tokens with a fallback chain stay legal |
 
 The three `token-*` rules skip **tables** as well as palette modules — see
 [Token ownership](#token-ownership).

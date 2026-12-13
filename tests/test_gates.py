@@ -285,7 +285,52 @@ def test_rule_registry_is_the_documented_set() -> None:
         "token-ownership",
         "token-ownership-dynamic",
         "token-ownership-unresolved",
+        "painter-token-resolve",
     ]
+
+
+def test_painter_token_resolve_fires_on_a_direct_palette_read_in_an_adopting_painter() -> None:
+    source = """
+def draw(ctx, tm):
+    return tm.get_color("accent")
+"""
+    findings = findings_for(
+        source, "painter-token-resolve",
+        path="src/sli_ui_toolkit/ui/widgets/buttons/layers/focus.py")
+    assert findings, "a direct get_color in an adopting painter did not fire"
+    assert all(finding.rule == "painter-token-resolve" for finding in findings)
+
+
+def test_painter_token_resolve_allows_resolve_token_and_try_probes() -> None:
+    source = """
+def draw(ctx, tm):
+    accent = resolve_token(ctx.widget, "accent")
+    optional = tm.try_get_color("input.underline")
+    return accent, optional
+"""
+    assert findings_for(
+        source, "painter-token-resolve",
+        path="src/sli_ui_toolkit/ui/widgets/buttons/layers/focus.py") == []
+
+
+def test_painter_token_resolve_ignores_paths_outside_the_adopting_families() -> None:
+    source = """
+def draw(tm):
+    return tm.get_color("timeline.text")
+"""
+    assert findings_for(
+        source, "painter-token-resolve",
+        path="src/sli_ui_toolkit/ui/widgets/composite/timeline_widget/theme.py") == []
+
+
+def test_painter_token_resolve_allows_the_documented_fallback_arms() -> None:
+    source = """
+def draw(ctx, tm):
+    return tm.get_color(divider.fallback_token)
+"""
+    assert findings_for(
+        source, "painter-token-resolve",
+        path="src/sli_ui_toolkit/ui/widgets/buttons/layers/divider.py") == []
 
 
 def test_finding_format_is_path_line_rule_message() -> None:
@@ -502,10 +547,10 @@ module = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = module
 spec.loader.exec_module(module)
 assert sorted(module.RULES) == [
-    "double-scaled-px", "empty-stylesheet", "qcolor-at-import",
-    "raw-chrome-px", "silent-swallow", "token-ownership",
-    "token-ownership-dynamic", "token-ownership-unresolved",
-    "toolkit-qss",
+    "double-scaled-px", "empty-stylesheet", "painter-token-resolve",
+    "qcolor-at-import", "raw-chrome-px", "silent-swallow",
+    "token-ownership", "token-ownership-dynamic",
+    "token-ownership-unresolved", "toolkit-qss",
 ]
 assert not [name for name in sys.modules if name.startswith("PySide6")]
 findings = module.check_source("def build(w):\\n    w.setFixedWidth(240)\\n")

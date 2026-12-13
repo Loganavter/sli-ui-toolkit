@@ -221,13 +221,23 @@ combo.clear_token_overrides("input.background")  # back to the family token
 - A key neither the widget nor the active palette defines logs once and paints
   `NEUTRAL_TOKEN_FALLBACK` (`#808080`, `src/sli_ui_toolkit/ui/widgets/helpers/token_overrides.py:49`) — never a silent black.
 - Adopted today: `Button` (`background_color` / `set_background_color` write
-  `Button.BACKGROUND_TOKEN`), `CustomLineEdit` (text, plate, placeholder,
-  selection wash, all three underline states) — and therefore `SpinBox` /
-  `TimeLineEdit`, which inherit its paint path — `CheckBox` (outline, label,
-  hover/pressed plate, checked fill, check glyph), `Switch` (track, hover wash,
-  knobs, label) and `Slider` (groove, value fill, thumb). Other families adopt the
-  mixin when they are touched; `resolve_token` also works on a widget without
-  the mixin (it simply has no overrides).
+  `Button.BACKGROUND_TOKEN`; badge, divider, focus ring, underline and text
+  content resolve per instance too) — and therefore `ComboBox` /
+  `ScrollableComboBox` (their field layers, dropdown rows resolve on the owner
+  combo), `RadioButton` and the spinbox step gutter — `CustomLineEdit` (text,
+  plate, placeholder, selection wash, all three underline states) — and
+  therefore `SpinBox` / `TimeLineEdit`, which inherit its paint path —
+  `CheckBox` (outline, label, hover/pressed plate, checked fill, check glyph),
+  `Switch` (track, hover wash, knobs, label), `Slider` (groove, value fill,
+  thumb) and `ProgressBar` (track and fill). Other families adopt the mixin
+  when they are touched; `resolve_token` also works on a widget without the
+  mixin (it simply has no overrides).
+- **Writing a widget:** an adopting family's painters MUST resolve colours
+  through `resolve_token(widget, key)` — a direct palette read
+  (`ThemeManager.get_color`) in those painters is gated
+  (`painter-token-resolve`, see [GATES.md](GATES.md)) because it silently
+  bypasses the host's per-instance overrides above. `try_get_color` probes
+  stay legitimate where the paint genuinely branches on an optional token.
 
 Wheel-scrollable widgets use the shared `wheel_requires_focus` policy. It
 defaults to `False`, so wheel interaction works on hover without clicking first.
