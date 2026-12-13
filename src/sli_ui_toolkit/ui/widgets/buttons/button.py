@@ -952,12 +952,14 @@ class Button(QWidget, WheelScrollPolicyMixin, TokenOverrideMixin, _ButtonStyleAp
         """Live per-region rects in the button's own coordinates (read-only).
 
         Hosts that lay decorations/overlays over regions (or hit-test them)
-        should not poke the private ``_region_rects``. Recomputed on demand
-        when the button has not laid out yet; empty on any surprise.
+        should not poke the private ``_region_rects``. Refreshed on every
+        read through the memo (an unchanged key costs nothing): a widget
+        resized while hidden receives no ``resizeEvent``, so refreshing only
+        an empty snapshot served the pre-resize rects indefinitely
+        (measured 2026-12-13 on pooled queue rows). Empty on any surprise.
         """
         try:
-            if not self._region_rects:
-                self._recompute_region_rects()
+            self._recompute_region_rects()
             return dict(self._region_rects)
         except Exception:
             return {}

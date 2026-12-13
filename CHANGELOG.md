@@ -25,6 +25,14 @@
   the same shape the console always had - so scrolling a long markdown body
   paints only what the viewport shows.
 
+- **Fixed:** `Button.region_rect()`/`region_rects()` and region hit-testing no
+  longer serve a stale snapshot after the button was resized while hidden.
+  Qt delivers no `resizeEvent` to a hidden widget resized through
+  `setGeometry`, so the memo refresh that ran only on an empty snapshot kept
+  answering the pre-resize layout for every region (measured 2026-12-13 on
+  pooled queue rows: the token stayed at the creation width after the window
+  resized). Reads now refresh through the memo - an unchanged key costs one
+  comparison. Regression test: `test_a_hidden_resize_is_reflected_without_a_resize_event`.
 - **Changed:** the PySide6 ceiling moves to `<6.13`, with **6.12.0 excluded**. The suite is green on 6.12.1 -
   `3173 passed / 4 skipped` in 110 s, run twice, exit 0 and no `SIGABRT`, on CPython 3.14 offscreen (measured
   2026-12-11) - and the two files the old cap blamed for the core dump (`test_combo_focus_reveal.py`,
