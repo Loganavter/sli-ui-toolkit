@@ -736,9 +736,10 @@ class PixmapContent(Content):
             # fringe pixels in the corners (visible as dirt on thumbs).
             p.setRenderHint(_QP.RenderHint.Antialiasing, True)
             clip = rounded_rect_path(QRectF(dest), radii)
-            p.setClipPath(clip)
+            # Intersect, never replace: a clip_content region's path (ContentLayer) must survive into the blit.
+            p.setClipPath(clip, Qt.ClipOperation.IntersectClip)
         else:
-            p.setClipRect(dest)
+            p.setClipRect(dest, Qt.ClipOperation.IntersectClip)
         p.drawPixmap(paint_rect, scaled)
         p.restore()
 

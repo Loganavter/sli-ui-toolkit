@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Fixed:** marquee text and pixmap content no longer replace a caller's
+  clip with their own rect clip (same class as the underline trim bug
+  above): both intersect now, so a clipped region's rounded path survives
+  into marquee copies and pixmap blits (2026-12-13).
 - **Fixed:** closing a combobox no longer shoves the page scroll. The
   navigation manager's visible-focus rule scrolled on EVERY focus change;
   a popup close restores focus with `OtherFocusReason` and the
