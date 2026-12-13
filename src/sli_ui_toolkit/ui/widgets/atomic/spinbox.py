@@ -52,6 +52,8 @@ class SpinBox(WheelScrollPolicyMixin, StepButtonsMixin, CustomLineEdit):
         underline_thickness: float | None = None,
         focused_underline_color: QColor | None = None,
         focused_underline_thickness: float | None = None,
+        underline_vertical_offset: float = 0.0,
+        underline_inset_x: float = 0.0,
         single_step: int = 1,
         show_step_buttons: bool = False,
         step_button_width: int | None = None,
@@ -64,6 +66,8 @@ class SpinBox(WheelScrollPolicyMixin, StepButtonsMixin, CustomLineEdit):
             underline_thickness=underline_thickness,
             focused_underline_color=focused_underline_color,
             focused_underline_thickness=focused_underline_thickness,
+            underline_vertical_offset=underline_vertical_offset,
+            underline_inset_x=underline_inset_x,
         )
         self.init_wheel_scroll_policy(wheel_requires_focus=wheel_requires_focus)
         self._minimum: int = 0
@@ -314,6 +318,8 @@ class DoubleSpinBox(SpinBox):
         show_step_buttons: bool = False,
         step_button_width: int | None = None,
         field_height: int = 32,
+        underline_vertical_offset: float = 0.0,
+        underline_inset_x: float = 0.0,
     ):
         # Set before super(): the base re-declares this as SpinBox's int step,
         # so the float re-assignment after it (see below) is what sticks.
@@ -327,6 +333,8 @@ class DoubleSpinBox(SpinBox):
             show_step_buttons=show_step_buttons,
             step_button_width=step_button_width,
             field_height=field_height,
+            underline_vertical_offset=underline_vertical_offset,
+            underline_inset_x=underline_inset_x,
         )
         self._single_step = max(0.0, float(single_step))  # type: ignore[assignment]  # DoubleSpinBox widens SpinBox int state to float
         self._reconcile_step()

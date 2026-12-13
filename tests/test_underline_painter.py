@@ -363,3 +363,42 @@ def test_painter_uses_try_get_color_not_get_color_for_the_family(qapp):
             image = _band_image(tm, token_prefix="input")
             assert image.pixelColor(60, 18) == _opaque(tm.get_color("button.default.bottom.edge"))
     assert all(call.args[0] != "input.underline" for call in spy.call_args_list)
+
+
+def test_inset_x_and_vertical_offset_move_the_band(qapp):
+    """The drawing gap is configurable: `inset_x` shaves both ends, `vertical_offset` lifts the band.
+
+    Both are design px (scaled once like `arc_radius`); with neither stated the band is flush at the bottom
+    edge full-width - the pixels this test starts from. A field states them through its constructor
+    (`underline_inset_x` / `underline_vertical_offset` on `CustomLineEdit`/`SpinBox`); the painter applies
+    them here directly.
+    """
+    from sli_ui_toolkit.ui.managers.ui_scale import UiScale
+
+    scale = UiScale.get_instance()
+    previous_factor = scale.factor()
+    scale.set_factor(1.0)   # the pixel rows below are design px at factor 1.0
+    tm = _theme("dark")
+    colour = QColor("#ff0000")
+    image = QImage(120, 20, QImage.Format.Format_ARGB32)
+    image.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(image)
+    try:
+        draw_bottom_underline(
+            painter,
+            QRect(0, 0, 120, 20),
+            tm,
+            UnderlineConfig(thickness=2.0, arc_radius=0.0, vertical_offset=4.0, inset_x=10.0,
+                            alpha=255, color=colour, fade=False),
+        )
+    finally:
+        painter.end()
+
+    try:
+        # QRect bottom is inclusive (19): offset 4 lifts the 2px band to rows 13-14.
+        assert image.pixelColor(60, 19).alpha() == 0, "the band still touches the bottom edge"
+        assert image.pixelColor(60, 13) == colour, "the lifted band is not where vertical_offset puts it"
+        assert image.pixelColor(5, 14).alpha() == 0, "the band still reaches the left edge despite inset_x"
+        assert image.pixelColor(15, 14) == colour, "the band does not start at the inset"
+    finally:
+        scale.set_factor(previous_factor)

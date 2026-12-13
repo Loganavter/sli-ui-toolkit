@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Added:** the field underline's drawing gap is configurable. `CustomLineEdit` (and
+  `SpinBox`/`DoubleSpinBox` through it) accept `underline_vertical_offset` (design px
+  the band floats above the bottom edge) and `underline_inset_x` (design px shaved
+  off each horizontal end), forwarded to `UnderlineConfig.vertical_offset` / the new
+  `UnderlineConfig.inset_x` in the underline painter. Both default to the flush,
+  full-width band, so existing fields paint byte-identically (2026-12-13).
 - **Added:** `RichTextView` markdown is full CommonMark+GFM now (via
   `markdown-it-py` tokens adapted into engine blocks, with the toolkit's own
   `:::figure` blocks and `{#anchor}` headings layered on top). Blockquotes,
