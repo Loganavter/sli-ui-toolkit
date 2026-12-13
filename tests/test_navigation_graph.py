@@ -77,3 +77,34 @@ def test_the_focus_scroll_does_not_re_enter(qapp, monkeypatch):
     manager._scroll_focus_into_view(None, widget)
     assert seen == [widget], f"one scroll per focus change, got {len(seen)}"
     widget.deleteLater()
+
+
+def test_the_focus_scroll_ignores_pointer_and_restore_reasons(qapp, monkeypatch):
+    """Closing a combobox restored focus (OtherFocusReason) and the page jumped by the ensure margin.
+
+    The visible-focus scroll exists for the keyboard chain (Tab/Backtab/Shortcut arrive with no direct
+    `_ensure_visible` call); a mouse click needs no help (the user clicked what they can already see) and
+    a popup's focus restore must not shove the page. The FocusIn filter records the reason before the
+    focusChanged signal fires, and the scroll gate consumes it.
+    """
+    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtGui import QFocusEvent
+    from PySide6.QtWidgets import QWidget
+
+    from sli_ui_toolkit.ui.managers import navigation_sections
+    from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
+
+    widget = QWidget()
+    seen: list = []
+    manager = NavigationManager.get_instance()
+    monkeypatch.setattr(navigation_sections, "_ensure_visible", seen.append)
+
+    for reason in (Qt.FocusReason.MouseFocusReason, Qt.FocusReason.OtherFocusReason):
+        manager.eventFilter(widget, QFocusEvent(QEvent.Type.FocusIn, reason))
+        manager._scroll_focus_into_view(None, widget)
+    assert seen == [], f"a pointer/restore focus change scrolled the page: {seen}"
+
+    manager.eventFilter(widget, QFocusEvent(QEvent.Type.FocusIn, Qt.FocusReason.TabFocusReason))
+    manager._scroll_focus_into_view(None, widget)
+    assert seen == [widget], f"a Tab focus change no longer scrolls into view: {seen}"
+    widget.deleteLater()

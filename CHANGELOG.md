@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Fixed:** closing a combobox no longer shoves the page scroll. The
+  navigation manager's visible-focus rule scrolled on EVERY focus change;
+  a popup close restores focus with `OtherFocusReason` and the
+  ensure-visible margin pushed the page. The scroll now follows only
+  keyboard-reason focus changes (Tab/Backtab/Shortcut) - pointer focus
+  needs no scroll help, and direct `_ensure_visible` nav calls are
+  unaffected (2026-12-13).
 - **Changed:** a step-gutter field's underline trim is derived from the
   gutter buttons' own rects (`_button_area_rect().left()`) instead of
   restating the width constant, so the line ends flush at the divider it
