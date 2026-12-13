@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **Fixed:** tooltips wrap at a width cap instead of painting one line
+  across the window. The bubble body is now a `Text(mode="document")`
+  (HTML by that one setting, plain lines escaped), its column capped at
+  560 design px and never wider than the host; the engine height is
+  synced after the provisional show, when the layout at the pinned
+  width is real (2026-12-13).
+- **Changed:** the toolkit's own stock-`QLabel` instances are gone: the
+  tooltip bubble, calendar weekday labels, the toast message, the
+  simple-options row label and the inspector cursor HUD are `Text`
+  now, and the title-bar app icon is an `ImageLabel`. The legacy
+  `Label(QLabel)` widget stays - it carries rich-text semantics
+  (HTML links, interaction flags) that plain `Text` does not
+  reproduce, and its retirement is tracked separately (2026-12-13).
 - **Fixed:** marquee text and pixmap content no longer replace a caller's
   clip with their own rect clip (same class as the underline trim bug
   above): both intersect now, so a clipped region's rounded path survives

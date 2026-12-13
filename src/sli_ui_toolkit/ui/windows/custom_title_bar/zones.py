@@ -14,10 +14,11 @@ from typing import Any, Literal
 
 from PySide6.QtCore import QTimer, Qt
 from PySide6.QtGui import QColor, QIcon
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QSizePolicy, QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.ui_scale import UiScale, scaled_px
+from sli_ui_toolkit.ui.widgets.atomic.image_label import ImageLabel
 from sli_ui_toolkit.ui.widgets.atomic.text_labels import (
     Label,
     LabelVariantSpec,
@@ -93,7 +94,7 @@ class _TitleBarLayoutApi:
     _trailing_host: QWidget
     _center_host: QWidget
     _title_label: Any
-    _app_icon_label: QLabel | None
+    _app_icon_label: ImageLabel | None
     _controls_handle: Any
     _left_balance: QWidget
     _balance_spacer: QWidget
@@ -154,7 +155,7 @@ class _TitleBarLayoutApi:
             return
 
         if self._app_icon_label is None:
-            label = QLabel(self._leading_host)
+            label = ImageLabel(self._leading_host)
             label.setObjectName("CustomTitleBarAppIcon")
             label.setFixedSize(
                 scaled_px(self._design_icon_slot), scaled_px(self._design_height)
@@ -204,7 +205,7 @@ class _TitleBarLayoutApi:
 
     def _clear_zone(self, zone: TitleBarZone) -> None:
         layout = self._zone_layout(zone)
-        keep: set[QLabel] = {self._title_label}
+        keep: set[QWidget] = {self._title_label}
         if zone == "leading" and self._app_icon_label is not None:
             keep.add(self._app_icon_label)
         for index in reversed(range(layout.count())):

@@ -6,7 +6,6 @@ from PySide6.QtWidgets import (
     QApplication,
     QGridLayout,
     QHBoxLayout,
-    QLabel,
     QSizePolicy,
     QStackedWidget,
     QVBoxLayout,
@@ -16,6 +15,7 @@ from PySide6.QtWidgets import (
 from sli_ui_toolkit.i18n import tr
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.widgets.buttons import Button, ButtonRow
+from sli_ui_toolkit.ui.widgets.text.text import Text
 from sli_ui_toolkit.ui.widgets.composite.calendar_widget.day_button import CalendarDayButton
 from sli_ui_toolkit.ui.widgets.composite.calendar_widget.models import (
     CalendarViewModel,
@@ -114,7 +114,7 @@ class CalendarWidget(QWidget):
         self._day_buttons: list[CalendarDayButton] = []
         self._month_buttons: list[Button] = []
         self._year_buttons: list[Button] = []
-        self._weekday_labels_widgets: list[QLabel] = []
+        self._weekday_labels_widgets: list[Text] = []
 
         self._weekday_names = weekday_labels or [
             tr("common.calendar.weekday.mon", default="Mon"),
@@ -351,12 +351,9 @@ class CalendarWidget(QWidget):
             self.update_view(self._last_vm)
 
     def _style_weekday_labels(self) -> None:
-        from sli_ui_toolkit.ui.managers.ui_font import apply_text_color, apply_ui_font
-
+        # Bold is the labels' constructor statement; the ink is re-stated per theme here.
         for lbl in self._weekday_labels_widgets:
-            lbl.setStyleSheet("")
-            apply_ui_font(lbl, bold=True)
-            apply_text_color(lbl, QColor(self._text))
+            lbl.setTextColor(QColor(self._text))
 
     def _create_day_view(self) -> QWidget:
         widget = QWidget()
@@ -365,9 +362,8 @@ class CalendarWidget(QWidget):
 
         weekday_grid = QGridLayout()
         for i, name in enumerate(self._weekday_names):
-            lbl = QLabel(name)
+            lbl = Text(name, bold=True, alignment=Qt.AlignmentFlag.AlignCenter)
             lbl.setProperty("weekday", True)
-            lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
             lbl.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
             weekday_grid.addWidget(lbl, 0, i)
             self._weekday_labels_widgets.append(lbl)

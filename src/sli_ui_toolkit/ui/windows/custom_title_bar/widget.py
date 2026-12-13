@@ -15,11 +15,12 @@ from typing import Any
 
 from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtGui import QColor, QIcon
-from PySide6.QtWidgets import QApplication, QHBoxLayout, QLabel, QSizePolicy, QWidget
+from PySide6.QtWidgets import QApplication, QHBoxLayout, QSizePolicy, QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_FONT, AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import UiScale, scaled_px
+from sli_ui_toolkit.ui.widgets.atomic.image_label import ImageLabel
 from sli_ui_toolkit.ui.widgets.buttons import Button
 from sli_ui_toolkit.ui.widgets.text import Text
 from sli_ui_toolkit.ui.windows.window_controls import WindowControlsHandle
@@ -92,7 +93,7 @@ class CustomTitleBar(
 
         self._maximize_icon = maximize_icon
         self._restore_icon = restore_icon
-        self._app_icon_label: QLabel | None = None
+        self._app_icon_label: ImageLabel | None = None
         self._target_window: QWidget | None = None
         # (signal, slot) pairs installed by attach_window — kept so a
         # re-attach (or destroy) can disconnect exactly our slots.

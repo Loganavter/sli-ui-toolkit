@@ -13,14 +13,14 @@ from typing import Any, Callable, ClassVar, Iterable
 
 from PySide6.QtCore import QRectF, Qt, QTimer
 from PySide6.QtGui import QBrush, QColor, QFontMetrics, QPainter, QPen
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.inspector.spec import InspectSpec, SpecField
-from sli_ui_toolkit.ui.managers.ui_font import apply_text_color, apply_ui_font
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_FONT, AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from sli_ui_toolkit.ui.widgets.buttons import Button
+from sli_ui_toolkit.ui.widgets.text.text import Text
 
 from .progress_bar import ToastProgressBar
 
@@ -75,8 +75,9 @@ class ToastNotification(QWidget):
         self.content_widget.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.main_layout = QVBoxLayout(self.content_widget)
 
-        self.message_label = QLabel()
-        self.message_label.setWordWrap(True)
+        self.message_label = Text(
+            "", self.content_widget, word_wrap=True, color_token="toast.text"
+        )
         self.message_label.setSizePolicy(
             QSizePolicy.Policy.Expanding,
             QSizePolicy.Policy.Preferred,
@@ -160,10 +161,9 @@ class ToastNotification(QWidget):
         self.update()
 
     def _apply_message_typography(self) -> None:
-        apply_ui_font(self.message_label)
-        apply_text_color(
-            self.message_label, self.theme_manager.get_color("toast.text")
-        )
+        # `Text` resolves its face and its `toast.text` ink itself on theme/scale changes;
+        # restating the token re-runs that resolution after this toast's own handlers.
+        self.message_label.setColorToken("toast.text")
 
     def _repolish_surface_widgets(self):
         widgets = (self, self.content_widget, self.progress_container)

@@ -6,14 +6,14 @@ single-file ``simple_options_flyout.py`` to keep the facade thin, mirroring
 from __future__ import annotations
 
 from PySide6.QtCore import QSize, Qt, Signal
-from PySide6.QtGui import QBrush, QFont, QPainter, QPen
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QWidget
+from PySide6.QtGui import QBrush, QFont, QGuiApplication, QPainter, QPen
+from PySide6.QtWidgets import QHBoxLayout, QWidget
 
-from sli_ui_toolkit.ui.managers.ui_font import rebase_family, rebase_font
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_FONT, AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import UiScale, scaled_px
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.widgets.buttons import Button
+from sli_ui_toolkit.ui.widgets.text.text import Text
 from sli_ui_toolkit.ui.widgets.buttons.layers import RippleLayer
 from sli_ui_toolkit.ui.widgets.buttons.layers._base import Layer
 from sli_ui_toolkit.ui.widgets.buttons.state import ButtonState
@@ -37,6 +37,22 @@ def _design_font(source: QFont) -> QFont:
     elif design.pointSizeF() > 0:
         design.setPointSizeF(design.pointSizeF() / factor)
     return design
+
+
+def _design_pixel_size(font: QFont) -> int | None:
+    """The design-space pixel size `Text(pixel_size=...)` takes for a design font.
+
+    Point-sized design fonts convert at the screen DPI (the same conversion
+    `set_rich_font` applies); the family stays `None` there so `Text` resolves
+    the UI family itself - the rebase the old QLabel path did by hand.
+    """
+    if font.pixelSize() > 0:
+        return font.pixelSize()
+    if font.pointSizeF() > 0:
+        screen = QGuiApplication.primaryScreen()
+        dpi = screen.logicalDotsPerInch() if screen is not None else 96.0
+        return max(1, round(font.pointSizeF() * dpi / 72.0))
+    return None
 
 
 class _RowBackgroundLayer(Layer):
@@ -108,8 +124,15 @@ class _SimpleRow(Button):
         layout = QHBoxLayout(self)
         # Accent indicator draws inside the left pad; keep pad tight to the label.
         self._apply_row_metrics()
-        self.label = QLabel(text)
-        self.label.setFont(rebase_font(item_font))
+        self.label = Text(
+            text,
+            self,
+            pixel_size=_design_pixel_size(item_font),
+            bold=item_font.bold(),
+            italic=item_font.italic(),
+            underline=item_font.underline(),
+            strike_out=item_font.strikeOut(),
+        )
         self.label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         layout.addWidget(self.label)
         try:
@@ -152,11 +175,9 @@ class _SimpleRow(Button):
         self._apply_scale()
 
     def _apply_label_style(self):
-        # Force the UI family without touching the size: the label font was
-        # already scale-resolved once (rebase_font of the design font below),
-        # so feeding it back through rebase_font would multiply the factor
-        # a second time and blow the row up ~factor^2 at high UI scale.
-        self.label.setFont(rebase_family(self.label.font()))
+        # `Text` resolves the UI family itself (no family override is ever set here), so a
+        # theme change only re-states the row's class property; size/weight come from the
+        # design-font overrides `_apply_scale` maintains.
         self.label.setProperty("class", "option-label")
 
     def _apply_row_metrics(self) -> None:
@@ -166,9 +187,14 @@ class _SimpleRow(Button):
             layout.setContentsMargins(scaled_px(8), 0, scaled_px(8), 0)
 
     def _apply_scale(self, *_args: object) -> None:
-        # Re-resolve the design font at the new factor; keeps the row's text
-        # (and its sizeHint, via the scaled label) live with the UI scale.
-        self.label.setFont(rebase_font(self._design_font))
+        # Re-state the design font as `Text` overrides at the new factor; `Text` resolves
+        # UI family + scaled size from them, keeping the row's text (and its sizeHint, via
+        # the scaled label) live with the UI scale.
+        self.label.setPixelSize(_design_pixel_size(self._design_font))
+        self.label.setBold(self._design_font.bold())
+        self.label.setItalic(self._design_font.italic())
+        self.label.setUnderline(self._design_font.underline())
+        self.label.setStrikeOut(self._design_font.strikeOut())
         # The horizontal pad is design px too, and sizeHint reads it: without
         # this re-derive the accent indicator / label inset stays at the
         # construction factor on a live scale change (the flyout is cached).

@@ -25,6 +25,11 @@ def _reset_ui_scale():
     UiScale.get_instance().set_factor(1.0)
 
 
+def _font_size(font) -> float:
+    """The resolved size in either spelling: row labels are pixel-sized now (`Text`)."""
+    return font.pixelSize() if font.pixelSize() > 0 else font.pointSizeF()
+
+
 def _make_flyout(qtbot, labels) -> SimpleOptionsFlyout:
     host = QWidget()
     qtbot.addWidget(host)
@@ -76,25 +81,25 @@ def test_set_row_height_scales_once(qtbot):
 def test_reopen_after_scale_change_resolves_fresh_font(qtbot):
     """A cached flyout must not freeze its row font at first-open size."""
     flyout = _make_flyout(qtbot, ["RGB", "SSIM"])
-    font_1 = flyout.rows()[0].label.font().pointSizeF()
+    font_1 = _font_size(flyout.rows()[0].label.font())
 
     UiScale.get_instance().set_factor(1.5)
     flyout.populate(["RGB", "SSIM"], current_index=0)
 
-    assert flyout.rows()[0].label.font().pointSizeF() == pytest.approx(
+    assert _font_size(flyout.rows()[0].label.font()) == pytest.approx(
         font_1 * 1.5, abs=0.5
     )
 
 
 def test_live_scale_change_while_open_resizes_text_and_panel(qtbot):
     flyout = _make_flyout(qtbot, ["RGB", "SSIM"])
-    font_1 = flyout.rows()[0].label.font().pointSizeF()
+    font_1 = _font_size(flyout.rows()[0].label.font())
     height_1 = flyout.height()
 
     UiScale.get_instance().set_factor(2.0)
     qtbot.wait(20)  # deferred _update_size runs after rows re-resolve
 
-    assert flyout.rows()[0].label.font().pointSizeF() == pytest.approx(
+    assert _font_size(flyout.rows()[0].label.font()) == pytest.approx(
         font_1 * 2, abs=0.5
     )
     assert flyout.height() > height_1

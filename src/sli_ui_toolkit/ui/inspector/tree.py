@@ -315,17 +315,20 @@ class _TreeHoverFilter(QObject):
         # (gated by SLI_INSPECTOR_DEBUG via _inspector_debug_enabled).
         try:
             if _inspector_debug_enabled():
-                from PySide6.QtWidgets import QLabel
+                from sli_ui_toolkit.ui.widgets.text.text import Text
 
-                self._cursor_label: QLabel | None = QLabel("", None)
+                # A debug HUD, not shipped chrome: the plate is `Text`'s own panel fill
+                # (its `surface.background` token) instead of the old stylesheet box.
+                self._cursor_label: Text | None = Text(
+                    "", None, family="monospace", pixel_size=10, color=QColor("#00ff00")
+                )
                 self._cursor_label.setWindowFlags(
                     Qt.WindowType.ToolTip | Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
                 )
                 self._cursor_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
                 self._cursor_label.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
-                self._cursor_label.setStyleSheet(
-                    "background: rgba(30,30,30,210); color: #00ff00; font: 10px monospace; padding: 3px; border: 1px solid #00ff00; border-radius: 3px;"
-                )
+                self._cursor_label.setContentsMargins(3, 3, 3, 3)
+                self._cursor_label.set_panel_fill(True)
                 self._cursor_label.hide()
             else:
                 self._cursor_label = None

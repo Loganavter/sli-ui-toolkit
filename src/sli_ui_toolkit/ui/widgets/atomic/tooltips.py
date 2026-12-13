@@ -1,19 +1,27 @@
 from __future__ import annotations
 
+import html
 import time
 
 import shiboken6
 from PySide6.QtCore import QEvent, QObject, QPoint, QRect, Qt, QTimer
-from PySide6.QtGui import QCursor, QPainter, QPen
-from PySide6.QtWidgets import QApplication, QLabel, QVBoxLayout, QWidget
+from PySide6.QtGui import QCursor, QFontMetrics, QPainter, QPen
+from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
-from sli_ui_toolkit.ui.managers.ui_font import apply_text_color, apply_ui_font
+from sli_ui_toolkit.ui.managers.ui_font import ui_font
+from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from ..helpers import draw_rounded_shadow
 
 class _TooltipBubble(QWidget):
     SHADOW_RADIUS = 8
     CONTENT_RADIUS = 5
+    #: Widest a tooltip's text column ever gets, DESIGN px. Without a cap a long paragraph
+    #: (a warning sentence, a plain-text help line) painted as ONE line across the whole
+    #: window - measured 2026-12-13: a 190-character warning stretched past the host's edge
+    #: while the bubble's own placement clamp only moved it, never shrank it. The host's
+    #: width caps it further in `_show_now`, so a narrow window keeps the bubble inside.
+    MAX_CONTENT_WIDTH_PX = 560
 
     def __init__(self, parent: QWidget):
         if parent is None:
@@ -29,17 +37,61 @@ class _TooltipBubble(QWidget):
             self.SHADOW_RADIUS,
         )
         layout.setSpacing(0)
-        self.label = QLabel(self)
+        # Local import: `text.text` imports `atomic.label_context_menu`, and this module is
+        # loaded through the atomic package - a module-level import would cycle through it.
+        # HTML is the one setting (`mode="document"` + `set_html`): the same body `RichTextView`
+        # paints, so rich tooltip documents and plain lines share one text surface.
+        from sli_ui_toolkit.ui.widgets.text.text import Text
+
+        self.label = Text(
+            mode="document", parent=self, word_wrap=True, color_token="tooltip.text"
+        )
         self.label.setObjectName("TooltipContentWidget")
         self.label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        self.label.setContentsMargins(4, 4, 4, 4)
-        self.label.setStyleSheet("")
+        engine = self.label.canvas()
+        if engine is not None:
+            engine.set_doc_inset((4, 4, 4, 4))
+        self.label.set_rich_font(ui_font())
         layout.addWidget(self.label)
         self.hide()
 
-    def set_text(self, text: str):
-        self.label.setText(text)
-        self.label.adjustSize()
+    def set_text(self, text: str, max_content_width: int | None = None) -> int:
+        """Set the body (HTML when it looks like HTML, plain otherwise) and pin its width.
+
+        Returns the chosen content width. The height is NOT settled here: the document engine
+        only lays out at its true width once the bubble is shown at that width, so `_show_now`
+        calls `sync_height` after the provisional show (probed: a hidden relayout measures
+        against the stale zero width and reports several times the real height).
+        """
+        limit = scaled_px(self.MAX_CONTENT_WIDTH_PX)
+        if max_content_width is not None and max_content_width > 0:
+            limit = min(limit, int(max_content_width))
+        self.label.set_rich_font(ui_font())
+        body = str(text)
+        # The same HTML sniff `RichTextView.setText` applies (the rule the old QLabel applied):
+        # markup goes to the rich path, a plain line is escaped with newlines as `<br>`.
+        markup = body if body.lstrip().startswith("<") else html.escape(body).replace("\n", "<br>")
+        self.label.set_html(markup)
+        metrics = QFontMetrics(ui_font())
+        flat = self.label.text()
+        natural = max(
+            (metrics.horizontalAdvance(line) for line in flat.split("\n")), default=0
+        ) + 8  # the doc inset on both sides
+        target = min(natural, limit) if limit > 0 else natural
+        target = max(1, int(target))
+        self.label.setFixedWidth(target)
+        self.adjustSize()
+        return target
+
+    def sync_height(self) -> None:
+        """Take the engine's laid-out height at the pinned width (the `_sync_height` pattern)."""
+        engine = self.label.canvas()
+        if engine is None:
+            return
+        engine.resize(max(1, self.label.width()), max(1, engine.height()))
+        height = engine.minimumHeight()
+        if height > 0:
+            self.label.setFixedHeight(height)
         self.adjustSize()
 
     def paintEvent(self, event):
@@ -367,9 +419,9 @@ class PathTooltip(QObject):
             self._label = None
             return
         label = self._label.label
-        label.setStyleSheet("")
-        apply_ui_font(label)
-        apply_text_color(label, self.theme_manager.get_color("tooltip.text"))
+        # The body's face is the UI font; its ink is the `tooltip.text` color token the
+        # `Text` was built with (the engine recolors on theme change itself).
+        label.set_rich_font(ui_font())
         label.update()
         self._label.update()
 
@@ -384,22 +436,35 @@ class PathTooltip(QObject):
             return
 
         label = self._ensure_label(host)
-        label.set_text(text)
 
         # The bubble's rect carries a SHADOW_RADIUS margin on every side, so placing the RECT at the offset put the
         # VISIBLE plate a shadow-width further out: the cursor gap read as 28 px instead of the stated 20 (the margin is
         # transparent, only the plate is seen). Place the plate, not the rect.
         inset = int(getattr(label, "SHADOW_RADIUS", 0) or 0)
-        local_pos = host.mapFromGlobal(pos) + QPoint(0, 20) - QPoint(inset, inset)
-        rect = QRect(local_pos, label.size())
         bounds = host.rect().adjusted(8, 8, -8, -8)
-        if bounds.width() > 0 and bounds.height() > 0:
-            x = max(bounds.left(), min(rect.x(), bounds.right() - rect.width() + 1))
-            y = max(bounds.top(), min(rect.y(), bounds.bottom() - rect.height() + 1))
-            rect.moveTo(x, y)
+        # The text column may not take more than the host gives it: the design cap alone would
+        # still overflow a narrow window, and the placement clamp below only MOVES a too-wide
+        # bubble (its right edge then leaves the window).
+        available = bounds.width() - 2 * inset if bounds.width() > 0 else None
+        label.set_text(text, available)
 
-        label.setGeometry(rect)
+        local_pos = host.mapFromGlobal(pos) + QPoint(0, 20) - QPoint(inset, inset)
+
+        def _placed_rect() -> QRect:
+            placed = QRect(local_pos, label.size())
+            if bounds.width() > 0 and bounds.height() > 0:
+                x = max(bounds.left(), min(placed.x(), bounds.right() - placed.width() + 1))
+                y = max(bounds.top(), min(placed.y(), bounds.bottom() - placed.height() + 1))
+                placed.moveTo(x, y)
+            return placed
+
+        # Provisional show at the pinned width: the document engine only lays out at its true
+        # width once visible there, and `sync_height` then reads its real height. Both geometry
+        # passes run synchronously before any paint is delivered, so this never flashes tall.
+        label.setGeometry(_placed_rect())
         label.show()
+        label.sync_height()
+        label.setGeometry(_placed_rect())
         label.raise_()
         # A show supersedes any close still pending from a Leave: cancel it so
         # the hand-over bubble is not hidden under us.

@@ -2,7 +2,7 @@ import os
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor, QIcon, QPainter
-from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QDialog, QHBoxLayout, QVBoxLayout, QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.layout_settle import settle_layout
@@ -188,7 +188,9 @@ def _update_group_sizes(dialog: QDialog):
                 content_width = child.sizeHint().width()
                 min_width = content_width + 30
 
-                for title_child in parent_group.findChildren(QLabel):
+                # Group titles are `Text` now; matching by name keeps this working for
+                # a stock QLabel a foreign dialog may still carry under the same name.
+                for title_child in parent_group.findChildren(QWidget):
                     if title_child.objectName() == "StyledGroupTitle":
                         title_width = title_child.width() + 40
                         min_width = max(min_width, title_width)

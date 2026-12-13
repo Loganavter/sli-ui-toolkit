@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Callable, TypeAlias
 
 from PySide6.QtCore import QPoint
 from PySide6.QtGui import QGuiApplication
-from PySide6.QtWidgets import QLabel
+from PySide6.QtWidgets import QWidget
 
 if TYPE_CHECKING:
     from sli_ui_toolkit.ui.widgets.composite.context_menu.models import (
@@ -27,7 +27,7 @@ logger = logging.getLogger(__name__)
 
 TriggeredCallback: TypeAlias = Callable[[str, object], None]
 LabelMenuBuilder: TypeAlias = Callable[
-    [QLabel], "tuple[tuple[ContextMenuEntry, ...], TriggeredCallback]"
+    [QWidget], "tuple[tuple[ContextMenuEntry, ...], TriggeredCallback]"
 ]
 
 COPY_ACTION_ID = "label.copy"
@@ -65,7 +65,7 @@ def _surface_select_all(surface) -> None:
 
 
 def build_label_menu(
-    label: QLabel,
+    label: QWidget,
 ) -> tuple[tuple[ContextMenuEntry, ...], TriggeredCallback]:
     """Build the default Copy / Select-all entries for ``label``.
 
@@ -118,7 +118,7 @@ def get_label_menu_builder() -> LabelMenuBuilder:
     return _builder
 
 
-def open_label_context_menu(label: QLabel, global_pos: QPoint) -> None:
+def open_label_context_menu(label: QWidget, global_pos: QPoint) -> None:
     """Pop the toolkit context menu for ``label`` at ``global_pos``.
 
     Fail-open: any failure to build or show the menu is logged and
