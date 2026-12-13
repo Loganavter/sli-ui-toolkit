@@ -216,8 +216,15 @@ class _CanvasPaintApi:
             and bool(getattr(self, "_caret_on", True))
         ):
             from .layout.caret import caret_rect
+            from .layout.hit_test import hit_test_link
 
             rect = caret_rect(self._document_layout, offset)
+            # No caret on a link: the pointer there is a hand, the click
+            # opens the href - a blinking text cursor inside a link span
+            # promises editing that read-only document mode never offers
+            # (browser rule; reported 2026-12-13 on the home changelog).
+            if rect is not None and hit_test_link(self._document_layout, rect.center()):
+                rect = None
             caret_colour = ThemeManager.get_instance().try_get_color("dialog.text")
             if caret_colour is None or not caret_colour.isValid():
                 caret_colour = ThemeManager.get_instance().try_get_color("WindowText")
