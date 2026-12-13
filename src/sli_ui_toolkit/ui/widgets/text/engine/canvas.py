@@ -23,6 +23,7 @@ from PySide6.QtGui import QColor, QFont, QFontDatabase, QFontMetrics, QKeySequen
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
 import logging
+import os
 import time
 import traceback
 
@@ -62,6 +63,21 @@ def _textview_debug(message: str, *args) -> None:
     """Env-gated TextCanvas trace line (already carries its ``[textview]`` prefix)."""
     if _textview_debug_enabled():
         _canvas_logger.debug(message, *args)
+
+
+def _trace_click(line: str) -> None:
+    """Click trace to a file next to the app.
+
+    Hosts do not route the toolkit logger into their log file (RVE's own
+    log is a separate ``log()``), so a logger warning here simply vanishes;
+    the file next to the fault-stack dumps is where a reader actually
+    looks. Gated by the same env as the paint trace.
+    """
+    try:
+        with open(os.path.join(os.getcwd(), "text-trace.log"), "a", encoding="utf-8") as fh:
+            fh.write(line + "\n")
+    except OSError:
+        pass
 
 
 _update_counter = 0
@@ -507,9 +523,9 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
             self._doc_offset_at(event), event.position().toPoint()
         )
         if _textview_debug_enabled():
-            _canvas_logger.warning(
-                "document press offset=%s point=%s",
-                self._doc_selection.press_offset, event.position().toPoint())
+            _trace_click(
+                f"document press offset={self._doc_selection.press_offset} "
+                f"point={event.position().toPoint()}")
         # Remembered for the release: a link activates when press and release
         # land on the same href, however far apart the pointer wandered
         # between them (a real click jitters past the selection drag
@@ -561,9 +577,10 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
     def _document_mouse_release(self, event) -> None:
         sel = self._doc_selection
         if _textview_debug_enabled():
-            _canvas_logger.warning(
-                "document release dragged=%s point=%s press_href=%s",
-                sel.dragged, event.position().toPoint(), getattr(self, "_doc_press_href", None))
+            _trace_click(
+                f"document release dragged={sel.dragged} point={event.position().toPoint()} "
+                f"press_href={getattr(self, '_doc_press_href', None)} "
+                f"caret={self._doc_selection.caret()}")
         if self._document_layout is None:
             sel.end_gesture()
             return
