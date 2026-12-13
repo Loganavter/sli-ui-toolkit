@@ -712,20 +712,36 @@ def install_translator(
             alive.append(obj)
         covered[:] = alive
 
-    def _late_cover(*_args: Any) -> None:
-        """Register + first-retranslate the subtree once construction settles.
+    def _late_cover(children: Any = None) -> None:
+        """Register + first-retranslate the added subtree once construction settles.
 
         ``QEvent.ChildAdded`` fires inside ``QWidget.__init__`` (via
         ``setParent``) while ``shiboken6`` still reports the child as a bare
         ``QWidget`` wrapper (its Python subclass is not bound yet) and its ctor
-        kwargs/keys are not assigned. Deferring one loop turn fixes both, so we
-        re-walk from *root* (findChildren then returns correctly-typed
-        wrappers) instead of trusting ``event.child()``.
+        kwargs/keys are not assigned. Deferring one loop turn fixes the timing,
+        but the wrapper captured in the event stays the bare one, so the walk
+        runs from each child's *parent* - ``findChildren`` there returns
+        correctly-typed wrappers for the whole added subtree. Walking the
+        whole tree per ChildAdded (overlay popups appear/disappear on every
+        scroll) saturated the GUI thread between frames - measured 2026-12-13:
+        9 of 10 stack samples taken mid-scroll sat in this walk. A child
+        already gone by the deferred turn needs no cover at all.
         """
         if not _object_alive(root):
             return
         try:
-            _walk(root)
+            pending = [c for c in (children or []) if _object_alive(c)]
+            if pending:
+                walked_parents: list[Any] = []
+                for child in pending:
+                    parent = child.parent()
+                    target = parent if parent is not None and _object_alive(parent) else child
+                    if any(target is walked for walked in walked_parents):
+                        continue
+                    walked_parents.append(target)
+                    _walk(target)
+            elif not children:
+                _walk(root)
         except (RuntimeError, SystemError):
             return
         _fan(get_current_language())
@@ -736,12 +752,15 @@ def install_translator(
     #: full `_fan` for EVERY one of them - O(N^2), measured as a 3.2 s black
     #: window at startup (RVE, 2026-12-07). Coalescing keeps the correction (the
     #: wrapper is bound and ctor kwargs are assigned by the time the turn runs)
-    #: and walks the tree once per turn; a child added after that walk schedules
-    #: the next turn by itself.
+    #: and walks each added subtree once per turn; a child added after that
+    #: walk schedules the next turn by itself.
     late_pending = False
+    late_children: list[Any] = []
 
-    def _schedule_late_cover() -> None:
+    def _schedule_late_cover(child: Any = None) -> None:
         nonlocal late_pending
+        if child is not None:
+            late_children.append(child)
         if late_pending:
             return
         late_pending = True
@@ -749,14 +768,18 @@ def install_translator(
         def _run() -> None:
             nonlocal late_pending
             late_pending = False
-            _late_cover()
+            pending, late_children[:] = list(late_children), []
+            _late_cover(pending)
 
         QTimer.singleShot(0, _run)
 
     class _ChildAddedFilter(QObject):
         def eventFilter(self, obj, event):  # noqa: N802 - Qt API
             if event.type() == QEvent.Type.ChildAdded:
-                _schedule_late_cover()
+                try:
+                    _schedule_late_cover(event.child())
+                except (RuntimeError, SystemError):
+                    _schedule_late_cover()
             return False
 
     # Keep the filter alive for the lifetime of ``root`` and install it there.
