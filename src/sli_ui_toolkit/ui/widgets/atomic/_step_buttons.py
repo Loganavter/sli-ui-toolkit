@@ -239,18 +239,23 @@ class StepButtonsMixin(_StepMixinBase):
         self.update()
 
     def _underline_trim_right(self) -> int:
-        """The field's line stops short of the gutter — its width plus a small air gap, both layouts.
+        """The field's line stops short of the gutter — derived from the buttons' own rects, plus a small gap.
 
-        ``_step_gutter_width()`` is the same number the text margins and the
-        button rects use; the extra ``STEP_UNDERLINE_GAP`` keeps the line from
-        running into the gutter's divider (reported 2026-12-13 on a spinbox
-        row: the underline touched the arrow column). A disabled field's
-        dimmer line trims the same way; no gutter, no trim.
+        The trim is measured from ``_button_area_rect().left()`` rather than
+        restating ``_step_gutter_width()``: whatever width the buttons are
+        actually laid out at (a host's ``step_button_width``, a future scale
+        rule), the line ends at that same edge, with ``STEP_UNDERLINE_GAP``
+        of air before it (reported 2026-12-13: the line touched the arrow
+        column's divider). A disabled field's dimmer line trims the same
+        way; no gutter, no trim.
         """
-        gutter = self._step_gutter_width()
-        if gutter <= 0:
+        if self._step_gutter_width() <= 0:
             return 0
-        return gutter + scaled_px(self.STEP_UNDERLINE_GAP)
+        try:
+            span = max(0, self.width() - int(self._button_area_rect().left()))
+        except Exception:  # pragma: no cover - a host whose rects need a laid-out widget
+            span = self._step_gutter_width()
+        return span + scaled_px(self.STEP_UNDERLINE_GAP)
 
     def _underline_active(self) -> bool:
         """Active = keyboard focus OR a step press lighting the field.

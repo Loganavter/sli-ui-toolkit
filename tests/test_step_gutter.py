@@ -102,7 +102,7 @@ def test_the_underline_stops_at_the_gutter_edge(qapp, light_theme, cls, layout_n
     gap = scaled_px(field.STEP_UNDERLINE_GAP)
     assert field._step_gutter_width() > 0, f"{layout_name}: the gutter must be visible for this test"
     bottom_rows = range(FIELD_H - 3, FIELD_H)
-    assert field._underline_trim_right() == field._step_gutter_width() + gap
+    assert field._underline_trim_right() == FIELD_W - field._button_area_rect().left() + gap
 
     # Enabled, unfocused: the family's plain underline token.
     plain = light_theme.try_get_color("input.underline").name()
