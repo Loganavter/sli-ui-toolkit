@@ -122,9 +122,14 @@ def build_text_layout(
                 if code_bg is not None and code_bg.isValid():
                     fmt.setBackground(code_bg)
         if style.href:
-            accent = theme.try_get_color("accent")
-            if accent is not None and accent.isValid():
-                fmt.setForeground(accent)
+            # Links take the theme's link colour, not the accent: in the dark
+            # theme the accent is the text colour itself, which made links
+            # indistinguishable from the body around them.
+            link_colour = theme.try_get_color("link")
+            if link_colour is None or not link_colour.isValid():
+                link_colour = theme.try_get_color("accent")
+            if link_colour is not None and link_colour.isValid():
+                fmt.setForeground(link_colour)
             fmt.setUnderlineStyle(QTextCharFormat.UnderlineStyle.NoUnderline)
             link_ranges.append((i, j, style.href))
         fr = QTextLayout.FormatRange()
