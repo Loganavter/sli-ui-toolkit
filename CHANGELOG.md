@@ -2,9 +2,10 @@
 
 ## Unreleased
 
-- **Changed:** a step-gutter field's underline now stops a small air gap
-  (`STEP_UNDERLINE_GAP`, 4 design px) short of the gutter instead of ending
-  exactly at its divider (2026-12-13). The painter's per-segment clip now
+- **Changed:** a step-gutter field's underline trim is derived from the
+  gutter buttons' own rects (`_button_area_rect().left()`) instead of
+  restating the width constant, so the line ends flush at the divider it
+  stops at (2026-12-13). The painter's per-segment clip now
   INTERSECTS the caller's clip instead of replacing it, so the field's
   gutter trim actually engages (before, a segment clip replaced it and the
   band ran the full width under the arrows; the gutter's own wash merely

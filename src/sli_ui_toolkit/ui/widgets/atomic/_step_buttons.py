@@ -45,7 +45,6 @@ from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
-from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from sli_ui_toolkit.ui.widgets.buttons import Button
 from sli_ui_toolkit.ui.widgets.buttons.context import DrawContext
 from sli_ui_toolkit.ui.widgets.buttons.layers import ContentLayer, RippleLayer
@@ -101,9 +100,6 @@ class StepButtonsMixin(_StepMixinBase):
     STEP_BUTTON_WIDTH = 22
     STEP_BUTTON_GAP = 0
     STEP_BUTTON_OVERLAP = 1
-    #: Air (design px) kept between the field underline's clipped end and the gutter's left edge, so the
-    #: line stops visibly short of the arrows instead of running into their divider.
-    STEP_UNDERLINE_GAP = 4
     STEP_ARROW_SIZE = 22
     #: "horizontal" = ▲/▼ side by side (the width is ``2 × STEP_BUTTON_WIDTH``);
     #: "vertical" = ▲ above ▼ in one ``STEP_BUTTON_WIDTH`` wide column.
@@ -244,18 +240,16 @@ class StepButtonsMixin(_StepMixinBase):
         The trim is measured from ``_button_area_rect().left()`` rather than
         restating ``_step_gutter_width()``: whatever width the buttons are
         actually laid out at (a host's ``step_button_width``, a future scale
-        rule), the line ends at that same edge, with ``STEP_UNDERLINE_GAP``
-        of air before it (reported 2026-12-13: the line touched the arrow
-        column's divider). A disabled field's dimmer line trims the same
-        way; no gutter, no trim.
+        rule), the line ends at that same edge - flush against the divider,
+        neither under the arrows nor short of them. A disabled field's
+        dimmer line trims the same way; no gutter, no trim.
         """
         if self._step_gutter_width() <= 0:
             return 0
         try:
-            span = max(0, self.width() - int(self._button_area_rect().left()))
+            return max(0, self.width() - int(self._button_area_rect().left()))
         except Exception:  # pragma: no cover - a host whose rects need a laid-out widget
-            span = self._step_gutter_width()
-        return span + scaled_px(self.STEP_UNDERLINE_GAP)
+            return self._step_gutter_width()
 
     def _underline_active(self) -> bool:
         """Active = keyboard focus OR a step press lighting the field.

@@ -30,7 +30,6 @@ from PySide6.QtWidgets import QApplication, QPushButton, QVBoxLayout, QWidget
 
 from sli_ui_toolkit import FLUENT_DARK, FLUENT_LIGHT
 from sli_ui_toolkit.ui.managers.nav_rows import accepts_keyboard_focus
-from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from sli_ui_toolkit.ui.managers.navigation_sections import AutoNavigationSection
 from sli_ui_toolkit.ui.managers.theme_manager import ThemeManager
 from sli_ui_toolkit.widgets import SpinBox, Stepper
@@ -99,10 +98,9 @@ def test_the_underline_stops_at_the_gutter_edge(qapp, light_theme, cls, layout_n
     """
     field = _field(cls)
     gutter_left = FIELD_W - field._step_gutter_width()
-    gap = scaled_px(field.STEP_UNDERLINE_GAP)
     assert field._step_gutter_width() > 0, f"{layout_name}: the gutter must be visible for this test"
     bottom_rows = range(FIELD_H - 3, FIELD_H)
-    assert field._underline_trim_right() == FIELD_W - field._button_area_rect().left() + gap
+    assert field._underline_trim_right() == FIELD_W - field._button_area_rect().left()
 
     # Enabled, unfocused: the family's plain underline token.
     plain = light_theme.try_get_color("input.underline").name()
@@ -110,8 +108,7 @@ def test_the_underline_stops_at_the_gutter_edge(qapp, light_theme, cls, layout_n
     end = _line_end_x(image, plain, rows=bottom_rows)
     assert end is not None, "no underline painted at all"
     assert end <= gutter_left - 1, f"the underline runs {(gutter_left - end)} px into the {layout_name} gutter"
-    assert end < gutter_left - 1, "the underline touches the gutter divider - no air gap before the arrows"
-    assert end >= gutter_left - gap - 3, f"the underline stops {gutter_left - end} px short of the gutter"
+    assert end >= gutter_left - 3, f"the underline stops {gutter_left - end} px short of the gutter"
     # Nothing of the line colour is left under the gutter.
     assert all(x < gutter_left for (x, _y) in _pixels_of_colour(image, plain))
 
@@ -123,7 +120,7 @@ def test_the_underline_stops_at_the_gutter_edge(qapp, light_theme, cls, layout_n
     disabled_end = _line_end_x(disabled_image, dim, rows=bottom_rows)
     assert disabled_end is not None, "no disabled underline painted"
     assert disabled_end <= gutter_left - 1, "the disabled underline still runs under the gutter"
-    assert disabled_end >= gutter_left - gap - 3, "the disabled underline is cut short of the gutter"
+    assert disabled_end >= gutter_left - 3, "the disabled underline is cut short of the gutter"
     assert all(x < gutter_left for (x, _y) in _pixels_of_colour(disabled_image, dim))
 
     # The widget itself was not shrunk: its left edge is untouched.
