@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -9,6 +11,22 @@ from typing import Any
 from PySide6.QtCore import QEvent, QObject, QTimer, Signal
 
 logger = logging.getLogger(__name__)
+
+#: Trace switch for the late-cover walks (`SLI_I18N_TRACE=1`): one warning line
+#: per deferred cover with walk/fan durations. Measured on a live RVE window
+#: (2026-12-13): 9 of 10 stack samples taken mid-scroll sat in this walk, and
+#: the process burned ~98% of a core at rest - this line is how the frequency
+#: and cost are read back without a profiler. Off by default (the check is one
+#: env lookup per cover, cached below).
+_I18N_TRACE: bool | None = None
+_late_cover_counter = [0]
+
+
+def _i18n_trace_enabled() -> bool:
+    global _I18N_TRACE
+    if _I18N_TRACE is None:
+        _I18N_TRACE = os.environ.get("SLI_I18N_TRACE", "") == "1"
+    return _I18N_TRACE
 
 I18N_STATE_DOC = "docs/user/API_CATALOG.md#i18n--configuration"
 
@@ -729,6 +747,10 @@ def install_translator(
         """
         if not _object_alive(root):
             return
+        _late_cover_counter[0] += 1
+        trace = _i18n_trace_enabled()
+        walked = 0
+        t_walk = time.perf_counter()
         try:
             pending = [c for c in (children or []) if _object_alive(c)]
             if pending:
@@ -739,12 +761,26 @@ def install_translator(
                     if any(target is walked for walked in walked_parents):
                         continue
                     walked_parents.append(target)
+                    # Count what the walk will touch, for the trace line.
+                    try:
+                        walked += 1 + len(target.findChildren(QObject))
+                    except (RuntimeError, SystemError):
+                        walked += 1
                     _walk(target)
             elif not children:
                 _walk(root)
+                walked = -1          # the full-tree fallback
         except (RuntimeError, SystemError):
             return
+        walk_ms = (time.perf_counter() - t_walk) * 1000.0
+        t_fan = time.perf_counter()
         _fan(get_current_language())
+        if trace:
+            logger.warning(
+                "i18n late_cover #%d children=%d targets~%d walk=%.2fms fan=%.2fms covered=%d",
+                _late_cover_counter[0], len(children or ()), walked,
+                walk_ms, (time.perf_counter() - t_fan) * 1000.0, len(covered),
+            )
 
     #: One late cover per event-loop turn, not one per ChildAdded. The window
     #: builds thousands of widgets, every ChildAdded queued its own zero-timer,
