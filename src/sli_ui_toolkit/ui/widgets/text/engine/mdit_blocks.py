@@ -54,7 +54,34 @@ def _parse_attrs(raw: str | None) -> dict[str, str]:
     return {m.group("key"): m.group("val") for m in _ATTR_RE.finditer(raw)}
 
 
+def _ensure_vendored() -> None:
+    """Register the vendored packages under their real import names.
+
+    The vendored tree imports itself absolutely (``from markdown_it...``),
+    so it only resolves when it IS the ``markdown_it`` package - register
+    both vendored packages under those names before importing, and they
+    stay self-contained wherever the toolkit src tree sits on sys.path.
+    """
+    import importlib.util
+    import sys
+
+    for name in ("mdurl", "markdown_it"):
+        if name in sys.modules:
+            continue
+        full = f"sli_ui_toolkit._vendor.{name}"
+        spec = importlib.util.find_spec(full)
+        if spec is None or spec.loader is None:
+            continue
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        sys.modules[full] = module
+        spec.loader.exec_module(module)
+
+
 def _make_parser():
+    # Vendored (MIT) - see _vendor/README.md: hosts import the toolkit from
+    # a sibling checkout, so its parser must travel with it.
+    _ensure_vendored()
     from markdown_it import MarkdownIt
 
     md = MarkdownIt("commonmark")

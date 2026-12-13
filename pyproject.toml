@@ -42,10 +42,10 @@ dependencies = [
     # every supported Python version, not just the newest.
     "PySide6-Essentials>=6.6,!=6.12.0,<6.13",
     "markdown>=3.4",
-    # CommonMark+GFM token stream for the document engine's markdown path
-    # (mdit_blocks); the controlled parser below remains the fallback when
-    # it is absent.
-    "markdown-it-py>=4.1",
+    # NOTE: markdown-it-py is VENDORED under sli_ui_toolkit/_vendor
+    # (see its README) - hosts import this toolkit from a sibling src
+    # checkout, so the parser travels with the code instead of being
+    # installed into environments this repository does not own.
 ]
 license = "MIT"
 license-files = ["LICENSE"]
