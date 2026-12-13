@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QEvent, QObject, QTimer, Signal
+from PySide6.QtWidgets import QWidget
 
 logger = logging.getLogger(__name__)
 
@@ -694,27 +695,65 @@ def install_translator(
     def _covered(obj: Any) -> bool:
         return any(existing is obj for existing in covered)
 
-    def _cover(obj: Any) -> None:
+    def _cover(obj: Any) -> bool:
+        """Watch + first-translate *obj*; True when it newly joined `covered`."""
         if obj is None or not _object_alive(obj):
-            return
+            return False
         _watch(obj)
         if callable(getattr(obj, "set_translator", None)):
             try:
                 _apply_widget_translator(obj, tr_func, defer_when_hidden=defer_when_hidden)
             except (RuntimeError, SystemError):
-                return
+                return False
         if not _widget_implements_protocol(obj) or _covered(obj):
-            return
+            return False
         covered.append(obj)
+        return True
 
-    def _walk(obj: Any) -> None:
-        _cover(obj)
+    def _walk(obj: Any) -> tuple[list[Any], int]:
+        """Cover *obj*'s subtree; (newly covered, objects visited)."""
+        newly: list[Any] = []
+        visited = 1
+        if _cover(obj):
+            newly.append(obj)
         try:
             children = obj.findChildren(QObject)
         except (RuntimeError, SystemError):
-            return
+            return newly, visited
         for child in children:
-            _cover(child)
+            visited += 1
+            if _cover(child):
+                newly.append(child)
+        return newly, visited
+
+    def _bound_child(child: Any) -> Any:
+        """The bound wrapper for *child*.
+
+        ``event.child()`` captured during construction stays the bare
+        ``QWidget`` wrapper forever: its Python subclass is bound to a
+        DIFFERENT wrapper object for the same C++ widget, and wrapper
+        equality does not bridge them (measured 2026-12-13). The C++ pointer
+        is the identity both wrappers share; the bound twin is among the
+        parent's direct children - a short list, not a subtree.
+        """
+        if type(child) is not QWidget:
+            return child
+        parent = child.parent()
+        if parent is None:
+            return child
+        try:
+            import shiboken6
+
+            pointer = shiboken6.getCppPointer(child)
+        except Exception:
+            return child
+        for candidate in parent.children():
+            try:
+                if shiboken6.getCppPointer(candidate) == pointer:
+                    return candidate
+            except Exception:
+                continue
+        return child
 
     def _fan(lang: str) -> None:
         alive: list[Any] = []
@@ -737,44 +776,46 @@ def install_translator(
         ``setParent``) while ``shiboken6`` still reports the child as a bare
         ``QWidget`` wrapper (its Python subclass is not bound yet) and its ctor
         kwargs/keys are not assigned. Deferring one loop turn fixes the timing,
-        but the wrapper captured in the event stays the bare one, so the walk
-        runs from each child's *parent* - ``findChildren`` there returns
-        correctly-typed wrappers for the whole added subtree. Walking the
-        whole tree per ChildAdded (overlay popups appear/disappear on every
-        scroll) saturated the GUI thread between frames - measured 2026-12-13:
-        9 of 10 stack samples taken mid-scroll sat in this walk. A child
-        already gone by the deferred turn needs no cover at all.
+        but the wrapper captured in the event stays the bare one, so each child
+        is resolved to its bound twin (``_bound_child``) and only ITS subtree
+        is walked. Walking any larger scope per ChildAdded (overlay popups
+        appear/disappear on every scroll) saturated the GUI thread between
+        frames - measured 2026-12-13: 9 of 10 stack samples taken mid-scroll
+        sat in this walk, at ~28 ms of walk+fan per cover. A child already
+        gone by the deferred turn needs no cover at all. The fan-out after
+        the walk re-translates only the newly covered (the rest already sit
+        on the current language from their own cover); a language change
+        still fans out to all of `covered` through the bus subscription.
         """
         if not _object_alive(root):
             return
         _late_cover_counter[0] += 1
         trace = _i18n_trace_enabled()
         walked = 0
+        newly: list[Any] = []
         t_walk = time.perf_counter()
         try:
             pending = [c for c in (children or []) if _object_alive(c)]
             if pending:
-                walked_parents: list[Any] = []
+                bounds: list[Any] = []
                 for child in pending:
-                    parent = child.parent()
-                    target = parent if parent is not None and _object_alive(parent) else child
-                    if any(target is walked for walked in walked_parents):
+                    bound = _bound_child(child)
+                    if any(bound is seen for seen in bounds):
                         continue
-                    walked_parents.append(target)
-                    # Count what the walk will touch, for the trace line.
-                    try:
-                        walked += 1 + len(target.findChildren(QObject))
-                    except (RuntimeError, SystemError):
-                        walked += 1
-                    _walk(target)
+                    bounds.append(bound)
+                    fresh, visited = _walk(bound)
+                    newly.extend(fresh)
+                    walked += visited
             elif not children:
-                _walk(root)
-                walked = -1          # the full-tree fallback
+                newly, visited = _walk(root)
+                walked = visited
         except (RuntimeError, SystemError):
             return
         walk_ms = (time.perf_counter() - t_walk) * 1000.0
         t_fan = time.perf_counter()
-        _fan(get_current_language())
+        lang = get_current_language()
+        for obj in newly:
+            _retranslate_widget(obj, lang)
         if trace:
             # To a file next to the app, not the logging tree: hosts do not
             # configure the toolkit logger into their log file, and a warning
