@@ -506,6 +506,10 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
         self._doc_selection.press(
             self._doc_offset_at(event), event.position().toPoint()
         )
+        if _textview_debug_enabled():
+            _canvas_logger.warning(
+                "document press offset=%s point=%s",
+                self._doc_selection.press_offset, event.position().toPoint())
         # Remembered for the release: a link activates when press and release
         # land on the same href, however far apart the pointer wandered
         # between them (a real click jitters past the selection drag
@@ -556,6 +560,10 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
 
     def _document_mouse_release(self, event) -> None:
         sel = self._doc_selection
+        if _textview_debug_enabled():
+            _canvas_logger.warning(
+                "document release dragged=%s point=%s press_href=%s",
+                sel.dragged, event.position().toPoint(), getattr(self, "_doc_press_href", None))
         if self._document_layout is None:
             sel.end_gesture()
             return
