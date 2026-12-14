@@ -89,6 +89,19 @@ never trust a comment over the executable statement.
 Keep existing comments when you move code: agents drop surrounding prose during
 refactors and no lint catches it.
 
+## Local comment gates
+
+```bash
+python3 scripts/check_comment_residue.py --root src --root tests --baseline scripts/comment_residue_baseline.txt
+python3 scripts/check_comment_citations.py --root src --root tests --allow scripts/comment_citations_allow.txt --baseline scripts/comment_citations_baseline.txt
+PYTHONPATH=src python3 -m pytest tests/test_comment_checkers.py -q -o addopts="" --noconftest -p no:cacheprovider
+```
+
+The citation allowlist carries the 128 tokens the audit verified as false
+positives (Qt internals, prose examples, host/cross-repo symbols); the baseline
+accepts three correct cross-repo path citations this single-checkout gate cannot
+resolve. Ratchet both down, never up.
+
 ## Project Shape
 
 - `src/sli_ui_toolkit/` — package source.
