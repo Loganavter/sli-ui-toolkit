@@ -812,7 +812,6 @@ class _PaneTreeMixin:
         for node in _nest_nodes(nodes):
             self._render_tree_node(layout, node, expanded, depth=0)
         # Hover now via Button per-row enter/leave (no childAt gap); filter kept for debug only.
-        # container._hover_filter = _TreeHoverFilter(self, container)  # type: ignore[attr-defined]
         _log_tree_gaps(container, prefix="build_tree")
         return container
 
@@ -850,7 +849,6 @@ class _PaneTreeMixin:
         expanded = self._expanded.setdefault(page_name, set())
         for node in _nest_nodes(nodes):
             self._render_tree_node(tree_layout, node, expanded, depth=0)
-        # tree._hover_filter = _TreeHoverFilter(self, tree)  # type: ignore[attr-defined]  # Button hover via row signals
         wrapper_layout.addWidget(tree)
         page.content_layout.addWidget(wrapper)
         page.content_layout.addStretch(1)
