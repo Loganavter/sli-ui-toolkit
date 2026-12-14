@@ -698,6 +698,11 @@ class DeckTile(QWidget):
         self._face_picture = widget
         if widget is not None:
             widget.setParent(self)
+            # A preview that paints its own corners must cut them at THIS slot's radius: a
+            # larger own radius leaves a crescent of the dark well showing inside its arc.
+            setter = getattr(widget, "set_corner_radius", None)
+            if callable(setter):
+                setter(FACE_PICTURE_RADIUS)
             widget.installEventFilter(self)      # its OWN resize rebuilds the mask (`eventFilter`)
             # A click anywhere on the face must still activate the tile - the preview is decoration, not a target.
             widget.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
@@ -722,6 +727,9 @@ class DeckTile(QWidget):
         self._header_picture = widget
         if widget is not None:
             widget.setParent(self)
+            setter = getattr(widget, "set_corner_radius", None)
+            if callable(setter):
+                setter(HEADER_PICTURE_RADIUS)
             widget.installEventFilter(self)      # its OWN resize rebuilds the mask (`eventFilter`)
             widget.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
             widget.raise_()

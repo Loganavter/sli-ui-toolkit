@@ -21,7 +21,8 @@ from sli_ui_toolkit import FLUENT_DARK, FLUENT_LIGHT, ThemeManager
 from sli_ui_toolkit.ui.managers.navigation_manager import resolve_keyboard_focus
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from tests._nav_contract import assert_yields_arrows_when_idle
-from sli_ui_toolkit.ui.widgets.composite.deck import (BODY_PAD, CLOSE_SIZE, GAP, MINI_HEIGHT, MINI_RADIUS, MINI_SIZE,
+from sli_ui_toolkit.ui.widgets.composite.deck import (BODY_PAD, CLOSE_SIZE, FACE_PICTURE_RADIUS, GAP,
+                                                      HEADER_PICTURE_RADIUS, MINI_HEIGHT, MINI_RADIUS, MINI_SIZE,
                                                       RAIL_WIDTH, TILE_HEIGHT, TILE_RADIUS, TileDeck)
 from sli_ui_toolkit.ui.widgets.composite.deck.deck import _FORM_BY_STATE
 
@@ -1846,3 +1847,27 @@ def test_the_stage_keeps_one_height_for_panel_tile_and_deck(qapp, qtbot):
     assert tile.height() == expected(), "the tile kept the old stage box"
     assert deck.height() == expected(), (
         f"the deck kept {deck.height() - expected()} px the panel no longer needs")
+
+
+def test_the_deck_states_each_picture_slots_corner_radius(qtbot):
+    """A preview painting its own corners must cut them at the SLOT's radius, not its default.
+
+    The well behind the picture is rounded to the slot radius (face 16, header 12 design px);
+    a preview cutting at 16 in the 12 px header slot leaves a crescent of dark well showing
+    inside its arc at the corners.
+    """
+    deck = _deck(qtbot, count=1)
+
+    class _Pic(QWidget):
+        def __init__(self):
+            super().__init__()
+            self.radii: list[int] = []
+
+        def set_corner_radius(self, px: int) -> None:
+            self.radii.append(px)
+
+    face, header = _Pic(), _Pic()
+    deck.tile("t0").set_face_picture(face)
+    deck.tile("t0").set_header_picture(header)
+    assert face.radii == [FACE_PICTURE_RADIUS]
+    assert header.radii == [HEADER_PICTURE_RADIUS]

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Fixed:** the deck now states each hosted picture's slot corner radius
+  (`set_corner_radius`, duck-typed) when parenting it - face 16 design px,
+  header 12. A preview painting its own corners at a larger radius than
+  its slot left a crescent of the dark well showing inside its arc at the
+  corners (2026-12-14).
+
 - **Added:** `TopTabBar.set_tab_change_guard` (and the `TopTabHost`
   passthrough of the same name): a veto consulted before a user
   gesture (click, Enter/Space activation) switches tabs, so a host
