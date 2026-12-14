@@ -120,66 +120,33 @@ class _FlyoutPlacementApi:
     ):
         """Align a point on the flyout to a point on ``anchor_widget``.
 
-        ``anchor_point`` and ``flyout_point`` are strings like ``"bottom-center"``,
-        ``"top-left"``, ``"center-right"``. The vertical part (``top``/``center``/
-        ``bottom``) and horizontal part (``left``/``center``/``right``) can appear
-        in any order; a single token is treated as the other axis being ``center``.
+        ``anchor_point``/``flyout_point`` take vertical-horizontal tokens such
+        as ``"bottom-center"`` or ``"top-left"`` (either half may come first;
+        a single token like ``"top"`` means the other axis is ``center``).
+        Defaults (``"bottom-center"``/``"top-center"``) put the flyout directly
+        under the anchor; the older ``position=`` values are still accepted.
 
-        Defaults (``anchor="bottom-center"``, ``flyout="top-center"``) place the
-        flyout directly under the anchor.
+        ``offset`` is the visible pixel gap between anchor and rendered flyout edge along their natural direction.
 
-        For compatibility, callers may still pass the old ``position=`` values
-        (``"top"``, ``"bottom"``, ``"left"``, ``"right"``, and corners).
+        ``animation`` defaults to ``None`` → ``FlyoutTimingConfig.default_flyout_animation``
+        (``"none"`` unless a host sets it via ``configure_toolkit``). Modes and
+        axes live in ``docs/user/API_CATALOG.md``; a ``"fade"``/``"slide-fade"``
+        show makes the matching :meth:`hide` fade out rather than vanish.
 
-        ``offset`` is the visible pixel gap between the anchor and the rendered
-        flyout edge along the natural direction between the two points.
+        ``animation_axis``: ``"auto"`` (default) slides along the anchor→flyout
+        vector, ``"vertical"``/``"horizontal"`` on Y/X only, ``"diagonal"`` on
+        both axes at full ``animation_distance`` independently (corner-aligned
+        flyouts).
 
-        ``animation`` defaults to ``None``, which resolves to the process-wide
-        ``FlyoutTimingConfig.default_flyout_animation`` (itself ``"none"``
-        unless a host sets it via ``configure_toolkit``) — so a host can
-        animate every default flyout from one config value.
-
-        Supported ``animation`` modes:
-            * ``"none"`` — appears in place.
-            * ``"slide"`` — slides in from the direction opposite to its offset.
-            * ``"fade"`` — fades in (opacity 0 → 1) at the final position.
-            * ``"slide-fade"`` — slides and fades in simultaneously.
-
-        When the flyout is shown with ``"fade"`` or ``"slide-fade"``, the
-        matching :meth:`hide` also fades out (see there) instead of vanishing
-        instantly.
-
-        ``animation_axis``:
-            * ``"auto"`` — slide along the anchor→flyout vector (default).
-            * ``"vertical"`` — slide only on Y (dropdown under a toolbar button).
-            * ``"horizontal"`` — slide only on X.
-            * ``"diagonal"`` — slide on both X and Y, each the full
-              ``distance``/``animation_distance`` independently (not split
-              across a single vector like ``"auto"``) — for a corner-aligned
-              flyout where you want a clearly visible slide on both axes
-              regardless of how the anchor/flyout sizes compare.
-
-        ``grab_focus`` defaults to ``True`` (existing behavior — the flyout
-        takes keyboard focus, landing on its first focusable child or, if it
-        has none, on the flyout itself). Pass ``False`` for a purely
-        informational popup (e.g. a value-preview pill with no interactive
-        content) that must not steal focus from whatever the user was
-        already interacting with — a content-free flyout falls back to
-        focusing itself, which silently breaks any further keyboard
-        interaction with the widget the user was just on.
-
-        ``register_nav_section`` defaults to ``None``, which follows
-        ``grab_focus`` for a content-free flyout but keeps a flyout that
-        holds navigable content registered even in preview mode. Pass an
-        explicit ``True``/``False`` to force the decision.
-
-        Preview mode (``grab_focus=False``) means "do not steal focus", not
-        "invisible to the keyboard": a flyout whose rows hold real controls
-        (e.g. a draw-background ``Switch``) must still be a registered
-        navigation section, or arrow keys skip over it entirely and its rows
-        are unreachable. Only a content-free informational flyout (a
-        value-preview pill) is left out of arrow-key routing, which is what
-        the old blunt "follow ``grab_focus``" default actually meant.
+        ``grab_focus`` (default ``True``) takes focus on the first focusable
+        child, else the flyout itself. ``False`` is for informational popups
+        that must not steal focus — a content-free flyout focusing itself
+        silently breaks keyboard interaction with the widget the user was on.
+        ``register_nav_section=None`` follows that for a content-free flyout
+        but keeps a flyout with navigable content registered even in preview
+        mode; an explicit bool forces it. Preview means "do not steal focus",
+        not "invisible": rows with real controls must stay in arrow routing or
+        become unreachable; only a content-free pill is left out.
         """
         # A pending fade-out must not survive a re-show (e.g. a rapid
         # click-to-toggle reopen mid-animation).

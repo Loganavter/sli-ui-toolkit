@@ -95,3 +95,65 @@ def test_citation_checker_red_then_green(tmp_path: Path) -> None:
     target.write_text("# see a.py:1\nx = 1\n")
     green = run(script, "--root", "src", "--repo-root", str(tmp_path), cwd=tmp_path)
     assert green.returncode == 0, green.stdout
+
+
+# prompt-quote-allow: the fixtures below are the matcher's quote shapes, not quotes.
+def test_residue_flags_pasted_request_quote_in_comment(tmp_path: Path) -> None:
+    root = repo_root()
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "a.py").write_text(
+        '# owner\'s report: "please add the clamp"\nvalue = 1\n'
+    )
+    result = run(root / "scripts" / "check_comment_residue.py", "--root", "src", cwd=tmp_path)
+    assert result.returncode == 1, result.stdout
+    assert "request-quote" in result.stdout
+
+
+def test_residue_flags_pasted_request_quote_in_docstring(tmp_path: Path) -> None:
+    root = repo_root()
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "a.py").write_text(
+        'def f():\n'
+        '    """owner, 2026-12-14: "please add the clamp"."""\n'
+        '    return 1\n'
+    )
+    result = run(root / "scripts" / "check_comment_residue.py", "--root", "src", cwd=tmp_path)
+    assert result.returncode == 1, result.stdout
+    assert "request-quote" in result.stdout
+
+
+def test_residue_allows_why_comment(tmp_path: Path) -> None:
+    root = repo_root()
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "a.py").write_text(
+        "# widen before clamping so the bar spans the new range\nvalue = 1\n"
+    )
+    result = run(root / "scripts" / "check_comment_residue.py", "--root", "src", cwd=tmp_path)
+    assert result.returncode == 0, result.stdout
+
+
+def test_residue_allows_provenance_note_without_quote(tmp_path: Path) -> None:
+    root = repo_root()
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "a.py").write_text(
+        "# owner report 2026-12-14: widen before clamp\nvalue = 1\n"
+    )
+    result = run(root / "scripts" / "check_comment_residue.py", "--root", "src", cwd=tmp_path)
+    assert result.returncode == 0, result.stdout
+
+
+def test_restatement_is_advisory(tmp_path: Path) -> None:
+    root = repo_root()
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "a.py").write_text("# value result\nresult = value\n")
+    result = run(
+        root / "scripts" / "check_comment_residue.py",
+        "--root", "src", "--report-restatement", cwd=tmp_path,
+    )
+    assert result.returncode == 0, result.stdout
+    assert "advisory restatement" in result.stdout
