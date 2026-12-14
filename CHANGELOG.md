@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Added:** `TopTabBar.set_tab_change_guard` (and the `TopTabHost`
+  passthrough of the same name): a veto consulted before a user
+  gesture (click, Enter/Space activation) switches tabs, so a host
+  with unsaved state asks Apply/Discard/Stay before the switch
+  instead of switching first and reverting after. Programmatic
+  `setCurrentIndex` bypasses the guard (2026-12-14).
+
 - **Changed:** painter token reads across the adopting families now
   resolve through `resolve_token`, so per-instance overrides reach
   the parts that used to read the palette directly: button

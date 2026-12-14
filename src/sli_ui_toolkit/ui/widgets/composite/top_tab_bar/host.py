@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtWidgets import QSizePolicy, QStackedWidget, QVBoxLayout, QWidget
 
@@ -296,6 +298,14 @@ class TopTabHost(QWidget):
 
     def setCurrentIndex(self, index: int) -> None:
         self.tab_bar.setCurrentIndex(index)
+
+    def set_tab_change_guard(self, guard: Callable[[int], bool] | None) -> None:
+        """Veto user-gesture tab switches (click / keyboard activation) before they happen.
+
+        The guard receives the target index and answers True to allow, False to stay put;
+        programmatic `setCurrentIndex` bypasses it. See `TopTabBar.set_tab_change_guard`.
+        """
+        self.tab_bar.set_tab_change_guard(guard)
 
     def currentWidget(self) -> QWidget | None:
         idx = self.currentIndex()

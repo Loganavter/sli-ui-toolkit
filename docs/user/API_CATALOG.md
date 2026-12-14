@@ -365,7 +365,7 @@ tabs. Full constructor options and behavior: **[TABS_API.md](TABS_API.md)**.
 
 | Widget | Description |
 |--------|-------------|
-| `TopTabBar` / `TopTabHost` | Horizontal content-section tabs for dialogs (export settings, wizards). Not for closable workspace documents. |
+| `TopTabBar` / `TopTabHost` | Horizontal content-section tabs for dialogs (export settings, wizards). Not for closable workspace documents. `set_tab_change_guard(fn)` installs a veto consulted before a user-gesture switch (`fn(index) -> bool`); programmatic `setCurrentIndex` bypasses it. |
 | `AdaptiveTabStrip` | Compact workspace-style tabs with a trailing add button, adaptive close buttons and opt-in drag reordering. |
 
 ### Rows

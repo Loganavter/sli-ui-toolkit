@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Iterable
 
 from PySide6.QtCore import QEvent, QPointF, QSize, Qt, Signal
@@ -114,6 +115,10 @@ class TopTabBar(QWidget):
         #: tab index under the cursor (the bar owns hover, adaptive-style:
         #: the close slots derive their background from it)
         self._hover_index: int = -1
+        #: Optional veto consulted BEFORE a user gesture (click, Enter/Space on the focused tab)
+        #: switches away from the current tab; returning False keeps the current tab and emits
+        #: nothing. Programmatic `setCurrentIndex` never consults it. None = no veto.
+        self._tab_change_guard: Callable[[int], bool] | None = None
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAccessibleName("Tabs")
         self.setAccessibleDescription(
@@ -307,6 +312,20 @@ class TopTabBar(QWidget):
     currentRow = currentIndex
     setCurrentRow = setCurrentIndex
 
+    def set_tab_change_guard(self, guard: Callable[[int], bool] | None) -> None:
+        """Install (or clear, with None) the veto consulted before a user-gesture tab switch.
+
+        The guard receives the target index and answers True to allow the switch, False to
+        stay. It runs synchronously inside the click/activation handling, before any index
+        changes or signal fires - a host with unsaved state asks its Apply/Discard/Stay
+        question there instead of switching first and reverting after. Programmatic
+        `setCurrentIndex` bypasses the guard by design.
+        """
+        self._tab_change_guard = guard
+
+    def _change_allowed(self, index: int) -> bool:
+        return self._tab_change_guard is None or bool(self._tab_change_guard(index))
+
     # -- keyboard navigation (adaptive-tab contract) ------------------------
 
     def _focusedTab(self) -> int:  # noqa: N802 - mirror the adaptive strip's name
@@ -333,6 +352,8 @@ class TopTabBar(QWidget):
     def _activate_focused(self) -> bool:
         index = self._focusedTab()
         if 0 <= index < len(self._tabs) and index != self._current_index:
+            if not self._change_allowed(index):
+                return False
             self.setCurrentIndex(index)
             return True
         return False
@@ -647,6 +668,8 @@ class TopTabBar(QWidget):
 
     def _on_tab_clicked(self, idx: int) -> None:
         if idx == self._current_index:
+            return
+        if not self._change_allowed(idx):
             return
         self.setCurrentIndex(idx)
 

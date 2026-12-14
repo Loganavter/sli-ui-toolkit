@@ -343,3 +343,43 @@ def test_a_host_with_a_pane_surface_keeps_its_frame(qapp):
     assert page.geometry().getRect() == (0, 0, host.pages_stack.width(), host.pages_stack.height()), (
         f"with a frame the page fills the stack: {page.geometry().getRect()}")
     host.close()
+
+
+def test_tab_change_guard_vetoes_a_click_before_any_index_moves(qapp):
+    """The host's unsaved-changes question must run BEFORE the switch, not as a revert after it."""
+    bar = TopTabBar()
+    bar.add_item("Standard")
+    bar.add_item("Manual")
+    bar.add_item("Output")
+    bar.setCurrentIndex(0)
+    seen_at_ask: list[tuple[int, int]] = []
+
+    def guard(index: int) -> bool:
+        seen_at_ask.append((bar.currentIndex(), index))
+        return False
+
+    bar.set_tab_change_guard(guard)
+    changed: list[int] = []
+    bar.currentChanged.connect(changed.append)
+    try:
+        bar._tabs[2].button.click()
+        assert seen_at_ask == [(0, 2)], "the guard must be asked while the old tab is still current"
+        assert bar.currentIndex() == 0, "a vetoed click switched tabs anyway"
+        assert changed == [], "a vetoed click still emitted currentChanged"
+
+        # Keyboard activation goes through the same veto.
+        bar._set_focused_index(1)
+        assert bar._activate_focused() is False
+        assert bar.currentIndex() == 0
+
+        # Programmatic switches bypass the guard by design.
+        bar.setCurrentIndex(1)
+        assert bar.currentIndex() == 1
+        assert changed == [1]
+
+        # Allowing the guard lets the very next click through.
+        bar.set_tab_change_guard(lambda index: True)
+        bar._tabs[2].button.click()
+        assert bar.currentIndex() == 2
+    finally:
+        bar.deleteLater()
