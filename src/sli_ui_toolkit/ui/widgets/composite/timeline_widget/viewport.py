@@ -600,26 +600,15 @@ def refresh_viewport_state(widget) -> None:
 def commit_zoom(
     widget, new_zoom: float, *, cursor_x: float | None, source: str
 ) -> None:
-    """Single zoom-commit sequence shared by the API and wheel paths.
+    """Commit one zoom change, shared by the API and wheel paths.
 
-    ``cursor_x`` selects the cursor policy: a content-coords x (the wheel
-    path passes the event position) anchors the time under that x, while
-    ``None`` (the event-less API path) anchors the viewport-center time.
-    Either way the time under the anchor stays fixed via
-    :func:`anchor_scroll_for_zoom`.
-
-    Sequence (the unified E1 body): pps for the new zoom, live scrollbar
-    read, cursor-time at the anchor, anchor target, content widen to the
-    NEW zoom (``update_fixed_width(widget, new_zoom)``) so the clamp below
-    sees the post-widen range, synchronous scrollbar ``setValue`` (signals
-    blocked across widen + setValue, clamped to that range), pure zoomed
-    snapshot, one :func:`commit_state` (the ``_zoom_level`` write plus the
-    only emit), ``update_fixed_width`` (now a no-op width-wise, keeps the
-    post-commit paint invalidation), one synchronous gutter-band repaint
-    covering the scroll correction. Callers own clamping (``clamp_zoom``)
-    and the silent no-change early-out (``<= ZOOM_DIFF_EPS``); coalescing
-    (tick accumulation, one flush per window, ``"wheelZoom"`` vs
-    ``"wheelZoomCoalesced"`` source) stays in the wheel path.
+    ``cursor_x`` (content x from the wheel event) anchors that time; ``None``
+    (event-less API path) anchors the viewport-center time, both via
+    :func:`anchor_scroll_for_zoom`. Widen to the NEW zoom before clamping the
+    anchor target: the bar still spans the OLD content width, so clamping first
+    drops the target (a fitted view zooms in with range 0, pinning scroll to 0).
+    Only our ``host_scroll`` slot is suppressed (``_zoom_scroll_guard``); keep
+    the bar's ``valueChanged`` live or QScrollArea never moves the widget.
     """
     new_zoom = float(new_zoom)
     new_pps = pixels_per_second_for_zoom(widget, new_zoom)

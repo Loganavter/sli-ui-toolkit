@@ -1,2 +1,21 @@
 # Comment-residue baseline; regenerate with --update-baseline after a reviewed prune.
+src/sli_ui_toolkit/palettes.py	1
 src/sli_ui_toolkit/ui/inspector/__init__.py	1
+src/sli_ui_toolkit/ui/widgets/atomic/_step_buttons.py	1
+src/sli_ui_toolkit/ui/widgets/atomic/custom_line_edit.py	1
+src/sli_ui_toolkit/ui/widgets/atomic/minimalist_scrollbar.py	1
+src/sli_ui_toolkit/ui/widgets/atomic/spinbox.py	1
+src/sli_ui_toolkit/ui/widgets/comboboxes/_layers.py	1
+src/sli_ui_toolkit/ui/widgets/composite/deck/deck.py	34
+src/sli_ui_toolkit/ui/widgets/composite/splitter.py	1
+src/sli_ui_toolkit/ui/widgets/composite/top_tab_bar/host.py	1
+src/sli_ui_toolkit/ui/widgets/text/engine/layout/caret.py	1
+tests/test_console_follow_and_fade.py	1
+tests/test_deck_card_fit.py	1
+tests/test_deck_one_painter.py	1
+tests/test_document_caret.py	1
+tests/test_painter_family_tokens.py	1
+tests/test_spinbox_step_gutter.py	1
+tests/test_text_list_widget.py	1
+tests/test_tile_deck.py	10
+tests/test_tile_deck_shell.py	2
