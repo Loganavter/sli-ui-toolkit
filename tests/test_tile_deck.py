@@ -359,10 +359,9 @@ def test_a_flight_records_the_room_it_holds_on_every_tick(qtbot):
 def test_the_deck_gives_up_room_only_when_nothing_is_moving(qtbot):
     """R16: the destination height is stepped ONCE - and a flight never takes room away.
 
-    Owner, 2026-12-05: "в самом начале закрытия карточки пропадает снизу кроп по скруглению"; 2026-12-07: "мы отдаём
-    место для кнопки ... значительно раньше, чем анимация закончена, из-за чего он режет место отрисовки и всё
-    кропает", and then "если размер открытой карточки по высоте меньше чем будет режим сетки когда все карточки
-    закрыты - снова кнопка добавления в очередь у нас обрежет анимацию".
+    Owner decision 2026-12-05: the bottom rounded crop vanished at the start of a close. Owner decision 2026-12-07:
+    room was given to the button well before the animation ended, cutting the painted area; an open stage shorter than
+    the grid also made the add button crop the animation.
 
     Every tile keeps its OLD box for the first frames of a flight, so a deck that shrinks up front crops cards that are
     still tall, and the row stacked under the deck rides up over the animation. A GROWTH is the opposite: the card needs
@@ -445,7 +444,7 @@ def test_a_click_mid_flight_changes_nothing_and_keys_still_navigate(qtbot):
 
 
 def test_a_closing_card_sends_its_header_picture_into_the_face_slot(qtbot):
-    """Mirror of the open (owner, 2026-12-05: "в обратную сторону всё по другим правилам касательно шапки")."""
+    """Mirror of the open (owner decision 2026-12-05: the header follows different rules on the way back)."""
     deck = _animated_deck(qtbot, 2)
     tile = deck.tile("t0")
     deck.open("t0")
@@ -453,8 +452,7 @@ def test_a_closing_card_sends_its_header_picture_into_the_face_slot(qtbot):
     deck.close()
     # The slot the card is HEADING FOR: the face of the DESTINATION box AND of the form it lands in. With no other
     # stage open this close ends in the GRID, whose picture sits above the name strip - narrower and higher than a
-    # rail mini's plate (owner, 2026-12-07: "когда мы закрываем вовсе карточки ... картинка ... квадратная ровно по
-    # центру, а на деле она немного выше центра и поуже по высоте").
+    # rail mini's plate (owner decision 2026-12-07).
     assert tile.state() == "grid", "closing the only stage returns the deck to the grid"
     destination_face = tile._face_parts(tile._box(), 0.0)[0]
     tile.setMorph(0.0)
@@ -465,7 +463,7 @@ def test_a_closing_card_sends_its_header_picture_into_the_face_slot(qtbot):
     later = QRect(tile.header_picture_rect())
     tile.setMorph(0.99)                       # the last frame still in flight
     end = QRect(tile.header_picture_rect())
-    # The travel belongs to the SECOND half of the close (owner, 2026-12-05: "не в первой половине ... а во второй"):
+    # The travel belongs to the SECOND half of the close (owner decision 2026-12-05):
     # the picture holds its stage size while the card is still mostly a stage, then lands on the face slot.
     assert half == start, f"the picture still has its stage size at HALF of the close: {half} vs {start}"
     assert later.width() > start.width(), "and it grows into the card's face in the second half"
@@ -481,8 +479,8 @@ def test_a_closing_card_sends_its_header_picture_into_the_face_slot(qtbot):
 def test_the_opening_picture_travels_into_the_stage_header_slot(qtbot):
     """The GIF is not scaled to the whole card: it flies into the header's 126x84 slot and swaps there.
 
-    Owner, 2026-12-05: "в идеале вообще ресайзить не просто на размер всей огромной карточки, а под размер и
-    позицию гифки сверху-слева у карточки".
+    Owner decision 2026-12-05: resize the GIF to its own size and top-left position on the card, not to the card's full
+    box.
     """
     deck = _animated_deck(qtbot, 2)
     tile = deck.tile("t0")
@@ -1445,8 +1443,8 @@ def test_a_card_names_itself_to_the_mouse_only_in_the_rail(qtbot):
     """The RAIL paints no name block, so the tooltip is the only way to tell one card from another - and it is the only
     state that gets one.
 
-    Owner, 2026-12-07: "наводишь и пишется «интерполяция/денойз»" (the rail), then "убрать тултипы с обычного режима
-    сетки когда карточки не открыты" (the grid). The text is the tile's own title, so a host that retranslates through
+    Owner decision 2026-12-07: hovering names the card in the rail, while the grid states nothing on hover. The text is
+    the tile's own title, so a host that retranslates through
     `set_content`/`set_title` retranslates the tooltip too.
     """
     deck = _animated_deck(qtbot, 2)
@@ -1558,7 +1556,7 @@ def test_a_rail_card_offers_an_add_control_on_hover_and_it_stacks(qtbot):
 
 
 def test_a_closing_card_does_not_force_its_add_control_on(qtbot):
-    """Owner, 2026-12-07: "при закрытии карточки, кнопка зачем-то принудительно отображается".
+    """A closing card must not force its add control on (owner decision 2026-12-07).
 
     The pointer sits on the cross that closed the card, and the cross is INSIDE the card - so the tile counts as
     hovered, and without the flight guard the control appeared on the very first frame of a close and rode the folding
@@ -1629,7 +1627,7 @@ def test_the_add_control_belongs_to_the_rail_only(qtbot):
 
 
 def test_several_stages_stack_instead_of_swapping(qtbot):
-    """Owner, 2026-12-07: "можно ... открыть сразу несколько карточек? Типа они там друг над другом открывались".
+    """Several stages stack under one another instead of swapping (owner decision 2026-12-07).
 
     `open(..., exclusive=False)` stacks: each open tile is a full stage, in the order it was opened, one under the
     other; the closed ones keep the rail column. Closing one leaves the rest open and re-stacks them.
@@ -1672,7 +1670,7 @@ def test_several_stages_stack_instead_of_swapping(qtbot):
 def test_a_card_closes_itself_not_the_primary(qtbot):
     """The cross on a card closes THAT card - with a stack open, "the primary" was the wrong one.
 
-    Owner, 2026-12-07: "всегда закрывается самая верхняя карточка, а не так, которую хотели закрыть". The button emits
+    Owner decision 2026-12-07: closing always took the top card, not the one the user picked. The button emits
     the tile's own id; the deck used to ignore it and close whatever `_open` pointed at.
     """
     deck = _animated_deck(qtbot, 3)
@@ -1691,8 +1689,8 @@ def test_a_card_back_from_a_stage_keeps_its_own_picture_slot(qtbot):
 
     While a tile is the deck's transition, its slot resolvers blend toward the OTHER form's slot. The role outlives
     the flight by one pass, so a card that just came back from a stage kept the header's slot on a 96x88 rail
-    card - a small picture inside a big blank card (owner, 2026-12-07: "анимация сайзинга картинки карточки как-то
-    ломается"). The settle now ends the role and re-places the pictures.
+    card - a small picture inside a big blank card (owner decision 2026-12-07). The settle now ends the role and
+    re-places the pictures.
     """
     deck = _animated_deck(qtbot, 2)
     deck.set_animated(False)

@@ -251,7 +251,7 @@ def test_progress_trough_falls_back_to_the_neutral_hairline(qapp, theme):
 def test_a_disabled_field_paints_disabled_chrome(qapp, theme):
     """A disabled ComboBox says so through its OWN plate and hairline.
 
-    Dimming the value's ink was the wrong lever (owner, 2026-12-04: "Надо было чинить контроллы, а не текст"): the
+    Dimming the value's ink was the wrong lever (owner decision 2026-12-04): the
     value is the host's design surface, the field is the control. Before this the field painted `input.background` and
     `input.border.thin` in every state, so a disabled field was pixel-identical to a live one.
     """

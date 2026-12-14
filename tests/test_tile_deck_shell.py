@@ -287,7 +287,7 @@ def test_a_tile_reports_the_pointer_entering_and_leaving(qtbot):
 
 
 def test_the_cards_survive_a_width_sweep_with_a_stage_open(qtbot):
-    """Owner, 2026-12-04: "will the cards break when the tab's width changes?"
+    """Cards must survive a width sweep with a stage open (owner decision 2026-12-04).
 
     The deck reflows on resize (columns, tile height from the width, the stage, both picture slots). This sweeps the
     width from wide to narrow with one stage open and asserts the invariants that would read as "broken": every tile
@@ -342,8 +342,8 @@ def test_the_cards_survive_a_width_sweep_with_a_stage_open(qtbot):
 def test_both_picture_slots_keep_the_shipped_renders_ratios():
     """The header slot is 3:2 and the mini is 1:1 - the shipped renders' OWN ratios (240x160, 240x240 / 96x96).
 
-    Owner, 2026-12-07: "ассеты видео не встают ровно в шапке карточки и в столбце слева ... в шапке высоты не
-    хватает, в столбце место для ассета почему-то не квадратное". A covering fit at 128x80 (1.6) threw away 5 px of
+    Owner decision 2026-12-07: the video assets did not fit the header or the rail column, which lacked height and was
+    not square. A covering fit at 128x80 (1.6) threw away 5 px of
     the wide clip's height, and a 96x88 rail card cut 8 px off a square one; with the slots at the renders' own
     ratios the one uniform scale is the crop-free size. Numbers, not a widget: a slot that drifts off its render's
     ratio must fail here before it reaches a screenshot.

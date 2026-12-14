@@ -132,7 +132,7 @@ def test_the_deck_does_not_grab_the_window_background_for_the_picture(module_nam
 
     The picture must come from a render into a transparent pixmap (so the card's own plate shows through), never from
     `QWidget.grab()` of the transparent scroller/form. This is a source-level rule because the mistake is invisible:
-    the picture looks plausible and is wrong (owner, 2026-12-06: "что-то дырявит нашу подложку").
+    the picture looks plausible and is wrong (owner decision 2026-12-06).
     """
     module = _modules()[PACKAGE / f"{module_name}.py"]
     grabs = [(node.lineno, _dotted(node.func)) for node in ast.walk(module)

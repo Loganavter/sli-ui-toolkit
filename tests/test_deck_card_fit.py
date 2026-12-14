@@ -289,8 +289,8 @@ def test_the_picture_mask_follows_a_ui_scale_change(qtbot, ui_factor):
 def test_a_hosted_picture_follows_the_card_while_the_panel_is_placed_once(qtbot):
     """A picture is a RENDER and must scale with the card; the host's form is a LAYOUT and must not follow it.
 
-    Owner, 2026-12-05: "все остальные карточки в первый же ход уменьшают изображение гифки сразу до необходимого
-    размера без какой-либо временной дельты и согласования с изменением размера самой кнопки". A picture placed
+    Owner decision 2026-12-05: the other cards shrink the GIF to its final size on the first frame, with no delay or
+    coordination with the card's own resize. A picture placed
     once at the destination box snaps to its rail size on frame 0 while the card is still a card. So the face
     preview is re-slotted from every blend tick - it IS the card's current slot, frame by frame - and the panel
     keeps its destination width and natural height (re-fitting it per frame is what re-wrapped the form).

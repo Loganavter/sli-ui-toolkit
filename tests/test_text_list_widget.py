@@ -235,7 +235,7 @@ def test_row_ink_follows_the_list_family_tokens_in_both_themes(qapp):
 
 
 def test_a_right_press_selects_but_does_not_announce_an_activation(qapp):
-    """Owner, 2026-11-28: "в render queue пкм открывает видео, вместо лкм".
+    """A right press selects a row in the render queue but does not open the video (owner decision 2026-11-28).
 
     `currentRowChanged` is the host's ACTIVATION hook (the queue opens the row's file in the pane). A right press means
     "show me the menu": the selection still moves to the row under the cursor so the menu acts on it, but the row must
