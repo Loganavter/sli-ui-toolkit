@@ -74,7 +74,9 @@ jobs:
         run: python3 scripts/check_comment_residue.py --root src --root tests --baseline scripts/comment_residue_baseline.txt
 
       - name: Run comment checker tests
-        run: PYTHONPATH=src python3 -m pytest tests/test_comment_checkers.py -q -o addopts="" -p no:cacheprovider
+        # --noconftest: the checker test is a standalone subprocess fixture; the
+        # suite conftest imports PySide6, which this no-Qt job deliberately avoids.
+        run: PYTHONPATH=src python3 -m pytest tests/test_comment_checkers.py -q -o addopts="" --noconftest -p no:cacheprovider
 
       - name: Compile all sources
         run: python3 -m compileall -q src
