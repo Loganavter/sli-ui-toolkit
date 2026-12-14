@@ -1,0 +1,3 @@
+# Comment-residue baseline; regenerate with --update-baseline after a reviewed prune.
+src/sli_ui_toolkit/ui/inspector/__init__.py	1
+src/sli_ui_toolkit/ui/inspector/tree.py	2
