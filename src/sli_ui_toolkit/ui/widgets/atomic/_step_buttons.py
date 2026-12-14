@@ -141,8 +141,7 @@ class StepButtonsMixin(_StepMixinBase):
         landing target for a row scanner, so the control answers navigation as
         ONE row. Without this a ``"vertical"`` gutter was two rows of its own —
         ▲ above ▼ — and Up/Down from the field walked INTO the arrows instead
-        of leaving the control (owner, 2026-12-04: "навигация не считает этот
-        за единый контрол... мапинг думает что это композиция по вертикали").
+        of leaving the control (owner decision 2026-12-04).
 
         The gutter is reachable as the one sub-target ``nav_sub_targets()``
         declares (Right enters, Left returns, Up/Down step), so it does not

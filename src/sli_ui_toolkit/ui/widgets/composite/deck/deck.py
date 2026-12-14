@@ -69,8 +69,7 @@ from sli_ui_toolkit.ui.widgets.helpers.paint_device import painter_dpr
 #: The mockup's grid slot (`tiles(1).html`): 190 wide at its own column, 24 radius. ONE card box for every tile of
 #: the deck, resolved through `scaled_px` at the live `UiScale` factor and NEVER from the deck's own width or height:
 #: a wider settings column changes how many cards stand in a row and leaves the excess as margin, while the card
-#: itself changes only when the UI factor does (owner, 2026-12-04: "нужно убрать скейлинг по ширине и высоте у этих
-#: карточек за исключением изменения размера всего интерфейса UI").
+#: itself changes only when the UI factor does (owner decision 2026-12-04).
 TILE_WIDTH = 190
 #: The rail's width while one tile is open: a mini tile plus the deck's own padding.
 RAIL_WIDTH = 112
@@ -97,8 +96,8 @@ FACE_PAD_BOTTOM = 10
 FACE_GAP = 8
 FACE_NAME_BLOCK = 38
 #: The face's picture slot is SQUARE: its side is the card's inner width (`190 - 2 * 8 = 174`), so a 1:1 preview
-#: fits whole instead of being covered and cut top and bottom (owner, 2026-12-05: "по высоте немного квадратные
-#: гифки не влазят, где-то на пикселей 8 обрезается"). The card's height is DERIVED from that side plus the strip
+#: fits whole instead of being covered and cut top and bottom (owner decision 2026-12-05). The card's height is
+#: DERIVED from that side plus the strip
 #: below it - never a separate magic number, so the slot can never drift back out of square.
 FACE_SLOT = TILE_WIDTH - 2 * FACE_PAD_X
 TILE_HEIGHT = FACE_PAD_TOP + FACE_SLOT + FACE_GAP + FACE_NAME_BLOCK + FACE_PAD_BOTTOM
@@ -108,14 +107,14 @@ HEADER_PAD_X = 20
 HEADER_PAD_Y = 18
 HEADER_GAP = 14
 #: The picture slot is 3:2 - the wide loop's OWN ratio (240x160), not the mockup's 128x80 (1.6). With 128x80 a
-#: covering fit threw away 5 px of the clip's height (owner, 2026-12-07: "в шапке высоты не хватает"); at 126x84 the
+#: covering fit threw away 5 px of the clip's height (owner decision 2026-12-07); at 126x84 the
 #: 240x160 render scales to exactly the slot, so one uniform scale shows all of it. Keep the ratio exact:
 #: `HEADER_PICTURE_W * 160 == HEADER_PICTURE_H * 240` (gated in `test_tile_deck_shell.py`).
 HEADER_PICTURE_W = 126
 HEADER_PICTURE_H = 84
 HEADER_TITLE_PX = 22
 #: The RAIL's ADD control: a small plate in the mini card's top-right corner, shown only while the card is hovered
-#: (owner, 2026-12-07: "в режиме столбца на карточках делать кнопку справа-сверху").
+#: (owner decision 2026-12-07).
 ADD_SIZE = 24
 ADD_ICON = 14
 ADD_PAD = 4
@@ -265,15 +264,14 @@ _MINI_FORM = _PaintForm(name=0.0, face=1.0, header=0.0, mini=1.0)
 _OPEN_FORM = _PaintForm(name=0.0, face=0.0, header=1.0, mini=0.0)
 _FORM_BY_STATE = {"grid": _GRID_FORM, "mini": _MINI_FORM, "open": _OPEN_FORM}
 #: How long the form stays COMPLETELY invisible at the start of an open (and, mirrored, vanishes that early on a
-#: close). Owner, 2026-12-07: "сделать чтобы невидимым он держался до 0.3 анимации".
+#: close). Owner decision 2026-12-07.
 FADE_HOLD = 0.30
 
 
 def panel_fade_alpha(progress: float, opening: bool) -> float:
     """The form's opacity for a flight *progress* (0..1 of the LINEAR clock): invisible for a while, opaque at the end.
 
-    Owner, 2026-12-07: "стартовать прям с нуля и к 100% доходить лишь под самый конец", then "невидимым он держался
-    до 0.3 анимации". So the curve holds ZERO through the first `FADE_HOLD` of the flight and then climbs as a
+    Owner decision 2026-12-07: the curve holds ZERO through the first `FADE_HOLD` of the flight and then climbs as a
     quadratic ease-in over what is left: p = 0.30 -> 0.00, 0.5 -> 0.08, 0.8 -> 0.51, 0.95 -> 0.86, 1.0 -> 1.00. The
     form is on the card's own plate until it starts to appear, and the last stretch carries the approach to opaque.
 
@@ -352,8 +350,7 @@ class DeckTile(QWidget):
     #: Emitted when the panel's close button is pressed.
     closed = Signal(str)
     #: Emitted when the RAIL card's add control is pressed: open this tile IN ADDITION to the ones already open. The
-    #: card's own click stays a swap (owner, 2026-12-07: "клик по ней это добавление карточки вместо свопа последней
-    #: открытой ... клик мимо неё - своп").
+    #: card's own click stays a swap (owner decision 2026-12-07).
     add_requested = Signal(str)
     #: The pointer entered/left the tile. A host that owns the face/header picture uses it to play the artwork only
     #: while the card is pointed at (owner, 2026-12-04).
@@ -430,9 +427,8 @@ class DeckTile(QWidget):
         #: The stage header's close control: a real Button, so the stage can always be left without hunting for a key.
         from sli_ui_toolkit.ui.widgets.buttons import Button as _Button
 
-        # The app's OWN control, not a painted disc: a round, bordered button (owner, 2026-12-04: "make an ordinary
-        # square rounded button with a border instead of this unclear thing", then "сделай её скругленной и вместо
-        # текста, используй иконку svg крестика"). `surface` paints the plate and the 1 px border from the dialog
+        # The app's OWN control, not a painted disc: a round, bordered button (owner decision 2026-12-04). `surface`
+        # paints the plate and the 1 px border from the dialog
         # tokens; the radius is half the control, so the plate is a circle, and the glyph is the bundled `close` icon -
         # a real SVG stroke, not the "×" character, which rendered at the text face's weight instead of the icon set.
         self._close = _Button(icon="close", parent=self, variant="surface",
@@ -459,8 +455,8 @@ class DeckTile(QWidget):
         self._add.setFixedSize(scaled_px(ADD_SIZE), scaled_px(ADD_SIZE))
         self._add.setObjectName(f"deckAdd_{tile_id}")
         self._add.setAccessibleName("Add another card")
-        # The control is a small glyph on artwork, so it NAMES itself (owner, 2026-12-07: "сделай на кнопке тултип,
-        # типа «add»"); a host translates it through the control it can reach (`add_control()`).
+        # The control is a small glyph on artwork, so it NAMES itself (owner decision 2026-12-07); a host translates it
+        # through the control it can reach (`add_control()`).
         self._add.setToolTip("Add")
         self._add.clicked.connect(lambda _checked=False: self.add_requested.emit(self._id))
         self._add.installEventFilter(self)
@@ -513,11 +509,10 @@ class DeckTile(QWidget):
         """What this card says on hover - and the ONE place that decides whether it says anything.
 
         Only a RAIL card needs a hover. Its `mini` form paints no name block, so a column of minis beside an open stage
-        has no way to tell one stage from another (owner, 2026-12-07: "наводишь и пишется «интерполяция/денойз»"). A
+        has no way to tell one stage from another (owner decision 2026-12-07). A
         GRID card paints its name under the artwork, and an OPEN stage paints it in the band: a popup that repeats what
         is already on screen teaches the reader to ignore tooltips, and on an open card it surfaced over the CLOSE
-        button (owner, 2026-12-07: "с кнопки закрытия можно убрать тултип"; 2026-12-07: "убрать тултипы с обычного
-        режима сетки когда карточки не открыты").
+        button (owner decision 2026-12-07).
         """
         if self._state != "mini":
             return ""
@@ -803,7 +798,7 @@ class DeckTile(QWidget):
             is_card = isinstance(deck, TileDeck) and deck._transition_tile == self._id
             # The body lives through the WHOLE flight: the fade (the picture's alpha) is what takes it away, and a
             # visibility cut at BODY_HANDOVER_AT deleted the form at ~40% of a close while the card was still large
-            # (owner, 2026-12-07: "во время закрытия карточки - пан снизу удаляется практически сразу").
+            # (owner decision 2026-12-07).
             shown = bool(is_card) and self._morph < 1.0 - 1e-6
         _set_shown(self._panel, shown)
         _set_shown(self._scroll, shown)
@@ -896,8 +891,7 @@ class DeckTile(QWidget):
         self._snapshot_alpha = alpha
         # Clip the snapshot to the card's rounded frame NOW: `_show_panel_snapshot` is also called from `_set_state`
         # and `set_final_geometry`, where no mask pass follows in the same turn, and an unclipped snapshot paints its
-        # RECTANGLE - the card's corner arc is cut and the page shows through it (owner, 2026-12-06: "что-то дырявит
-        # подложку").
+        # RECTANGLE - the card's corner arc is cut and the page shows through it (owner decision 2026-12-06).
         self._apply_blend_mask()
         if not self._alpha_trace or abs(self._alpha_trace[-1] - alpha) > 1e-3:
             self._alpha_trace.append(round(alpha, 3))
@@ -957,8 +951,7 @@ class DeckTile(QWidget):
         # The picture carries the CARD'S OWN surface colour under the form, exactly as a control carries its own
         # plate - never "whatever Qt leaves behind". A transparent gap composites against the window background (the
         # page) the moment the picture is drawn at an opacity, and that is the "the background shows through the
-        # backing" the owner kept seeing between the form's rows (owner, 2026-12-07: "может тогда идентично им красить
-        # задний фон в цвет заднего фона карточки, а не надеяться, что qt сам всё сделает правильно?").
+        # backing" the owner kept seeing between the form's rows (owner decision 2026-12-07).
         frame.fill(self._surface())
         if self._panel is None:
             return frame
@@ -1131,7 +1124,7 @@ class DeckTile(QWidget):
         `_transition_tile` outlives the flight by one idle pass (the settle clears it), and every slot that follows the
         flight - the picture's travel into the stage header above all - must stop the moment the blend has landed.
         Without this, a card that came back from a stage kept the HEADER's slot on a rail card: a small
-        picture inside a big blank card (owner, 2026-12-07: "анимация сайзинга картинки карточки как-то ломается").
+        picture inside a big blank card (owner decision 2026-12-07).
         """
         deck = self.parentWidget()
         if not (isinstance(deck, TileDeck) and deck._transition_tile == self._id):
@@ -1147,8 +1140,8 @@ class DeckTile(QWidget):
         """The flight's LINEAR fraction (clock time), which the fades follow while the geometry uses the easing.
 
         `morph` is the EASED scalar the geometry runs on: with the gesture's curve it is already ~0.85 when a third of
-        the time has passed, so a fade keyed to it is over before the eye reads a fade (owner, 2026-12-06: "прошло
-        20 % анимации, а уже всё непрозрачно"). The panel's fade is a function of TIME, so it gets this instead.
+        the time has passed, so a fade keyed to it is over before the eye reads a fade (owner decision 2026-12-06).
+        The panel's fade is a function of TIME, so it gets this instead.
         """
         self._flight_progress = max(0.0, min(1.0, float(progress)))
         self._progress_from_clock = True
@@ -1375,8 +1368,7 @@ class DeckTile(QWidget):
         self._state = state
         self.setCursor(Qt.CursorShape.PointingHandCursor if state != "open" else Qt.CursorShape.ArrowCursor)
         # The BODY follows the blend on a close (`_sync_panel_visibility`): hiding it here, on frame 0, emptied
-        # the card while it was still a full stage (owner, 2026-12-05: "при первом кадре начала закрытия у нас
-        # почему-то удаляется почти весь контент внутри карточки").
+        # the card while it was still a full stage (owner decision 2026-12-05).
         self._sync_panel_visibility()
         self._sync_panel_alpha()
         self._close.setVisible(state == "open")
@@ -1395,9 +1387,7 @@ class DeckTile(QWidget):
         """The picture slot on a face, in tile coordinates, at the box the card has RIGHT NOW.
 
         A picture is a RENDER, not a layout: it must scale with the card, or the GIF snaps to its rail size on
-        frame 0 while the card is still a full card (owner, 2026-12-05: "все остальные карточки в первый же ход
-        уменьшают изображение гифки сразу до необходимого размера без какой-либо временной дельты и
-        согласования с изменением размера самой кнопки"). So this resolves against the live `rect()` and the
+        frame 0 while the card is still a full card (owner decision 2026-12-05). So this resolves against the live `rect()` and the
         blended mini-ness, and `resizeEvent` re-places the picture every frame - the panel and its layout are the
         things that must NOT follow the frame (they would re-wrap), and they are placed once at the destination.
         """
@@ -1405,8 +1395,7 @@ class DeckTile(QWidget):
         if self._flying():
             # The morphing card's picture TRAVELS into the stage header's slot (top-left, 126x84) instead of being
             # scaled to the whole card: at t = 0 it is the face slot, at t = 1 it is exactly where the wide stage
-            # picture will appear, so the handover is a content swap in place (owner, 2026-12-05: "в идеале вообще
-            # ресайзить ... под размер и позицию гифки сверху-слева у карточки"). On a close the same path runs
+            # picture will appear, so the handover is a content swap in place (owner decision 2026-12-05). On a close the same path runs
             # backwards.
             target = self.header_picture_rect()
             progress = self._morph      # an opening card only; a closing one's header does the travelling
@@ -1441,9 +1430,7 @@ class DeckTile(QWidget):
         if self._flying() and self._state != "open":
             # The DESTINATION box AND its form: `_state` already names where the card is going. Closing to the rail
             # gives a mini (its picture fills the plate); closing the LAST stage gives a GRID card, whose picture sits
-            # above the name strip - narrower and higher than the plate's centre (owner, 2026-12-07: "когда мы
-            # закрываем вовсе карточки ... картинка почему-то думает, что ... квадратная ровно по центру, а на деле она
-            # немного выше центра и поуже по высоте").
+            # above the name strip - narrower and higher than the plate's centre (owner decision 2026-12-07).
             target = self._face_parts(self._box(), _FORM_BY_STATE[self._state].mini)[0]
             # The close travels in its SECOND half: 0 until half way, 1 at the end (`PICTURE_TRAVEL` is the share of
             # the flight the travel itself takes, as it is for the opening picture).
@@ -1489,7 +1476,7 @@ class DeckTile(QWidget):
         the name strip - then the height is the limit and the square shrinks with it. Anchoring the name block below
         the slot (instead of growing the slot up from the card's bottom) is what keeps a 1:1 preview whole: the old
         bottom-anchored name strip left a 174x156 slot, and a square loop covered it with ~10 px cut off each edge
-        (owner, 2026-12-05: "по высоте немного квадратные гифки не влазят, где-то на пикселей 8 обрезается").
+        (owner decision 2026-12-05).
 
         `mini` is the painted blend's mini-ness (0 = grid card, 1 = rail mini): a tile entering the rail grows its
         slot onto the whole plate while the name block shrinks away, and the same path runs backwards when the
@@ -1537,8 +1524,7 @@ class DeckTile(QWidget):
         self._final_geometry = QRect(rect)
         if self._state == "open":
             # The panel is fitted to the STAGE body. On a close the destination is the grid tile, and fitting the
-            # panel to that box squeezed the form into a couple of rows (owner, 2026-12-05: "почти всё содержимое
-            # карточки преждевременно теряет пространство ... остаётся виден только On").
+            # panel to that box squeezed the form into a couple of rows (owner decision 2026-12-05).
             self._place_panel()
         # The panel is larger than the card until the frame arrives, and the card is NOT masked (its corners stay
         # antialiased): the scroller has to carry its clip and the fade from the FIRST painted frame of EITHER
@@ -1581,7 +1567,7 @@ class DeckTile(QWidget):
         """
         # A card that is STILL FLYING is not a rail card yet: the pointer sits on the cross that closed it (the cross is
         # inside the card, so the tile counts as hovered), and showing the control there put a button on a card that was
-        # folding away (owner, 2026-12-07: "при закрытии карточки, кнопка зачем-то принудительно отображается"). The
+        # folding away (owner decision 2026-12-07). The
         # settle re-states it - `_end_transition` runs this pass once the flight is over.
         wanted = self._state == "mini" and self._hover and not self._flying()
         if wanted:
@@ -1614,8 +1600,8 @@ class DeckTile(QWidget):
 
         A hosted picture is a render: it may be larger than the card while the card is still growing (the tile clips
         it), but a picture sitting OUTSIDE its own rect is a slot computed for the wrong box - exactly what a screenshot
-        of a reflow shows as cards' artwork sliding over their neighbours (owner, 2026-12-07: "pan кривой в любой
-        анимации"). The deck states it; the harness fails on the list.
+        of a reflow shows as cards' artwork sliding over their neighbours (owner decision 2026-12-07). The deck states
+        it; the harness fails on the list.
         """
         if slot.isEmpty() or not self.rect().contains(slot):
             self._paint_violations.append((round(self._morph, 3), f"picture outside the card: {slot.getRect()} in "
@@ -1841,7 +1827,7 @@ class DeckTile(QWidget):
         form = self.painted()
         radius = self.painted_radius()
         # The OPEN stage keeps the same surface token as a grid tile. Using `surface.page` here made the card
-        # blend into the page (owner, 2026-12-04: "no contrast at all"); the hierarchy comes from the tinted
+        # blend into the page (owner decision 2026-12-04); the hierarchy comes from the tinted
         # header band and the cards' own plates inside the body, not from a dimmer shell.
         surface = self._surface()
         accent = self._accent or self._colour("accent", "#4aa3ff")
@@ -1850,8 +1836,8 @@ class DeckTile(QWidget):
         # THE BORDER IS A FILLED RING, not a stroked path - BlinkTable's `SourceInsetFrame` idiom
         # (tabs/image_gallery/ui/quick_look/overlay_build/inset_frame.py: an outer path, an inner path inset by half
         # the pen, and the border painted as the difference). A 1 px STROKE on a 24 px arc spreads its coverage over
-        # the curve and reads thinner at the corners than along the straight edges (owner, 2026-12-04: "the corners
-        # look like a narrower outline"); a ring is exactly one pixel wide everywhere, by construction.
+        # the curve and reads thinner at the corners than along the straight edges (owner decision 2026-12-04); a ring
+        # is exactly one pixel wide everywhere, by construction.
         outer = QRectF(0.0, 0.0, max(0, width), max(0, height))
         inner = outer.adjusted(1.0, 1.0, -1.0, -1.0)
         inner_radius = max(0.0, radius - 1.0)
@@ -1920,8 +1906,7 @@ class DeckTile(QWidget):
         slot, name_rect, detail_rect = self._face_parts(rect, form.mini)
         # The PLATE follows the HOSTED picture, not the face's resting slot: while the morphing card's picture
         # travels into the stage header's slot, a plate left on the face slot showed as a dark ghost around and
-        # behind the artwork (owner, 2026-12-05: "виден полупрозрачный черный призрак чего? ... забыли про
-        # подложку для картинки?").
+        # behind the artwork (owner decision 2026-12-05).
         plate_slot = self.face_picture_rect() if self._face_picture is not None else slot
         p.save()
         try:
@@ -1937,8 +1922,8 @@ class DeckTile(QWidget):
                 # colour identity; the slot keeps a neutral plate, so the picture's own corner is visible.
                 p.save()
                 p.setOpacity(form.face * form.name)
-                # The wash covers the WHOLE card, not just the name strip (owner, 2026-12-05: "градиент должен
-                # быть по всей карточке, а не прекращаться сразу при начале картинки"). With the plate rounded to
+                # The wash covers the WHOLE card, not just the name strip (owner decision 2026-12-05). With the plate
+                # rounded to
                 # the picture's own mask it is invisible under the artwork, so the wash shows exactly where the
                 # mockup shows it: the strip, the 8 px ring, and the picture's rounded corners.
                 wash_rect = QRectF(rect.left() + 1.0, rect.top() + 1.0, max(0.0, rect.width() - 2.0),
@@ -1952,8 +1937,7 @@ class DeckTile(QWidget):
                 # measured 234 -> 252 across one strip). Same colour, the mockup's direction.
                 lean = (wash_rect.height() * 0.34) / 2.0      # sin(20 deg): the mockup's 160 deg lean
                 centre = wash_rect.center().x()
-                # The accent sits at the BOTTOM of the card and fades upward (owner, 2026-12-05: "градиент
-                # отзеркален - он начинается сверху, а заканчивается белым снизу").
+                # The accent sits at the BOTTOM of the card and fades upward (owner decision 2026-12-05).
                 gradient = QLinearGradient(QPointF(centre - lean, wash_rect.bottom()),
                                            QPointF(centre + lean, wash_rect.top()))
                 gradient.setColorAt(0.0, wash)
@@ -2107,7 +2091,7 @@ class TileDeck(QWidget):
         tile.activated.connect(lambda _checked=False, _id=tile.tile_id(): self.toggle(
             _id, exclusive=not self._stacking))
         # The tile names ITSELF: with several stages open, closing whatever the deck considers primary closed the
-        # wrong card (owner, 2026-12-07: "всегда закрывается самая верхняя карточка, а не та, которую хотели").
+        # wrong card (owner decision 2026-12-07).
         tile.closed.connect(lambda tile_id: self.close(tile_id))
         # The rail's add control stacks; the card's own click stays whatever the deck's `stacking` says (a swap).
         tile.add_requested.connect(lambda tile_id: self.open(tile_id, exclusive=False))
@@ -2147,8 +2131,7 @@ class TileDeck(QWidget):
     def set_stacking(self, stacking: bool) -> None:
         """Whether a click on a card ADDS it under the open ones instead of replacing them.
 
-        Owner, 2026-12-07: "можно ... открыть сразу несколько карточек? Типа они там друг над другом открывались".
-        Off by default: a host that shows one stage at a time keeps the swap it always had.
+        Off by default: a host that shows one stage at a time keeps the swap it always had (owner decision 2026-12-07).
         """
         self._stacking = bool(stacking)
 
@@ -2378,8 +2361,7 @@ class TileDeck(QWidget):
         stage_left = rail + gap
         stage_width = max(scaled_px(STAGE_MIN_WIDTH), self.width() - stage_left)
         # Several stages stack DOWN the deck, in the order they were opened, each at its own panel's height; the
-        # closed ones keep the rail column (owner, 2026-12-07: "можно ... открыть сразу несколько карточек? Типа они
-        # там друг над другом открывались").
+        # closed ones keep the rail column (owner decision 2026-12-07).
         rects = {}
         # The STAGE column follows the order they were opened, which is the order the deck says it stacks in
         # (`open_stages()`): a card added from the rail lands UNDER the ones already open, whatever slot it has in the
@@ -2416,8 +2398,8 @@ class TileDeck(QWidget):
         if getattr(self, "_height_sync_pending", False) and wanted < self.height():
             # A flight has not given its room back yet. The page lays itself out from this hint, so answering the
             # DESTINATION here lets the row under the deck ("Add to Render Queue") ride up over cards that are still
-            # where they were - the page would hold 400 px while the deck still draws 492 (owner, 2026-12-07: "снова
-            # кнопка добавления в очередь у нас обрежет анимацию"). The step down lands with the settle, when the
+            # where they were - the page would hold 400 px while the deck still draws 492 (owner decision 2026-12-07).
+            # The step down lands with the settle, when the
             # pending flag is already cleared.
             wanted = self.height()
         return QSize(0, wanted)
@@ -2498,12 +2480,8 @@ class TileDeck(QWidget):
             # a GROWTH (a stage taller than the grid under it) is set BEFORE the clock, because the card needs the room
             # it is about to fill; a SHRINK is handed over only when nothing is moving. Every tile keeps its old box
             # for the first frames, so a deck that shrank up front under a still-tall layout cropped the cards with its
-            # own bottom edge and the row stacked under it jumped up over the animation: on a CLOSE (owner, 2026-12-05:
-            # "в самом начале закрытия карточки пропадает снизу кроп по скруглению"; 2026-12-07: "мы отдаём место для
-            # кнопки ... значительно раньше, чем анимация закончена, из-за чего он режет место отрисовки и всё
-            # кропает") AND on an OPEN whose stage is shorter than the grid it came from (owner, 2026-12-07: "если
-            # размер открытой карточки по высоте меньше чем будет режим сетки когда все карточки закрыты - снова
-            # кнопка добавления в очередь у нас обрежет анимацию").
+            # own bottom edge and the row stacked under it jumped up over the animation: on a CLOSE (owner decision 2026-12-05)
+            # AND on an OPEN whose stage is shorter than the grid it came from (owner decision 2026-12-07).
             # The direction is HEIGHTS, not the open set: with a stack `_open` is not None while one stage closes, and
             # a stage may be shorter than a grid card (measured: a 176 px stage in a 900 px deck with three columns).
             wanted = int(self.sizeHint().height())
@@ -2620,8 +2598,7 @@ class TileDeck(QWidget):
 
         Re-placing the pictures HERE is the point: the slot resolvers blend toward the travelling rect while the tile
         is the transition, so without this pass a card that just landed keeps the OTHER form's slot - a 126x84 header
-        slot on a 96x96 rail card, i.e. a small picture inside a big blank card (owner, 2026-12-07: "анимация
-        сайзинга картинки карточки как-то ломается").
+        slot on a 96x96 rail card, i.e. a small picture inside a big blank card (owner decision 2026-12-07).
         """
         if tile is not None and self._transition_tile == tile.tile_id():
             self._transition_tile = None

@@ -1,8 +1,7 @@
 """Document (markdown) mode carries a visible caret, like the rich body does.
 
 The body is read-only, but a click still has to show where it landed: the selection highlight appears only after the drag
-threshold, so a plain click on a character used to look like a dead click (owner, 2026-11-22: "document mode still has no
-caret"). Three statements:
+threshold, so a plain click on a character used to look like a dead click (owner decision 2026-11-22). Three statements:
 
 * a click places the caret (``DocumentSelection.caret()``) and starts the blink timer;
 * ``caret_rect`` maps that offset into the layout's own coordinates, inside the fragment that holds it;

@@ -40,7 +40,7 @@ class _ComboFieldBgLayer(Layer):
         rectf = QRectF(widget.field_rect()).adjusted(half, half, -half, -half)
         if ButtonState.DISABLED in states:
             # A disabled field reads disabled through its OWN plate and hairline - never by dimming the value's ink,
-            # which is the host's design surface (owner, 2026-12-04: "Надо было чинить контроллы, а не текст").
+            # which is the host's design surface (owner decision 2026-12-04).
             bg_color = QColor(tm.get_color("input.background.disabled"))
         elif ButtonState.PRESSED in states or widget._expanded:
             # Still the input plate: an open dropdown is the field's own pressed state, not a second surface.

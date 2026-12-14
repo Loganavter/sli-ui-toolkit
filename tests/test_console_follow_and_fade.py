@@ -1,6 +1,6 @@
 """`ConsoleView` follow-the-tail and clipped-edge fade.
 
-Owner, 2026-11-22: "при достижении низа скролла, пусть само постоянно держит этот скролл" and a fade at the edge where
+Owner decision 2026-11-22: keep the view pinned at the bottom, and a fade at the edge where
 the content continues. Both are behaviours, so both are asserted as gestures: the view pins itself at the bottom while
 new lines arrive, scrolling away detaches it, scrolling back re-attaches it, and the fade reports which edges are
 actually cut.
