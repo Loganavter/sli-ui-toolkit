@@ -1,23 +1,30 @@
-"""MenuStrip: title-bar menu triggers over the shared ContextMenu model.
+"""MenuStrip: title-bar menu triggers painted as one bar.
 
-Covers the contract the widget exists for: triggers render their titles,
-a trigger opens the dropdown for its own entries (rows keep shortcut /
+Covers the contract the widget exists for: the trigger regions render their
+titles, a trigger opens the dropdown for its own entries (rows keep shortcut /
 disabled / danger / section / submenu semantics from ``ContextMenuEntry``),
 one menu is open at a time, ``reveal`` targets the owning menu, and the
-keyboard paths (Left/Right between triggers, Down/Enter open, Esc closes)
-work both with a host-registered navigation section and without one.
+keyboard paths (Left/Right between regions, Down/Enter open, Esc close) work
+both with a host-registered navigation section and without one.
+
+Since widget-count wave W7 the strip owns no per-menu trigger widget: the
+same behaviour is asserted against painted regions, plus structural tests
+that fail if a ``Button``/``_MenuTrigger`` child grows back.
 """
 
 from __future__ import annotations
 
 import pytest
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QEvent, QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
 
+from sli_ui_toolkit.devtools.widget_census import assert_no_child_types, census
 from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
 from sli_ui_toolkit.ui.managers.navigation_sections import ToolbarRowsSection
+from sli_ui_toolkit.ui.managers.ui_scale import UiScale
 from sli_ui_toolkit.widgets import (
+    Button,
     ContextMenuAction,
     ContextMenuSection,
     ContextMenuSeparator,
@@ -46,7 +53,8 @@ def _make_strip(qtbot, menus=()):
 
 
 def _open_via_click(qapp, strip, index=0):
-    QTest.mouseClick(strip._triggers[index], Qt.MouseButton.LeftButton)
+    """Press a painted trigger region; the strip hit-tests to its index."""
+    QTest.mouseClick(strip, Qt.MouseButton.LeftButton, pos=strip._triggers[index].rect.center())
     qapp.processEvents()
     return strip.current_menu()
 
@@ -80,8 +88,9 @@ def test_triggers_render_at_their_titles(qtbot):
     _host, strip = _make_strip(qtbot, [("File", FILE_ENTRIES), ("Help", HELP_ENTRIES)])
 
     assert strip.menu_titles() == ["File", "Help"]
-    assert [trigger._text for trigger in strip._triggers] == ["File", "Help"]
-    assert all(trigger.isVisible() for trigger in strip._triggers)
+    assert [trigger.text for trigger in strip._triggers] == ["File", "Help"]
+    assert strip.isVisible()
+    assert all(trigger.rect.width() > 0 and trigger.rect.height() > 0 for trigger in strip._triggers)
 
 
 def test_set_menus_accepts_specs_and_pairs(qtbot):
@@ -163,6 +172,71 @@ def test_submenu_entry_reuses_context_menu_model(qapp, qtbot):
 
 
 # ---------------------------------------------------------------------------
+# structural census: N menus, zero trigger children
+# ---------------------------------------------------------------------------
+
+
+def test_a_strip_of_n_menus_owns_no_trigger_widgets(qapp, qtbot):
+    """W7's count win: triggers are painted regions, not a child per menu."""
+    _host, strip = _make_strip(
+        qtbot,
+        [
+            ("File", FILE_ENTRIES),
+            ("Help", HELP_ENTRIES),
+            ("View", (ContextMenuAction("view.zoom", "Zoom"),)),
+        ],
+    )
+
+    assert strip.menu_count() == 3
+    assert len(strip._triggers) == 3
+    assert_no_child_types(strip, Button)
+    assert census(strip)["total_widgets"] == 0
+    assert all(not isinstance(trigger, QWidget) for trigger in strip._triggers)
+
+
+def test_hit_testing_is_per_region(qapp, qtbot):
+    """Clicking a sibling switches menus; clicking the open one toggles it."""
+    _host, strip = _make_strip(qtbot, [("File", FILE_ENTRIES), ("Help", HELP_ENTRIES)])
+
+    file_menu = _open_via_click(qapp, strip, 0)
+    assert file_menu is not None and strip._open_index == 0
+    # The anchor is the strip, but the dropdown lies under the active region.
+    assert strip.flyoutAnchorRect() == strip._triggers[0].rect
+    # FlyoutManager's trigger probe is narrowed to that region: a click on the
+    # sibling is NOT "clicked the open trigger", so switching is not suppressed.
+    assert file_menu.trigger_contains_global(strip.mapToGlobal(strip._triggers[0].rect.center())) is True
+    assert file_menu.trigger_contains_global(strip.mapToGlobal(strip._triggers[1].rect.center())) is False
+
+    help_menu = _open_via_click(qapp, strip, 1)
+    assert help_menu is not None and help_menu is not file_menu
+    assert strip._open_index == 1
+
+    _open_via_click(qapp, strip, 1)
+    assert strip.current_menu() is None
+
+
+def test_hover_and_press_states_follow_the_pointer(qapp, qtbot):
+    _host, strip = _make_strip(qtbot, [("File", FILE_ENTRIES), ("Help", HELP_ENTRIES)])
+
+    QTest.mouseMove(strip, pos=strip._triggers[1].rect.center())
+    qapp.processEvents()
+    assert strip._hover_index == 1
+
+    QApplication.sendEvent(strip, QEvent(QEvent.Type.Leave))
+    qapp.processEvents()
+    assert strip._hover_index == -1
+
+    # A press lights the region then clears on release; no child owns the state.
+    QTest.mousePress(strip, Qt.MouseButton.LeftButton, pos=strip._triggers[0].rect.center())
+    qapp.processEvents()
+    assert strip._pressed_index == 0
+    QTest.mouseRelease(strip, Qt.MouseButton.LeftButton, pos=strip._triggers[0].rect.center())
+    qapp.processEvents()
+    assert strip._pressed_index == -1
+    strip.close_menu()
+
+
+# ---------------------------------------------------------------------------
 # one menu at a time / closing
 # ---------------------------------------------------------------------------
 
@@ -188,8 +262,7 @@ def test_clicking_the_open_trigger_closes_it(qapp, qtbot):
 
     assert _open_via_click(qapp, strip, 0) is not None
 
-    QTest.mouseClick(strip._triggers[0], Qt.MouseButton.LeftButton)
-    qapp.processEvents()
+    _open_via_click(qapp, strip, 0)
 
     assert strip.current_menu() is None
 
@@ -297,36 +370,51 @@ def test_navigation_section_owns_the_strip(qtbot):
     section = strip.navigation_section()
 
     assert isinstance(section, ToolbarRowsSection)
-    assert section.owns(strip._triggers[0])
+    # One painted stop: Left/Right walk the strip's own cursor, not children.
+    assert section.owns(strip)
     assert Qt.Key.Key_Left in section.extra_keys
     assert Qt.Key.Key_Right in section.extra_keys
 
 
-def test_left_right_moves_between_triggers(qapp, qtbot):
+def test_left_right_moves_the_keyboard_cursor(qapp, qtbot):
     host, strip = _make_strip(qtbot, [("File", FILE_ENTRIES), ("Help", HELP_ENTRIES)])
     NavigationManager.get_instance().register(host, strip.navigation_section())
 
-    strip._triggers[0].setFocus(Qt.FocusReason.OtherFocusReason)
+    strip.setFocus(Qt.FocusReason.OtherFocusReason)
     qapp.processEvents()
-    assert QApplication.focusWidget() is strip._triggers[0]
+    assert QApplication.focusWidget() is strip
+    assert strip._focused_index == 0
 
-    QTest.keyClick(strip._triggers[0], Qt.Key.Key_Right)
+    QTest.keyClick(strip, Qt.Key.Key_Right)
     qapp.processEvents()
-    assert QApplication.focusWidget() is strip._triggers[1]
+    assert strip._focused_index == 1
+    assert QApplication.focusWidget() is strip
 
-    QTest.keyClick(strip._triggers[1], Qt.Key.Key_Left)
+    QTest.keyClick(strip, Qt.Key.Key_Left)
     qapp.processEvents()
-    assert QApplication.focusWidget() is strip._triggers[0]
+    assert strip._focused_index == 0
+
+
+def test_keyboard_cursor_skips_disabled_triggers(qapp, qtbot):
+    _host, strip = _make_strip(qtbot, [])
+    strip.add_menu("File", FILE_ENTRIES)
+    strip.add_menu("Off", HELP_ENTRIES, enabled=False)
+    strip.add_menu("Help", HELP_ENTRIES)
+
+    strip._set_focused_index(0)
+    strip._move_focus(1)
+    assert strip._focused_index == 2
 
 
 def test_down_opens_and_escape_closes_with_a_nav_section(qapp, qtbot):
     host, strip = _make_strip(qtbot, [("File", FILE_ENTRIES), ("Help", HELP_ENTRIES)])
     NavigationManager.get_instance().register(host, strip.navigation_section())
 
-    strip._triggers[1].setFocus(Qt.FocusReason.OtherFocusReason)
+    strip.setFocus(Qt.FocusReason.OtherFocusReason)
+    strip._set_focused_index(1)
     qapp.processEvents()
 
-    QTest.keyClick(strip._triggers[1], Qt.Key.Key_Down)
+    QTest.keyClick(strip, Qt.Key.Key_Down)
     qapp.processEvents()
     menu = strip.current_menu()
     assert menu is not None, "Down on a trigger must open its menu"
@@ -340,10 +428,10 @@ def test_down_opens_and_escape_closes_with_a_nav_section(qapp, qtbot):
 
 def test_down_opens_without_a_nav_section(qapp, qtbot):
     _host, strip = _make_strip(qtbot, [("File", FILE_ENTRIES)])
-    strip._triggers[0].setFocus(Qt.FocusReason.OtherFocusReason)
+    strip.setFocus(Qt.FocusReason.OtherFocusReason)
     qapp.processEvents()
 
-    QTest.keyClick(strip._triggers[0], Qt.Key.Key_Down)
+    QTest.keyClick(strip, Qt.Key.Key_Down)
     qapp.processEvents()
 
     assert strip.current_menu() is not None
@@ -352,14 +440,38 @@ def test_down_opens_without_a_nav_section(qapp, qtbot):
 
 def test_enter_opens_the_focused_trigger(qapp, qtbot):
     _host, strip = _make_strip(qtbot, [("File", FILE_ENTRIES), ("Help", HELP_ENTRIES)])
-    strip._triggers[0].setFocus(Qt.FocusReason.OtherFocusReason)
+    strip.setFocus(Qt.FocusReason.OtherFocusReason)
+    strip._set_focused_index(0)
     qapp.processEvents()
 
-    QTest.keyClick(strip._triggers[0], Qt.Key.Key_Return)
+    QTest.keyClick(strip, Qt.Key.Key_Return)
     qapp.processEvents()
 
     assert strip.current_menu() is not None
     assert strip._open_index == 0
+
+
+def test_keyboard_ring_follows_the_cursor_but_mouse_focus_does_not(qapp, qtbot):
+    host, strip = _make_strip(qtbot, [("File", FILE_ENTRIES), ("Help", HELP_ENTRIES)])
+    # Registering installs the manager's app-wide filter — the device tracker
+    # the focus-ring modality reads. None of this needs a per-trigger widget.
+    NavigationManager.get_instance().register(host, strip.navigation_section())
+    # A real (non-modifier) key press marks the input device as keyboard before
+    # focus lands — bare modifiers are deliberately ignored by the manager.
+    QTest.keyClick(strip, Qt.Key.Key_A)
+    strip.setFocus(Qt.FocusReason.OtherFocusReason)
+    qapp.processEvents()
+
+    assert strip._keyboard_focus is True
+    assert strip._focused_index == 0
+    QTest.keyClick(strip, Qt.Key.Key_Right)
+    qapp.processEvents()
+    assert strip._focused_index == 1
+
+    QTest.mouseClick(strip, Qt.MouseButton.LeftButton, pos=strip._triggers[0].rect.center())
+    qapp.processEvents()
+    assert strip._keyboard_focus is False
+    strip.close_menu()
 
 
 def test_empty_strip_has_no_navigation_row(qtbot):
@@ -382,6 +494,7 @@ def test_clear_removes_every_trigger(qapp, qtbot):
     assert strip._triggers == []
     assert strip.current_menu() is None
     assert strip.navigation_section().focus_first(reason=Qt.FocusReason.OtherFocusReason) is False
+    assert_no_child_types(strip, Button)
 
 
 # ---------------------------------------------------------------------------
@@ -410,23 +523,39 @@ def test_translation_keys_resolve_titles_and_rows(qapp, qtbot):
     qtbot.waitExposed(host)
 
     assert strip.menu_titles() == ["File"]
-    assert strip._triggers[0]._text == "File"
+    assert strip._triggers[0].text == "File"
 
     translations["menu.file"] = "Файл"
     translations["action.new"] = "Новый"
     strip.retranslate("ru")
 
-    assert strip._triggers[0]._text == "Файл"
+    assert strip._triggers[0].text == "Файл"
 
     menu = _open_via_click(qapp, strip, 0)
     assert [row._text for row in menu._rows] == ["Новый"]
 
 
-# -- the trigger label is the menu family's ink --------------------------------
-#
-# A trigger is a `Button`, whose content layer falls back to `dialog.text`; the
-# strip is a menu surface, so it hands the trigger `menu.text` and re-resolves it
-# on every theme change (the button variant plate is untouched).
+# ---------------------------------------------------------------------------
+# scale / theme repaint of the one bar
+# ---------------------------------------------------------------------------
+
+
+def test_trigger_regions_follow_ui_scale(qapp, qtbot):
+    UiScale.get_instance().set_factor(1.0)
+    _host, strip = _make_strip(qtbot, [("File", FILE_ENTRIES)])
+    base_height = strip._triggers[0].rect.height()
+    base_width = strip._triggers[0].rect.width()
+    try:
+        UiScale.get_instance().set_factor(2.0)
+        qapp.processEvents()
+        assert strip._triggers[0].rect.height() == base_height * 2
+        assert strip._triggers[0].rect.width() > base_width
+        image = strip.grab().toImage()
+        assert image.width() > 0 and image.height() > 0
+    finally:
+        UiScale.get_instance().set_factor(1.0)
+        qapp.processEvents()
+
 
 def _pixels_matching(image, colour, tolerance: int = 60) -> int:
     count = 0
@@ -457,15 +586,16 @@ def test_trigger_ink_follows_the_menu_token_on_theme_change(qapp, qtbot):
     manager._flush_pending_theme()
 
     _host, strip = _make_strip(qtbot, [("File", FILE_ENTRIES)])
-    trigger = strip._triggers[0]
 
-    light_ink = trigger.grab().toImage()
+    # The label reads the menu family's ink; no per-trigger widget holds it.
+    light_ink = strip.grab().toImage()
     assert _pixels_matching(light_ink, QColor("#00ff00")) > 0, "the trigger label reads `menu.text`"
     assert _pixels_matching(light_ink, QColor("#0000ff")) == 0, "`dialog.text` no longer paints the trigger"
+    assert_no_child_types(strip, Button)
 
     manager.set_theme("dark", qapp, await_ripples=False)
     manager._flush_pending_theme()
     qapp.processEvents()
-    dark_ink = trigger.grab().toImage()
+    dark_ink = strip.grab().toImage()
     assert _pixels_matching(dark_ink, QColor("#ffff00")) > 0, "a theme switch re-resolves the trigger ink"
     assert _pixels_matching(dark_ink, QColor("#00ff00")) == 0

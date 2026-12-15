@@ -1,11 +1,17 @@
-"""A title-bar menu strip over the shared ``ContextMenu`` row model.
+"""A title-bar menu strip painted as one bar over the shared ``ContextMenu`` row model.
 
 Hosts that want File/Help-style title-bar menus had to build the trigger row
 themselves and then fill a dropdown with fake rows to get a label, a
 right-aligned shortcut and disabled/danger states. This widget is that row:
-each trigger is a toolkit ``Button`` and each dropdown is a toolkit
+every trigger is a painted region of the strip and every dropdown is a toolkit
 ``ContextMenu`` filled with the existing ``ContextMenuEntry`` models, so there
 is no second menu model and no host strings.
+
+Since the widget-count wave W7 the strip owns **no** per-menu trigger widget:
+one bar with N menus has N painted regions and zero ``Button``/``_MenuTrigger``
+children. Hit-testing, hover, the keyboard cursor, activation and menu-open
+state all live on the strip itself, so the public ``MenuStripMenu`` model,
+signals and methods are unchanged while the structural count drops to zero.
 
 Deliberate non-goals:
 
@@ -14,31 +20,32 @@ Deliberate non-goals:
   back, the host registers it).
 - No hover-to-open: a menu opens on click, Down or Enter only (native menubar
   parity minus the mode nobody asks for).
-- No QSS: triggers are ``variant="ghost"`` buttons, which resolve their own
-  look through the painter pipeline and the theme tokens.
+- No QSS: trigger plates and labels are painted through ``ThemeManager``
+  tokens in the strip's own paint path.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable, Iterable, Literal, Sequence
 
 import shiboken6
-from PySide6.QtCore import QCoreApplication, QEvent, Qt, Signal
-from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QHBoxLayout, QWidget
+from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFontMetrics, QHelpEvent, QIcon, QPainter, QPen
+from PySide6.QtWidgets import QToolTip, QWidget
 
 from sli_ui_toolkit.i18n import get_current_language, translator_for
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.navigation_sections import ToolbarRowsSection
+from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_FONT, AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
-from sli_ui_toolkit.ui.widgets.buttons.button import Button
 from sli_ui_toolkit.ui.widgets.composite.context_menu.menu import ContextMenu
 from sli_ui_toolkit.ui.widgets.composite.context_menu.models import (
     ContextMenuAction,
     ContextMenuEntry,
     ContextMenuSection,
 )
+from sli_ui_toolkit.ui.widgets.helpers import resolve_token
 
 __all__ = ["MenuStrip", "MenuStripMenu"]
 
@@ -63,6 +70,21 @@ class MenuStripMenu:
     on_triggered: Callable[[str, object], None] | None = None
 
 
+@dataclass(slots=True)
+class _Trigger:
+    """Painted trigger geometry + its spec — deliberately NOT a QWidget.
+
+    A per-menu ``Button`` was the structural cost W7 removes: it made the tab
+    strip's row scanner see one focus stop per menu and forced hover/press/ink
+    state to be duplicated on each child. Keeping only data here means the
+    strip can paint every region in one pass and answer all state itself.
+    """
+
+    spec: MenuStripMenu
+    text: str = ""
+    rect: QRect = field(default_factory=QRect)
+
+
 def _action_in_entries(entries: Sequence[ContextMenuEntry], action_id: str) -> bool:
     """True when ``action_id`` is reachable in this entry tree.
 
@@ -81,38 +103,8 @@ def _action_in_entries(entries: Sequence[ContextMenuEntry], action_id: str) -> b
     return False
 
 
-class _MenuTrigger(Button):
-    """Trigger button that also owns the strip's Down/Escape semantics.
-
-    ``ToolbarRowsSection`` gives the focused widget first refusal on Up/Down by
-    dispatching a synthetic key press to it (``_widget_handles``). Handling
-    Down here is therefore the only place that works both with and without a
-    host-registered navigation section: with one, the section sees the key
-    accepted and stops; without one, Qt delivers the key straight to the
-    button. Left/Right stay untouched so the section can move between
-    triggers.
-    """
-
-    def __init__(self, strip: "MenuStrip", menu_index: int, *, icon=None, **kwargs) -> None:
-        super().__init__(icon, **kwargs)
-        self._menu_strip = strip
-        self._menu_index = menu_index
-
-    def keyPressEvent(self, event):  # noqa: N802 - Qt API
-        key = event.key()
-        if key == Qt.Key.Key_Down:
-            self._menu_strip._open_menu_at(self._menu_index)
-            event.accept()
-            return
-        if key == Qt.Key.Key_Escape and self._menu_strip.current_menu() is not None:
-            self._menu_strip.close_menu()
-            event.accept()
-            return
-        super().keyPressEvent(event)
-
-
 class MenuStrip(QWidget):
-    """A row of menu triggers, each opening a ``ContextMenu`` below itself.
+    """A painted row of menu triggers, each opening a ``ContextMenu`` below itself.
 
     Usage::
 
@@ -131,10 +123,18 @@ class MenuStrip(QWidget):
 
     actionTriggered = Signal(str, object)
 
-    #: Title-bar proportions (design px); the trigger's width follows its text.
+    #: Title-bar proportions (design px); a trigger's width follows its text.
     TRIGGER_HEIGHT = 24
     #: Visible gap between the trigger's bottom edge and the dropdown.
     MENU_OFFSET = 2
+    #: Horizontal breathing room around a trigger's label (design px).
+    TRIGGER_H_PAD = 10
+    #: Gap between neighbouring triggers (design px).
+    TRIGGER_GAP = 4
+    #: Corner radius of a trigger plate and its keyboard ring (design px).
+    TRIGGER_RADIUS = 4
+    #: Reserved width for a declarative icon, when a menu supplies one.
+    TRIGGER_ICON = 16
 
     def __init__(
         self,
@@ -153,24 +153,39 @@ class MenuStrip(QWidget):
             int(trigger_height) if trigger_height is not None else self.TRIGGER_HEIGHT
         )
         self._menus: list[MenuStripMenu] = []
-        self._triggers: list[_MenuTrigger] = []
+        self._triggers: list[_Trigger] = []
         self._open_menu: ContextMenu | None = None
         self._open_index: int | None = None
         self._translator = None
 
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(scaled_px(2))
-        self._layout = layout
+        # The strip is the one keyboard stop and paints its own focus ring;
+        # arrow keys move a cursor between trigger regions (never Qt focus).
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setMouseTracking(True)
+        self.setAccessibleName("Menu strip")
+        self.setAccessibleDescription(
+            "Left and Right move between menu triggers, Down or Enter opens the "
+            "focused menu, Escape closes it."
+        )
+        self._focused_index = -1
+        self._hover_index = -1
+        self._pressed_index = -1
+        self._keyboard_focus = False
 
-        # ``_MenuTrigger`` is a ``Button``: its content layer falls back to
-        # ``dialog.text`` unless the strip hands it the menu family's own ink.
-        # The token is resolved per theme (never cached at construction), so a
-        # live theme switch re-inks the triggers with the rest of the menu.
+        # Trigger labels read the menu family's ink and re-resolve it live: a
+        # theme switch repaints this one bar instead of touching N children.
         try:
             ThemeManager.get_instance().theme_changed.connect(self._on_theme_changed)
         except Exception:
-            pass  # the manager is a process singleton; a stripped test host may lack it, and ink then stays default
+            pass  # the manager is a process singleton; a stripped test host may lack it
+        try:
+            # Label widths and plate metrics are painted from font/scale, so a
+            # late font or DPR change must re-flow the regions too.
+            connect_ui_metrics(
+                self, self._on_scale_changed, axes=frozenset({AXIS_FONT, AXIS_SCALE})
+            )
+        except Exception:
+            pass
 
     # -------- content --------
 
@@ -185,7 +200,7 @@ class MenuStrip(QWidget):
         enabled: bool = True,
         on_triggered: Callable[[str, object], None] | None = None,
     ) -> None:
-        """Append one trigger + dropdown; titles are host-supplied."""
+        """Append one painted trigger + dropdown; titles are host-supplied."""
         spec = MenuStripMenu(
             title=str(title),
             entries=tuple(entries),
@@ -217,19 +232,15 @@ class MenuStrip(QWidget):
             self.add_menu(title, entries)
 
     def clear(self) -> None:
-        """Drop every trigger (and tear down the open dropdown)."""
+        """Drop every trigger region (and tear down the open dropdown)."""
         self._release_menu()
-        for trigger in self._triggers:
-            self._layout.removeWidget(trigger)
-            trigger.hide()
-            trigger.setParent(None)
-            trigger.deleteLater()
-        self._triggers.clear()
         self._menus.clear()
-        # Same deferred-delete flush the ContextMenu entry reset uses: creating
-        # a new trigger in the same tick as the old one is deleted races under
-        # Python 3.14 / Shiboken.
-        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        self._triggers.clear()
+        self._focused_index = -1
+        self._hover_index = -1
+        self._pressed_index = -1
+        self.updateGeometry()
+        self.update()
 
     def menu_titles(self) -> list[str]:
         """Trigger labels in strip order, with translation keys resolved."""
@@ -318,24 +329,114 @@ class MenuStrip(QWidget):
     # -------- keyboard / navigation --------
 
     def navigation_section(self, *, tag: str = "menu-strip") -> ToolbarRowsSection:
-        """A section over the triggers for the host to register.
+        """A section over the strip for the host to register.
 
-        The strip is one row (Left/Right walk its triggers); an empty strip is
-        not a row at all, so registration never creates a dead stop.
+        The strip is one painted row (Left/Right walk its trigger regions); an
+        empty strip is not a row at all, so registration never creates a dead
+        stop. With no trigger child widgets there is exactly one focus stop.
         """
         return ToolbarRowsSection(
             lambda: [self] if self._triggers else [],
             tag=tag,
         )
 
+    def _focused_trigger(self) -> int:
+        if 0 <= self._focused_index < len(self._triggers):
+            return self._focused_index
+        # First enabled region, so a disabled leading menu never traps the
+        # keyboard cursor at index 0.
+        return next(
+            (i for i, t in enumerate(self._triggers) if t.spec.enabled),
+            -1,
+        )
+
+    def _set_focused_index(self, index: int) -> None:
+        count = len(self._triggers)
+        if count == 0:
+            return
+        index = max(0, min(count - 1, index))
+        if index == self._focused_index:
+            return
+        self._focused_index = index
+        self.update()
+
+    def _move_focus(self, delta: int) -> None:
+        """Step the keyboard cursor, skipping disabled trigger regions.
+
+        The old row scanner skipped disabled ``Button`` children for free;
+        with painted regions that rule has to be stated here or Down would
+        open a menu that cannot be activated.
+        """
+        count = len(self._triggers)
+        if count == 0:
+            return
+        base = self._focused_trigger()
+        if base < 0:
+            return
+        step = 1 if delta > 0 else -1
+        for offset in range(1, count + 1):
+            index = base + step * offset
+            if not (0 <= index < count):
+                break
+            if self._triggers[index].spec.enabled:
+                self._set_focused_index(index)
+                return
+
     def keyPressEvent(self, event):  # noqa: N802 - Qt API
-        # Fallback for hosts that did not register ``navigation_section()``:
-        # a trigger's unhandled Escape propagates here.
-        if event.key() == Qt.Key.Key_Escape and self.current_menu() is not None:
+        key = event.key()
+        if key in (Qt.Key.Key_Left, Qt.Key.Key_Right) and self._triggers:
+            self._move_focus(1 if key == Qt.Key.Key_Right else -1)
+            event.accept()
+            return
+        if key in (
+            Qt.Key.Key_Down,
+            Qt.Key.Key_Return,
+            Qt.Key.Key_Enter,
+            Qt.Key.Key_Space,
+        ):
+            index = self._focused_trigger()
+            if index >= 0 and self._triggers[index].spec.enabled:
+                if key == Qt.Key.Key_Down:
+                    self._open_menu_at(index)
+                else:
+                    # Activation mirrors the old Button.clicked path: a second
+                    # activation on the open trigger closes it.
+                    menu = self.current_menu()
+                    if menu is not None and self._open_index == index:
+                        self.close_menu()
+                    else:
+                        self._open_menu_at(index)
+                event.accept()
+                return
+        if key == Qt.Key.Key_Escape and self.current_menu() is not None:
             self.close_menu()
             event.accept()
             return
         super().keyPressEvent(event)
+
+    def focusInEvent(self, event):  # noqa: N802 - Qt API
+        reason = getattr(event, "reason", lambda: None)()
+        try:
+            from sli_ui_toolkit.ui.managers.navigation_manager import (
+                resolve_keyboard_focus,
+            )
+
+            self._keyboard_focus = resolve_keyboard_focus(reason)
+        except Exception:
+            self._keyboard_focus = reason not in (
+                Qt.FocusReason.MouseFocusReason,
+                Qt.FocusReason.MenuBarFocusReason,
+                Qt.FocusReason.PopupFocusReason,
+            )
+        if self._focused_index < 0:
+            self._set_focused_index(self._focused_trigger())
+        self.update()
+        super().focusInEvent(event)
+
+    def focusOutEvent(self, event):  # noqa: N802 - Qt API
+        self._keyboard_focus = False
+        self.update()
+        super().focusOutEvent(event)
 
     # -------- translation --------
 
@@ -352,16 +453,248 @@ class MenuStrip(QWidget):
     def retranslate(self, lang: str) -> None:
         """Re-resolve every keyed trigger label (and the open dropdown)."""
         for spec, trigger in zip(self._menus, self._triggers):
-            try:
-                trigger.setText(self._title_text(spec))
-            except RuntimeError:
-                continue
+            trigger.text = self._title_text(spec)
+        self._relayout()
+        self.updateGeometry()
         menu = self.current_menu()
         if menu is not None:
             try:
                 menu.retranslate(lang)
             except (RuntimeError, SystemError):
                 pass
+
+    # -------- geometry / painting --------
+
+    def _h_pad(self) -> int:
+        return scaled_px(self.TRIGGER_H_PAD)
+
+    def _gap(self) -> int:
+        return scaled_px(self.TRIGGER_GAP)
+
+    def _icon_width(self) -> int:
+        return scaled_px(self.TRIGGER_ICON)
+
+    def _bar_height(self) -> int:
+        return scaled_px(self._trigger_height)
+
+    def _trigger_width(self, trigger: _Trigger) -> int:
+        metrics = QFontMetrics(self.font())
+        width = metrics.horizontalAdvance(trigger.text) + 2 * self._h_pad()
+        if trigger.spec.icon is not None:
+            width += self._icon_width() + self._h_pad()
+        return max(1, int(width))
+
+    def _relayout(self) -> None:
+        """Recompute the painted regions' rects — the whole W7 layout pass."""
+        x = 0
+        height = self._bar_height()
+        for trigger in self._triggers:
+            width = self._trigger_width(trigger)
+            trigger.rect = QRect(x, 0, width, height)
+            x += width + self._gap()
+
+    def sizeHint(self):  # noqa: N802 - Qt API
+        self._relayout()
+        width = self._triggers[-1].rect.right() if self._triggers else 0
+        return QSize(max(width, self._gap()), self._bar_height())
+
+    def minimumSizeHint(self):  # noqa: N802 - Qt API
+        return self.sizeHint()
+
+    def resizeEvent(self, event):  # noqa: N802 - Qt API
+        super().resizeEvent(event)
+        # Rects are font-derived, not width-derived, but a host that grows the
+        # bar vertically still wants the plates to fill it.
+        self._relayout()
+        self.update()
+
+    def _on_scale_changed(self, *_args: object) -> None:
+        self._relayout()
+        self.updateGeometry()
+        self.update()
+
+    def _on_theme_changed(self, *_args) -> None:
+        # Ink and plate washes are resolved live in paintEvent; a repaint of
+        # the single bar is the whole theme switch.
+        self.update()
+
+    def paintEvent(self, event):  # noqa: N802 - Qt API
+        del event
+        if not self._triggers:
+            return
+        self._relayout()
+        theme = ThemeManager.get_instance()
+        painter = QPainter(self)
+        try:
+            for index, trigger in enumerate(self._triggers):
+                rect = QRect(trigger.rect)
+                rect.setHeight(max(1, self.height()))
+                self._paint_plate(painter, theme, index, rect)
+                self._paint_label(painter, trigger, rect)
+            if self._keyboard_focus and self.hasFocus():
+                index = self._focused_trigger()
+                if index >= 0:
+                    ring_rect = QRect(self._triggers[index].rect)
+                    ring_rect.setHeight(max(1, self.height()))
+                    ring_rect.adjust(1, 1, -1, -1)
+                    self._paint_region_ring(painter, theme, ring_rect)
+        finally:
+            painter.end()
+
+    def _paint_plate(
+        self, painter: QPainter, theme: ThemeManager, index: int, rect: QRect
+    ) -> None:
+        """Ghost-style wash for hover/press, plus the open trigger's active plate."""
+        radius = float(scaled_px(self.TRIGGER_RADIUS))
+        if index == self._pressed_index:
+            overlay = QColor(255, 255, 255) if theme.is_dark() else QColor(0, 0, 0)
+            overlay.setAlpha(41 if theme.is_dark() else 31)
+        elif index == self._open_index:
+            accent = QColor(resolve_token(self, "accent"))
+            accent.setAlpha(36)
+            overlay = accent
+        elif index == self._hover_index:
+            overlay = QColor(255, 255, 255) if theme.is_dark() else QColor(0, 0, 0)
+            overlay.setAlpha(28 if theme.is_dark() else 18)
+        else:
+            return
+        painter.save()
+        try:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(overlay)
+            painter.drawRoundedRect(rect, radius, radius)
+        finally:
+            painter.restore()
+
+    def _paint_label(self, painter: QPainter, trigger: _Trigger, rect: QRect) -> None:
+        token = "menu.text.disabled" if not trigger.spec.enabled else "menu.text"
+        painter.save()
+        try:
+            painter.setPen(QColor(resolve_token(self, token)))
+            text_rect = rect.adjusted(self._h_pad(), 0, -self._h_pad(), 0)
+            icon = trigger.spec.icon
+            if isinstance(icon, QIcon) and not icon.isNull():
+                size = self._icon_width()
+                icon_rect = QRect(rect.left() + self._h_pad(), rect.center().y() - size // 2, size, size)
+                painter.drawPixmap(icon_rect, icon.pixmap(size, size))
+                text_rect.adjust(size + self._h_pad(), 0, 0, 0)
+            painter.drawText(
+                text_rect,
+                Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                trigger.text,
+            )
+        finally:
+            painter.restore()
+
+    @staticmethod
+    def _paint_region_ring(painter: QPainter, theme: ThemeManager, rect: QRect) -> None:
+        """Keyboard ring around ONE trigger region, not the whole bar.
+
+        ``focus_ring.paint_focus_ring`` paints ``widget.rect()`` — the entire
+        strip here, which would ring N regions at once. The token, alpha and
+        thickness mirror that helper so a painted region reads like any other
+        toolkit control; only the rect it wraps differs.
+        """
+        ring = theme.try_get_color("focus.ring")
+        color = QColor(ring if ring is not None else theme.get_color("accent"))
+        color.setAlpha(220)
+        pen = QPen(color)
+        pen.setWidthF(2.0)
+        radius = float(scaled_px(MenuStrip.TRIGGER_RADIUS))
+        painter.save()
+        try:
+            painter.setPen(pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRoundedRect(rect, radius, radius)
+        finally:
+            painter.restore()
+
+    # -------- hit-testing / pointer --------
+
+    def _trigger_at(self, local_pos: QPoint) -> int:
+        for index, trigger in enumerate(self._triggers):
+            if trigger.rect.contains(local_pos):
+                return index
+        return -1
+
+    def _trigger_hit_global(self, index: int, global_pos) -> bool:
+        """Per-region answer for FlyoutManager's click-on-trigger probe.
+
+        Passing the whole strip as the flyout anchor would make *any* click on
+        the bar look like "clicked the open trigger" and suppress the switch to
+        a neighbouring menu. Narrowing the probe to the active region keeps
+        click-to-toggle on the same trigger and click-to-switch on the others.
+        """
+        if not (0 <= index < len(self._triggers)):
+            return False
+        return self._triggers[index].rect.contains(self.mapFromGlobal(global_pos))
+
+    def flyoutAnchorRect(self):  # noqa: N802 - flyout placement hook
+        """Place a dropdown under its trigger, not the strip's left edge."""
+        index = self._open_index
+        if index is None or not (0 <= index < len(self._triggers)):
+            return None
+        return QRect(self._triggers[index].rect)
+
+    def mousePressEvent(self, event):  # noqa: N802 - Qt API
+        local = event.position().toPoint()
+        index = self._trigger_at(local) if event.button() == Qt.MouseButton.LeftButton else -1
+        # FlyoutManager arms this on the press that dismissed an open menu.
+        # The old per-trigger Button consumed it in ``clicked``; the strip
+        # consumes it here so a second click closes instead of close-then-open.
+        if getattr(self, "_suppress_next_context_menu", False):
+            self._suppress_next_context_menu = False  # type: ignore[attr-defined]
+            self._pressed_index = -1
+            self.update()
+            event.accept()
+            return
+        self.setFocus(Qt.FocusReason.MouseFocusReason)
+        if index < 0:
+            super().mousePressEvent(event)
+            return
+        trigger = self._triggers[index]
+        self._pressed_index = index
+        self._set_focused_index(index)
+        self.update()
+        if not trigger.spec.enabled:
+            event.accept()
+            return
+        menu = self.current_menu()
+        if menu is not None and self._open_index == index:
+            self.close_menu()
+        else:
+            self._open_menu_at(index)
+        event.accept()
+
+    def mouseMoveEvent(self, event):  # noqa: N802 - Qt API
+        super().mouseMoveEvent(event)
+        index = self._trigger_at(event.position().toPoint())
+        if index != self._hover_index:
+            self._hover_index = index
+            self.update()
+
+    def mouseReleaseEvent(self, event):  # noqa: N802 - Qt API
+        if self._pressed_index >= 0:
+            self._pressed_index = -1
+            self.update()
+        super().mouseReleaseEvent(event)
+
+    def leaveEvent(self, event):  # noqa: N802 - Qt API
+        if self._hover_index != -1:
+            self._hover_index = -1
+            self.update()
+        super().leaveEvent(event)
+
+    def event(self, event):  # noqa: N802 - Qt API
+        if event.type() == QEvent.Type.ToolTip and isinstance(event, QHelpEvent):
+            index = self._trigger_at(self.mapFromGlobal(event.globalPos()))
+            tooltip = self._triggers[index].spec.tooltip if index >= 0 else ""
+            if tooltip:
+                QToolTip.showText(event.globalPos(), tooltip, self)
+            else:
+                QToolTip.hideText()
+            return True
+        return super().event(event)
 
     # -------- internals --------
 
@@ -372,63 +705,17 @@ class MenuStrip(QWidget):
         return str(tr_func(spec.text_key, get_current_language()))
 
     def _install_menu(self, spec: MenuStripMenu) -> None:
-        index = len(self._menus)
         self._menus.append(spec)
-        trigger = _MenuTrigger(
-            self,
-            index,
-            icon=spec.icon,
-            text=self._title_text(spec),
-            variant="ghost",
-            size=(0, self._trigger_height),
-            parent=self,
-        )
-        if spec.tooltip:
-            trigger.setToolTip(spec.tooltip)
-        trigger.setEnabled(spec.enabled)
-        self._apply_trigger_ink(trigger)
-        trigger.clicked.connect(lambda _checked=False, i=index: self._on_trigger_clicked(i))
-        self._layout.addWidget(trigger)
-        self._triggers.append(trigger)
-
-    def _apply_trigger_ink(self, trigger: _MenuTrigger) -> None:
-        """Give a trigger the menu family's label colour (``menu.text``).
-
-        ``None`` leaves the button's own default in place, which is what a
-        palette without the menu family gets.
-        """
-        ink = ThemeManager.get_instance().try_get_color("menu.text")
-        try:
-            trigger.setForegroundColor(QColor(ink) if ink is not None else None)
-            trigger.update()
-        except (RuntimeError, AttributeError):
-            # A trigger deleted between the theme change and this pass.
-            return
-
-    def _on_theme_changed(self, *_args) -> None:
-        for trigger in self._triggers:
-            self._apply_trigger_ink(trigger)
-
-    def _on_trigger_clicked(self, index: int) -> None:
-        trigger = self._triggers[index]
-        # FlyoutManager set this on the press that dismissed this trigger's
-        # own open menu; consuming it here is what makes a second click on an
-        # open trigger close instead of close-then-reopen.
-        if getattr(trigger, "_suppress_next_context_menu", False):
-            trigger._suppress_next_context_menu = False  # type: ignore[attr-defined]
-            return
-        menu = self.current_menu()
-        if menu is not None and self._open_index == index:
-            self.close_menu()
-            return
-        self._open_menu_at(index)
+        self._triggers.append(_Trigger(spec=spec, text=self._title_text(spec)))
+        self._relayout()
+        self.updateGeometry()
+        self.update()
 
     def _open_menu_at(self, index: int) -> ContextMenu | None:
         if not (0 <= index < len(self._menus)):
             return None
         self._release_menu()
         spec = self._menus[index]
-        trigger = self._triggers[index]
         menu = ContextMenu(self, entries=spec.entries, surface=self._surface)
         # A later-built dropdown is reparented into the window's overlay, so
         # ``translator_for`` cannot walk back to the strip: hand it the
@@ -442,14 +729,23 @@ class MenuStrip(QWidget):
             lambda action_id, data, i=index: self._dispatch(i, action_id, data)
         )
         menu.aboutToHide.connect(lambda m=menu: self._on_menu_hidden(m))
+        # The strip is the geometry anchor (see flyoutAnchorRect); narrow the
+        # trigger-click probe to this one painted region so clicking a sibling
+        # still switches menus instead of being read as a toggle.
+        setattr(  # type: ignore[attr-defined]
+            menu,
+            "trigger_contains_global",
+            lambda pos, i=index: self._trigger_hit_global(i, pos),
+        )
         self._open_menu = menu
         self._open_index = index
         menu.show_aligned(
-            trigger,
+            self,
             anchor_point="bottom-left",
             flyout_point="top-left",
             offset=self.MENU_OFFSET,
         )
+        self.update()
         return menu
 
     def _release_menu(self) -> None:
@@ -474,6 +770,7 @@ class MenuStrip(QWidget):
             menu.deleteLater()
         except RuntimeError:
             pass
+        self.update()
 
     def _on_menu_hidden(self, menu: ContextMenu) -> None:
         if self._open_menu is menu:
@@ -488,6 +785,7 @@ class MenuStrip(QWidget):
                 menu.deleteLater()
         except RuntimeError:
             pass
+        self.update()
 
     def _dispatch(self, index: int, action_id: str, data: object) -> None:
         spec = self._menus[index]
