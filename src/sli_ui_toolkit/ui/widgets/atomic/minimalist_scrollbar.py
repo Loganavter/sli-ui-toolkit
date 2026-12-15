@@ -731,6 +731,13 @@ class OverlayScrollArea(QScrollArea):
         )
         self.custom_v_scrollbar.setVisible(False)
         self.custom_h_scrollbar.setVisible(False)
+        # The overlay bars sit above the viewport and receive the wheel when the
+        # pointer is over them. Without this filter their stock QScrollBar
+        # wheelEvent consumed the event (jumping a dry step, no glide), while the
+        # viewport wheel path eased an accumulated target - the same notch moved
+        # at visibly different speeds depending on which strip the pointer was on.
+        self.custom_v_scrollbar.installEventFilter(self)
+        self.custom_h_scrollbar.installEventFilter(self)
         self._sync_steps_from_native()
         self._sync_h_steps_from_native()
         self._apply_viewport_mask()
@@ -765,6 +772,9 @@ class OverlayScrollArea(QScrollArea):
         self._queue_scrollbar_sync()
 
     def eventFilter(self, watched, event):
+        if watched in (self.custom_v_scrollbar, self.custom_h_scrollbar) and event.type() == QEvent.Type.Wheel:
+            self.wheelEvent(event)
+            return bool(event.isAccepted())
         if watched in (self.viewport(), self.widget()) and event.type() in (
             QEvent.Type.Resize,
             QEvent.Type.Show,
