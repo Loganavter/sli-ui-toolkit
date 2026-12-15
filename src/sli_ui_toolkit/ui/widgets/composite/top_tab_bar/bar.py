@@ -7,8 +7,8 @@ from collections.abc import Callable
 from typing import Any, Iterable
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QCursor, QFont, QFontMetrics, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import QHBoxLayout, QSizePolicy, QWidget
+from PySide6.QtGui import QColor, QCursor, QFont, QFontMetrics, QHelpEvent, QPainter, QPainterPath, QPen
+from PySide6.QtWidgets import QHBoxLayout, QSizePolicy, QToolTip, QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.widgets.atomic.minimalist_scrollbar import MinimalistScrollBar
@@ -279,10 +279,11 @@ class TopTabBar(QWidget):
         self._tab_change_guard: Callable[[int], bool] | None = None
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAccessibleName("Tabs")
-        self.setAccessibleDescription(
+        self._base_accessible_description = (
             "Left and Right move between tabs, Home and End jump to the ends, "
             "Enter or Space selects the focused tab, Delete closes it."
         )
+        self.setAccessibleDescription(self._base_accessible_description)
         self.setMouseTracking(True)
 
         # Fixed-width strip inside a stretchable host: QHBoxLayout must never
@@ -430,6 +431,7 @@ class TopTabBar(QWidget):
             self._reflow_painted_tabs()
         else:
             self._sync_strip_geometry()
+        self._update_accessible_description()
         return TabItem(self, index)
 
     def clear(self) -> None:
@@ -454,6 +456,7 @@ class TopTabBar(QWidget):
             self._reflow_painted_tabs()
         else:
             self._sync_strip_geometry()
+        self._update_accessible_description()
         if prev != -1:
             self.currentChanged.emit(-1)
             self.currentItemChanged.emit(None, None)
@@ -478,6 +481,7 @@ class TopTabBar(QWidget):
         self._current_index = idx
         if idx >= 0:
             self._focused_index = idx
+        self._update_accessible_description()
         if self._painted_tabs:
             # Selection is a paint state; the handles carry no per-tab widget.
             self.update()
@@ -529,8 +533,15 @@ class TopTabBar(QWidget):
         button = self._tabs[self._focused_index].button
         if button.focusPolicy() != Qt.FocusPolicy.NoFocus:
             button.setFocus(Qt.FocusReason.OtherFocusReason)
+        self._update_accessible_description()
         if self._painted_tabs:
             self.update()  # the focus ring is painted on the focused tab
+
+    def _update_accessible_description(self) -> None:
+        index = self._focusedTab() if self._tabs else -1
+        name = self._tabs[index].text if 0 <= index < len(self._tabs) else ""
+        focus = f"Focused tab: {name}. " if name else ""
+        self.setAccessibleDescription(f"{focus}{self._base_accessible_description}")
 
     def _move_focus(self, delta: int) -> None:
         base = self._focusedTab()
@@ -667,12 +678,14 @@ class TopTabBar(QWidget):
             # TabItem.setText -> handle.setText -> _on_painted_tab_text reflows.
             item.setText(text)
             self._reflow_painted_tabs()
+            self._update_accessible_description()
             return
         item.setText(text)
         if not self._expand_tabs and 0 <= idx < len(self._tabs):
             button = self._tabs[idx].button
             button.setFixedWidth(button.sizeHint().width())
         self._sync_strip_geometry()
+        self._update_accessible_description()
 
     def tabData(self, idx: int) -> object | None:
         item = self.item(idx)
@@ -703,6 +716,21 @@ class TopTabBar(QWidget):
         self._sync_h_scroll()
         super().leaveEvent(event)
 
+    def event(self, event) -> bool:  # noqa: N802 - Qt API
+        if (
+            self._painted_tabs
+            and event.type() == QEvent.Type.ToolTip
+            and isinstance(event, QHelpEvent)
+        ):
+            local = self.mapFromGlobal(event.globalPos())
+            for index in range(len(self._tabs)):
+                if self._close_hit(index, local):
+                    QToolTip.showText(event.globalPos(), "Close", self)
+                    return True
+            QToolTip.hideText()
+            return True
+        return super().event(event)
+
     def eventFilter(self, watched, event) -> bool:  # noqa: N802 - Qt API
         if watched is self._h_scroll and event.type() == QEvent.Type.Wheel:
             self.wheelEvent(event)
@@ -721,6 +749,7 @@ class TopTabBar(QWidget):
             for index, tab in enumerate(self._tabs):
                 if tab.button is watched:
                     self._focused_index = index
+                    self._update_accessible_description()
                     break
         elif (
             watched is not self
@@ -830,6 +859,7 @@ class TopTabBar(QWidget):
         if 0 <= index < len(self._tabs):
             self._tabs[index].text = str(text)
         self._reflow_painted_tabs()
+        self._update_accessible_description()
 
     def _painted_elided_text(
         self, index: int, rect: QRect, *, close_zone: int = 0, indicator: int = 0,

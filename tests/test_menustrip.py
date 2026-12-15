@@ -277,6 +277,47 @@ def test_outside_click_closes(qapp, qtbot):
     assert strip.current_menu() is None
 
 
+def test_gap_or_disabled_trigger_click_dismisses_an_open_menu(qapp, qtbot):
+    _host, strip = _make_strip(
+        qtbot,
+        [
+            MenuStripMenu(title="File", entries=FILE_ENTRIES),
+            MenuStripMenu(title="Off", entries=HELP_ENTRIES, enabled=False),
+            MenuStripMenu(title="Help", entries=HELP_ENTRIES),
+        ],
+    )
+    menu = _open_via_click(qapp, strip, 0)
+    assert menu is not None
+    # The bare test host has no in-window overlay, so show_aligned clamps the
+    # flyout inside the 24 px strip; put it below the bar as the real overlay does.
+    menu.move(0, strip.height() + 4)
+    qapp.processEvents()
+    first, second = strip._triggers[0], strip._triggers[1]
+    gap = QPoint((first.rect.right() + second.rect.left()) // 2, first.rect.center().y())
+    QTest.mouseClick(strip, Qt.MouseButton.LeftButton, pos=gap)
+    qapp.processEvents()
+    assert strip.current_menu() is None
+
+    menu = _open_via_click(qapp, strip, 0)
+    assert menu is not None
+    menu.move(0, strip.height() + 4)
+    qapp.processEvents()
+    QTest.mouseClick(strip, Qt.MouseButton.LeftButton, pos=second.rect.center())
+    qapp.processEvents()
+    assert strip.current_menu() is None
+
+
+def test_stretched_strip_trigger_hit_area_follows_the_painted_plate(qapp, qtbot):
+    _host, strip = _make_strip(qtbot, [("File", FILE_ENTRIES)])
+    strip.setFixedHeight(60)
+    strip.resize(strip.width(), 60)
+    qapp.processEvents()
+    rect = strip._triggers[0].rect
+    QTest.mouseClick(strip, Qt.MouseButton.LeftButton, pos=QPoint(rect.center().x(), 50))
+    qapp.processEvents()
+    assert strip.current_menu() is not None
+
+
 def test_action_click_emits_id_and_data(qapp, qtbot):
     calls: list[tuple[str, object]] = []
     per_menu: list[tuple[str, object]] = []
@@ -601,6 +642,15 @@ def test_trigger_ink_follows_the_menu_token_on_theme_change(qapp, qtbot):
     assert _pixels_matching(dark_ink, QColor("#00ff00")) == 0
 
 
+def test_keyboard_focus_description_names_the_focused_trigger(qapp, qtbot):
+    _host, strip = _make_strip(qtbot, [("File", FILE_ENTRIES), ("Help", HELP_ENTRIES)])
+    strip.setFocus(Qt.FocusReason.TabFocusReason)
+    qapp.processEvents()
+    strip._set_focused_index(1)
+    qapp.processEvents()
+    assert "Help" in strip.accessibleDescription()
+
+
 # ---------------------------------------------------------------------------
 # font measurement / DPR-safe icon raster (W7 follow-up)
 # ---------------------------------------------------------------------------
@@ -651,6 +701,7 @@ def test_trigger_icon_is_rasterized_at_the_painter_dpr(qapp, qtbot, monkeypatch)
     strip.grab()  # force the paint path that rasterizes the icon
     assert "dpr" in seen, "the icon must be painted through normalized_icon_pixmap"
     assert seen["dpr"] is not None, "the painter's device ratio must be passed through"
+    assert seen["size"] == strip._icon_width(), "the icon must keep the old 22 design-px size"
 
 
 def test_a_lazy_icon_provider_is_painted(qapp, qtbot):

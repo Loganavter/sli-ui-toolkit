@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- **Fixed:** regression audit of the widget-count reduction restored lost behaviour without changing the
+  public surface (2026-12-15): `DeckTile.set_panel` hides an already-shown closed panel and attaches it
+  before the opening stage is measured; `ControlRow` and plain-composite `SimpleOptionsFlyout` rows keep
+  their natural size, natural-size/row-aware snapshots, variant colour/min-width and disabled ink; the
+  flattened `ToastNotification` progress layout no longer keeps its bottom margin while hidden; painted
+  `MenuStrip` triggers restore gap/disabled-trigger dismissal, the full stretched hit/anchor rect, icon
+  raster/padding/radius parity, scaled focus ring and the focused trigger's accessible description;
+  painted `AdaptiveTabStrip` close glyphs honour `close_icon`/`close_icon_size`, paint pressed ink and
+  emit `slot.button.clicked` on real clicks; painted `CalendarWidget` restores focus modality, blank
+  padding cells, positive-only data chips, `month-1` sparse month placement, month focus across refreshes,
+  disabled-cell context-menu gating and focused date in its accessible description; `TimeLineEdit` step
+  buttons restore the gutter arrow cursor, bound-disabled hover suppression and release ripple fade;
+  painted `TopTabBar` restores the close tooltip and focused-tab accessible description while `TopTabHost`
+  drops the write-only `_dirty_pages` bookkeeping; the widget census now classifies composite-facade
+  `TextCanvas`, `PreviewPanel` and `NonPropagatingTextEdit` too.
+
+- **Fixed:** painted `TopTabBar` shows its focus ring only from keyboard modality (the retained
 - **Fixed:** painted `TopTabBar` shows its focus ring only from keyboard modality (the retained
   child `Button` path's mouse-focus no-ring rule), uses the folder tab's selected outline and
   checked-hover plate, and keeps the child close slot's control ink, hover wash and geometry

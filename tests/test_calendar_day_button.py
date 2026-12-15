@@ -251,6 +251,84 @@ def test_paint_follows_theme_and_scale(qapp):
         qapp.processEvents()
 
 
+def test_padding_days_stay_blank_and_zero_count_is_not_a_data_chip(qapp):
+    """Padding cells paint no semantic plate; a '0' message count is not a data chip."""
+    cal = CalendarWidget()
+    cal.resize(420, 320)
+    cal.set_colors(bg_color="#101010", weekend_bg="#ff0000", data_bg="#00ff00")
+    vm = build_default_view_model(2026, 1, 15)
+    padding = [day for day in vm.days if not day.is_in_current_month]
+    assert padding
+    for day in padding:
+        day.message_count = "5"
+    marked = next(day for day in vm.days if day.is_in_current_month and day.date == QDate(2026, 1, 20))
+    marked.message_count = "0"
+    cal.update_view(vm)
+    image = _render(cal)
+
+    for day in padding:
+        cell = _day_cell(cal, day.date)
+        color = _near_pixel(image, cell, 1.0)
+        assert not _close(color, "#ff0000"), "a padding weekend cell painted a weekend plate"
+        assert not _close(color, "#00ff00"), "a padding data cell painted a data plate"
+    zero_cell = _day_cell(cal, marked.date)
+    assert not _close(_near_pixel(image, zero_cell, 1.0), "#00ff00"), (
+        "message_count='0' must not paint a data plate")
+
+
+def test_sparse_month_view_places_each_month_in_its_own_slot(qapp):
+    cal = CalendarWidget()
+    cal.resize(420, 320)
+    vm = build_default_view_model(2026, 5, 1)
+    vm.view_mode = "months"
+    may = CalendarMonthInfo(2026, 5, "May", is_available=True)
+    vm.months = [may]
+    cal.update_view(vm)
+
+    cells = cal._layout().cells
+    assert cells[4].info is may, "May must paint in the May grid slot, not the first list slot"
+    assert cells[0].info is None
+
+
+def test_month_keyboard_focus_survives_a_data_refresh(qapp, qtbot):
+    cal = CalendarWidget()
+    cal.resize(420, 320)
+    vm = build_default_view_model(2026, 1, 15)
+    vm.view_mode = "months"
+    vm.months = [CalendarMonthInfo(2026, m, f"M{m}", is_available=True) for m in range(1, 13)]
+    qtbot.addWidget(cal)
+    cal.show()
+    qtbot.waitExposed(cal)
+    cal.update_view(vm)
+    cal.setFocus(Qt.FocusReason.TabFocusReason)
+    qtbot.keyClick(cal, Qt.Key.Key_End)
+    assert cal._focused_month_index == 11
+    cal.update_view(vm)
+    assert cal._focused_month_index == 11, "a data-only view refresh must not reset month keyboard focus"
+
+    cal.update_view(build_default_view_model(2026, 3, 1))
+    vm.current_month = 3
+    cal.update_view(vm)
+    assert cal._focused_month_index == 2, "re-entering months view focuses its current month"
+
+
+def test_disabled_cells_do_not_emit_context_menus(qtbot):
+    cal = CalendarWidget()
+    cal.resize(460, 380)
+    qtbot.addWidget(cal)
+    cal.show()
+    qtbot.waitExposed(cal)
+    vm = build_default_view_model(2026, 3, 8)
+    target = next(day for day in vm.days if day.date == QDate(2026, 3, 10))
+    target.is_available = False
+    cal.update_view(vm)
+    seen: list[QDate] = []
+    cal.date_context_menu.connect(seen.append)
+    cell = _day_cell(cal, QDate(2026, 3, 10))
+    qtbot.mouseClick(cal, Qt.MouseButton.RightButton, pos=cell.rect.center())
+    assert seen == []
+
+
 @pytest.mark.parametrize("dpr", [1.0, 1.5, 2.0])
 @pytest.mark.parametrize("month", [1, 2])
 def test_data_cell_identity_across_months_and_dpr(qapp, dpr, month):

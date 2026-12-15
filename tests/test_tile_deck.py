@@ -1949,6 +1949,48 @@ def test_closed_tiles_own_no_hidden_chrome(qtbot):
         assert panel.parent() is None, "the host still owns its panel until the tile opens"
 
 
+def test_set_panel_hides_a_shown_host_panel_until_the_stage_opens(qtbot):
+    """A host handing over an already-visible panel must not leave a stray top-level window behind."""
+    deck = _deck(qtbot, 2, 900)
+    panel = QWidget()
+    panel.show()
+    qtbot.wait(10)
+    assert panel.isVisible() and panel.isWindow()
+
+    tile = deck.tile("t0")
+    tile.set_panel(panel)
+    qtbot.wait(10)
+    assert not panel.isVisible(), "a detached closed-tile panel must be hidden, not left as a top-level window"
+
+    deck.open("t0")
+    qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=3000)
+    assert panel.isVisible()
+    assert panel.parent() is tile.scroll_area().viewport()
+
+
+def test_open_attaches_panel_before_first_stage_measure(qtbot):
+    """The stage measures the panel after it has a parent, so font/theme inheritance is in the first box."""
+    deck = _deck(qtbot, 2, 900)
+    tile = deck.tile("t0")
+    panel = QWidget()
+    tile.set_panel(panel)
+    assert panel.parentWidget() is None
+
+    seen_parents: list[QWidget | None] = []
+    measure = tile.prepare_stage_measure
+
+    def spy() -> None:
+        seen_parents.append(panel.parentWidget())
+        measure()
+
+    tile.prepare_stage_measure = spy  # type: ignore[method-assign]
+    deck.open("t0")
+    qtbot.wait(10)
+    assert seen_parents, "opening measured the stage"
+    assert seen_parents[0] is tile.scroll_area().viewport(), (
+        "the panel must be attached before the first stage measurement")
+
+
 def test_first_open_builds_and_settles_chrome_and_close_reopen_retains_state(qtbot):
     """The first open builds the chrome in the same pass that settles the stage box; close/reopen reuses it."""
     deck = _deck(qtbot, 3, 900)

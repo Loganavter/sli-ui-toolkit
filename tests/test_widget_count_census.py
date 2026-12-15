@@ -16,6 +16,7 @@ import sys
 from PySide6.QtWidgets import QWidget
 
 from sli_ui_toolkit import widgets as public_widgets
+from sli_ui_toolkit.ui.widgets import composite as public_composite_widgets
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from widget_census_registry import CLASSIFICATIONS, EXTRA_EXPORTS  # noqa: E402
@@ -29,10 +30,14 @@ ALLOWED_DISPOSITIONS = {
 
 def _exported_widget_classes() -> dict[str, type]:
     found: dict[str, type] = {}
-    for name in public_widgets.__all__:
-        obj = getattr(public_widgets, name, None)
-        if inspect.isclass(obj) and issubclass(obj, QWidget):
-            found[name] = obj
+    # Both public facades are pinned by tests/test_public_api.py; walking only
+    # widgets.__all__ missed the composite-only classes (PreviewPanel, TextCanvas,
+    # NonPropagatingTextEdit).
+    for module in (public_widgets, public_composite_widgets):
+        for name in module.__all__:
+            obj = getattr(module, name, None)
+            if inspect.isclass(obj) and issubclass(obj, QWidget):
+                found[name] = obj
     for name, module_name in EXTRA_EXPORTS:
         module = importlib.import_module(module_name)
         obj = getattr(module, name, None)

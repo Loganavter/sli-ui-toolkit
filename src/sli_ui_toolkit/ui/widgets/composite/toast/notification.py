@@ -121,9 +121,18 @@ class ToastNotification(QWidget):
         """Re-derive every design-px layout metric at the live factor."""
         self._apply_content_layout_state()
         self.action_row_layout.setSpacing(scaled_px(6))
-        self.progress_layout.setContentsMargins(
-            scaled_px(12), 0, scaled_px(12), scaled_px(10)
-        )
+        self._apply_progress_layout_metrics()
+
+    def _apply_progress_layout_metrics(self) -> None:
+        # A child layout cannot be hidden; an empty progress layout would keep its
+        # bottom margin in the toast's size hint. Only reserve that margin while the
+        # bar is shown, matching the old hidden progress_container's zero contribution.
+        if self.progress_bar.isHidden():
+            self.progress_layout.setContentsMargins(0, 0, 0, 0)
+        else:
+            self.progress_layout.setContentsMargins(
+                scaled_px(12), 0, scaled_px(12), scaled_px(10)
+            )
 
     def _apply_content_layout_state(self):
         if self._actions_visible:
@@ -395,6 +404,7 @@ class ToastNotification(QWidget):
             if self.progress_bar.isHidden():
                 return
             self.progress_bar.hide()
+            self._apply_progress_layout_metrics()
             self._apply_surface_state()
             return
 
@@ -403,6 +413,7 @@ class ToastNotification(QWidget):
         if not self.progress_bar.isHidden():
             return
         self.progress_bar.show()
+        self._apply_progress_layout_metrics()
         self._apply_surface_state()
 
     def _apply_duration(self, duration: int):

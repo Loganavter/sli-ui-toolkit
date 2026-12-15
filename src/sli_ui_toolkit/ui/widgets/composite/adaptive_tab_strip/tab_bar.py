@@ -20,6 +20,9 @@ from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.ui_font import apply_ui_font
 from sli_ui_toolkit.ui.managers.ui_metrics import connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import UiScale, scaled_px
+from sli_ui_toolkit.icons import resolve_icon
+from sli_ui_toolkit.ui.widgets.helpers.icon_pixmap import normalized_icon_pixmap
+from sli_ui_toolkit.ui.widgets.helpers.paint_device import painter_dpr
 
 from .close_button import _PaintedCloseSlot
 
@@ -105,8 +108,17 @@ class _AdaptiveTabBar(QWidget):
     # ``QTabBar.tabMoved`` shape: emitted after a reorder, once per move.
     tabMoved = Signal(int, int)
 
-    def __init__(self, *, close_button_design_width: int, parent=None):
+    def __init__(
+        self,
+        *,
+        close_button_design_width: int,
+        close_icon: object | None = None,
+        close_icon_size: int = 16,
+        parent=None,
+    ):
         super().__init__(parent)
+        self._close_icon = close_icon
+        self._close_icon_size = max(1, int(close_icon_size))
         # DESIGN px (1.0-factor baseline), never a scaled snapshot: the tab
         # width resolves the close reservation through ``scaled_px`` at use
         # time (``_close_reserve_width``). A scaled value cached here at
@@ -1028,7 +1040,13 @@ class _AdaptiveTabBar(QWidget):
             # Same "release over the same target" rule as the old child
             # Button: a press that drifts off the glyph is not a close.
             if self.rect().contains(pos) and self._close_glyph_contains(index, pos):
-                self.tabCloseRequested.emit(index)
+                slot = self.tabButton(index, ButtonPosition.RightSide)
+                if isinstance(slot, _PaintedCloseSlot):
+                    # Hosts connect slot.button.clicked (the old child Button
+                    # contract); the descriptor wiring emits the strip signal.
+                    slot.button.clicked.emit()
+                else:
+                    self.tabCloseRequested.emit(index)
             event.accept()
             return
         if self._drag_index >= 0:
@@ -1352,12 +1370,27 @@ class _AdaptiveTabBar(QWidget):
         if rect.isEmpty():
             return
         hovered = self._hover_close_index == index
+        pressed = self._pressed_close_index == index
         painter.save()
-        if hovered:
+        if hovered or pressed:
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(palette["hover"]))
+            fill = QColor(palette["hover"])
+            if pressed:
+                fill = fill.darker(112)
+            painter.setBrush(fill)
             radius = scaled_px(5)
             painter.drawRoundedRect(rect, radius, radius)
+        icon = resolve_icon(self._close_icon)
+        if not icon.isNull():
+            icon_px = scaled_px(self._close_icon_size)
+            pixmap = normalized_icon_pixmap(icon, icon_px, dpr=painter_dpr(painter))
+            painter.drawPixmap(
+                rect.x() + (rect.width() - icon_px) // 2,
+                rect.y() + (rect.height() - icon_px) // 2,
+                pixmap,
+            )
+            painter.restore()
+            return
         color = QColor(palette["text"])
         color.setAlpha(220 if hovered else 170)
         thickness = max(1.0, float(scaled_px(self._ARROW_STROKE)))

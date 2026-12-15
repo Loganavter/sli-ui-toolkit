@@ -21,7 +21,7 @@ from __future__ import annotations
 # token-family: dialog — the row paints its title/hint/units with the shared
 # dialog.text colour; the hosted control keeps its own family.
 from PySide6.QtCore import QEvent, QRect, QSize, Qt
-from PySide6.QtGui import QFont, QFontMetrics, QPainter, QResizeEvent
+from PySide6.QtGui import QFont, QFontMetrics, QPainter, QPalette, QResizeEvent
 from PySide6.QtWidgets import QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
@@ -60,14 +60,16 @@ class _PaintedPart:
         return QRect(self._row._rects.get(self._name, QRect()))
 
     def isVisible(self) -> bool:  # noqa: N802 - Qt spelling kept
-        return bool(self._row._texts[self._name])
+        return bool(self._row._texts[self._name]) and self._row.isVisible()
 
     def width(self) -> int:
         return self.geometry().width()
 
+    def font(self) -> QFont:
+        return self._row._font_for(self._row._part_variant(self._name))
+
     def sizeHint(self) -> QSize:  # noqa: N802 - Qt spelling kept
-        rect = self.geometry()
-        return QSize(rect.width(), rect.height())
+        return self._row._part_text_size(self._name)
 
 
 class ControlRow(QWidget):
@@ -222,9 +224,43 @@ class ControlRow(QWidget):
         spec = get_text_variant(variant)
         return ui_font(pixel_size=spec.pixel_size, bold=spec.bold)
 
+    def _part_variant(self, name: str) -> str:
+        return self._label_variant if name == "label" else "caption"
+
+    def _part_text_size(self, name: str) -> QSize:
+        """Natural text extents of one part (the old child ``Text.sizeHint``)."""
+        text = self._texts[name]
+        if not text:
+            return QSize(0, 0)
+        variant = self._part_variant(name)
+        spec = get_text_variant(variant)
+        font = self._font_for(variant)
+        metrics = QFontMetrics(font)
+        bounds = metrics.boundingRect(text)
+        width = bounds.width()
+        if spec.elide:
+            width = max(metrics.horizontalAdvance(text) + 10, spec.minimum_width)
+        elif spec.minimum_width:
+            width = max(width, spec.minimum_width)
+        return QSize(width, bounds.height() or metrics.height())
+
     def _part_width(self, name: str, font: QFont) -> int:
         text = self._texts[name]
         return QFontMetrics(font).boundingRect(text).width() if text else 0
+
+    def _control_size_hint(self) -> QSize:
+        """Effective size hint of the hosted control.
+
+        A plain composite ``QWidget`` reports an invalid ``(-1, -1)`` hint; inside
+        the old QHBoxLayout it contributed 0 rather than collapsing the row to
+        1 px. Use 0 for invalid axes, honouring minimumHint/minimumSize floors.
+        """
+        hint = self._control.sizeHint()
+        minimum_hint = self._control.minimumSizeHint()
+        minimum = self._control.minimumSize()
+        width = hint.width() if hint.width() > 0 else max(0, minimum_hint.width())
+        height = hint.height() if hint.height() > 0 else max(0, minimum_hint.height())
+        return QSize(max(width, minimum.width()), max(height, minimum.height()))
 
     def _place(self) -> None:
         """Resolve painted-part rects and the hosted control's geometry."""
@@ -274,7 +310,10 @@ class ControlRow(QWidget):
 
     def paintEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt API
         painter = QPainter(self)
-        color = resolve_token(self, "dialog.text")
+        enabled = self.isEnabled()
+        disabled_color = self.palette().color(
+            QPalette.ColorGroup.Disabled, QPalette.ColorRole.WindowText
+        )
         for name in _PART_NAMES:
             if name in self._text_widgets:
                 continue  # a real Text owns this part now
@@ -282,16 +321,17 @@ class ControlRow(QWidget):
             rect = self._rects.get(name)
             if not text or rect is None or rect.isEmpty():
                 continue
-            variant = self._label_variant if name == "label" else "caption"
+            variant = self._part_variant(name)
             font = self._font_for(variant)
-            if get_text_variant(variant).elide:
+            spec = get_text_variant(variant)
+            if spec.elide:
                 shown, _ = elide_to_width(
                     text, font, max(0, rect.width()), Qt.TextElideMode.ElideRight
                 )
             else:
                 shown = text
             painter.setFont(font)
-            painter.setPen(color)
+            painter.setPen(resolve_token(self, spec.color_token) if enabled else disabled_color)
             align = Qt.AlignmentFlag.AlignVCenter | (
                 Qt.AlignmentFlag.AlignRight
                 if name == "units"
@@ -307,26 +347,31 @@ class ControlRow(QWidget):
     def sizeHint(self) -> QSize:  # noqa: N802 - Qt API
         label_font = self._font_for(self._label_variant)
         caption_font = self._font_for("caption")
+        label_size = self._part_text_size("label")
+        hint_size = self._part_text_size("hint")
+        units_size = self._part_text_size("units")
         label_h = QFontMetrics(label_font).height() if self._texts["label"] else 0
         hint_h = QFontMetrics(caption_font).height() if self._texts["hint"] else 0
-        units_w = self._part_width("units", caption_font)
+        caption_h = QFontMetrics(caption_font).height()
         gap = self.ROW_SPACING
-        control = self._control.sizeHint()
+        control = self._control_size_hint()
+        units_w = units_size.width() if units_size.width() else 0
+        line_h = max(control.height(), caption_h if units_w else 0)
         if self._orientation == "horizontal":
             column = scaled_px(self.LABEL_COLUMN_WIDTH)
+            main_h = max(label_h, line_h)
             w = column + self.LABEL_SPACING + control.width()
             if units_w:
                 w += gap + units_w
-            h = max(label_h, control.height())
+            w = max(w, hint_size.width())
+            h = main_h if not hint_size.height() else main_h + gap + hint_h
         else:
-            w = control.width()
-            if units_w:
-                w += gap + units_w
-            h = control.height()
-            if label_h:
-                h += label_h + gap
-        if hint_h:
-            h += gap + hint_h
+            line_w = control.width() + (gap + units_w if units_w else 0)
+            w = max(label_size.width(), hint_size.width(), line_w)
+            items_h = [label_h, line_h]
+            if hint_size.height():
+                items_h.append(hint_h)
+            h = sum(items_h) + gap * (len(items_h) - 1)
         return QSize(max(1, w), max(1, h))
 
     def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt API

@@ -595,6 +595,12 @@ class DeckTile(QWidget):
         bars and an edge fade nobody could see; the panel now stays with its host until the tile actually opens.
         The scroll area is frame-less and transparent, so visually the panel is still a child of the tile - it just
         scrolls instead of being cut when it is taller than the stage body.
+
+        Host contract while the stage is closed: the panel stays parentless (and hidden if it was shown) until the
+        tile first opens, then it is reparented into the tile's scroll area before the opening layout is measured, so
+        it inherits the deck's font/theme on that first frame. Because a window-wide `findChildren` walk cannot see a
+        parentless panel, a host that installs typography or theme hooks across its window must apply them to each
+        tile panel explicitly at build time as well.
         """
         if self._panel is not None and self._panel is not panel:
             if self._scroll is not None and self._scroll.widget() is self._panel:
@@ -608,6 +614,10 @@ class DeckTile(QWidget):
         elif self._state == "open":
             # A host that fills the panel while the stage is ALREADY open needs it attached now, not on the next flip.
             self._ensure_panel_attached()
+        else:
+            # The panel is detached until first open; a host that hands over an already-shown widget must not leave a
+            # stray top-level window on screen (the old eager attach handled this via panel.setVisible(False)).
+            panel.setVisible(False)
         self.updateGeometry()
 
     def _ensure_panel_attached(self) -> None:
@@ -2391,6 +2401,12 @@ class TileDeck(QWidget):
             self._opens = [tile_id]
         else:
             self._opens.append(tile_id)
+        # Attach the stage panel before measuring the open layout: it inherits the
+        # deck's font/theme on attach, and measuring while it is still parentless
+        # gave the first target box the application font and a visible retarget.
+        opening = self.tile(tile_id)
+        if opening is not None:
+            opening._ensure_panel_attached()
         self._watch_panel(tile_id)
         rail = [tile for tile in self._tiles if tile.tile_id() not in self._opens]
         self._rail_focus = rail[0].tile_id() if rail else None

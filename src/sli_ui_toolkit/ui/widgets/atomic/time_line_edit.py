@@ -53,6 +53,13 @@ class TimeLineEdit(StepButtonsMixin, WheelScrollPolicyMixin, CustomLineEdit):
     def minimumSizeHint(self) -> QSize:
         return QSize(self._content_width(), 32)
 
+    def mouseMoveEvent(self, event):
+        super().mouseMoveEvent(event)
+        over_gutter = self._show_step_buttons and event.position().x() >= self._button_area_rect().left()
+        want = Qt.CursorShape.ArrowCursor if over_gutter or self.isReadOnly() else Qt.CursorShape.IBeamCursor
+        if self.cursor().shape() != want:
+            self.setCursor(want)
+
     def setText(self, text: str | None):
         normalized = self._normalize_text(text or "")
         if normalized is None:

@@ -272,6 +272,7 @@ def test_calendar_day_cells_take_focus_and_name_themselves(qapp):
     assert cal.focusPolicy() == Qt.FocusPolicy.StrongFocus
     assert cal.accessibleName() == "Calendar"
     assert cal.accessibleDescription()
+    assert QDate(2026, 1, 15).toString("MMMM d, yyyy") in cal.accessibleDescription()
     assert cal._focused_date == QDate(2026, 1, 15)
     assert _day_cell(cal, QDate(2026, 1, 15)).info.is_in_current_month
     cal.deleteLater()
@@ -348,6 +349,10 @@ def test_calendar_activation_keys_select_the_focused_day(qapp, qtbot):
 
 
 def test_calendar_day_ring_is_keyboard_only(qapp, qtbot):
+    from PySide6.QtTest import QTest
+
+    from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
+
     cal = CalendarWidget()
     # A pinned accent makes the ring visible even with no palette registered
     # (the default accent falls back to black on this bare test app).
@@ -355,29 +360,37 @@ def test_calendar_day_ring_is_keyboard_only(qapp, qtbot):
     cal.update_view(build_default_view_model(2026, 1, 15))
     _show(qtbot, cal, (460, 380))
     qtbot.wait(20)
-    cal.setFocus(Qt.FocusReason.TabFocusReason)
-    # Ring on a plain cell: a selected cell's plate is the accent the ring
-    # uses too, so the two would be indistinguishable in a pixel diff.
-    cal._focused_date = QDate(2026, 1, 16)
-    qtbot.wait(20)
+    manager = NavigationManager.get_instance()
+    previous_input = manager._last_input_keyboard
+    try:
+        manager._last_input_keyboard = True
+        cal.clearFocus()
+        cal.setFocus(Qt.FocusReason.TabFocusReason)
+        # Move the ring onto a plain cell: a selected cell's plate is the accent the ring uses too.
+        cal._focused_date = QDate(2026, 1, 16)
+        qtbot.wait(20)
+        assert cal.hasFocus()
+        assert cal._keyboard_focus is True
+        keyboard_img = bytes(_render(cal).constBits())
 
-    # The ring is drawn around the focused *cell* on the painted surface, so
-    # compare the whole surface render with and without the keyboard flag
-    # (the same technique every other keyboard-ring test uses here).
-    cal._keyboard_focus = True
-    cal.update()
-    qtbot.wait(20)
-    focused = bytes(_render(cal).constBits())
-    cal._keyboard_focus = False
-    cal.update()
-    qtbot.wait(20)
-    unfocused = bytes(_render(cal).constBits())
-    assert focused != unfocused, "keyboard focus painted no cell ring"
+        # A mouse click on another cell focuses the surface with mouse modality and clears the ring.
+        manager._last_input_keyboard = False
+        target = cal._layout().cells[20]
+        QTest.mouseClick(cal, Qt.MouseButton.LeftButton, pos=target.rect.center())
+        qtbot.wait(20)
+        assert cal.hasFocus()
+        assert cal._keyboard_focus is False
+        mouse_img = bytes(_render(cal).constBits())
+        assert mouse_img != keyboard_img, "mouse click left the keyboard focus ring visible on the calendar"
 
-    cal.clearFocus()
-    cal.setFocus(Qt.FocusReason.MouseFocusReason)
-    qtbot.wait(20)
-    assert cal._keyboard_focus is False
+        # Keyboard movement turns the ring back on without changing the selection.
+        qtbot.keyClick(cal, Qt.Key.Key_Right)
+        qtbot.wait(20)
+        assert cal._keyboard_focus is True
+        moved_img = bytes(_render(cal).constBits())
+        assert moved_img != mouse_img, "keyboard movement painted no focus ring on the calendar"
+    finally:
+        manager._last_input_keyboard = previous_input
 
 
 # -- ListPanel ---------------------------------------------------------------

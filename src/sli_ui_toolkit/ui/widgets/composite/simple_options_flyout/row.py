@@ -19,7 +19,7 @@ from typing import cast
 # token-family: list_item — this row paints the list_item background/indicator
 # and borrows the dialog text token for its painted label (one accepted borrow).
 from PySide6.QtCore import QSize, Qt, Signal
-from PySide6.QtGui import QBrush, QFont, QFontMetrics, QGuiApplication, QPainter, QPen
+from PySide6.QtGui import QBrush, QFont, QFontMetrics, QGuiApplication, QPainter, QPalette, QPen
 from PySide6.QtWidgets import QHBoxLayout, QWidget
 
 from sli_ui_toolkit.ui.managers.ui_font import ui_font
@@ -136,7 +136,13 @@ class _RowLabelLayer(Layer):
         font = row._label_font()
         painter = ctx.painter
         painter.setFont(font)
-        painter.setPen(resolve_token(row, "dialog.text"))
+        if row.isEnabled():
+            color = resolve_token(row, "dialog.text")
+        else:
+            color = row.palette().color(
+                QPalette.ColorGroup.Disabled, QPalette.ColorRole.WindowText
+            )
+        painter.setPen(color)
         shown, _ = elide_to_width(row._text, font, max(0, rect.width()))
         painter.drawText(
             rect,
@@ -233,6 +239,9 @@ class _SimpleRow(Button):
     @text.setter
     def text(self, value: str) -> None:
         self._set_text(value)
+
+    def setText(self, value: str) -> None:  # noqa: N802 - Qt spelling kept
+        self._set_text(str(value))
 
     def sizeHint(self) -> QSize:
         # Design item height, scaled exactly once — same value Button's own

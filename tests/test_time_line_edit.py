@@ -433,3 +433,15 @@ def test_hover_and_leave_are_pointer_scoped(field, qapp):
     qapp.sendEvent(field, QEvent(QEvent.Type.Leave))
     qapp.processEvents()
     assert field._step_hover_delta == 0
+
+
+def test_a_time_field_keeps_its_text_cursor_and_an_arrow_over_the_gutter(field, qapp):
+    qapp.processEvents()
+    assert field.cursor().shape() == Qt.CursorShape.IBeamCursor
+    gutter_left = field._button_area_rect().left()
+    QTest.mouseMove(field, QPoint(max(1, gutter_left // 2), field.height() // 2))
+    qapp.processEvents()
+    assert field.cursor().shape() == Qt.CursorShape.IBeamCursor
+    QTest.mouseMove(field, QPoint(gutter_left + 2, field.height() // 2))
+    qapp.processEvents()
+    assert field.cursor().shape() == Qt.CursorShape.ArrowCursor

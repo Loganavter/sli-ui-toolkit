@@ -553,6 +553,76 @@ def test_painted_tabs_honour_change_guard_and_close_region(qapp):
     bar.deleteLater()
 
 
+def test_painted_tab_bar_accessible_description_follows_focus_and_rename(qapp):
+    bar = TopTabBar(painted_tabs=True)
+    for name in ("Standard", "Manual", "Output"):
+        bar.add_item(name)
+    bar.resize(bar.sizeHint())
+    bar.show()
+    qapp.processEvents()
+
+    bar.setCurrentIndex(0)
+    description = bar.accessibleDescription()
+    assert "Focused tab: Standard." in description
+    assert "Left and Right move between tabs" in description
+
+    bar._set_focused_index(2)
+    assert "Focused tab: Output." in bar.accessibleDescription()
+
+    bar.setTabText(2, "Renamed")
+    assert "Focused tab: Renamed." in bar.accessibleDescription()
+
+    bar.clear()
+    assert "Focused tab" not in bar.accessibleDescription()
+    bar.deleteLater()
+
+
+def test_painted_close_region_offers_tooltip_only_on_the_close_glyph(qapp, monkeypatch):
+    from PySide6.QtCore import QEvent
+    from PySide6.QtGui import QHelpEvent
+    from PySide6.QtWidgets import QApplication
+
+    import sli_ui_toolkit.ui.widgets.composite.top_tab_bar.bar as tb
+    from sli_ui_toolkit.ui.widgets.composite.adaptive_tab_strip import CloseButtonPolicy
+
+    class _ToolTip:
+        shown: list[str] = []
+        hidden = 0
+
+        @classmethod
+        def showText(cls, _pos, text, _widget=None):
+            cls.shown.append(text)
+
+        @classmethod
+        def hideText(cls):
+            cls.hidden += 1
+
+    monkeypatch.setattr(tb, "QToolTip", _ToolTip)
+    bar = TopTabBar(painted_tabs=True, close_policy=CloseButtonPolicy.ALL)
+    bar.add_item("First")
+    bar.add_item("Second")
+    bar.resize(bar.sizeHint())
+    bar.show()
+    qapp.processEvents()
+
+    close_pos = bar._close_rect(1).center()
+    QApplication.sendEvent(
+        bar,
+        QHelpEvent(QEvent.Type.ToolTip, close_pos, bar.mapToGlobal(close_pos)),
+    )
+    assert _ToolTip.shown == ["Close"]
+
+    rect = bar._painted_tab_rect(1)
+    from PySide6.QtCore import QPoint
+    body_pos = QPoint(rect.left() + 4, rect.center().y())
+    QApplication.sendEvent(
+        bar,
+        QHelpEvent(QEvent.Type.ToolTip, body_pos, bar.mapToGlobal(body_pos)),
+    )
+    assert _ToolTip.hidden == 1
+    bar.deleteLater()
+
+
 def test_painted_tabs_scroll_overflow_wheel_and_elide(qapp):
     from PySide6.QtCore import QPoint, QPointF, Qt
     from PySide6.QtGui import QWheelEvent

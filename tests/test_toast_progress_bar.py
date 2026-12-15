@@ -116,6 +116,35 @@ def test_toast_has_no_visual_only_wrapper_widgets():
     toast.hide_and_close()
 
 
+def test_a_toast_without_progress_reserves_no_progress_margin():
+    """The flattened progress layout contributes nothing while its bar is hidden."""
+    _register_toast_palette()
+    host = QWidget()
+    host.resize(800, 600)
+    host.show()
+    toast = ToastNotification(host)
+    toast.show_message("Hello", max_width=320, duration=0)
+    QApplication.processEvents()
+
+    assert toast.progress_bar.isHidden()
+    assert toast.progress_layout.sizeHint().height() == 0, (
+        "a hidden progress bar must not leave its flattened layout's margins in the toast height")
+    assert toast.height() == toast.main_layout.sizeHint().height(), (
+        f"the no-progress toast is {toast.height()} px tall for a {toast.main_layout.sizeHint().height()} px body")
+
+    toast.update_message("Hello", max_width=320, success=True, progress=10, duration=0)
+    QApplication.processEvents()
+    assert not toast.progress_bar.isHidden()
+    assert toast.progress_layout.sizeHint().height() > 0
+    assert toast.progress_layout.contentsMargins().bottom() > 0
+
+    toast.update_message(None, max_width=320, success=True, progress=None, duration=0)
+    QApplication.processEvents()
+    assert toast.progress_bar.isHidden()
+    assert toast.progress_layout.sizeHint().height() == 0
+    toast.hide_and_close()
+
+
 def test_action_row_hit_region_survives_flattening():
     """The flattened row still shields the toast from a click on its free space."""
     _register_toast_palette()
