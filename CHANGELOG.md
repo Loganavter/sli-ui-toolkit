@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Added:** `ButtonRow.html` (keyword-only) renders an inline HTML fragment through the toolkit's existing
+  HTML/CSS subset with per-span colour/style while `text` stays the plain fallback and what sizing/elision
+  reads; plain rows are unchanged (2026-12-15). Tests: `tests/test_button_row_html.py`.
+
 - **Changed:** `Text` mode `"document"` is renamed to `"rich"` (2026-12-15). The mode is the read-only rich-document
   surface — markdown, the HTML subset, or pre-parsed blocks — not markdown-only; the old `"document"` value is now
   rejected by mode validation. Toolkit call sites, tests, docs and host usages in BlinkTable and RVE are updated.

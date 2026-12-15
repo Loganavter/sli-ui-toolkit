@@ -1007,7 +1007,7 @@ a full example (custom capability + custom `Layer` for value rendering).
 ## ButtonRow API
 
 `ButtonRow` is a dataclass (`src/sli_ui_toolkit/ui/widgets/buttons/content.py:302-303`);
-`family` is its last field, so positional callers keep their meaning
+new fields are append-only and `html` is keyword-only, so positional callers keep their meaning
 (`src/sli_ui_toolkit/ui/widgets/buttons/content.py:303`).
 
 ```python
@@ -1024,8 +1024,16 @@ row = ButtonRow(
     elide=False,                                # Truncate with … when text overflows
     wrap=False,                                 # Word-wrap onto multiple lines
     text_key=None,                              # Declarative translation key (wins over text)
+    family=None,                                # Registered font role/family for this row
+    html=None,                                  # Keyword-only inline HTML subset (coloured spans; text stays the plain fallback)
 )
 ```
+
+`html` accepts the same inline HTML/CSS subset as `Text.set_html` — at minimum
+`<span style="color:#rrggbb">…</span>` plus `b`/`strong`, `i`/`em`, `u`, `s`,
+`code` and links. It paints through the toolkit text layout with per-span color
+and style while `text` remains what sizing/elision callers measure; only the
+rich render path is used when `html` is set (plain rows are untouched).
 
 `text_key` re-resolves the row's painted text on each `language_changed` when a
 translator is bound to the owning `Button` (or an ancestor) — the only path that

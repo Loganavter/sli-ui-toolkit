@@ -85,7 +85,7 @@ from .markdown import (
     spans_to_plain,
 )
 
-__all__ = ["parse_html_blocks", "html_to_plain_text"]
+__all__ = ["parse_html_blocks", "parse_inline_html", "html_to_plain_text"]
 
 _WS_RE = re.compile(r"\s+")
 _RGB_RE = re.compile(r"^rgba?\(([^)]*)\)$")
@@ -1333,6 +1333,39 @@ def parse_html_blocks(html: str) -> tuple[HelpBlock, ...]:
     collect_styles(builder.root)
     blocks = _Converter(rules).convert(builder.root.children)
     return tuple(blocks)
+
+
+def parse_inline_html(fragment: str) -> tuple[InlineSpan, ...]:
+    """Parse a single inline HTML fragment into the engine's inline spans.
+
+    Reuses the block adapter's tag/CSS handling (so an inline fragment in a
+    ``ButtonRow.html`` follows the same subset as ``Text.set_html``); block
+    boundaries, if malformed input creates any, flatten with newlines.
+    """
+    blocks = parse_html_blocks(fragment)
+    spans: list[InlineSpan] = []
+
+    def append(text: str, kind: InlineKind = InlineKind.TEXT) -> None:
+        if text:
+            spans.append(InlineSpan(kind, text))
+
+    for block in blocks:
+        if spans:
+            append("\n")
+        if isinstance(block, ParagraphBlock):
+            spans.extend(block.spans)
+        elif isinstance(block, HeadingBlock):
+            spans.extend(block.spans or (InlineSpan(InlineKind.TEXT, block.text),))
+        elif isinstance(block, CodeBlock):
+            append("\n".join(block.lines), InlineKind.CODE)
+        elif isinstance(block, ListBlock):
+            for index, item in enumerate(block.items):
+                if index:
+                    append("\n")
+                spans.extend(item)
+        else:
+            append(spans_to_plain(block.spans) if hasattr(block, "spans") else "")
+    return tuple(spans)
 
 
 def html_to_plain_text(html: str) -> str:
