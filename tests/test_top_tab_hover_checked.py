@@ -106,6 +106,39 @@ def test_active_hovered_tab_ignores_app_hover_color(qapp, theme):
     assert layers[-1].name() in (checked, checked_hover)
 
 
+def test_painted_tab_plates_use_the_same_state_tokens(qapp):
+    """The painted (no-child-widget) path reads selected/hover colours from tokens."""
+    from PySide6.QtCore import QPoint
+    from PySide6.QtGui import QImage, QPainter
+    from PySide6.QtWidgets import QApplication
+
+    from sli_ui_toolkit.widgets import TopTabBar
+
+    tm = _palette(qapp, "light")
+    bar = TopTabBar(painted_tabs=True)
+    bar.add_item("One")
+    bar.add_item("Two")
+    bar.resize(bar.sizeHint())
+    bar.show()
+    qapp.processEvents()
+    bar.setCurrentIndex(0)
+    bar._set_hover_index(1)
+
+    image = QImage(bar.size(), QImage.Format.Format_ARGB32)
+    image.fill(0)
+    bar.render(image)
+
+    selected = QColor(tm.get_color("surface.background")).rgb()
+    hover = QColor(tm.get_color("button.toggle.background.hover")).rgb()
+    r0 = bar._painted_tab_rect(0)
+    r1 = bar._painted_tab_rect(1)
+    p0 = QPoint(r0.center().x(), r0.top() + 6)
+    p1 = QPoint(r1.center().x(), r1.top() + 6)
+    assert QColor(image.pixelColor(p0)).rgb() == selected, "selected painted plate lost its token"
+    assert QColor(image.pixelColor(p1)).rgb() == hover, "hovered painted plate lost its token"
+    bar.deleteLater()
+
+
 @pytest.mark.parametrize("theme", _THEMES)
 def test_inactive_hovered_tab_keeps_unchecked_hover(qapp, theme):
     tm = _palette(qapp, theme)

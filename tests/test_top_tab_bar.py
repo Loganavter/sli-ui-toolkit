@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from PySide6.QtCore import QRect
 from PySide6.QtWidgets import QLabel, QWidget
 
 from sli_ui_toolkit.ui.widgets.buttons.state import ButtonState
@@ -383,3 +384,231 @@ def test_tab_change_guard_vetoes_a_click_before_any_index_moves(qapp):
         assert bar.currentIndex() == 2
     finally:
         bar.deleteLater()
+
+
+# --- painted-tab path (wave W2) -------------------------------------------
+
+def _mouse(bar, kind, pos):
+    from PySide6.QtCore import QEvent, QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+
+    event = QMouseEvent(
+        kind,
+        QPointF(pos),
+        Qt.MouseButton.LeftButton if kind != QEvent.Type.MouseMove else Qt.MouseButton.NoButton,
+        Qt.MouseButton.LeftButton if kind != QEvent.Type.MouseMove else Qt.MouseButton.NoButton,
+        Qt.KeyboardModifier.NoModifier,
+    )
+    if kind == QEvent.Type.MouseButtonPress:
+        bar.mousePressEvent(event)
+    elif kind == QEvent.Type.MouseButtonRelease:
+        bar.mouseReleaseEvent(event)
+    else:
+        bar.mouseMoveEvent(event)
+
+
+def _click(bar, pos):
+    from PySide6.QtCore import QEvent
+
+    _mouse(bar, QEvent.Type.MouseButtonPress, pos)
+    _mouse(bar, QEvent.Type.MouseButtonRelease, pos)
+
+
+def test_painted_tabs_own_no_per_tab_child_widgets(qapp):
+    """Painted mode paints tabs in the bar; a host factory keeps the child path."""
+    from PySide6.QtWidgets import QPushButton
+
+    from sli_ui_toolkit.ui.widgets.buttons import Button
+    from sli_ui_toolkit.ui.widgets.composite.top_tab_bar.tab_button import TopTabButton
+
+    bar = TopTabBar(painted_tabs=True)
+    for name in ("One", "Two", "Three", "Four"):
+        bar.add_item(name)
+    assert bar.count() == 4
+    assert bar.findChildren(Button) == []
+    assert bar.findChildren(TopTabButton) == []
+    assert len(bar._painted_rects) == 4
+
+    # The compatibility fallback: passing a factory always yields real child
+    # widgets, even when painted_tabs was requested. A host-built button owns
+    # its look, so the bar only drives the Qt check state + chrome hooks.
+    class FactoryButton(QPushButton):
+        def setBorderColor(self, color):
+            pass
+
+        def setForegroundColor(self, color):
+            pass
+
+        def set_show_indicator(self, show):
+            pass
+
+    made: list[QPushButton] = []
+
+    def factory(text, height, style):
+        button = FactoryButton(text)
+        button.setCheckable(True)
+        button.setFixedHeight(height)
+        made.append(button)
+        return button
+
+    fallback = TopTabBar(tab_factory=factory, painted_tabs=True)
+    fallback.add_item("Host-built")
+    assert len(made) == 1
+    assert fallback.findChildren(QPushButton) == made
+    assert fallback._tabs[0].button is made[0]
+    fallback.setCurrentIndex(0)
+    assert made[0].isChecked()
+    bar.deleteLater()
+    fallback.deleteLater()
+
+
+def test_painted_tabs_selection_hover_click_keys_text_and_data(qapp):
+    from PySide6.QtCore import QEvent
+
+    bar = TopTabBar(painted_tabs=True)
+    for name in ("Standard", "Manual CLI", "Output"):
+        bar.add_item(name)
+    bar.resize(bar.sizeHint())
+    bar.show()
+    qapp.processEvents()
+
+    bar.setCurrentIndex(0)
+    assert bar._tabs[0].button.isChecked()
+    assert not bar._tabs[1].button.isChecked()
+    bar.setTabText(0, "Renamed")
+    assert bar.tabText(0) == "Renamed"
+    bar.setTabData(0, "payload")
+    assert bar.tabData(0) == "payload"
+
+    # Hover follows the painted rect (no child button to report it).
+    rect1 = bar._painted_tab_rect(1)
+    _mouse(bar, QEvent.Type.MouseMove, rect1.center())
+    assert bar._hover_index == 1
+    assert bar._tabs[1].button._hovered is True
+
+    # A click on a painted tab selects it.
+    _click(bar, rect1.center())
+    assert bar.currentIndex() == 1
+
+    # Focus moves without selecting; Enter/Space activates the focused tab.
+    bar._set_focused_index(2)
+    assert bar.currentIndex() == 1
+    assert bar._activate_focused() is True
+    assert bar.currentIndex() == 2
+    bar.deleteLater()
+
+
+def test_painted_tabs_honour_change_guard_and_close_region(qapp):
+    from sli_ui_toolkit.ui.widgets.composite.adaptive_tab_strip import (
+        CloseButtonPolicy,
+    )
+
+    bar = TopTabBar(painted_tabs=True, close_policy=CloseButtonPolicy.ALL)
+    for name in ("One", "Two"):
+        bar.add_item(name)
+    bar.resize(bar.sizeHint())
+    bar.show()
+    qapp.processEvents()
+
+    bar.setCurrentIndex(0)
+    seen: list[tuple[int, int]] = []
+
+    def guard(index):
+        seen.append((bar.currentIndex(), index))
+        return False
+
+    bar.set_tab_change_guard(guard)
+    _click(bar, bar._painted_tab_rect(1).center())
+    assert seen == [(0, 1)]
+    assert bar.currentIndex() == 0
+
+    # The close affordance emits its own signal and never selects.
+    closed: list[int] = []
+    bar.tabCloseRequested.connect(closed.append)
+    _click(bar, bar._close_rect(1).center())
+    assert closed == [1]
+    assert bar.currentIndex() == 0
+    bar.deleteLater()
+
+
+def test_painted_tabs_scroll_overflow_wheel_and_elide(qapp):
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtGui import QWheelEvent
+    from PySide6.QtWidgets import QApplication
+
+    bar = TopTabBar(painted_tabs=True)
+    for name in ("One", "Two", "Three", "Four", "Five", "Six"):
+        bar.add_item(name)
+    bar.resize(190, bar.sizeHint().height())
+    bar.show()
+    qapp.processEvents()
+
+    maximum = bar.required_width() - bar.width()
+    assert maximum > 0, "six tabs must overflow this narrow bar"
+    bar.set_scroll_offset(10_000)
+    assert bar.scroll_offset() == maximum
+    assert bar._painted_tab_rect(0).x() < 0, "scrolled-off tab moves left of the bar"
+    bar.set_scroll_offset(0)
+    assert bar.scroll_offset() == 0
+    assert bar._painted_tab_rect(0).left() >= 0
+
+    pos = QPointF(bar.width() / 2, bar.height() / 2)
+    wheel = QWheelEvent(
+        pos,
+        QPointF(bar.mapToGlobal(pos.toPoint())),
+        QPoint(0, 0),
+        QPoint(0, -120),
+        Qt.MouseButton.NoButton,
+        Qt.KeyboardModifier.NoModifier,
+        Qt.ScrollPhase.NoScrollPhase,
+        False,
+    )
+    QApplication.sendEvent(bar, wheel)
+    assert bar.scroll_offset() > 0, "the wheel must scroll an overflowing painted strip"
+
+    bar.add_item("A very long label that cannot fit a 30px tab")
+    narrow = bar._painted_elided_text(bar.count() - 1, QRect(0, 0, 30, 24))
+    assert narrow.endswith("…"), "a squeezed painted label must elide, not clip mid-glyph"
+    bar.deleteLater()
+
+
+def test_painted_tabs_refit_on_font_scale_and_theme(qapp):
+    """Scale/font/theme changes re-derive widths; no cached width survives."""
+    from PySide6.QtGui import QFont
+    from PySide6.QtWidgets import QApplication
+
+    from sli_ui_toolkit.managers import UiFont
+    from sli_ui_toolkit.theme import ThemeManager
+
+    app = QApplication.instance()
+    manager = UiFont.get_instance()
+    previous = QFont(app.font())
+    try:
+        app.setFont(QFont(previous.family(), 10))
+        manager.sync_from_application()
+        qapp.processEvents()
+        qapp.processEvents()
+
+        bar = TopTabBar(painted_tabs=True)
+        bar.add_item("Short")
+        bar.add_item("A considerably longer tab label")
+        before = list(bar._painted_widths)
+
+        app.setFont(QFont(previous.family(), 24))
+        manager.sync_from_application()
+        qapp.processEvents()
+        qapp.processEvents()
+
+        after = list(bar._painted_widths)
+        assert after[1] > before[1], "a larger font must widen the painted tab"
+        assert bar._painted_tab_rect(1).width() == after[1]
+
+        # A theme change must not leave a stale width behind either.
+        ThemeManager.get_instance().theme_changed.emit()
+        assert bar._painted_widths == after
+        bar.deleteLater()
+    finally:
+        app.setFont(previous)
+        manager.sync_from_application()
+        qapp.processEvents()
+        qapp.processEvents()
