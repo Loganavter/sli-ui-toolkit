@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Changed:** `TileDeck.resizeEvent` skips the tile placement pass when a grid resize leaves every target box
+  unchanged, and the painted `TopTabBar` path gains `TabStyle` resting/hover plate tokens, readable selected-ink
+  fallback, vertical inset and width slack plus `tabRect`/`tabSizeHint` geometry accessors for hosts (2026-12-15).
+
 - **Fixed:** the combo dropdown's current-index focus ring resolves its owner
   combo before reading the accent token, the vendored third-party parser
   sources are excluded from the comment gates and mypy's vendor scan, and the

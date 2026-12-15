@@ -139,6 +139,77 @@ def test_painted_tab_plates_use_the_same_state_tokens(qapp):
     bar.deleteLater()
 
 
+def test_painted_style_resting_hover_inset_and_selected_ink_fallback(qapp):
+    """The painted path supports the host's two-tone plate, vertical inset and readable selected ink."""
+    from PySide6.QtCore import QPoint
+    from PySide6.QtGui import QImage
+
+    from sli_ui_toolkit.widgets import TabStyle, TopTabBar
+    from sli_ui_toolkit.ui.widgets.composite.top_tab_bar.bar import _contrast_ratio
+
+    tm = ThemeManager.get_instance()
+    light = dict(FLUENT_LIGHT)
+    # Collision fixture: the preferred selected ink is the selected plate itself.
+    light["accent"] = light["button.toggle.background.checked"]
+    tm.register_palettes(light, FLUENT_DARK)
+    tm.set_theme("light", qapp, await_ripples=False)
+    try:
+        style = TabStyle(
+            flat=True, border=False, gap=0, min_width=1, padding=12, spacing=4, radius=8,
+            selected_token="button.toggle.background.checked",
+            resting_token="dialog.background",
+            hover_token="button.toggle.background.hover",
+            selected_text_token="accent",
+            selected_text_fallback_token="dialog.text",
+            selected_text_contrast=4.5,
+            tab_inset=4,
+        )
+        bar = TopTabBar(painted_tabs=True, tab_height=34, style=style)
+        bar.add_item("One")
+        bar.add_item("Two")
+        bar.setCurrentIndex(0)
+        bar.resize(bar.sizeHint())
+        bar.show()
+        qapp.processEvents()
+
+        r0, r1 = bar.tabRect(0), bar.tabRect(1)
+        assert r0.y() == 2 and r0.height() == 30, "tab_inset keeps the same 30 px plate in the 34 px row"
+        assert r1.y() == 2 and r1.height() == 30
+
+        plate0 = QColor(tm.get_color("button.toggle.background.checked")).name()
+        hover1 = QColor(tm.get_color("button.toggle.background.hover")).name()
+        rest = QColor(tm.get_color("dialog.background")).name()
+        image = QImage(bar.size(), QImage.Format.Format_ARGB32)
+        image.fill(0)
+        bar._set_hover_index(1)
+        bar.render(image)
+        p0 = QPoint(r0.center().x(), r0.top() + 3)
+        p1 = QPoint(r1.center().x(), r1.top() + 3)
+        assert QColor(image.pixelColor(p0)).name() == plate0
+        assert QColor(image.pixelColor(p1)).name() == hover1
+
+        # Colliding accent: the selected word must fall back to dialog.text, not vanish into the plate.
+        inner = [image.pixelColor(x, y)
+                 for y in range(r0.top() + 2, r0.bottom() - 1)
+                 for x in range(r0.left() + 4, r0.right() - 3)]
+        strongest = max(inner, key=lambda colour: _contrast_ratio(QColor(plate0), colour))
+        assert _contrast_ratio(QColor(plate0), strongest) >= 2.0, "selected text fell back to the plate colour"
+
+        # The selected plate is a state, not a hover target; the resting plate returns when not hovered.
+        bar._set_hover_index(0)
+        image.fill(0)
+        bar.render(image)
+        assert QColor(image.pixelColor(p0)).name() == plate0
+        bar._set_hover_index(-1)
+        image.fill(0)
+        bar.render(image)
+        assert QColor(image.pixelColor(p1)).name() == rest
+        bar.deleteLater()
+    finally:
+        tm.register_palettes(FLUENT_LIGHT, FLUENT_DARK)
+        tm.set_theme("light", qapp, await_ripples=False)
+
+
 @pytest.mark.parametrize("theme", _THEMES)
 def test_inactive_hovered_tab_keeps_unchecked_hover(qapp, theme):
     tm = _palette(qapp, theme)

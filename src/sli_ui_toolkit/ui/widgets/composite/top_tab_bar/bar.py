@@ -76,6 +76,23 @@ class _CloseSlotBackgroundLayer(Layer):
         p.drawRoundedRect(ctx.rect, 5, 5)
 
 
+def _relative_luminance(colour: QColor) -> float:
+    """WCAG 2.x relative luminance of an sRGB colour."""
+    def channel(value: int) -> float:
+        c = max(0.0, min(1.0, float(value) / 255.0))
+        return c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+
+    return (0.2126 * channel(colour.red()) + 0.7152 * channel(colour.green())
+            + 0.0722 * channel(colour.blue()))
+
+
+def _contrast_ratio(first: QColor, second: QColor) -> float:
+    """WCAG 2.x contrast ratio between two colours."""
+    a, b = _relative_luminance(first), _relative_luminance(second)
+    lighter, darker = max(a, b), min(a, b)
+    return (lighter + 0.05) / (darker + 0.05)
+
+
 def _draw_centered_label(painter: QPainter, rect: QRect, text: str, font: QFont) -> None:
     """Draw a label with an already-resolved font.
 
@@ -700,19 +717,24 @@ class TopTabBar(QWidget):
         """
         super().resizeEvent(event)
         if self._painted_tabs:
-            self._reflow_painted_tabs()
+            # Widths are font/label facts cached by _painted_widths; a bar resize only changes the viewport/scroll
+            # range and the rects' offset, never every tab's natural width. Recomputing font metrics here repeated for
+            # every splitter pixel (measured in RVE: 60 resizes per gesture).
+            self._recompute_painted_rects()
         self._sync_h_scroll()
 
     # -- painted-tab path (no per-tab child widgets) -----------------------
 
     def _painted_natural_width(self, index: int) -> int:
-        """Natural width of a painted tab: the same hint TopTabButton.sizeHint computes."""
+        """Natural width of a painted tab from live font metrics, scaled style padding and the style's extra slack."""
         if not (0 <= index < len(self._tabs)):
             return self._style.tab_min_width(TAB_MIN_WIDTH)
         fm = QFontMetrics(paint_font(self))
         text_w = fm.horizontalAdvance(self._tabs[index].text or "")
-        pad = self._style.tab_padding(TAB_H_PAD)
-        width = max(self._style.tab_min_width(TAB_MIN_WIDTH), text_w + 2 * pad + 2)
+        pad = scaled_px(self._style.tab_padding(TAB_H_PAD))
+        min_width = scaled_px(self._style.tab_min_width(TAB_MIN_WIDTH))
+        extra = int(self._style.painted_width_extra)
+        width = max(min_width, text_w + 2 * pad + extra)
         if self._close_policy is not CloseButtonPolicy.NONE:
             width += self._scaled_close_size() + TAB_CLOSE_MARGIN
         return width
@@ -740,11 +762,13 @@ class TopTabBar(QWidget):
             return
         margins = self._layout.contentsMargins()
         spacing = self._style.tab_spacing(TAB_SPACING)
-        height = self._scaled_tab_height()
+        raw_height = self._scaled_tab_height()
+        height = max(1, raw_height - max(0, int(self._style.tab_inset)))
+        y = (raw_height - height) // 2
         x = margins.left() - self._h_offset
         rects: list[QRect] = []
         for width in self._painted_widths:
-            rects.append(QRect(x, 0, width, height))
+            rects.append(QRect(x, y, width, height))
             x += width + spacing
         self._painted_rects = rects
 
@@ -752,6 +776,33 @@ class TopTabBar(QWidget):
         if 0 <= index < len(self._painted_rects):
             return QRect(self._painted_rects[index])
         return QRect()
+
+    @property
+    def painted_tabs(self) -> bool:
+        """True when this bar paints its tabs itself (no per-tab child widgets)."""
+        return self._painted_tabs
+
+    def tabRect(self, index: int) -> QRect:  # noqa: N802 - Qt spelling
+        """The current bar-local rect of tab *index* (painted path) or child button."""
+        if self._painted_tabs:
+            return self._painted_tab_rect(index)
+        if 0 <= index < len(self._tabs):
+            button = self._tabs[index].button
+            if isinstance(button, QWidget):
+                rect = button.geometry()
+                parent = button.parentWidget()
+                if parent is not None and parent is not self:
+                    return QRect(parent.mapTo(self, rect.topLeft()), rect.size())
+                return QRect(rect)
+        return QRect()
+
+    def tabSizeHint(self, index: int) -> QSize:  # noqa: N802 - Qt spelling
+        """Natural size of tab *index* (painted path) or the child button's hint."""
+        if self._painted_tabs:
+            return QSize(self._painted_tab_width(index), self._scaled_tab_height())
+        if 0 <= index < len(self._tabs):
+            return self._tabs[index].button.sizeHint()
+        return QSize(0, self._scaled_tab_height())
 
     def _on_painted_tab_text(self, index: int, text: str) -> None:
         if 0 <= index < len(self._tabs):
@@ -829,6 +880,11 @@ class TopTabBar(QWidget):
         # child-button path without re-declaring cross-family token literals.
         if selected and self._style.flat:
             plate = tm.try_get_color(self._style.selected_token)
+        elif not selected and self._style.resting_token is not None:
+            token = self._style.resting_token
+            if hovered and self._style.hover_token is not None:
+                token = self._style.hover_token
+            plate = tm.try_get_color(token)
         else:
             plate = self.close_slot_background_color_for(self._tabs[index].button)
         if plate is not None and plate.isValid():
@@ -856,9 +912,18 @@ class TopTabBar(QWidget):
         font = paint_font(self)
         text_color = None
         if selected:
-            accent = tm.try_get_color("accent")
-            if accent is not None and accent.isValid():
-                text_color = QColor(accent)
+            preferred = tm.try_get_color(self._style.selected_text_token)
+            if preferred is not None and preferred.isValid():
+                chosen = QColor(preferred)
+                min_contrast = float(self._style.selected_text_contrast)
+                if (min_contrast > 0 and plate is not None and plate.isValid()
+                        and _contrast_ratio(QColor(plate), chosen) < min_contrast):
+                    fallback_token = (self._style.selected_text_fallback_token
+                                      or self._style.text_token)
+                    fallback = tm.try_get_color(fallback_token)
+                    if fallback is not None and fallback.isValid():
+                        chosen = QColor(fallback)
+                text_color = chosen
         if text_color is None:
             text_color = tm.try_get_color(self._style.text_token)
         if text_color is None or not text_color.isValid():
@@ -997,10 +1062,18 @@ class TopTabBar(QWidget):
         width = margins.left() + margins.right()
         if not self._tabs:
             return max(width, self._style.tab_min_width(TAB_MIN_WIDTH))
-        # The width a tab ACTUALLY occupies: `tab_min_width` is applied to the button when it is built (a fixed width
-        # for the built-in button, a minimum in expand mode), so flooring here again invented an overflow - five tabs
-        # whose hints summed to 500 were reported as 516 and the strip showed a scrollbar with nothing to scroll.
-        widths = [max(tab.button.minimumWidth(), tab.button.sizeHint().width()) for tab in self._tabs]
+        if self._painted_tabs:
+            # `_painted_widths` is refreshed on label/font/scale/theme changes; a resize or scroll query must not
+            # remeasure every label's font metrics.
+            widths = list(self._painted_widths) or [
+                self._painted_natural_width(index) for index in range(len(self._tabs))
+            ]
+        else:
+            # The width a tab ACTUALLY occupies: `tab_min_width` is applied to the button when it is built (a fixed
+            # width for the built-in button, a minimum in expand mode), so flooring here again invented an overflow -
+            # five tabs whose hints summed to 500 were reported as 516 and the strip showed a scrollbar with nothing to
+            # scroll.
+            widths = [max(tab.button.minimumWidth(), tab.button.sizeHint().width()) for tab in self._tabs]
         width += sum(widths)
         if len(widths) > 1:
             width += self._layout.spacing() * (len(widths) - 1)

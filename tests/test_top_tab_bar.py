@@ -498,6 +498,28 @@ def test_painted_tabs_selection_hover_click_keys_text_and_data(qapp):
     bar.deleteLater()
 
 
+def test_painted_tab_bar_resize_reuses_cached_widths(qapp):
+    bar = TopTabBar(painted_tabs=True)
+    for name in ("One", "Two", "Three"):
+        bar.add_item(name)
+    bar.show()
+    qapp.processEvents()
+    calls: list[int] = []
+    real = bar._painted_natural_width
+
+    def measure(index: int) -> int:
+        calls.append(index)
+        return real(index)
+
+    bar._painted_natural_width = measure
+    bar.resize(120, bar.sizeHint().height())
+    bar.resize(320, bar.sizeHint().height())
+    qapp.processEvents()
+    assert calls == [], "a painted bar resize re-measured every tab's font width"
+    assert [bar.tabRect(index).width() for index in range(3)] == bar._painted_widths
+    bar.deleteLater()
+
+
 def test_painted_tabs_honour_change_guard_and_close_region(qapp):
     from sli_ui_toolkit.ui.widgets.composite.adaptive_tab_strip import (
         CloseButtonPolicy,

@@ -697,6 +697,55 @@ def test_a_resize_before_the_first_frame_retargets_instead_of_killing_the_transi
     assert tile.geometry() == deck.target_rects()["t0"], "the retarget lands on the box the deck has now"
 
 
+def test_a_width_resize_within_the_same_columns_does_not_replace_any_tile(qtbot):
+    """A splitter drag changes the deck's width every pixel; the fixed-size grid only changes at column breakpoints.
+
+    Resizing inside the same column count must leave every tile's geometry and destination alone - re-running the
+    placement pass (and its per-tile update()) repaints all five tiles and their hosted previews every pixel for no
+    layout change. Crossing a breakpoint must still reflow and land the tiles at their new targets.
+    """
+    deck = _deck(qtbot, 5, 900)
+    columns = deck._grid_columns()
+    card_w, _ = deck._tile_size()
+    gap = scaled_px(GAP)
+    same_width = (
+        columns * card_w + (columns - 1) * gap + 2
+        if columns > 1
+        else card_w + 5
+    )
+    other_width = (
+        (columns - 1) * card_w + (columns - 2) * gap + 2
+        if columns > 1
+        else 2 * card_w + gap + 2
+    )
+    before_rects = deck.target_rects()
+    before_geoms = {tile.tile_id(): QRect(tile.geometry()) for tile in deck.tiles()}
+
+    real_relayout = deck._relayout
+    calls: list[bool] = []
+
+    def relayout(*, animate: bool) -> None:
+        calls.append(animate)
+        real_relayout(animate=animate)
+
+    deck._relayout = relayout
+    try:
+        deck.resize(same_width, deck.height())
+        qtbot.wait(10)
+        assert deck._grid_columns() == columns
+        assert deck.target_rects() == before_rects
+        assert calls == [], "same-column resize ran the full placement pass"
+        assert {tile.tile_id(): QRect(tile.geometry()) for tile in deck.tiles()} == before_geoms
+
+        deck.resize(other_width, deck.height())
+        qtbot.wait(10)
+        assert calls, "a column breakpoint must still re-place the tiles"
+        assert deck.target_rects() != before_rects
+        assert {tile.tile_id(): QRect(tile.geometry()) for tile in deck.tiles()} == deck.target_rects()
+    finally:
+        del deck._relayout
+
+
 def test_a_resize_after_the_flight_started_places_at_once(qtbot):
     """An interactive resize (a splitter drag) must move the cards WITH the pointer, not animate behind it."""
     deck = _animated_deck(qtbot, 3)

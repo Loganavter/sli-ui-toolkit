@@ -2835,6 +2835,20 @@ class TileDeck(QWidget):
         if self._place_guard:
             return
         running = [a for a in self._tile_anims.values() if a.state() == QPropertyAnimation.State.Running]
+        if not running and self._open is None and not self._height_sync_pending and self._transition_tile is None:
+            # A grid's tile boxes depend on the column count, not on the deck's width: a splitter drag changes
+            # the width every pixel while the columns only change at a breakpoint. Re-placing/updating every tile
+            # (and its hosted previews) when the computed boxes are already in force repaints the whole deck for
+            # nothing. An actual target change (column breakpoint, open stage width, animation) falls through.
+            targets = self.target_rects()
+            matched = bool(targets)
+            for tile_id, rect in targets.items():
+                tile = self.tile(tile_id)
+                if tile is None or tile.geometry() != rect or tile.final_geometry() != rect:
+                    matched = False
+                    break
+            if matched:
+                return
         self._relayout(animate=bool(running) and all(a.currentTime() == 0 for a in running))
 
     # -- input during the flight ----------------------------------------------------------------------
