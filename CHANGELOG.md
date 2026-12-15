@@ -6,7 +6,8 @@
   combo before reading the accent token, the vendored third-party parser
   sources are excluded from the comment gates and mypy's vendor scan, and the
   remaining stub-only type suppressions keep `mypy src/sli_ui_toolkit` green
-  under the current PySide6 stubs (2026-12-15).
+  under the current PySide6 stubs; the `dev` extra carries numpy for the
+  tile-deck pixel tests (2026-12-15).
 
 - **Changed:** toolkit widget-count reduction across the painted control surface
   (2026-12-15): `StepButtonsMixin` paints its gutter arrows in the host (no
