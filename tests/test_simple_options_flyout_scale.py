@@ -17,6 +17,7 @@ from PySide6.QtWidgets import QWidget
 
 from sli_ui_toolkit.managers import UiScale
 from sli_ui_toolkit.ui.widgets.composite.simple_options_flyout import SimpleOptionsFlyout
+from sli_ui_toolkit.ui.widgets.text import Text
 
 
 @pytest.fixture(autouse=True)
@@ -103,3 +104,6 @@ def test_live_scale_change_while_open_resizes_text_and_panel(qtbot):
         font_1 * 2, abs=0.5
     )
     assert flyout.height() > height_1
+    # Scaling never reintroduces a child label widget.
+    for row in flyout.rows():
+        assert row.findChildren(Text) == []

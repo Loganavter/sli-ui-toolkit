@@ -1,11 +1,13 @@
 """``ControlRow``: the labelled control row both hosts were assembling by hand.
 
 The row is surface, not behaviour: the hosted control keeps its own signals and
-setters, and the row only arranges a title, the control, an optional caption
-and an optional units suffix. These tests pin the two named orientations, the
-text parts (including their absence), the live ``set_control`` swap that
-releases the previous widget, real toolkit controls inside the row, and the
-label column following ``UiScale`` exactly once per change.
+setters, and the row paints a title, the control, an optional caption and an
+optional units suffix. Since 2026-12-15 the three text parts are owner-painted
+ink — there is no child ``Text`` — so these tests pin the two named
+orientations, the parts' text/geometry (through the non-widget snapshots), the
+live ``set_control`` swap that releases the previous widget, real toolkit
+controls inside the row, and the label column following ``UiScale`` exactly
+once per change. Structural assertions guard the no-child-``Text`` contract.
 """
 
 from __future__ import annotations
@@ -30,6 +32,12 @@ MODULE_PATH = (
     / "composite"
     / "control_row.py"
 )
+
+_PART_ATTRS = {
+    "controlRowLabel": "label",
+    "controlRowHint": "hint",
+    "controlRowUnits": "units",
+}
 
 
 @pytest.fixture(autouse=True)
@@ -57,10 +65,18 @@ def _row(qtbot, control: QWidget | None = None, **kwargs) -> ControlRow:
     return row
 
 
-def _part(row: ControlRow, name: str) -> Text:
-    widget = row.findChild(Text, name)
-    assert widget is not None, f"ControlRow has no Text named {name!r}"
-    return widget
+def _part(row: ControlRow, name: str):
+    """The painted-part snapshot named as the old child widget was."""
+    return getattr(row, _PART_ATTRS[name])
+
+
+def test_default_row_owns_no_child_text_widgets(qtbot):
+    """The three parts are owner-painted ink, not Text/QWidget children."""
+    row = _row(qtbot, label="Resolution", hint="Higher costs more time.", units="px")
+    assert row.findChildren(Text) == []
+    # The only QWidget child is the hosted interactive control.
+    children = row.findChildren(QWidget)
+    assert children == [row.control()]
 
 
 def test_label_hint_and_units_are_present_and_visible(qtbot):
@@ -75,6 +91,7 @@ def test_label_hint_and_units_are_present_and_visible(qtbot):
     assert units.text() == "px"
     for part in (label, hint, units):
         assert part.isVisible()
+        assert not part.geometry().isEmpty()
 
 
 def test_absent_parts_are_hidden_and_appear_when_set(qtbot):
@@ -84,6 +101,7 @@ def test_absent_parts_are_hidden_and_appear_when_set(qtbot):
     units = _part(row, "controlRowUnits")
     for part in (label, hint, units):
         assert not part.isVisible()
+        assert part.geometry().isEmpty()
 
     row.set_label("Quality")
     row.set_hint("Higher is slower.")
@@ -189,6 +207,50 @@ def test_the_label_column_re_resolves_through_ui_scale_without_double_scaling(qt
     scale.set_factor(1.0)
     qtbot.wait(50)
     assert label.width() == scaled_px(ControlRow.LABEL_COLUMN_WIDTH) == 96
+
+
+def test_painted_text_follows_font_scale_and_theme(qtbot):
+    """Typography/geometry are re-derived live — no stale cached font or colour."""
+    row = _row(qtbot, label="Resolution")  # vertical: the title line is font-sized
+    label = _part(row, "controlRowLabel")
+    h1 = label.geometry().height()
+    scale = UiScale.get_instance()
+
+    scale.set_factor(2.0)
+    qtbot.wait(50)
+    assert label.geometry().height() > h1, "the painted title must grow with UiScale"
+    # A repaint must run cleanly on the new factor/theme (owner paint path).
+    image = row.grab().toImage()
+    assert not image.isNull()
+    scale.set_factor(1.0)
+    qtbot.wait(50)
+    assert label.geometry().height() == h1
+
+
+def test_size_hints_include_the_painted_parts(qtbot):
+    row = _row(qtbot, label="Resolution", hint="caption", units="px")
+    base = ControlRow(QWidget(), label="Resolution").sizeHint()
+    full = row.sizeHint()
+    assert full.width() >= base.width()
+    assert full.height() > base.height(), "hint + units rows add height"
+    assert row.minimumSizeHint() == full
+
+
+def test_ensure_text_widget_is_an_opt_in_compatibility_path(qtbot):
+    """A host that truly needs a widget can materialise one; default has none."""
+    row = _row(qtbot, label="Resolution")
+    assert row.findChildren(Text) == []
+    widget = row.ensure_text_widget("label")
+    assert isinstance(widget, Text)
+    assert widget.objectName() == "controlRowLabel"
+    assert widget.text() == "Resolution"
+    assert widget.isVisible()
+    assert row.findChildren(Text) == [widget]
+    assert widget.geometry() == row.label.geometry()
+    # A second call returns the same widget (no duplicate child).
+    assert row.ensure_text_widget("label") is widget
+    with pytest.raises(ValueError):
+        row.ensure_text_widget("unknown")
 
 
 def test_orientation_defaults_to_vertical_and_rejects_an_unknown_name(qtbot):
