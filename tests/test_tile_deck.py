@@ -21,7 +21,9 @@ from sli_ui_toolkit import FLUENT_DARK, FLUENT_LIGHT, ThemeManager
 from sli_ui_toolkit.ui.managers.navigation_manager import resolve_keyboard_focus
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from tests._nav_contract import assert_yields_arrows_when_idle
-from sli_ui_toolkit.ui.widgets.composite.deck import (BODY_PAD, CLOSE_SIZE, GAP, MINI_HEIGHT, MINI_RADIUS, MINI_SIZE,
+from sli_ui_toolkit.ui.widgets.atomic.minimalist_scrollbar import OverlayScrollArea
+from sli_ui_toolkit.ui.widgets.composite.deck import (BODY_PAD, CLOSE_SIZE, FACE_PICTURE_RADIUS, GAP, HEADER_PAD_X,
+                                                      HEADER_PICTURE_RADIUS, MINI_HEIGHT, MINI_RADIUS, MINI_SIZE,
                                                       RAIL_WIDTH, TILE_HEIGHT, TILE_RADIUS, TileDeck)
 from sli_ui_toolkit.ui.widgets.composite.deck.deck import _FORM_BY_STATE
 
@@ -151,7 +153,7 @@ def test_a_panel_follows_its_tile_while_it_grows(qtbot):
 def test_a_tile_opens_a_close_control_in_its_header(qtbot):
     deck = _deck(qtbot, 3, 900)
     tile = deck.tile("t1")
-    assert tile._close.isVisible() is False, "a closed tile shows no close control"
+    assert tile._close is None, "a closed tile has not built a close control yet"
 
     deck.open("t1")
     qtbot.wait(10)
@@ -619,10 +621,17 @@ def test_the_card_waits_for_its_neighbours_and_leads_them_on_close(qtbot):
     deck.open("t0")
     card = deck._tile_anims["t0"].easingCurve()
     others = [anim.easingCurve() for tile_id, anim in deck._tile_anims.items() if tile_id != "t0"]
-    expected = (QEasingCurve.Type.BezierSpline if hasattr(QEasingCurve, "fromCubicBezier")
-                else QEasingCurve.Type.OutQuint)
+    # The two roles do not share one fallback: the neighbours travel on the
+    # mockup's OutQuint, while the morphing card must stay near its grid box for
+    # the first ~40 % (`InOutQuint`). PySide6 before 6.12 has no
+    # `fromCubicBezier`, and the old single `expected` demanded OutQuint of the
+    # card too, so the file only held on the 6.12 bindings (measured on the
+    # Windows box's PySide6 6.8, 2026-12-11).
+    has_cubic = hasattr(QEasingCurve, "fromCubicBezier")
+    expected = QEasingCurve.Type.BezierSpline if has_cubic else QEasingCurve.Type.OutQuint
+    card_expected = QEasingCurve.Type.BezierSpline if has_cubic else QEasingCurve.Type.InOutQuint
     assert others and all(curve.type() == expected for curve in others), "the neighbours take the mockup curve"
-    assert all(curve.type() == expected for curve in others) and card.type() == expected
+    assert all(curve.type() == expected for curve in others) and card.type() == card_expected
     assert hold(card) < 0.10, f"the opening card must still be near its grid box at 20 %: {hold(card)}"
     assert hold(others[0]) > 0.3, f"a neighbour must already be on its way at 20 %: {hold(others[0])}"
 
@@ -1837,3 +1846,104 @@ def test_the_stage_keeps_one_height_for_panel_tile_and_deck(qapp, qtbot):
     assert tile.height() == expected(), "the tile kept the old stage box"
     assert deck.height() == expected(), (
         f"the deck kept {deck.height() - expected()} px the panel no longer needs")
+
+
+def test_the_deck_states_each_picture_slots_corner_radius(qtbot):
+    """A preview painting its own corners must cut them at the SLOT's radius, not its default.
+
+    The well behind the picture is rounded to the slot radius (face 16, header 12 design px);
+    a preview cutting at 16 in the 12 px header slot leaves a crescent of dark well showing
+    inside its arc at the corners.
+    """
+    deck = _deck(qtbot, count=1)
+
+    class _Pic(QWidget):
+        def __init__(self):
+            super().__init__()
+            self.radii: list[int] = []
+
+        def set_corner_radius(self, px: int) -> None:
+            self.radii.append(px)
+
+    face, header = _Pic(), _Pic()
+    deck.tile("t0").set_face_picture(face)
+    deck.tile("t0").set_header_picture(header)
+    assert face.radii == [FACE_PICTURE_RADIUS]
+    assert header.radii == [HEADER_PICTURE_RADIUS]
+
+
+# -- lazy stage chrome: a closed grid is painters, not hidden stage machines -------------------------
+
+
+def test_closed_tiles_own_no_hidden_chrome(qtbot):
+    """Three freshly built closed tiles carry no scroll-area stack, close button or add control.
+
+    Handing a panel over at build time used to create the overlay scroll area immediately, so every card of a grid
+    owned a viewport, two custom bars and an edge fade behind its face. The panel now stays with its host until the
+    tile opens; nothing about the hidden stack is allocated before then (measured 2026-12-15).
+    """
+    deck = _deck(qtbot, 3, 900)
+    panels: list[QWidget] = []
+    for tile in deck.tiles():
+        panel = QWidget()
+        panels.append(panel)
+        tile.set_panel(panel)
+    qtbot.wait(10)
+
+    assert len(deck.findChildren(OverlayScrollArea)) == 0, "a closed grid has no scroll-area stack"
+    assert not [child for child in deck.findChildren(QWidget)
+                if child.objectName().startswith(("deckClose_", "deckAdd_"))], "no hidden control children"
+    for tile, panel in zip(deck.tiles(), panels):
+        assert tile._scroll is None
+        assert tile._close is None
+        assert tile._add is None
+        assert panel.parent() is None, "the host still owns its panel until the tile opens"
+
+
+def test_first_open_builds_and_settles_chrome_and_close_reopen_retains_state(qtbot):
+    """The first open builds the chrome in the same pass that settles the stage box; close/reopen reuses it."""
+    deck = _deck(qtbot, 3, 900)
+    panel = QWidget()
+    tile = deck.tile("t1")
+    tile.set_panel(panel)
+    # Offscreen Qt can hover whichever card the pointer happens to sit over; start from a known idle pointer so the
+    # rail's add control is built by the explicit hover below, not by a stray Enter from the platform.
+    for other in deck.tiles():
+        other._hover = False
+    assert tile._scroll is None and tile._close is None
+
+    deck.open("t1")
+    qtbot.wait(10)
+
+    scroll, close = tile.scroll_area(), tile._close
+    assert isinstance(scroll, OverlayScrollArea) and scroll.parent() is tile
+    assert len(deck.findChildren(OverlayScrollArea)) == 1, "only the open tile owns a scroller"
+    assert close is not None and close.isVisible()
+    assert panel.parent() is scroll.viewport(), "the panel is attached on first open, with the same identity"
+    assert scroll.geometry().top() >= tile.header_height(), "the scroller sits under the header, not over the face"
+    pad = scaled_px(HEADER_PAD_X)
+    assert close.pos() == QPoint(max(pad, tile.width() - close.width() - pad),
+                                 max(0, (tile.header_height() - close.height()) // 2)), (
+        "the control is placed at the settled stage box before the first paint")
+
+    # A rail card builds its add control only when the rail hover needs it; the control keeps the same signal path.
+    rail = deck.tile("t0")
+    assert rail._add is None
+    QApplication.sendEvent(rail, QEvent(QEvent.Type.Enter))
+    add = rail.add_control()
+    assert add is not None and add.isVisible() and add.parent() is rail
+    assert add.objectName() == "deckAdd_t0"
+
+    deck.close("t1")
+    qtbot.wait(10)
+    assert not close.isVisible() and tile.state() == "grid"
+    assert tile.scroll_area() is scroll and tile.panel() is panel, "close hides the chrome, it does not discard it"
+    assert len(deck.findChildren(OverlayScrollArea)) == 1, "closing does not build a second scroller"
+
+    deck.open("t1")
+    qtbot.wait(10)
+    assert tile._close is close and close.isVisible()
+    assert tile.scroll_area() is scroll and panel.parent() is scroll.viewport()
+    assert len(deck.findChildren(OverlayScrollArea)) == 1, "reopening reuses the one scroller"
+    close.click()
+    assert deck.current() is None, "the lazily built control still closes the stage"

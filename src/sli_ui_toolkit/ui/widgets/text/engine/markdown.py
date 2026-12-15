@@ -82,18 +82,38 @@ class InlineKind(str, Enum):
     ITALIC = "italic"
     CODE = "code"
     LINK = "link"
+    STRIKE = "strike"
 
 
 @dataclass(frozen=True, slots=True)
 class InlineSpan:
     """One inline run. ``bold`` carries the weight inherited from an
     enclosing ``**…**`` when the run has its own kind (code/link/italic),
-    since the layout and selection index style by kind per character."""
+    since the layout and selection index style by kind per character.
+
+    ``color`` is an optional CSS/Qt colour string (normalized to
+    ``#rrggbb`` / ``#aarrggbb`` by the HTML adapter); ``None`` keeps the
+    containing block's ink. It lives in the block model so HTML inline
+    colour survives the same adapter path as bold/italic/link.
+
+    The presentation flags cover the HTML/CSS inline subset without
+    changing the markdown parser: ``italic``/``underline``/``strike`` are
+    explicit booleans so a nested ``style="font-style:normal"`` or
+    ``text-decoration:none`` can cancel an ancestor; ``vertical_align`` is
+    ``"sub"``/``"sup"``/``None``; ``highlight`` is a normalized CSS
+    background colour (``<mark>`` defaults to yellow).
+    """
 
     kind: InlineKind
     text: str
     href: str | None = None
     bold: bool = False
+    color: str | None = None
+    italic: bool = False
+    underline: bool = False
+    strike: bool = False
+    vertical_align: str | None = None
+    highlight: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,6 +167,11 @@ class HeadingBlock:
     text: str
     anchor: str | None = None
     sources: tuple[SegmentSource, ...] = ()
+    #: Rich inline runs for HTML headings; empty means render ``text`` plain
+    #: (the markdown source path keeps its source-mapped plain heading).
+    spans: tuple[InlineSpan, ...] = ()
+    #: Optional CSS/HTML horizontal alignment: ``left|center|right|justify``.
+    align: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -165,6 +190,8 @@ class CodeBlock:
 class ParagraphBlock:
     spans: tuple[InlineSpan, ...]
     sources: tuple[SegmentSource, ...] = ()
+    #: Optional CSS/HTML horizontal alignment: ``left|center|right|justify``.
+    align: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,6 +199,10 @@ class ListBlock:
     ordered: bool
     items: tuple[tuple[InlineSpan, ...], ...]
     sources: tuple[SegmentSource, ...] = ()
+    #: Nested blocks per item (parallel to ``items``): a nested ``ul``/``ol``,
+    #: ``pre``, table, quote, figure, or extra paragraph inside an HTML
+    #: ``<li>``. Markdown lists flatten nested items as before (empty).
+    nested: tuple[tuple[HelpBlock, ...], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -191,6 +222,9 @@ class FigureBlock:
     width_percent: float | None = None  # 1..100 of content column
     height: int | None = None
     sources: tuple[SegmentSource, ...] = ()  # absolute px
+    #: Rich caption runs from an HTML ``<figcaption>``; empty means
+    #: ``caption`` is parsed as markdown inline (the markdown path).
+    caption_spans: tuple[InlineSpan, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -202,6 +236,11 @@ class TableBlock:
     Properties shape) are the common case; pipe-table parsing may produce
     any column count. ``header`` cells render bold and are separated from
     the body by a divider line.
+
+    ``caption`` is optional rich caption runs rendered above the grid.
+    ``aligns`` and ``colspans`` are parallel to ``(header,) + rows`` when
+    header exists (otherwise ``rows``); a missing/short entry falls back to
+    left alignment and a column span of one. Row spans are not modelled.
     """
 
     rows: tuple[tuple[tuple[InlineSpan, ...], ...], ...] = ()
@@ -209,10 +248,30 @@ class TableBlock:
     #: one source record per cell, in text-index order: header cells first,
     #: then each body row left-to-right (see ``text_index.add_table_cell``).
     sources: tuple[SegmentSource, ...] = ()
+    caption: tuple[InlineSpan, ...] = ()
+    caption_align: str = ""
+    aligns: tuple[tuple[str, ...], ...] = ()
+    colspans: tuple[tuple[int, ...], ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class BlockquoteBlock:
+    """A quoted run: its blocks render indented under a left rule (CommonMark ``>``)."""
+
+    children: tuple[HelpBlock, ...]
+    sources: tuple[SegmentSource, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class HrBlock:
+    """A thematic break (``---``): a horizontal rule, no text."""
+
+    sources: tuple[SegmentSource, ...] = ()
 
 
 HelpBlock = (
     HeadingBlock | CodeBlock | ParagraphBlock | ListBlock | ImageBlock | FigureBlock | TableBlock
+    | BlockquoteBlock | HrBlock
 )
 
 
@@ -353,6 +412,25 @@ def _scan_spans(
             put(ch, pos)
             pos += 1
             continue
+        if ch == "<":
+            auto = _parse_angle_autolink(text, pos)
+            if auto is not None:
+                href, new_pos = auto
+                flush()
+                spans.append(InlineSpan(InlineKind.LINK, href, href=href))
+                sources.append((base + pos + 1, base + new_pos - 1, base + pos, base + new_pos))
+                pos = new_pos
+                continue
+        if (pos == 0 or not (text[pos - 1].isalnum() or text[pos - 1] == "_")) and _is_autolink_start(text, pos):
+            new_pos = _autolink_end(text, pos)
+            if new_pos > pos:
+                url = text[pos:new_pos]
+                href = ("http://" + url) if url.startswith("www.") else url
+                flush()
+                spans.append(InlineSpan(InlineKind.LINK, url, href=href))
+                sources.append((base + pos, base + new_pos, base + pos, base + new_pos))
+                pos = new_pos
+                continue
         put(ch, pos)
         pos += 1
 
@@ -412,6 +490,51 @@ def _as_italic(
             [(text[0], text[1], full[0], full[1])],
         )
     return spans, list(sources)
+
+
+_AUTOLINK_PREFIXES = ("http://", "https://", "www.")
+_AUTOLINK_TRAILING = ".,;:!?"
+
+
+def _is_autolink_start(text: str, pos: int) -> bool:
+    return text.startswith(_AUTOLINK_PREFIXES, pos)
+
+
+def _autolink_end(text: str, pos: int) -> int:
+    """End index of the bare URL at *pos* (GFM tail trimming).
+
+    Runs to the next whitespace or ``<``; trailing sentence punctuation and
+    unbalanced closing brackets stay outside the link, so ``(see
+    https://e.com/x)`` keeps its closing paren as prose.
+    """
+    n = len(text)
+    j = pos
+    while j < n and not text[j].isspace() and text[j] != "<":
+        j += 1
+    while j > pos and text[j - 1] in _AUTOLINK_TRAILING:
+        j -= 1
+    segment = text[pos:j]
+    while segment.endswith(")") and segment.count(")") > segment.count("("):
+        j -= 1
+        segment = segment[:-1]
+    return j
+
+
+def _parse_angle_autolink(text: str, pos: int) -> tuple[str, int] | None:
+    """``<scheme:...>`` at *pos* -> (href, index past ``>``), or None."""
+    if pos >= len(text) or text[pos] != "<":
+        return None
+    close = text.find(">", pos + 1)
+    if close == -1:
+        return None
+    inner = text[pos + 1:close]
+    if not inner or any(c.isspace() for c in inner):
+        return None
+    scheme, sep, _rest = inner.partition(":")
+    if not sep or not scheme or not (scheme[0].isalpha() and all(
+            c.isalnum() or c in "+-." for c in scheme)):
+        return None
+    return inner, close + 1
 
 
 def _parse_link(
@@ -702,7 +825,9 @@ def parse_help_blocks(markdown: str) -> tuple[HelpBlock, ...]:
 
     Every block also carries ``sources`` — the source geometry copy-as-Markdown
     uses to map a selection back to the page source (``SegmentSource``), aligned
-    one-to-one with the text-index segments the block produces.
+    one-to-one with the text-index segments the block produces. This is the
+    help corpus's parser; general CommonMark/GFM documents (changelogs,
+    notes) go through ``mdit_blocks`` from ``RichTextView`` instead.
     """
     _source, lines, starts = _line_layout(markdown)
     blocks: list[HelpBlock] = []
@@ -1101,29 +1226,42 @@ def spans_to_plain(spans: tuple[InlineSpan, ...]) -> str:
 def blocks_to_plain_text(blocks: Iterable[HelpBlock]) -> str:
     """Flatten parsed blocks to plain text (page-level copy / search)."""
     parts: list[str] = []
-    for block in blocks:
-        if isinstance(block, HeadingBlock):
-            parts.append(block.text)
-        elif isinstance(block, CodeBlock):
-            parts.append("\n".join(block.lines))
-        elif isinstance(block, ParagraphBlock):
-            parts.append(spans_to_plain(block.spans))
-        elif isinstance(block, ListBlock):
-            for index, item in enumerate(block.items, start=1):
-                prefix = f"{index}. " if block.ordered else "• "
-                parts.append(prefix + spans_to_plain(item))
-        elif isinstance(block, ImageBlock):
-            parts.append(block.alt or block.path)
-        elif isinstance(block, FigureBlock):
-            parts.append(block.caption or block.alt or block.path)
-        elif isinstance(block, TableBlock):
-            all_rows: list[tuple[tuple[InlineSpan, ...], ...]] = []
-            if block.header:
-                all_rows.append(block.header)
-            all_rows.extend(block.rows)
-            for row in all_rows:
-                # One part per cell — matches the text-index segments
-                # ``build_text_index`` emits per cell (see ``add_table_cell``).
-                for cell in row:
-                    parts.append(spans_to_plain(cell))
+
+    def collect(items: Iterable[HelpBlock]) -> None:
+        for block in items:
+            if isinstance(block, HeadingBlock):
+                parts.append(block.text)
+            elif isinstance(block, CodeBlock):
+                parts.append("\n".join(block.lines))
+            elif isinstance(block, ParagraphBlock):
+                parts.append(spans_to_plain(block.spans))
+            elif isinstance(block, ListBlock):
+                for index, item in enumerate(block.items, start=1):
+                    prefix = f"{index}. " if block.ordered else "• "
+                    parts.append(prefix + spans_to_plain(item))
+                    if index - 1 < len(block.nested):
+                        collect(block.nested[index - 1])
+            elif isinstance(block, ImageBlock):
+                parts.append(block.alt or block.path)
+            elif isinstance(block, FigureBlock):
+                parts.append(block.caption or block.alt or block.path)
+            elif isinstance(block, TableBlock):
+                if block.caption:
+                    parts.append(spans_to_plain(block.caption))
+                all_rows: list[tuple[tuple[InlineSpan, ...], ...]] = []
+                if block.header:
+                    all_rows.append(block.header)
+                all_rows.extend(block.rows)
+                for row in all_rows:
+                    # One part per cell — matches the text-index segments
+                    # ``build_text_index`` emits per cell (see ``add_table_cell``).
+                    for cell in row:
+                        parts.append(spans_to_plain(cell))
+            elif isinstance(block, BlockquoteBlock):
+                # Children flatten like top-level blocks (the quote's own text,
+                # no marker) - the text index emits the same segments.
+                collect(block.children)
+            # HrBlock carries no text and contributes no part.
+
+    collect(blocks)
     return "\n\n".join(part for part in parts if part.strip())

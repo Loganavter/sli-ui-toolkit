@@ -533,20 +533,13 @@ class Text(QWidget):
             return
         self.setSelection(0, len(self._display_text))
 
-    def set_rich_link_color(self, color) -> None:
-        """Link colour for a rich body (this host's look, not Qt's stock blue)."""
-        if self._engine is not None:
-            self._engine.set_rich_link_color(color)
-        self._rich_link_color = color
-
     def set_rich_font(self, font: QFont) -> None:
         """Document mode: body font of a rich (``set_html``) surface.
 
-        A ``QTextDocument`` keeps one default face that does not re-resolve on
-        its own, so a host that renders HTML needs a way to state it without
-        constructing fonts itself (``TextSize``/``ui_font`` own that). Forward
-        only — the engine stores it and relayouts; plain mode has no rich body
-        and ignores it (same contract as :meth:`set_rich_link_color`).
+        A host that renders a document body needs a way to state its face
+        without constructing fonts itself (``TextSize``/``ui_font`` own
+        that). Forward only — the engine stores it and relayouts; plain mode
+        has no document body and ignores it.
         """
         if self._engine is not None:
             self._engine.set_rich_font(font)
@@ -554,11 +547,26 @@ class Text(QWidget):
     def set_html(self, html: str) -> None:
         """Document mode: show an HTML body (rich text with caret + selection).
 
-        The body is a real ``QTextDocument`` — the rich layout ``QLabel``
-        renders rich text with — so a pane that fed HTML keeps its colours,
-        tables and line breaks, and gains what the label never had: a
-        blinking caret, drag selection and Ctrl+C. Plain bodies are HTML
-        too (escape the text, newlines as ``<br>``).
+        The markup is adapted into the engine's own blocks (``html_blocks``)
+        and painted like markdown with the same blinking caret, drag selection,
+        Ctrl+C and ``resolve_asset`` image path. Supported subset: paragraphs
+        and rich headings (inline spans kept), ``blockquote`` (nested blocks),
+        ``hr``, ``figure``/``figcaption`` and sized ``img`` (width/height/align/
+        CSS float), lists with nested ``ul``/``ol`` and ``<li><p>``, tables
+        with ``caption``/``thead``/``tbody``/``tfoot``/align/``colspan``,
+        fenced ``pre``, and inline ``b``/``strong``, ``i``/``em``, ``u``,
+        ``s``/``strike``/``del``, ``sub``/``sup``, ``mark``, ``code``,
+        ``a[href]``, ``span``, ``font[color]`` with inline CSS declarations
+        and simple ``<style>`` class/element/id rules for color, font-weight,
+        font-style, text-decoration, vertical-align, background-color and
+        text-align.
+
+        It is a subset adapter, not a browser or a full QLabel rich-text
+        engine: ``rowspan`` merging, full CSS/layout (font-size, borders,
+        margins, descendant/attribute/pseudo selectors, linked stylesheets),
+        ``dl``/``dt``/``dd`` semantics, interactive ``details`` and inline
+        images are not modelled. Plain bodies are HTML too (escape the text,
+        newlines as ``<br>``).
         """
         self._engine_for("document").set_rich_html(str(html))
         self._source_markdown = ""

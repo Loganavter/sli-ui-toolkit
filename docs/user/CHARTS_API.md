@@ -7,8 +7,8 @@ Sunburst/donut charts, a three-level calendar, and a keyframe timeline.
 | `SunburstChartWidget` | Sunburst/donut chart (`QGraphicsView`-based). Feed `SunburstSegmentData` list. Signals: `segment_clicked`, `segment_hover_*`. Center text color follows `dialog.text` or `set_center_text_color(...)`. |
 | `SunburstSegmentData` | Dataclass: start_angle, end_angle (radians), inner/outer radius, color, node_id. |
 | `SunburstSegmentItem` | Individual chart segment (`QGraphicsPathItem`). |
-| `CalendarWidget` | Three-level calendar (days/months/years) with `QStackedWidget`. Feed `CalendarViewModel` via `update_view()`. |
-| `CalendarDayButton` | Individual day button with `date_clicked`/`date_context_menu` signals. |
+| `CalendarWidget` | Three-level calendar (days/months/years) painted as one hit-tested surface (no child day/month/year widgets). Feed `CalendarViewModel` via `update_view()`. |
+| `CalendarDayButton` | Compatibility leaf day button with `date_clicked`/`date_context_menu` signals; no longer instantiated internally by `CalendarWidget`. |
 | `CalendarDayInfo` / `CalendarMonthInfo` / `CalendarYearInfo` | Per-cell data for calendar. |
 | `CalendarViewModel` | Full calendar view state (year, month, day, view_mode, navigation). |
 | `TimelineWidget` | Keyframe timeline with thumbnail strip, grouped tracks, ruler, playhead, zoom/scroll, range selection. Feed via `set_data()` (snapshots or `source: TimelineDataSource`). |

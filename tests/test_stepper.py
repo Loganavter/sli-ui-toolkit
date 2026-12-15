@@ -15,7 +15,9 @@ from __future__ import annotations
 
 import pytest
 from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
 
+from sli_ui_toolkit.ui.widgets.atomic._step_buttons import StepButton
 from sli_ui_toolkit.widgets import Stepper
 
 
@@ -30,10 +32,9 @@ def stepper(qapp):
 
 
 def _press(box, direction: str) -> None:
-    """Press a step arrow the way the mouse does, then release it."""
-    button = box._up_button if direction == "up" else box._down_button
-    button.pressed.emit()
-    button.released.emit()
+    """Press a painted step arrow at its rect and release it."""
+    rect = box._up_button_rect() if direction == "up" else box._down_button_rect()
+    QTest.mouseClick(box, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, rect.center())
 
 
 def _key_event(key):
@@ -100,8 +101,7 @@ def test_hiding_the_gutter_leaves_a_plain_field(stepper):
     stepper.setStepButtonsVisible(False)
 
     assert stepper.stepButtonsVisible() is False
-    assert stepper._up_button.isVisible() is False
-    assert stepper._down_button.isVisible() is False
+    assert stepper.findChildren(StepButton) == []
 
 
 def test_value_changed_is_emitted_for_a_step(stepper):
@@ -111,4 +111,9 @@ def test_value_changed_is_emitted_for_a_step(stepper):
     _press(stepper, "up")
 
     assert seen == [4]
+
+
+def test_a_fresh_stepper_has_no_stepbutton_children(stepper):
+    """The wide gauge is painted ink, never two child StepButton widgets."""
+    assert stepper.findChildren(StepButton) == []
 

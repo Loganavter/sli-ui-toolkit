@@ -191,7 +191,11 @@ def load_baseline(path: str | Path) -> dict[str, dict[str, int]]:
                 )
             if count < 0:
                 raise BaselineError(f"{path}: {rule}/{file_name}: negative count")
-            recorded[file_name] = count
+            # Keys are compared with `_display_path` (``as_posix``), so a baseline
+            # authored on Windows - by hand or by a tool that wrote ``str(path)`` -
+            # carries backslashes and used to match nothing: every entry became
+            # "a new file with findings" (measured Windows 11, PySide6 6.8).
+            recorded[file_name.replace("\\", "/")] = count
         baseline[rule] = recorded
     return baseline
 

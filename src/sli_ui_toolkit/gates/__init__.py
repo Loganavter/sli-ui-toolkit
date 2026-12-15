@@ -16,7 +16,7 @@ The same rules are importable for a host's pytest run::
     from sli_ui_toolkit.gates import check_source
 
     def test_no_raw_px():
-        findings = check_source(Path("app/widgets.py").read_text(),
+        findings = check_source(Path("app/widgets.py").read_text(encoding="utf-8"),
                                 path="app/widgets.py")
         assert findings == []
 

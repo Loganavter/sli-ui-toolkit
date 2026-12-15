@@ -21,6 +21,8 @@ from sli_ui_toolkit.ui.managers.ui_font import apply_ui_font
 from sli_ui_toolkit.ui.managers.ui_metrics import connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import UiScale, scaled_px
 
+from .close_button import _PaintedCloseSlot
+
 logger = logging.getLogger(__name__)
 
 # Canonical toolkit var for adaptive tab-strip key traces. Call-time check,
@@ -125,6 +127,11 @@ class _AdaptiveTabBar(QWidget):
         self._drag_active = False
         self._drop_index = -1
         self._hover_index = -1
+        # Close-glyph hover/press are tracked per tab so the painted path can
+        # reproduce the child Button's hover wash and click target without a
+        # QWidget in each tab. -1 means "no close zone under the pointer".
+        self._hover_close_index = -1
+        self._pressed_close_index = -1
         self._current_index = -1
         self._focused_index = -1
         self._scroll_offset = 0
@@ -240,10 +247,13 @@ class _AdaptiveTabBar(QWidget):
         entry = self._tabs.pop(index)
         self._rects.pop(index)
         for widget in entry["buttons"].values():
-            if widget is not None:
+            if isinstance(widget, QWidget):
+                # Real host-installed close widgets keep the old teardown.
                 widget.hide()
                 widget.setParent(None)
                 widget.deleteLater()
+        self._hover_close_index = -1
+        self._pressed_close_index = -1
         previous_current = self._current_index
         if not self._tabs:
             self._current_index = -1
@@ -325,22 +335,31 @@ class _AdaptiveTabBar(QWidget):
     def setTabToolTip(self, index: int, text: str) -> None:  # noqa: N802
         self._tabs[index]["tooltip"] = text
 
-    def tabButton(self, index: int, position) -> QWidget | None:  # noqa: N802
+    def tabButton(self, index: int, position) -> QWidget | _PaintedCloseSlot | None:  # noqa: N802
         if not (0 <= index < len(self._tabs)):
             return None
         return self._tabs[index]["buttons"].get(_position_key(position))
 
-    def setTabButton(self, index: int, position, widget: QWidget | None) -> None:  # noqa: N802
+    def setTabButton(  # noqa: N802
+        self, index: int, position, widget: QWidget | _PaintedCloseSlot | None
+    ) -> None:
         key = _position_key(position)
         existing = self._tabs[index]["buttons"].get(key)
         if existing is not None and existing is not widget:
-            existing.hide()
-            existing.setParent(None)
-            existing.deleteLater()
+            if isinstance(existing, QWidget):
+                existing.hide()
+                existing.setParent(None)
+                existing.deleteLater()
         self._tabs[index]["buttons"][key] = widget
-        if widget is not None:
+        if isinstance(widget, QWidget):
+            # Compatibility path: a host-installed real widget is parented to
+            # the bar and managed exactly as before.
             widget.setParent(self)
             widget.show()
+        elif isinstance(widget, _PaintedCloseSlot):
+            # Painted path: a descriptor, never a child QWidget. It already
+            # holds a reference to this bar; no reparent/show needed.
+            widget.bar = self
         self._position_tab_buttons()
 
     def tabAt(self, pos: QPoint) -> int:  # noqa: N802
@@ -430,6 +449,7 @@ class _AdaptiveTabBar(QWidget):
         self._drag_index = -1
         self._drag_active = False
         self._drop_index = -1
+        self._pressed_close_index = -1
         self.update()
 
     def _drag_autoscroll(self, pos: QPoint) -> None:
@@ -478,6 +498,10 @@ class _AdaptiveTabBar(QWidget):
         simply never a *stale* number.
         """
         slot = self.tabButton(index, ButtonPosition.RightSide)
+        if isinstance(slot, _PaintedCloseSlot):
+            # Always resolve from design px at the CURRENT factor. Reading a
+            # cached slot width is exactly the stale-scaled-close-slot bug.
+            return scaled_px(self._close_button_design_width)
         if slot is not None and slot.width() > 0:
             return slot.width()
         return scaled_px(self._close_button_design_width)
@@ -897,6 +921,7 @@ class _AdaptiveTabBar(QWidget):
             # one ended without a release reaching us (this also repaints away
             # a lingering insertion indicator).
             self._cancel_drag()
+            self._pressed_close_index = -1
             pos = event.position().toPoint()
             arrow = self._arrow_at(pos)
             if arrow >= 0:
@@ -912,6 +937,8 @@ class _AdaptiveTabBar(QWidget):
             if index >= 0:
                 self.setCurrentIndex(index)
                 self._focused_index = index
+                if self._close_glyph_contains(index, pos):
+                    self._pressed_close_index = index
                 # A press on the close slot belongs to the button: the slot is
                 # a real child widget whose ignored press reaches us translated
                 # into the bar, and it must never arm a reorder.
@@ -994,6 +1021,16 @@ class _AdaptiveTabBar(QWidget):
             super().keyPressEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        if self._pressed_close_index >= 0 and event.button() == Qt.MouseButton.LeftButton:
+            index = self._pressed_close_index
+            self._pressed_close_index = -1
+            pos = event.position().toPoint()
+            # Same "release over the same target" rule as the old child
+            # Button: a press that drifts off the glyph is not a close.
+            if self.rect().contains(pos) and self._close_glyph_contains(index, pos):
+                self.tabCloseRequested.emit(index)
+            event.accept()
+            return
         if self._drag_index >= 0:
             source = self._drag_index
             active = self._drag_active
@@ -1041,6 +1078,27 @@ class _AdaptiveTabBar(QWidget):
             return False
         return slot.geometry().contains(pos)
 
+    def _close_glyph_rect(self, index: int) -> QRect:
+        """Painted close-hit/paint rect for tab ``index`` (bar-local px).
+
+        Only the lightweight painted path has a bar-owned glyph; the
+        compatibility path keeps its child Button and its own click handling.
+        """
+        slot = self.tabButton(index, ButtonPosition.RightSide)
+        if not isinstance(slot, _PaintedCloseSlot) or not slot.isVisible():
+            return QRect()
+        return slot.glyph_rect()
+
+    def _close_glyph_contains(self, index: int, pos: QPoint) -> bool:
+        rect = self._close_glyph_rect(index)
+        return not rect.isEmpty() and rect.contains(pos)
+
+    def _close_glyph_index_at(self, pos: QPoint) -> int:
+        for index in range(len(self._tabs)):
+            if self._close_glyph_contains(index, pos):
+                return index
+        return -1
+
     def mouseMoveEvent(self, event) -> None:  # noqa: N802
         pos = event.position().toPoint()
         if self._drag_index >= 0:
@@ -1069,12 +1127,21 @@ class _AdaptiveTabBar(QWidget):
         # A gutter is not a tab: hovering an arrow must not highlight the
         # tab scrolling underneath it.
         self._set_hover_index(-1 if arrow >= 0 else self.tabAt(pos))
+        close_index = self._close_glyph_index_at(pos)
+        if close_index != self._hover_close_index:
+            self._hover_close_index = close_index
+            self.update()
         super().mouseMoveEvent(event)
 
     def set_hover_from_global(self, global_pos) -> None:
         local_pos = self.mapFromGlobal(global_pos)
-        hover_index = self.tabAt(local_pos) if self.rect().contains(local_pos) else -1
+        inside = self.rect().contains(local_pos)
+        hover_index = self.tabAt(local_pos) if inside else -1
         self._set_hover_index(hover_index)
+        close_index = self._close_glyph_index_at(local_pos) if inside else -1
+        if close_index != self._hover_close_index:
+            self._hover_close_index = close_index
+            self.update()
 
     def _set_hover_index(self, index: int) -> None:
         if index != self._hover_index:
@@ -1088,8 +1155,10 @@ class _AdaptiveTabBar(QWidget):
             if slot is not None:
                 slot.update()
                 button = getattr(slot, "button", None)
-                if button is not None:
+                if isinstance(button, QWidget):
                     button.update()
+                # A painted descriptor's update() already repaints the bar,
+                # which owns the glyph; there is no child Button to refresh.
 
     def leaveEvent(self, event) -> None:  # noqa: N802
         self._stop_arrow_repeat()
@@ -1098,6 +1167,8 @@ class _AdaptiveTabBar(QWidget):
         self._pressed_arrow = -1
         if self._hover_index != -1:
             self._hover_index = -1
+        self._hover_close_index = -1
+        self._pressed_close_index = -1
         self.update()
         super().leaveEvent(event)
 
@@ -1152,12 +1223,21 @@ class _AdaptiveTabBar(QWidget):
             if slot is None:
                 continue
             tab_rect = self._painted_tab_rect(self.tabRect(index))
-            x = tab_rect.right() - slot.width() - scaled_px(self._CLOSE_RIGHT_MARGIN) + 1
-            y = tab_rect.center().y() - slot.height() // 2
-            slot.move(x, y)
-            # Child widgets are not clipped by the painter: a close slot of a
-            # tab scrolled under an arrow gutter would float on top of the
-            # arrow. Hide it while it is not fully inside the viewport.
+            if isinstance(slot, _PaintedCloseSlot):
+                # Painted path: describe the zone in bar-local px; the bar
+                # paints it and clips it to the viewport in paintEvent. Size
+                # comes from design px (never a cached slot snapshot).
+                width = scaled_px(self._close_button_design_width)
+                height = width + 2 * slot.scaled_offset()
+                x = tab_rect.right() - width - scaled_px(self._CLOSE_RIGHT_MARGIN) + 1
+                y = tab_rect.center().y() - height // 2
+                slot.set_geometry(QRect(x, y, width, height))
+            else:
+                x = tab_rect.right() - slot.width() - scaled_px(self._CLOSE_RIGHT_MARGIN) + 1
+                y = tab_rect.center().y() - slot.height() // 2
+                slot.move(x, y)
+            # A close zone of a tab scrolled under an arrow gutter must not
+            # stay live on top of the arrow. Hide it outside the viewport.
             slot.setVisible(viewport.contains(slot.geometry()))
 
     def _painted_tab_rect(self, rect: QRect) -> QRect:
@@ -1207,6 +1287,10 @@ class _AdaptiveTabBar(QWidget):
                 painter.drawPath(path)
                 painter.restore()
 
+        # Painted close affordance. Placed before the text early-return so a
+        # fully compressed label still keeps its close glyph.
+        self._paint_close_glyph(painter, index, palette)
+
         text_right = tab_rect.right() - scaled_px(self._SIDE_PADDING)
         close_slot = self.tabButton(index, ButtonPosition.RightSide)
         has_close = close_slot is not None and close_slot.isVisible()
@@ -1255,6 +1339,47 @@ class _AdaptiveTabBar(QWidget):
                 ),
                 fade,
             )
+
+    def _paint_close_glyph(self, painter: QPainter, index: int, palette) -> None:
+        """Paint the close zone of one tab: hover plate + a themed ``×``.
+
+        Pure vector commands on the bar's paint device — no per-tab raster and
+        no child widget — so the glyph stays crisp at any devicePixelRatio and
+        any UiScale factor. Colours come from the same palette the tab uses so
+        a theme switch repaints both together.
+        """
+        rect = self._close_glyph_rect(index)
+        if rect.isEmpty():
+            return
+        hovered = self._hover_close_index == index
+        painter.save()
+        if hovered:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(palette["hover"]))
+            radius = scaled_px(5)
+            painter.drawRoundedRect(rect, radius, radius)
+        color = QColor(palette["text"])
+        color.setAlpha(220 if hovered else 170)
+        thickness = max(1.0, float(scaled_px(self._ARROW_STROKE)))
+        painter.setPen(
+            QPen(
+                color,
+                thickness,
+                Qt.PenStyle.SolidLine,
+                Qt.PenCapStyle.RoundCap,
+                Qt.PenJoinStyle.RoundJoin,
+            )
+        )
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        inset = scaled_px(4)
+        left = rect.left() + inset
+        right = rect.right() - inset
+        top = rect.top() + inset
+        bottom = rect.bottom() - inset
+        if right > left and bottom > top:
+            painter.drawLine(left, top, right, bottom)
+            painter.drawLine(right, top, left, bottom)
+        painter.restore()
 
     def _tab_fill_color(self, index: int, palette) -> QColor:
         """Colour painted *under* a tab's label (fade target, close-slot background).

@@ -308,11 +308,11 @@ def test_a_timeline_without_a_scroll_area_keeps_zooming_out(qapp):
 
 def test_the_scroll_offset_is_read_only_by_the_geometry_module():
     """No ``scroll + viewport`` / ``x - scroll`` arithmetic outside the owner."""
-    viewport_src = Path(timeline_viewport.__file__).read_text()
-    render_src = Path(timeline_render.__file__).read_text()
+    viewport_src = Path(timeline_viewport.__file__).read_text(encoding="utf-8")
+    render_src = Path(timeline_render.__file__).read_text(encoding="utf-8")
     widget_src = Path(
         Path(timeline_render.__file__).resolve().parent / "widget.py"
-    ).read_text()
+    ).read_text(encoding="utf-8")
 
     assert "def content_geometry(" in viewport_src
     assert "def to_viewport_x(" in viewport_src

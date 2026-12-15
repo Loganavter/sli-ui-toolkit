@@ -25,8 +25,14 @@ instances of the same widget can differ (the overridden one samples the
 override, its sibling the family token) and a theme switch keeps the override.
 
 Adoption is per widget: ``Button`` (its ``background_color`` routes through the
-map under ``BACKGROUND_TOKEN``), ``CustomLineEdit``, ``CheckBox``, ``Switch``
-and ``Slider`` today; the other families adopt the mixin when they are touched.
+map under ``BACKGROUND_TOKEN``; ``ComboBox``/``ScrollableComboBox`` field layers
+and ``RadioButton`` resolve through the same map), ``CustomLineEdit``,
+``CheckBox``, ``Switch``, ``Slider`` and ``ProgressBar`` today; the other
+families adopt the mixin when they are touched. Painters of an adopting family
+MUST resolve through :func:`resolve_token` — a direct palette read bypasses
+this map, and the ``painter-token-resolve`` gate (`sli_ui_toolkit.gates`)
+fails it. ``try_get_color`` probes stay legitimate where the paint branches
+on an optional token.
 """
 
 from __future__ import annotations

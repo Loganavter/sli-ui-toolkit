@@ -10,7 +10,7 @@ drag selection and Ctrl+C. A `QLabel`-derived pane had none of those: selected t
 blinking caret, and the caret was still there after the pane lost focus.
 
     view = RichTextView(parent)
-    view.setMarkdown(open("CHANGELOG.md").read())
+    view.setMarkdown(open("CHANGELOG.md", encoding="utf-8").read())
 
 The content height comes from the ENGINE (`canvas().minimumHeight()` after the body is laid out at the viewport
 width), applied to the inner widget as a FIXED height: with ``widgetResizable`` the scroll area fixes the width and
@@ -145,13 +145,13 @@ class RichTextView(ContextMenuMixin, SurfacePanel):
         self.label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         engine = self.label.canvas()
         assert engine is not None  # mode="document" always hosts the engine
-        engine.set_rich_inset(self._padding)
+        engine.set_doc_inset(self._padding)
         self._apply_body_font()
-        #: Links are painted with this token instead of Qt's palette Link role (a stock blue a monochrome host never
-        #: chose), and they are clickable: the surface hit-tests an anchor on release and `Text` opens it.
+        #: Kept for call-site compatibility: links now paint with the theme's
+        #: accent like every document in the engine - a per-pane link token
+        #: was a rich-surface feature and went with that surface.
         self._link_token = str(link_token)
         self._scroll.setWidget(self.label)
-        self._apply_link_color()
 
         layout = QVBoxLayout(self)
         # The plate's radius needs the content off its corners, and a rounded plate must not have a square child
@@ -204,8 +204,11 @@ class RichTextView(ContextMenuMixin, SurfacePanel):
         assert engine is not None  # mode="document" always hosts the engine
         self._markup = str(markdown)
         self._is_markdown = True
-        engine.set_rich_markdown(self._markup)
-        self._apply_link_color()
+        # Full CommonMark+GFM via the token adapter (the help corpus keeps
+        # its own controlled parser - see `parse_help_blocks`).
+        from sli_ui_toolkit.ui.widgets.text.engine.mdit_blocks import parse_markdown_blocks
+
+        engine.set_blocks(parse_markdown_blocks(self._markup))
         self._sync_height()
 
     def setReadOnly(self, read_only: bool) -> None:  # noqa: N802
@@ -244,18 +247,10 @@ class RichTextView(ContextMenuMixin, SurfacePanel):
             return
         self._set_markup(self._markup + "<br>" + str(text))
 
-    def _apply_link_color(self) -> None:
-        from sli_ui_toolkit.theme import ThemeManager
-
-        colour = ThemeManager.get_instance().try_get_color(self._link_token)
-        if colour is not None and colour.isValid():
-            self.label.set_rich_link_color(QColor(colour))
-
     def _set_markup(self, markup: str) -> None:
         self._markup = markup
         self._is_markdown = False
         self.label.set_html(markup)
-        self._apply_link_color()
         self._sync_height()
 
     def build_context_menu(self) -> tuple[tuple["ContextMenuEntry", ...], "TriggeredCallback"]:
@@ -305,7 +300,7 @@ class RichTextView(ContextMenuMixin, SurfacePanel):
         )
         engine = self.label.canvas()
         if engine is not None:
-            engine.set_rich_inset(self._padding)
+            engine.set_doc_inset(self._padding)
         self._sync_height()
 
     def _body_font(self) -> QFont:
@@ -356,19 +351,18 @@ class RichTextView(ContextMenuMixin, SurfacePanel):
     def _sync_height(self) -> None:
         """Give the scroll area the engine's content height, as a fixed height.
 
-        `widgetResizable` fixes the width to the viewport, and the height has to come from the engine: the rich body
-        is laid out in a `QTextDocument`, whose own `sizeHint` for an HTML body is far taller than what it paints
-        (measured: 2844 px claimed, 1776 px of ink) - the pane then scrolls through pages of nothing.
+        `widgetResizable` fixes the width to the viewport, and the height has to come from the engine's own
+        laid-out extent: the canvas reports it as its minimum height, so a short body reports a short widget
+        (zero scroll range) instead of the viewport's.
         """
         engine = self.label.canvas()
         if engine is None:
             return
         width = max(1, self._scroll.viewport().width())
-        # Lay the body out at the width it will actually be painted at. The
-        # viewport has not been resized yet when this runs from a resize
-        # event, so the deferred pass measures against the real width.
+        # Lay the body out at the width it will actually be painted at: the
+        # resize below fires the canvas's own resize handling, which
+        # re-lays the document at the new width synchronously.
         engine.resize(width, engine.height())
-        engine.relayout_rich(width)
         height = engine.minimumHeight()
         if height > 0:
             self.label.setFixedHeight(height)

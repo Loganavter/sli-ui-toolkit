@@ -7,7 +7,7 @@ from PySide6.QtGui import QColor
 
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.ui_scale import UiScale
-from sli_ui_toolkit.ui.widgets.helpers import UnderlineConfig, draw_bottom_underline
+from sli_ui_toolkit.ui.widgets.helpers import UnderlineConfig, draw_bottom_underline, resolve_token
 from sli_ui_toolkit.ui.widgets.style_bridge import read_widget_style
 
 from ..context import DrawContext
@@ -33,7 +33,7 @@ class UnderlineLayer(Layer):
         resolved = ctx.underline_color or style.underline_color
         has_explicit = resolved is not None
         if not resolved:
-            resolved = style.accent_color or tm.get_color("accent")
+            resolved = style.accent_color or resolve_token(widget, "accent")
         if resolved is None:
             return
 

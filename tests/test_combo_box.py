@@ -48,3 +48,49 @@ def test_a_muted_chevron_is_drawn_paler_than_a_live_one(qapp):
     qapp.processEvents()
     assert combo.chevron_muted() is False
     combo.deleteLater()
+
+
+def test_a_combo_field_honours_a_per_instance_token_override(qapp):
+    """One combo can differ from its siblings by token override alone - no widget-specific API.
+
+    The field layers resolve `input.*` through `resolve_token`, so a host pales one field by
+    overriding its background/text tokens (the generic `Button` override map), and clearing
+    the overrides restores the family colours.
+    """
+    from PySide6.QtGui import QColor
+
+    from sli_ui_toolkit.palettes import FLUENT_DARK, FLUENT_LIGHT
+    from sli_ui_toolkit.theme import ThemeManager
+
+    from sli_ui_toolkit.widgets import ComboBox
+
+    manager = ThemeManager.get_instance()
+    manager.register_palettes(light_palette=FLUENT_LIGHT, dark_palette=FLUENT_DARK)
+    manager.set_theme("dark", qapp, await_ripples=False)
+
+    combo = ComboBox()
+    combo.addItems(["one", "two"])
+    combo.resize(180, 34)
+    combo.show()
+    qapp.processEvents()
+
+    live_image = combo.grab().toImage()
+    combo.set_token_overrides({
+        "input.background": "#123456",
+        "input.background.hover": "#123456",
+        "input.text": "#654321",
+    })
+    qapp.processEvents()
+    overridden = combo.grab().toImage()
+
+    top_centre = (live_image.width() // 2, 8)
+    assert overridden.pixelColor(*top_centre) == QColor("#123456"), (
+        "the plate fill did not take the instance override - the layer read the family token")
+    assert combo.isEnabled()
+
+    combo.clear_token_overrides()
+    qapp.processEvents()
+    restored = combo.grab().toImage()
+    assert restored.pixelColor(*top_centre) == live_image.pixelColor(*top_centre), (
+        "clearing the overrides did not restore the family fill")
+    combo.deleteLater()

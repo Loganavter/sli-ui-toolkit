@@ -167,9 +167,9 @@ def test_close_slot_press_never_starts_a_drag(qapp):
     strip.tabMoved.connect(lambda a, b: moves.append((a, b)))
     target = _drop_point(strip, 2, right_half=True)
 
-    # The slot's own press is ignored and propagates into the bar at the same
-    # point, which must not arm a reorder (the slot owns that gesture).
-    QTest.mousePress(slot, Qt.MouseButton.LeftButton, pos=slot.rect().center())
+    # The close zone's press goes straight to the bar (there is no child slot
+    # widget now) and must not arm a reorder — the close owns that gesture.
+    QTest.mousePress(bar, Qt.MouseButton.LeftButton, pos=slot.rect().center())
     QTest.mouseMove(bar, target)
     assert bar._drag_active is False
     assert bar._drag_index == -1

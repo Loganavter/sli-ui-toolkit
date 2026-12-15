@@ -8,6 +8,7 @@ from PySide6.QtGui import QColor, QPen
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.ui_font import ui_font
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
+from sli_ui_toolkit.ui.widgets.helpers import resolve_token
 from sli_ui_toolkit.ui.widgets.style_bridge import read_widget_style
 
 from ..context import DrawContext
@@ -30,7 +31,7 @@ class BadgeLayer(Layer):
 
         if not self._has_custom_badge_style(widget):
             style = read_widget_style(widget)
-            text_color = style.foreground_color or QColor(tm.get_color("dialog.text"))
+            text_color = style.foreground_color or resolve_token(widget, "dialog.text")
             if ButtonState.CHECKED in ctx.states:
                 text_color.setAlpha(140)
             elif ButtonState.DISABLED in ctx.states:
@@ -62,7 +63,7 @@ class BadgeLayer(Layer):
             badge_height,
         )
 
-        accent = QColor(tm.get_color("accent"))
+        accent = resolve_token(widget, "accent")
         fill_enabled = bool(widget.property("badgeFilled"))
 
         bordered_prop = widget.property("badgeBordered")

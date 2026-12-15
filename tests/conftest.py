@@ -231,3 +231,13 @@ def navigation_manager_reset(qapp):
         qapp.processEvents()
     except Exception:
         pass
+
+
+def pytest_addoption(parser):
+    """`--capture-raster` records this rasteriser's paint budgets (see _raster_parity)."""
+    parser.addoption(
+        "--capture-raster",
+        action="store_true",
+        default=False,
+        help="write tests/fixtures/raster/<rasteriser>/ budgets for the paint contracts and skip",
+    )

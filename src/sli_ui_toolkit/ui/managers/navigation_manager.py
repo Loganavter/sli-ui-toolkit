@@ -933,11 +933,12 @@ class NavigationManager(QObject):
             app.installEventFilter(self)
             self._event_filter_installed = True
             if not getattr(self, "_focus_scroll_connected", False):
+                # QApplication.instance() is stubbed as QCoreApplication; focusChanged is a QGuiApplication signal.
                 # The contract's Visible-focus rule: EVERY focus change scrolls the panes that can bring the control into
                 # view. Arrow moves already do it through `_ensure_visible`; a Tab/Backtab move is Qt's own focus chain and
                 # calls nothing, so focus reached a control the page had not scrolled to (measured 2026-12-04: the queue
                 # card's pin, pane range 113, path Backtab/Backtab/Down/Backtab, `not-scrolled`).
-                app.focusChanged.connect(self._scroll_focus_into_view)
+                app.focusChanged.connect(self._scroll_focus_into_view)  # type: ignore[attr-defined]
                 self._focus_scroll_connected = True
 
     def _scroll_focus_into_view(self, _old, new) -> None:
@@ -947,8 +948,23 @@ class NavigationManager(QObject):
         again - which came back here as another focus change and, on a page with a queue list inside a scrolled card
         (measured 2026-12-07), ran the chain until Python's recursion limit and aborted the press that was closing a
         flyout. Bringing a widget into view is idempotent: the inner call has nothing to add.
+
+        Keyboard reasons only (Tab/Backtab/Shortcut, recorded by the FocusIn
+        filter above, which runs before this signal): a pointer-driven focus
+        change needs no scroll help - the user clicked what they can see -
+        and restoring focus after a popup closes (OtherFocusReason) used to
+        shove the page by the ensure-visible margin on every combobox close
+        (reported 2026-12-13). No recorded reason (a direct call) scrolls, as before.
         """
         if new is None or getattr(self, "_focus_scrolling", False):
+            return
+        reason = getattr(self, "_pending_focus_reason", None)
+        self._pending_focus_reason = None
+        if reason is not None and reason not in (
+            Qt.FocusReason.TabFocusReason,
+            Qt.FocusReason.BacktabFocusReason,
+            Qt.FocusReason.ShortcutFocusReason,
+        ):
             return
         self._focus_scrolling = True
         try:
@@ -968,7 +984,7 @@ class NavigationManager(QObject):
             app.removeEventFilter(self)
             if getattr(self, "_focus_scroll_connected", False):
                 try:
-                    app.focusChanged.disconnect(self._scroll_focus_into_view)
+                    app.focusChanged.disconnect(self._scroll_focus_into_view)  # type: ignore[attr-defined]
                 except Exception:
                     pass
                 self._focus_scroll_connected = False
@@ -980,6 +996,9 @@ class NavigationManager(QObject):
             # (OtherFocusReason / TabFocusReason / ActiveWindowFocusReason)
             # so flyouts can query it at open time.
             reason = event.reason()
+            # FocusIn precedes the focusChanged signal, so this is the reason
+            # _scroll_focus_into_view gates on when the signal arrives.
+            self._pending_focus_reason = reason
             widget = obj if isinstance(obj, QWidget) else None
             _debug = nav_debug_enabled()
             if _debug and widget is not None:

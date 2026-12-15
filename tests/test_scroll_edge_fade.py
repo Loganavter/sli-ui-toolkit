@@ -15,6 +15,7 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PySide6.QtCore import QRect
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
@@ -50,6 +51,37 @@ def _area(app, rows: int = 40, row_height: int = 20):
         layout.addWidget(label)
     content.setMinimumHeight(rows * row_height)
     area.setWidget(content)
+    host.show()
+    for _ in range(8):
+        app.processEvents()
+    return host, area
+
+
+def _solid_area(app, *, height: int = 800):
+    """The same overlay area over a SOLID dark block instead of rows of labels.
+
+    The ramp modulates the CONTENT's alpha, so a band of glyphs measures two
+    things at once: the ramp and where this font happened to put its ink. A
+    solid block leaves only the ramp - measured Windows 11 / PySide6 6.8
+    (2026-12-11): both bands read 0 because a fully opaque glyph sat outside
+    the ramp in each of them.
+    """
+    host = QWidget()
+    host.resize(320, 220)
+    host.setAutoFillBackground(True)
+    palette = host.palette()
+    palette.setColor(palette.ColorRole.Window, QColor("#ff00ff"))
+    host.setPalette(palette)
+
+    area = OverlayScrollArea(host)
+    area.setGeometry(10, 10, 300, 200)
+    # A plain label with a painted background, like the label rows above: a
+    # bare QWidget with `autoFillBackground` painted nothing in a grab.
+    content = QLabel()
+    content.setStyleSheet("background: #000000;")
+    content.setMinimumSize(280, height)
+    area.setWidget(content)
+    area.setWidgetResizable(True)
     host.show()
     for _ in range(8):
         app.processEvents()
@@ -114,20 +146,23 @@ def test_the_fade_works_by_alpha(qapp):
 
 def test_the_fade_follows_the_scroll_position(qapp):
     """The bands must move with the scroll - the failure the owner reported was a ramp pinned to the first frame."""
-    host, area = _area(qapp)
+    host, area = _solid_area(qapp)
     area.set_edge_fade_enabled(True)
     for _ in range(8):
         qapp.processEvents()
 
     def bands() -> tuple[int, int]:
         image = host.grab().toImage()
-        height = image.height()
+        geometry = area.geometry()
+        top, bottom = geometry.top(), geometry.bottom()
 
         def darkest(y0: int, y1: int) -> int:
             return min(QColor(image.pixelColor(x, y)).lightness()
                        for y in range(y0, y1) for x in range(20, 280))
 
-        return darkest(20, 40), darkest(height - 30, height - 12)
+        # The outer end of each ramp: the block is solid, so anything darker than
+        # the host colour there means the ramp is not applied on that side.
+        return darkest(top + 2, top + 8), darkest(bottom - 7, bottom - 1)
 
     top_band, bottom_band = bands()
     assert bottom_band > top_band, "at the top only the bottom edge may be faded"
@@ -177,13 +212,87 @@ def test_six_hidden_pixels_show_a_six_pixel_ramp(qapp):
 
 
 def test_no_hidden_pixels_have_no_ramp(qapp):
+    """A fitting area carries no ramp child at all (W4 lazy decoration)."""
     _host, area = _area(qapp, rows=2)
     assert area.edge_fade_sides() == (False, False)
     area.set_edge_fade_enabled(True)
     for _ in range(6):
         qapp.processEvents()
-    assert area._edge_fade.isVisible() is False
-    assert area._edge_fade.ramp_heights() == (0, 0)
+    assert area.edge_fade_enabled() is True
+    assert area._edge_fade is None, "no edge-fade child until the area first overflows"
+    assert area.findChildren(_EdgeFade) == []
+
+
+def test_the_ramp_is_built_only_on_first_overflow(qapp):
+    """Structural count: enabling an enabled-but-fitting area must not map a child.
+
+    The W4 refactor moved construction out of `set_edge_fade_enabled(True)`;
+    the child is created on the first range/value change that reports real
+    hidden content, and that one child is reused from then on.
+    """
+    _host, area = _area(qapp, rows=2)
+    area.set_edge_fade_enabled(True)
+    for _ in range(6):
+        qapp.processEvents()
+    assert area.findChildren(_EdgeFade) == []
+
+    _set_overflow(area, qapp, 40)
+    assert area.findChildren(_EdgeFade) == [area._edge_fade]
+    assert area._edge_fade.parent() is area
+    assert area._edge_fade.isVisible()
+    assert area._edge_fade.ramp_heights() == (0, _EdgeFade.HEIGHT)
+
+    # A scroll that changes which side continues must reuse the same child.
+    bar = area.verticalScrollBar()
+    bar.setValue(bar.maximum())
+    for _ in range(6):
+        qapp.processEvents()
+    assert area.findChildren(_EdgeFade) == [area._edge_fade]
+    assert area._edge_fade.ramp_heights() == (_EdgeFade.HEIGHT, 0)
+
+
+def test_the_lazy_ramp_paints_and_restates_idempotently(qapp):
+    """First show and later theme/scale restates set colour, radius and ramp once on one child."""
+    _host, area = _area(qapp, rows=3)
+    area.set_edge_fade_enabled(True)
+    area.set_edge_fade_colour(QColor("#00ff00"))
+    for _ in range(6):
+        qapp.processEvents()
+    assert area._edge_fade is None, "a restate before overflow must stay lazy too"
+
+    _set_overflow(area, qapp, 12)
+    fade = area._edge_fade
+    assert fade is not None
+    assert fade.ramp_heights() == (0, 12)
+    assert fade._colour == QColor("#00ff00")
+    assert fade.geometry() == QRect(
+        area.viewport().x(), area.viewport().y(),
+        area.width() - area.viewport().x(), area.viewport().height(),
+    )
+
+    # Theme/scale restate: same child, fresh colour/radius, honest ramp.
+    area.set_edge_fade_colour(QColor("#0000ff"))
+    area.set_corner_radius(12)
+    assert area._edge_fade is fade, "restates must not rebuild the overlay"
+    assert fade._colour == QColor("#0000ff")
+    assert fade._radius == 12
+    assert fade.ramp_heights() == (0, 12)
+
+
+def test_disabling_drops_the_lazy_child(qapp):
+    """Disabling after first overflow tears the child down; re-enabling rebuilds it lazily."""
+    _host, area = _area(qapp, rows=3)
+    area.set_edge_fade_enabled(True)
+    _set_overflow(area, qapp, 30)
+    assert area._edge_fade is not None
+
+    area.set_edge_fade_enabled(False)
+    assert area._edge_fade is None
+    assert area.edge_fade_enabled() is False
+
+    area.set_edge_fade_enabled(True)
+    assert area._edge_fade is not None, "the area still overflows, so the enabled ramp returns"
+    assert area._edge_fade.ramp_heights() == (0, _EdgeFade.HEIGHT)
 
 
 def test_ramp_sides_follow_the_scroll_position_independently(qapp):

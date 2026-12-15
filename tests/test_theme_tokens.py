@@ -42,7 +42,11 @@ def _used_tokens() -> set[str]:
     src = pathlib.Path(__file__).parent.parent / "src" / "sli_ui_toolkit"
     used: set[str] = set()
     for path in src.rglob("*.py"):
-        used.update(_TOKEN_RE.findall(path.read_text()))
+        # The source is UTF-8 whatever the host locale says: without the
+        # explicit encoding this read decoded with cp1251 on a Russian Windows
+        # and died on the first non-ASCII char in a docstring (measured
+        # 2026-12-11, Windows 11 / Python 3.13).
+        used.update(_TOKEN_RE.findall(path.read_text(encoding="utf-8")))
     return used
 
 

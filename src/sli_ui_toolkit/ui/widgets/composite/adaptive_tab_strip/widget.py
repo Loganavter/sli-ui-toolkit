@@ -18,13 +18,9 @@ from sli_ui_toolkit.ui.inspector.spec import InspectSpec, SpecField
 from sli_ui_toolkit.ui.layout_settle import settle_layout
 from sli_ui_toolkit.ui.managers.ui_metrics import connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import UiScale, scaled_px
-from sli_ui_toolkit.ui.widgets.buttons import Button, default_layers
+from sli_ui_toolkit.ui.widgets.buttons import Button
 
-from .close_button import (
-    CloseButtonPolicy,
-    _CloseButtonSlot,
-    _CloseButtonTabBackgroundLayer,
-)
+from .close_button import CloseButtonPolicy, _PaintedCloseSlot
 from .tab_bar import ButtonPosition, _AdaptiveTabBar
 
 
@@ -273,26 +269,23 @@ class AdaptiveTabStrip(QWidget):
             return False
         return show_all or index == self.currentIndex()
 
-    def _create_close_slot(self) -> QWidget:
-        button = Button(
-            self._close_icon,
-            size=(self._close_button_size, self._close_button_size),
-            icon_size=self._close_icon_size,
-            corner_radius=5,
-            variant="ghost",
-            layers=[_CloseButtonTabBackgroundLayer(), *default_layers()],
-        )
-        button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        slot = _CloseButtonSlot(
-            button,
+    def _create_close_slot(self) -> _PaintedCloseSlot:
+        """Describe a close zone the bar paints (no per-tab child widgets).
+
+        The descriptor keeps the ``slot.button.clicked`` contract, so hosts and
+        tests that drive the close signal work unchanged. Geometry is derived
+        from the design size at the current factor on every metrics pass; there
+        is no scaled snapshot to go stale.
+        """
+        slot = _PaintedCloseSlot(
             vertical_offset=self._close_button_vertical_offset,
             design_size=self._close_button_size,
-            parent=self.tab_bar,
+            bar=self.tab_bar,
         )
-        button.clicked.connect(lambda: self._emit_close_for_slot(slot))
+        slot.button.clicked.connect(lambda: self._emit_close_for_slot(slot))
         return slot
 
-    def _emit_close_for_slot(self, slot: QWidget) -> None:
+    def _emit_close_for_slot(self, slot: _PaintedCloseSlot | QWidget) -> None:
         for index in range(self.count()):
             if self.tab_bar.tabButton(index, ButtonPosition.RightSide) is slot:
                 self.tabCloseRequested.emit(index)

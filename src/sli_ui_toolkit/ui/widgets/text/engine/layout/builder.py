@@ -11,10 +11,12 @@ from PySide6.QtGui import QFont, QFontMetrics, QPixmap, QTextOption
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.ui_font import ui_font
 from sli_ui_toolkit.ui.widgets.text.engine.markdown import (
+    BlockquoteBlock,
     CodeBlock,
     FigureBlock,
     HeadingBlock,
     HelpBlock,
+    HrBlock,
     ImageBlock,
     InlineSpan,
     ListBlock,
@@ -37,8 +39,11 @@ from sli_ui_toolkit.ui.widgets.text.engine.layout.constants import (
     H4_FONT_PX,
     H5_FONT_PX,
     H6_FONT_PX,
+    HR_HEIGHT,
+    HR_MARGIN,
     LIST_INDENT,
     PARAGRAPH_TAB_STOP_PX,
+    QUOTE_INDENT,
     SIDE_FIGURE_SPACING,
     SIDE_FIGURE_V_MARGIN,
     TABLE_CELL_PAD_X,
@@ -79,6 +84,7 @@ def layout_document(
     tab_stop_px: float = PARAGRAPH_TAB_STOP_PX,
     body_pixel_size: int | None = None,
     body_family: str | None = None,
+    body_bold: bool = False,
 ) -> LayoutResult:
     builder = _LayoutBuilder(
         blocks=blocks,
@@ -89,6 +95,7 @@ def layout_document(
         tab_stop_px=tab_stop_px,
         body_pixel_size=body_pixel_size,
         body_family=body_family,
+        body_bold=body_bold,
     )
     builder.layout_items(group_side_figures(blocks))
     return builder.finish()
@@ -104,6 +111,7 @@ class _LayoutBuilder:
     tab_stop_px: float = PARAGRAPH_TAB_STOP_PX
     body_pixel_size: int | None = None
     body_family: str | None = None
+    body_bold: bool = False
     y: float = 0.0
     text_fragments: list[TextFragment] = field(default_factory=list)
     pixmaps: list[PixmapFragment] = field(default_factory=list)
@@ -140,10 +148,13 @@ class _LayoutBuilder:
         # Design px — ui_font scales by the UiScale factor exactly once (and
         # pins the UI family), so the whole document grows with the interface
         # scale instead of freezing at its design size.
-        return ui_font(
+        font = ui_font(
             pixel_size=self.body_pixel_size or BODY_FONT_PX,
             family=self.body_family,
         )
+        if self.body_bold:
+            font.setBold(True)
+        return font
 
     def _bold_body_font(self) -> QFont:
         font = self._body_font()
@@ -180,6 +191,7 @@ class _LayoutBuilder:
         caption_spans: tuple[InlineSpan, ...] | None = None,
         wrap_mode: QTextOption.WrapMode = QTextOption.WrapMode.WordWrap,
         code_tint: bool = True,
+        align: str = "",
     ) -> float:
         if caption_spans:
             text = spans_to_plain(caption_spans)
@@ -215,6 +227,7 @@ class _LayoutBuilder:
                     segment_start=segment.start + start,
                     y_offset=running,
                     code_tint=code_tint,
+                    align=align,
                 )
             else:
                 running += line_height
@@ -232,6 +245,7 @@ class _LayoutBuilder:
                 segment_start=segment.start + start,
                 y_offset=running,
                 code_tint=code_tint,
+                align=align,
             )
         return running
 
@@ -249,6 +263,7 @@ class _LayoutBuilder:
         segment_start: int,
         y_offset: float,
         code_tint: bool = True,
+        align: str = "",
     ) -> float:
         layout, links = build_text_layout(
             text,
@@ -261,6 +276,7 @@ class _LayoutBuilder:
             tab_stop_px=self.tab_stop_px,
             wrap_mode=wrap_mode,
             code_tint=code_tint,
+            align=align,
         )
         natural = text_layout_height(layout)
         rect = QRectF(x, self.y + y_offset, max_width, natural)
@@ -325,39 +341,84 @@ class _LayoutBuilder:
                 self._layout_figure(item)
             elif isinstance(item, TableBlock):
                 self._layout_table(item)
+            elif isinstance(item, BlockquoteBlock):
+                self._layout_blockquote(item)
+            elif isinstance(item, HrBlock):
+                self._layout_hr(item)
 
-    def _layout_heading(self, block: HeadingBlock) -> None:
+    def _layout_heading(self, block: HeadingBlock, *, x_offset: float = 0.0,
+                        item_base: int = 0, block_index: int | None = None) -> None:
         if block.anchor:
             self.anchors[block.anchor] = self.y
-        segment = self._segment_for(self._block_index(block))
+        segment = self._segment_for(
+            self._block_index(block) if block_index is None else block_index,
+            list_item_index=item_base or None)
         if segment is None:
             return
         h = self._layout_segment(
             segment,
-            x=0.0,
-            max_width=self.width,
+            x=x_offset,
+            max_width=max(1.0, self.width - x_offset),
             base_font=self._heading_font(block.level),
+            align=block.align,
         )
         self._advance(h)
 
-    def _layout_paragraph(self, block: ParagraphBlock) -> None:
-        segment = self._segment_for(self._block_index(block))
+    def _layout_paragraph(self, block: ParagraphBlock, *, x_offset: float = 0.0,
+                          item_base: int = 0, block_index: int | None = None) -> None:
+        segment = self._segment_for(
+            self._block_index(block) if block_index is None else block_index,
+            list_item_index=item_base or None)
         if segment is None:
             return
         h = self._layout_segment(
             segment,
-            x=0.0,
-            max_width=self.width,
+            x=x_offset,
+            max_width=max(1.0, self.width - x_offset),
             base_font=self._body_font(),
+            align=block.align,
         )
         self._advance(h)
 
-    def _layout_code(self, block: CodeBlock) -> None:
+    def _layout_blockquote(self, block: BlockquoteBlock, *, x_offset: float = 0.0,
+                           block_index: int | None = None, item_base: int = 0) -> None:
+        """Quoted children, indented by QUOTE_INDENT (accumulating if nested).
+
+        Segment keys mirror the text index's namespacing (child ``i`` at
+        ``(item_base + i + 1)*10000`` under the quote's own block index) so
+        selection and caret resolve through the same layout.
+        """
+        parent_index = self._block_index(block) if block_index is None else block_index
+        for child_no, child in enumerate(block.children):
+            base = (item_base + child_no + 1) * 10000
+            nested = x_offset + QUOTE_INDENT
+            self._layout_nested_block(
+                child,
+                x_offset=nested,
+                item_base=base,
+                block_index=parent_index,
+            )
+
+    def _layout_hr(self, block: HrBlock) -> None:
+        """A thematic break: one hairline across the column, block spacing around."""
+        from .types import TableGeometry
+
+        self.tables.append(TableGeometry(
+            rect=QRectF(0.0, self.y + HR_MARGIN, self.width, HR_HEIGHT),
+            row_ys=(), col_xs=(),
+        ))
+        self.y += HR_MARGIN + HR_HEIGHT
+        self._finish_block()
+
+    def _layout_code(self, block: CodeBlock, *, x_offset: float = 0.0,
+                     item_base: int = 0, block_index: int | None = None) -> None:
         """Fenced code block: monospace text inside a shaded rounded box
         (``help.code.background`` token), fence language label in the box
         header. Non-wrapping layout so indentation and line structure
         survive; long lines wrap anywhere rather than being clipped."""
-        segment = self._segment_for(self._block_index(block))
+        segment = self._segment_for(
+            self._block_index(block) if block_index is None else block_index,
+            list_item_index=item_base or None)
         if segment is None:
             return
         language = block.language
@@ -367,8 +428,8 @@ class _LayoutBuilder:
         frag_start = len(self.text_fragments)
         text_h = self._layout_segment(
             segment,
-            x=CODE_PAD_X,
-            max_width=max(1.0, self.width - 2 * CODE_PAD_X),
+            x=x_offset + CODE_PAD_X,
+            max_width=max(1.0, self.width - x_offset - 2 * CODE_PAD_X),
             base_font=self._code_font(),
             wrap_mode=QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere,
             # The box is the fence's background — no per-character CODE tint,
@@ -379,9 +440,9 @@ class _LayoutBuilder:
         from dataclasses import replace
 
         box = QRectF(
-            0.0,
+            x_offset,
             box_top,
-            self.width,
+            self.width - x_offset,
             header_h + text_h + 2 * CODE_PAD_Y,
         )
         for index in range(frag_start, len(self.text_fragments)):
@@ -394,28 +455,78 @@ class _LayoutBuilder:
         self.y = box_top + header_h + text_h + 2 * CODE_PAD_Y
         self._finish_block()
 
-    def _layout_list(self, block: ListBlock) -> None:
-        block_index = self._block_index(block)
+    def _layout_list(self, block: ListBlock, *, x_offset: float = 0.0,
+                     item_base: int = 0, block_index: int | None = None) -> None:
+        resolved_index = self._block_index(block) if block_index is None else block_index
         for item_index, _item in enumerate(block.items):
-            segment = self._segment_for(block_index, list_item_index=item_index)
-            if segment is None:
-                continue
-            h = self._layout_segment(
-                segment,
-                x=LIST_INDENT,
-                max_width=max(1.0, self.width - LIST_INDENT),
-                base_font=self._body_font(),
-            )
-            self._advance(h)
+            segment = self._segment_for(
+                resolved_index, list_item_index=item_base + item_index)
+            if segment is not None:
+                h = self._layout_segment(
+                    segment,
+                    x=x_offset + LIST_INDENT,
+                    max_width=max(1.0, self.width - x_offset - LIST_INDENT),
+                    base_font=self._body_font(),
+                )
+                self._advance(h)
+            if item_index < len(block.nested):
+                nested_base = (item_base + item_index + 1) * 10000
+                nested_x = x_offset + LIST_INDENT
+                for child in block.nested[item_index]:
+                    self._layout_nested_block(
+                        child,
+                        x_offset=nested_x,
+                        item_base=nested_base,
+                        block_index=resolved_index,
+                    )
 
-    def _layout_table(self, block: TableBlock) -> None:
+    def _layout_nested_block(
+        self,
+        child: HelpBlock,
+        *,
+        x_offset: float,
+        item_base: int,
+        block_index: int,
+    ) -> None:
+        """One block nested in a list item (or blockquote), sharing the
+        parent's text-index block index and base namespace."""
+        if isinstance(child, ParagraphBlock):
+            self._layout_paragraph(child, x_offset=x_offset, item_base=item_base,
+                                   block_index=block_index)
+        elif isinstance(child, HeadingBlock):
+            self._layout_heading(child, x_offset=x_offset, item_base=item_base,
+                                 block_index=block_index)
+        elif isinstance(child, CodeBlock):
+            self._layout_code(child, x_offset=x_offset, item_base=item_base,
+                              block_index=block_index)
+        elif isinstance(child, ListBlock):
+            self._layout_list(child, x_offset=x_offset, item_base=item_base,
+                              block_index=block_index)
+        elif isinstance(child, BlockquoteBlock):
+            self._layout_blockquote(
+                child,
+                x_offset=x_offset,
+                block_index=block_index,
+                item_base=item_base,
+            )
+        elif isinstance(child, ImageBlock):
+            self._layout_image(child)
+        elif isinstance(child, FigureBlock):
+            self._layout_figure(child, block_index=block_index)
+        elif isinstance(child, TableBlock):
+            self._layout_table(child, block_index=block_index)
+        elif isinstance(child, HrBlock):
+            self._layout_hr(child)
+
+    def _layout_table(self, block: TableBlock, *, block_index: int | None = None) -> None:
         """Bordered N-column table with an optional bold header row.
 
         Column widths come from the widest cell per column (header cells
         measured in the bold body font). Every column except the last is
         capped at 60% of the remaining width; the last column takes the
         rest — the same rule the two-column label/value table used, so the
-        Image Properties look is unchanged.
+        Image Properties look is unchanged. Cells with a ``colspan`` occupy
+        the horizontal span of their columns; row spans are not modelled.
         """
         all_rows: list[tuple[tuple[InlineSpan, ...], ...]] = []
         if block.header:
@@ -423,41 +534,102 @@ class _LayoutBuilder:
         all_rows.extend(block.rows)
         if not all_rows:
             return
-        block_index = self._block_index(block)
+        if block_index is None:
+            block_index = self._block_index(block)
         font = self._body_font()
         bold_font = self._bold_body_font()
         body_metrics = QFontMetrics(font)
         bold_metrics = QFontMetrics(bold_font)
 
-        col_count = max(len(row) for row in all_rows)
-        col_widths = [0.0] * col_count
+        # Normalise colspan per row and derive the physical grid width.
+        row_spans: list[tuple[int, ...]] = []
+        grid_cols = 0
         for row_index, row in enumerate(all_rows):
-            metrics = bold_metrics if row_index == 0 and block.header else body_metrics
-            for col_index, cell in enumerate(row):
-                col_widths[col_index] = max(
-                    col_widths[col_index],
-                    float(metrics.horizontalAdvance(spans_to_plain(cell))),
-                )
+            spans_row = (
+                block.colspans[row_index] if row_index < len(block.colspans) else ()
+            )
+            spans: list[int] = []
+            for cell_index_in_row, _cell in enumerate(row):
+                span = spans_row[cell_index_in_row] if cell_index_in_row < len(spans_row) else 1
+                try:
+                    span = int(span)
+                except (TypeError, ValueError):
+                    span = 1
+                spans.append(max(1, min(span, 100)))
+            row_spans.append(tuple(spans))
+            grid_cols = max(grid_cols, sum(spans))
+        if grid_cols <= 0:
+            return
 
-        # Divider x-positions between columns; the last column takes the rest.
+        col_widths = [0.0] * grid_cols
+        spanning_requirements: list[tuple[int, int, float]] = []
+        for row_index, row in enumerate(all_rows):
+            is_header = row_index == 0 and bool(block.header)
+            metrics = bold_metrics if is_header else body_metrics
+            gcol = 0
+            for col_index, cell in enumerate(row):
+                span = row_spans[row_index][col_index]
+                natural = float(metrics.horizontalAdvance(spans_to_plain(cell)))
+                if span == 1:
+                    col_widths[gcol] = max(col_widths[gcol], natural)
+                else:
+                    spanning_requirements.append((gcol, span, natural))
+                gcol += span
+        for gcol, span, natural in spanning_requirements:
+            end = min(grid_cols, gcol + span)
+            if end <= gcol:
+                continue
+            have = sum(col_widths[gcol:end])
+            if natural > have:
+                col_widths[end - 1] += natural - have
+
+        # Divider x-positions between grid columns; the last column takes the rest.
         col_xs: list[float] = []
         cursor = 0.0
-        for col_index in range(col_count - 1):
+        for gcol in range(grid_cols - 1):
             col_w = min(
-                col_widths[col_index],
+                col_widths[gcol],
                 max(1.0, (self.width - cursor) * 0.6),
             )
             cursor += col_w + 2 * TABLE_CELL_PAD_X
             col_xs.append(cursor)
 
+        # Optional rich caption above the grid.
+        caption_segment = self._segment_for(block_index, caption=True)
+        if caption_segment is not None:
+            cap_h = self._layout_segment(
+                caption_segment,
+                x=0.0,
+                max_width=self.width,
+                base_font=font,
+                align=block.caption_align or "center",
+            )
+            if cap_h > 0.0:
+                self.y += cap_h + CAPTION_SPACING
+
         table_top = self.y
         row_ys: list[float] = []
+        merged_rects: list[QRectF] = []
+        logical_count = max(len(row) for row in all_rows)
         for row_index, row in enumerate(all_rows):
             row_top = self.y
-            is_header = row_index == 0 and block.header
+            is_header = row_index == 0 and bool(block.header)
             row_h = 0.0
+            row_aligns = block.aligns[row_index] if row_index < len(block.aligns) else ()
+            gcol = 0
+            merged_meta: list[tuple[float, float, int, int]] = []
             for col_index, cell in enumerate(row):
-                list_item_index = row_index * col_count + col_index
+                span = row_spans[row_index][col_index]
+                start_gcol = gcol
+                end_gcol = min(grid_cols, gcol + span)
+                gcol += span
+                if span > 1:
+                    left_edge = 0.0 if start_gcol == 0 else col_xs[start_gcol - 1]
+                    right_edge = (
+                        self.width if end_gcol >= grid_cols else col_xs[end_gcol - 1]
+                    )
+                    merged_meta.append((left_edge, right_edge, start_gcol, end_gcol))
+                list_item_index = row_index * logical_count + col_index
                 seg = self._segment_for(
                     block_index, list_item_index=list_item_index
                 )
@@ -465,25 +637,31 @@ class _LayoutBuilder:
                     continue
                 x = (
                     TABLE_CELL_PAD_X
-                    if col_index == 0
-                    else col_xs[col_index - 1] + TABLE_CELL_PAD_X
+                    if start_gcol == 0
+                    else col_xs[start_gcol - 1] + TABLE_CELL_PAD_X
                 )
-                if col_index < col_count - 1:
-                    max_w = col_xs[col_index] - TABLE_CELL_PAD_X - x
+                if end_gcol < grid_cols:
+                    right = col_xs[end_gcol - 1] - TABLE_CELL_PAD_X
                 else:
-                    max_w = self.width - TABLE_CELL_PAD_X - x
+                    right = self.width - TABLE_CELL_PAD_X
+                align = row_aligns[col_index] if col_index < len(row_aligns) else ""
                 self.y = row_top + TABLE_CELL_PAD_Y
                 h = self._layout_segment(
                     seg,
                     x=x,
-                    max_width=max(1.0, max_w),
+                    max_width=max(1.0, right - x),
                     base_font=bold_font if is_header else font,
+                    align=align,
                 )
                 row_h = max(row_h, h)
             row_h += 2 * TABLE_CELL_PAD_Y
             self.y = row_top + row_h
             if row_index < len(all_rows) - 1:
                 row_ys.append(self.y)
+            for left_edge, right_edge, _start, _end in merged_meta:
+                merged_rects.append(
+                    QRectF(left_edge, row_top, right_edge - left_edge, row_h)
+                )
 
         table_bottom = self.y
         self.tables.append(
@@ -491,6 +669,7 @@ class _LayoutBuilder:
                 rect=QRectF(0.0, table_top, self.width, table_bottom - table_top),
                 row_ys=tuple(row_ys),
                 col_xs=tuple(col_xs),
+                merged=tuple(merged_rects),
             )
         )
         self._finish_block()
@@ -507,7 +686,7 @@ class _LayoutBuilder:
         self.y += pix_h
         self._finish_block()
 
-    def _layout_figure(self, block: FigureBlock) -> None:
+    def _layout_figure(self, block: FigureBlock, *, block_index: int | None = None) -> None:
         center = block.side == "center"
         max_w, max_h = self._figure_target_box(block)
         pix_w, pix_h = self._place_pixmap_sized(
@@ -519,7 +698,8 @@ class _LayoutBuilder:
             center=center,
         )
         self.y += pix_h
-        segment = self._segment_for(self._block_index(block), caption=True)
+        segment = self._segment_for(
+            self._block_index(block) if block_index is None else block_index, caption=True)
         if segment is not None:
             self.y += CAPTION_SPACING
             cap_x = 0.0
@@ -533,7 +713,10 @@ class _LayoutBuilder:
                 max_width=cap_w,
                 base_font=self._caption_font(),
                 color_token="label.text.muted",
-                caption_spans=parse_inline(block.caption) if block.caption else None,
+                caption_spans=(
+                    block.caption_spans
+                    or (parse_inline(block.caption) if block.caption else None)
+                ),
             )
             self.y += cap_h
         self._finish_block()
@@ -600,7 +783,10 @@ class _LayoutBuilder:
                     max_width=float(figure_w),
                     base_font=self._caption_font(),
                     color_token="label.text.muted",
-                    caption_spans=parse_inline(group.figure.caption),
+                    caption_spans=(
+                        group.figure.caption_spans
+                        or parse_inline(group.figure.caption)
+                    ),
                 )
                 fig_h += CAPTION_SPACING + cap_h
 
@@ -649,7 +835,10 @@ class _LayoutBuilder:
                     max_width=self.width,
                     base_font=self._caption_font(),
                     color_token="label.text.muted",
-                    caption_spans=parse_inline(group.figure.caption),
+                    caption_spans=(
+                        group.figure.caption_spans
+                        or parse_inline(group.figure.caption)
+                    ),
                 )
                 self.y += cap_h
         self._finish_block()

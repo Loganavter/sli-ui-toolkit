@@ -52,6 +52,8 @@ class SpinBox(WheelScrollPolicyMixin, StepButtonsMixin, CustomLineEdit):
         underline_thickness: float | None = None,
         focused_underline_color: QColor | None = None,
         focused_underline_thickness: float | None = None,
+        underline_vertical_offset: float = 0.0,
+        underline_inset_x: float = 0.0,
         single_step: int = 1,
         show_step_buttons: bool = False,
         step_button_width: int | None = None,
@@ -64,6 +66,8 @@ class SpinBox(WheelScrollPolicyMixin, StepButtonsMixin, CustomLineEdit):
             underline_thickness=underline_thickness,
             focused_underline_color=focused_underline_color,
             focused_underline_thickness=focused_underline_thickness,
+            underline_vertical_offset=underline_vertical_offset,
+            underline_inset_x=underline_inset_x,
         )
         self.init_wheel_scroll_policy(wheel_requires_focus=wheel_requires_focus)
         self._minimum: int = 0
@@ -82,7 +86,8 @@ class SpinBox(WheelScrollPolicyMixin, StepButtonsMixin, CustomLineEdit):
         self.setFixedHeight(scaled_px(self._field_height))
         self._init_step_gutter(show_step_buttons)
         # Hover events without a pressed button, so the cursor can follow the region under the pointer - the shape
-        # `Text` already uses for "I-beam over the glyphs, arrow elsewhere" (text.py:779-799).
+        # `Text` already uses for "I-beam over the glyphs, arrow elsewhere"
+        # (src/sli_ui_toolkit/ui/widgets/text/text.py:779-799).
         self.setMouseTracking(True)
         self._pin_content_width()
 
@@ -314,6 +319,8 @@ class DoubleSpinBox(SpinBox):
         show_step_buttons: bool = False,
         step_button_width: int | None = None,
         field_height: int = 32,
+        underline_vertical_offset: float = 0.0,
+        underline_inset_x: float = 0.0,
     ):
         # Set before super(): the base re-declares this as SpinBox's int step,
         # so the float re-assignment after it (see below) is what sticks.
@@ -327,6 +334,8 @@ class DoubleSpinBox(SpinBox):
             show_step_buttons=show_step_buttons,
             step_button_width=step_button_width,
             field_height=field_height,
+            underline_vertical_offset=underline_vertical_offset,
+            underline_inset_x=underline_inset_x,
         )
         self._single_step = max(0.0, float(single_step))  # type: ignore[assignment]  # DoubleSpinBox widens SpinBox int state to float
         self._reconcile_step()
@@ -350,7 +359,8 @@ class DoubleSpinBox(SpinBox):
         replacing the widget then sees a glyph change on every spin box (measured on the settings page: the text axis,
         not geometry). `setDecimals` still decides how many digits are shown.
         """
-        return QLocale().toString(float(value), "f", self._decimals)
+        # PySide6-stubs lacks the (float, format, precision) QLocale.toString overload.
+        return QLocale().toString(float(value), "f", self._decimals)  # type: ignore[call-overload]
 
     def _display_quantum(self) -> float:
         """The smallest change this field can SHOW: one unit in its last displayed digit."""

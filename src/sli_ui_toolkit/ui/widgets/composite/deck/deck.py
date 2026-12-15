@@ -30,6 +30,8 @@ API (a host builds tiles, then listens):
     deck.tile("upscale").set_panel(form_widget)      # the real controls, reparented into the body scroller
     deck.tile("upscale").set_face_picture(preview)   # host-owned preview, placed by the deck
     deck.tile("upscale").set_header_picture(preview) # ... and its mate in the open stage's header
+    deck.tile("upscale").set_face_image(pixmap)      # static image the DECK paints and clips itself
+    deck.tile("upscale").set_header_image(pixmap)    # ... in the stage header's slot
     deck.opened.connect(on_opened)                    # tile id
     deck.open("upscale") / deck.close() / deck.toggle("upscale")
 
@@ -47,7 +49,7 @@ from __future__ import annotations
 
 import os
 import time
-from typing import NamedTuple, cast
+from typing import TYPE_CHECKING, NamedTuple, cast
 
 from PySide6.QtCore import (Property, QEasingCurve, QEvent, QLineF, QPoint, QPointF, QPropertyAnimation, QRect, QRectF,
                             QSize, Qt, QTimer, Signal)
@@ -64,6 +66,9 @@ from sli_ui_toolkit.ui.widgets.atomic.focus_ring import paint_focus_ring
 from sli_ui_toolkit.ui.widgets.atomic.minimalist_scrollbar import OverlayScrollArea
 from sli_ui_toolkit.ui.widgets.helpers.icon_pixmap import normalized_icon_pixmap
 from sli_ui_toolkit.ui.widgets.helpers.paint_device import painter_dpr
+
+if TYPE_CHECKING:
+    from sli_ui_toolkit.ui.widgets.buttons import Button
 
 # -- design geometry (design px, multiplied through `scaled_px`, never cached at import) -----------------
 #: The mockup's grid slot (`tiles(1).html`): 190 wide at its own column, 24 radius. ONE card box for every tile of
@@ -400,6 +405,11 @@ class DeckTile(QWidget):
         #: Preview widgets are the host's; the deck parents and positions them, never paints or animates them.
         self._face_picture: QWidget | None = None
         self._header_picture: QWidget | None = None
+        #: A static face/header IMAGE is painted by the deck itself, through the same rounded slots as a hosted
+        #: preview. No pixmap cache: the slot, its radius and the device ratio are resolved at paint time, so a theme,
+        #: scale, DPR, radius or size change is always reflected (there is no stale key to invalidate).
+        self._face_image: QPixmap | None = None
+        self._header_image: QPixmap | None = None
         #: The box the deck is animating this tile toward. The panel is laid out against THIS (once), never
         #: against an intermediate frame - otherwise a form re-wraps its text on every tick.
         self._final_geometry: QRect | None = None
@@ -424,43 +434,15 @@ class DeckTile(QWidget):
         #: light a ring on a card). The tile paints its own ring with `paint_focus_ring`, the same helper Slider and
         #: Switch use — there is no second ring implementation here.
         self._keyboard_focus = False
-        #: The stage header's close control: a real Button, so the stage can always be left without hunting for a key.
-        from sli_ui_toolkit.ui.widgets.buttons import Button as _Button
-
-        # The app's OWN control, not a painted disc: a round, bordered button (owner decision 2026-12-04). `surface`
-        # paints the plate and the 1 px border from the dialog
-        # tokens; the radius is half the control, so the plate is a circle, and the glyph is the bundled `close` icon -
-        # a real SVG stroke, not the "×" character, which rendered at the text face's weight instead of the icon set.
-        self._close = _Button(icon="close", parent=self, variant="surface",
-                              size=(CLOSE_SIZE, CLOSE_SIZE), icon_size=CLOSE_ICON,
-                              corner_radius=CLOSE_SIZE // 2)
-        # Square, not "as tall as the text": the button's own hint came out 34x32 and a close control that is 2 px
-        # off square reads as a mistake at this size.
-        self._close.setFixedSize(scaled_px(CLOSE_SIZE), scaled_px(CLOSE_SIZE))
-        self._close.setObjectName(f"deckClose_{tile_id}")
-        # No tooltip (owner, 2026-12-04): a cross in a bordered circle is the label, and the bubble hung over the card
-        # header it was attached to. The accessible name carries "Close" for screen readers instead.
-        self._close.setAccessibleName("Close")
-        # And it refuses one STRUCTURALLY: the toolkit's tooltip filter skips a widget carrying this flag, so a host
-        # (or a future parent) cannot make the card's own name surface over the cross (owner, 2026-12-07).
-        self._close._disable_custom_tooltip = True
-        self._close.clicked.connect(lambda _checked=False: self.closed.emit(self._id))
-        self._close.hide()
-        # The rail's ADD control. A click on a rail card SWAPS the open stage; this is the one affordance that ADDS a
-        # card under the open ones instead, and it exists only on the `mini` form - the rail is the only place where a
-        # click is ambiguous. It appears on HOVER because a mini card is 96 px wide and a permanent button would sit on
-        # the artwork it exists to show.
-        self._add = _Button(icon="open_new", parent=self, variant="surface",
-                            size=(ADD_SIZE, ADD_SIZE), icon_size=ADD_ICON, corner_radius=ADD_SIZE // 2)
-        self._add.setFixedSize(scaled_px(ADD_SIZE), scaled_px(ADD_SIZE))
-        self._add.setObjectName(f"deckAdd_{tile_id}")
-        self._add.setAccessibleName("Add another card")
-        # The control is a small glyph on artwork, so it NAMES itself (owner decision 2026-12-07); a host translates it
-        # through the control it can reach (`add_control()`).
-        self._add.setToolTip("Add")
-        self._add.clicked.connect(lambda _checked=False: self.add_requested.emit(self._id))
-        self._add.installEventFilter(self)
-        self._add.hide()
+        #: The stage header's close control and the rail's add control are LAZY. A card that has never opened owns
+        #: neither Button - each one carries its own event filter, tooltip, focus and icon - and a closed grid of tiles
+        #: is just painters, not a row of hidden stage machines. The first need builds the control AND places it in the
+        #: same pass (`_set_state` before `set_final_geometry`), so no paint ever sees it at its default (0, 0).
+        self._close: Button | None = None
+        self._add: Button | None = None
+        #: A panel handed over at build time stays with its host until the tile first opens. Reparenting it into a scroll
+        #: area nobody can see was the other half of the hidden stack (viewport, two custom bars, edge fade).
+        self._panel_attached = False
         self._name_font = ui_font(pixel_size=15, weight=600)
         self._detail_font = ui_font(pixel_size=11)
         self._header_font = ui_font(pixel_size=HEADER_TITLE_PX, weight=600)
@@ -606,28 +588,41 @@ class DeckTile(QWidget):
         return QColor(colour) if colour is not None else QColor(self.PLATE)
 
     def set_panel(self, panel: QWidget | None) -> None:
-        """Hand the stage widget over; it is reparented into the internal scroll area, identity preserved.
+        """Hand the stage widget over; it is reparented into the internal scroll area on FIRST OPEN, identity preserved.
 
         `QScrollArea.setWidget` deletes the previous widget, so take it back first: a host that swaps a panel must
-        still own the old one. The scroll area is frame-less and transparent, so visually the panel is still a
-        child of the tile - it just scrolls instead of being cut when it is taller than the stage body.
+        still own the old one. Building the scroll area here used to give every closed card a viewport, two custom
+        bars and an edge fade nobody could see; the panel now stays with its host until the tile actually opens.
+        The scroll area is frame-less and transparent, so visually the panel is still a child of the tile - it just
+        scrolls instead of being cut when it is taller than the stage body.
         """
         if self._panel is not None and self._panel is not panel:
             if self._scroll is not None and self._scroll.widget() is self._panel:
                 self._scroll.takeWidget()
             self._panel.setParent(None)
         self._panel = panel
-        if panel is not None:
-            scroll = self._ensure_scroll()
-            if scroll.widget() is not panel:
-                scroll.takeWidget()     # never let Qt destroy the host's previous widget
-                scroll.setWidget(panel)
-            panel.setVisible(self._state == "open")
-            panel.installEventFilter(self)      # its own LayoutRequest re-states the stage's height (see eventFilter)
-            self._place_panel()
-        elif self._scroll is not None:
-            self._scroll.hide()
+        self._panel_attached = False
+        if panel is None:
+            if self._scroll is not None:
+                self._scroll.hide()
+        elif self._state == "open":
+            # A host that fills the panel while the stage is ALREADY open needs it attached now, not on the next flip.
+            self._ensure_panel_attached()
         self.updateGeometry()
+
+    def _ensure_panel_attached(self) -> None:
+        """Reparent the stored panel into the scroll area the first time this tile opens (once per panel)."""
+        panel = self._panel
+        if panel is None or self._panel_attached:
+            return
+        scroll = self._ensure_scroll()
+        if scroll.widget() is not panel:
+            scroll.takeWidget()         # never let Qt destroy the host's previous widget
+            scroll.setWidget(panel)
+        panel.setVisible(self._state == "open")
+        panel.installEventFilter(self)  # its own LayoutRequest re-states the stage's height (see eventFilter)
+        self._panel_attached = True
+        self._place_panel()
 
     def reset_panel_scroll(self) -> None:
         """A stage opens at the TOP-LEFT of its form, whatever offset a previous stage or a focus scroll left."""
@@ -672,7 +667,99 @@ class DeckTile(QWidget):
             self._scroll = scroll
         return self._scroll
 
+    def _ensure_close_control(self) -> Button:
+        """Build the header's close control on first open, then place it before the first paint.
+
+        A real Button, not a painted disc: the round surface plate and its 1 px border come from the dialog tokens,
+        the radius is half the control, and the glyph is the bundled SVG close stroke rather than a text character
+        (the text face rendered at the wrong weight, measured 2026-12-04). No tooltip: the cross is its own label and
+        a bubble hung over the header it belongs to; the accessible name still says "Close" for screen readers.
+        """
+        if self._close is None:
+            from sli_ui_toolkit.ui.widgets.buttons import Button
+
+            close = Button(icon="close", parent=self, variant="surface",
+                           size=(CLOSE_SIZE, CLOSE_SIZE), icon_size=CLOSE_ICON,
+                           corner_radius=CLOSE_SIZE // 2)
+            # Square, not "as tall as the text": the button's own hint came out 34x32, which reads as a mistake.
+            close.setFixedSize(scaled_px(CLOSE_SIZE), scaled_px(CLOSE_SIZE))
+            close.setObjectName(f"deckClose_{self._id}")
+            close.setAccessibleName("Close")
+            # Refuse a host tooltip STRUCTURALLY: the toolkit's filter skips widgets carrying this flag, so no parent
+            # can make the card's own name surface over the cross (measured 2026-12-07).
+            setattr(close, "_disable_custom_tooltip", True)
+            close.clicked.connect(lambda _checked=False: self.closed.emit(self._id))
+            close.hide()
+            self._close = close
+            # First open: the destination box lands on this same pass, but place NOW so no event loop turn can paint
+            # a control at (0, 0) before `set_final_geometry` puts it in the header.
+            self._place_close()
+        return self._close
+
+    def _ensure_add_control(self) -> Button:
+        """Build the rail's add control on first need (a hover, or a host reading `add_control()`).
+
+        The rail card's own click SWAPS the open stage; this control ADDS a card beside it, and it belongs only to the
+        `mini` form where the click is ambiguous. It appears on HOVER: a 96 px mini cannot carry a permanent button
+        over its artwork (measured 2026-12-07).
+        """
+        if self._add is None:
+            from sli_ui_toolkit.ui.widgets.buttons import Button
+
+            add = Button(icon="open_new", parent=self, variant="surface",
+                         size=(ADD_SIZE, ADD_SIZE), icon_size=ADD_ICON, corner_radius=ADD_SIZE // 2)
+            add.setFixedSize(scaled_px(ADD_SIZE), scaled_px(ADD_SIZE))
+            add.setObjectName(f"deckAdd_{self._id}")
+            add.setAccessibleName("Add another card")
+            # A small glyph on artwork names itself; a host translates it through the control it reaches.
+            add.setToolTip("Add")
+            add.clicked.connect(lambda _checked=False: self.add_requested.emit(self._id))
+            add.installEventFilter(self)
+            add.hide()
+            self._add = add
+            self._place_add()
+        return self._add
+
     # -- picture slots -------------------------------------------------------------------------------
+
+    def set_face_image(self, image: QPixmap | None) -> None:
+        """State a STATIC picture for the face slot; the deck paints and clips it itself.
+
+        Unlike `set_face_picture`, no host widget is parented or animated: this is a pixmap the deck draws through the
+        same rounded slot, plate and morph geometry, so a host with a still image needs no preview widget. `None`
+        clears it. There is deliberately NO pixmap cache - the slot, its radius, the theme colour under it and the
+        device ratio are all read at paint time, so there is no cache key that could go stale on a scale/DPR/theme
+        change. A hosted widget preview, when one is set, still paints over the image and keeps its own contract.
+        """
+        self._face_image = image if image is not None and not image.isNull() else None
+        self.update()
+
+    def face_image(self) -> QPixmap | None:
+        """The static face image (None when the face has only a hosted preview or a placeholder)."""
+        return self._face_image
+
+    def face_image_source_size(self) -> QSize:
+        """The face image's LOGICAL source size (device pixels divided by its own DPR tag)."""
+        image = self._face_image
+        return image.deviceIndependentSize().toSize() if image is not None else QSize()
+
+    def set_header_image(self, image: QPixmap | None) -> None:
+        """State a STATIC picture for the stage header's 126x84 slot; shown while the tile is open.
+
+        The deck's own clipped paint is the identity here: the source may be any size or ratio, it is cover-fitted to
+        the slot and cut to the header's radius. `set_header_picture` stays the path for animated/GPU host previews.
+        """
+        self._header_image = image if image is not None and not image.isNull() else None
+        self.update()
+
+    def header_image(self) -> QPixmap | None:
+        """The static header image (None when the header has only a hosted preview or a placeholder)."""
+        return self._header_image
+
+    def header_image_source_size(self) -> QSize:
+        """The header image's LOGICAL source size (device pixels divided by its own DPR tag)."""
+        image = self._header_image
+        return image.deviceIndependentSize().toSize() if image is not None else QSize()
 
     def set_face_picture(self, widget: QWidget | None) -> None:
         """Host-owned preview for the face slot; the deck parents, positions and CUTS it, never paints it.
@@ -693,6 +780,11 @@ class DeckTile(QWidget):
         self._face_picture = widget
         if widget is not None:
             widget.setParent(self)
+            # A preview that paints its own corners must cut them at THIS slot's radius: a
+            # larger own radius leaves a crescent of the dark well showing inside its arc.
+            setter = getattr(widget, "set_corner_radius", None)
+            if callable(setter):
+                setter(FACE_PICTURE_RADIUS)
             widget.installEventFilter(self)      # its OWN resize rebuilds the mask (`eventFilter`)
             # A click anywhere on the face must still activate the tile - the preview is decoration, not a target.
             widget.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
@@ -717,6 +809,9 @@ class DeckTile(QWidget):
         self._header_picture = widget
         if widget is not None:
             widget.setParent(self)
+            setter = getattr(widget, "set_corner_radius", None)
+            if callable(setter):
+                setter(HEADER_PICTURE_RADIUS)
             widget.installEventFilter(self)      # its OWN resize rebuilds the mask (`eventFilter`)
             widget.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
             widget.raise_()
@@ -918,7 +1013,7 @@ class DeckTile(QWidget):
         if self._panel is not None and self._panel_suppress is not None:
             try:
                 if self._panel.graphicsEffect() is self._panel_suppress:
-                    self._panel.setGraphicsEffect(None)
+                    self._panel.setGraphicsEffect(None)  # type: ignore[arg-type]  # PySide6-stubs reject the Qt null effect
             except RuntimeError:
                 pass
         self._panel_suppress = None
@@ -1065,8 +1160,8 @@ class DeckTile(QWidget):
         for picture in (incoming, outgoing):
             if not picture.isVisible():
                 picture.setVisible(True)
-        incoming.set_paint_alpha(progress)
-        outgoing.set_paint_alpha(1.0 - progress)
+        incoming.set_paint_alpha(progress)  # type: ignore[attr-defined]  # hosted pictures implement the toolkit blend hook
+        outgoing.set_paint_alpha(1.0 - progress)  # type: ignore[attr-defined]
         incoming.raise_()
         if progress >= 1.0:
             # Hidden at zero: the next flight sets both alphas explicitly on its first tick, so no stale value is
@@ -1186,15 +1281,14 @@ class DeckTile(QWidget):
         snapshot = self._snapshot
         visible = bool(snapshot is not None and snapshot.isVisible())
         snapshot_rect = (0, 0, 0, 0)
-        if visible:
+        if snapshot is not None and snapshot.isVisible():
             snap_origin = snapshot.mapToGlobal(QPoint(0, 0))
             snapshot_rect = (snap_origin.x(), snap_origin.y(), snapshot.width(), snapshot.height())
         # The body the eye can see: the SCROLLER's actual placement clipped by the card. Not `body_rect()`, which
         # describes the DESTINATION box - on a close that is the grid tile, and it reported a 150x82 corner while the
         # form was still the whole stage body (measured 2026-12-06).
-        deck = self.parentWidget()
-        if not isinstance(deck, TileDeck):
-            deck = None
+        deck_widget = self.parentWidget()
+        deck: TileDeck | None = deck_widget if isinstance(deck_widget, TileDeck) else None
         placed = self._scroll.geometry() if self._scroll is not None else self.body_rect()
         body = placed.intersected(QRect(0, 0, self.width(), self.height()))
         if body.isEmpty():
@@ -1289,9 +1383,9 @@ class DeckTile(QWidget):
             elif self._state == "open" and self._morph < FACE_FADE and self._scroll is not None:
                 self._scroll.setMask(QRegion())          # the card's face is still on screen
             return
-        for child in (self._scroll, snapshot):
-            if child is not None and child.mask() is not None:
-                child.clearMask()
+        for remaining in (self._scroll, snapshot):
+            if remaining is not None and remaining.mask() is not None:
+                remaining.clearMask()
 
     def begin_paint_blend(self) -> None:
         """Freeze the look the tile has RIGHT NOW as the start of the next blend.
@@ -1367,11 +1461,17 @@ class DeckTile(QWidget):
             return
         self._state = state
         self.setCursor(Qt.CursorShape.PointingHandCursor if state != "open" else Qt.CursorShape.ArrowCursor)
+        if state == "open":
+            # First need: build the stage chrome and attach the panel BEFORE the visibility/alpha passes below and
+            # before `set_final_geometry` settles the box on this same transition pass. No paint can see a bare tile.
+            self._ensure_panel_attached()
+            self._ensure_close_control()
         # The BODY follows the blend on a close (`_sync_panel_visibility`): hiding it here, on frame 0, emptied
-        # the card while it was still a full stage (owner decision 2026-12-05).
+        # the card while it was still a full stage (measured 2026-12-05).
         self._sync_panel_visibility()
         self._sync_panel_alpha()
-        self._close.setVisible(state == "open")
+        if self._close is not None:
+            self._close.setVisible(state == "open")
         self._sync_tooltip()          # the name is stated only where the card cannot paint it
         self._sync_add_visibility()   # the rail's add control belongs to the `mini` form and to the hover
         self._sync_picture_visibility()
@@ -1550,13 +1650,15 @@ class DeckTile(QWidget):
 
     def add_rect(self) -> QRect:
         """The add control's plate in tile coordinates: the card's top-right corner, inside its radius."""
-        size = self._add.width() or scaled_px(ADD_SIZE)
+        size = self._add.width() if self._add is not None else 0
+        size = size or scaled_px(ADD_SIZE)
         pad = scaled_px(ADD_PAD)
         width = self.width() or (self._final_geometry.width() if self._final_geometry is not None else 0)
         return QRect(max(pad, width - size - pad), pad, size, size)
 
     def _place_add(self) -> None:
-        self._add.move(self.add_rect().topLeft())
+        if self._add is not None:
+            self._add.move(self.add_rect().topLeft())
 
     def _sync_add_visibility(self) -> None:
         """The add control is the RAIL's hover affordance, and nothing else.
@@ -1571,21 +1673,31 @@ class DeckTile(QWidget):
         # settle re-states it - `_end_transition` runs this pass once the flight is over.
         wanted = self._state == "mini" and self._hover and not self._flying()
         if wanted:
+            add = self._ensure_add_control()
             self._place_add()
-        _set_shown(self._add, wanted)
-        if wanted:
-            self._add.raise_()
+            _set_shown(add, wanted)
+            add.raise_()
+        elif self._add is not None:
+            _set_shown(self._add, False)
 
     def add_control(self) -> QWidget | None:
-        """The rail's add control (None while this card has none) - the control a host or a harness addresses."""
-        return self._add
+        """The rail's add control - the control a host or harness addresses.
+
+        The control is lazy, but this accessor is a point of NEED: reading it realizes the same Button a card that
+        has been hovered in the rail would own, so callers still receive a stable widget with unchanged signals and
+        can translate its tooltip before the card is ever hovered. A closed, untouched tile has no child controls.
+        """
+        return self._ensure_add_control()
 
     def _place_close(self) -> None:
+        close = self._close
+        if close is None:
+            return
         pad = scaled_px(HEADER_PAD_X)
-        size = self._close.width() or scaled_px(CLOSE_SIZE)
+        size = close.width() or scaled_px(CLOSE_SIZE)
         width = self._final_geometry.width() if self._final_geometry is not None else self.width()
-        self._close.move(max(pad, width - size - pad),
-                         max(0, (self.header_height() - size) // 2))
+        close.move(max(pad, width - size - pad),
+                   max(0, (self.header_height() - size) // 2))
 
     def _place_face_picture(self) -> None:
         picture = self._hosted(self._face_picture)
@@ -1902,12 +2014,42 @@ class DeckTile(QWidget):
             p.setBrush(accent)
             p.drawEllipse(slot.center(), dot, dot)
 
+    def _paint_static_image(self, p: QPainter, slot: QRect, image: QPixmap, radius: int) -> None:
+        """Draw a static image into *slot*, cut to the slot's rounded plate by the DECK itself.
+
+        This is the image API's identity: the corner arc is the slot's radius, resolved at paint time, not a radius
+        baked into the source or borrowed from a hosted widget's mask. The source is cover-fitted from its LOGICAL
+        size (device pixels / its own DPR tag). `drawPixmap` takes the source rect in DEVICE pixels even for a tagged
+        pixmap (verified 2026-12-15), so the logical crop is scaled with that same tag - no assumed or truncated ratio.
+        No intermediate pixmap is built here, so there is no cache to key by theme/scale/DPR/radius/size.
+        """
+        if slot.isEmpty() or image.isNull():
+            return
+        source_logical = image.deviceIndependentSize()
+        if source_logical.width() <= 0 or source_logical.height() <= 0:
+            return
+        scale = max(slot.width() / source_logical.width(), slot.height() / source_logical.height())
+        crop_w = slot.width() / scale
+        crop_h = slot.height() / scale
+        crop = QRectF((source_logical.width() - crop_w) / 2.0,
+                      (source_logical.height() - crop_h) / 2.0, crop_w, crop_h)
+        ratio = image.devicePixelRatio()
+        source = QRectF(crop.x() * ratio, crop.y() * ratio, crop.width() * ratio, crop.height() * ratio)
+        path = QPainterPath()
+        path.addRoundedRect(QRectF(slot), float(radius), float(radius))
+        p.save()
+        p.setClipPath(path)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+        p.drawPixmap(QRectF(slot), image, source)
+        p.restore()
+
     def _paint_face(self, p: QPainter, rect: QRect, accent: QColor, form: _PaintForm) -> None:
         slot, name_rect, detail_rect = self._face_parts(rect, form.mini)
         # The PLATE follows the HOSTED picture, not the face's resting slot: while the morphing card's picture
         # travels into the stage header's slot, a plate left on the face slot showed as a dark ghost around and
         # behind the artwork (owner decision 2026-12-05).
-        plate_slot = self.face_picture_rect() if self._face_picture is not None else slot
+        plate_slot = (self.face_picture_rect()
+                      if self._face_picture is not None or self._face_image is not None else slot)
         p.save()
         try:
             # The face is painted at the blend's face alpha; its icon grows 0.7 -> 1.0 as the content settles.
@@ -1959,9 +2101,13 @@ class DeckTile(QWidget):
                 p.setPen(Qt.PenStyle.NoPen)
                 p.setBrush(self._plate())
                 p.drawRoundedRect(QRectF(plate_slot), radius, radius)
-                self._draw_picture_placeholder(p, plate_slot, accent, 26.0 - 6.0 * form.mini,
-                                               has_picture=self._face_picture is not None,
-                                               scale=0.7 + 0.3 * form.face)
+                image = self._face_image
+                self._draw_picture_placeholder(
+                    p, plate_slot, accent, 26.0 - 6.0 * form.mini,
+                    has_picture=self._face_picture is not None or image is not None,
+                    scale=0.7 + 0.3 * form.face)
+                if image is not None:
+                    self._paint_static_image(p, plate_slot, image, radius)
             if form.name <= 0.001:
                 return                  # a mini tile is its picture only; the header names it when it opens
             p.setOpacity(form.face * form.name)
@@ -1993,12 +2139,19 @@ class DeckTile(QWidget):
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(self._plate())
             p.drawRoundedRect(QRectF(slot), radius, radius)
+            image = self._header_image
             self._draw_picture_placeholder(p, slot, accent, 26.0,
-                                           has_picture=self._header_picture is not None, scale=1.0)
+                                           has_picture=self._header_picture is not None or image is not None,
+                                           scale=1.0)
+            if image is not None:
+                self._paint_static_image(p, slot, image, radius)
 
             gap = scaled_px(HEADER_GAP)
             text_x = slot.right() + gap
-            text_right = max(text_x + 1, self._close.geometry().left() - gap)
+            # The close control is built on the first open; a card that has never opened never paints this header.
+            close = self._close
+            close_left = close.geometry().left() if close is not None else rect.right()
+            text_right = max(text_x + 1, close_left - gap)
             text_rect = QRect(text_x, rect.top(), text_right - text_x, height)
             p.setFont(self._header_font)
             p.setPen(self._ink())
@@ -2036,7 +2189,7 @@ class TileDeck(QWidget):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self._escape = None
+        self._escape: object | None = None
         self._watched: list = []
         self._tiles: list[DeckTile] = []
         self._columns = 5
@@ -2206,7 +2359,7 @@ class TileDeck(QWidget):
                 # instead of on the first control the card is made of (measured 2026-12-04 by the traversal's entry).
                 # They stay focusable for Tab, and Escape is the contract's way out; the ROWS start at the content.
                 chrome = set()
-                close_button = getattr(tile, "_close", None)
+                close_button = getattr(tile, "_close", None)   # lazy: None until the first open
                 if close_button is not None:
                     chrome.add(id(close_button))
                 plate = panel
@@ -2278,7 +2431,7 @@ class TileDeck(QWidget):
         if target is not None and tile.final_geometry() != target:
             self._relayout(animate=bool(self._animated and self.isVisible()))
 
-    def close(self, tile_id: str | None = None) -> None:
+    def close(self, tile_id: str | None = None) -> None:  # type: ignore[override]  # QWidget.close takes no stage id
         """Close one stage (default: the primary) - the others stay open and re-stack."""
         target = str(tile_id) if tile_id is not None else self._open
         if target is None or target not in self._opens:
@@ -2338,7 +2491,7 @@ class TileDeck(QWidget):
             # measure the real one instead of opening short and fixing it a frame later.
             tile.prepare_stage_measure()
         hint = 0
-        if panel is not None:
+        if tile is not None and panel is not None:
             hint = (panel.sizeHint().height() + tile.header_height() + 2 * scaled_px(BODY_PAD))
         minimum = scaled_px(STAGE_MIN_HEIGHT)
         return max(minimum, min(self.stage_max_height(), max(hint, minimum)))
@@ -2368,10 +2521,10 @@ class TileDeck(QWidget):
         # grid. The RAIL keeps the deck's own tile order - it is a fixed column of the closed stages.
         stage_top = 0
         for open_id in self._opens:
-            tile = self.tile(open_id)
-            if tile is None:
+            stage_tile = self.tile(open_id)
+            if stage_tile is None:
                 continue
-            height = self._stage_height(tile)
+            height = self._stage_height(stage_tile)
             rects[open_id] = QRect(stage_left, stage_top, stage_width, height)
             stage_top += height + gap
         rail_index = 0

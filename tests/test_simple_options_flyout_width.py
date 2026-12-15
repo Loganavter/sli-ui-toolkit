@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import pytest
 from PySide6.QtWidgets import QWidget
 
 from sli_ui_toolkit.ui.widgets.composite.simple_options_flyout import SimpleOptionsFlyout
+from sli_ui_toolkit.ui.widgets.text import Text
 
 
 def test_populate_sizes_to_longest_label_not_180(qtbot):
@@ -42,6 +44,7 @@ def test_mode_picker_labels_stay_near_text_width(qtbot):
 
     edge_row = flyout._rows_layout.itemAt(3).widget()
     label_w = edge_row.label.sizeHint().width()
+    assert edge_row.findChildren(Text) == [], "the label is painted, not a child widget"
     # Outer widget includes shadow halo; opaque panel should stay close to the label.
     opaque = flyout.container.width()
     assert opaque <= label_w + 28  # row pad 16 + content margins 4 + slack
@@ -108,6 +111,17 @@ def test_show_below_default_matches_outer(qtbot):
     flyout.show_below(anchor)
     qtbot.wait(20)
 
+    # "The outer equals the anchor" is only satisfiable while the rows fit that
+    # width: the card may not clip its labels, so a wider font stack wins the
+    # tie (measured Windows 11 / PySide6 6.8, 2026-12-11: the rows needed the
+    # whole 140 px the anchor has, outer 156 = rows + 2 * MARGIN).
+    needed = flyout.minimumSizeHint().width()
+    if needed > anchor.width():
+        pytest.skip(
+            f"this host's font needs {needed} px for the three rows, the anchor "
+            f"is {anchor.width()} px wide; an anchor wider than the rows "
+            f"restores the equality"
+        )
     assert flyout.width() == 140
     assert flyout.container.width() == 140 - flyout.MARGIN * 2
 

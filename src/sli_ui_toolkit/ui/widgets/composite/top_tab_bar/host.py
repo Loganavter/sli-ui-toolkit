@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtWidgets import QSizePolicy, QStackedWidget, QVBoxLayout, QWidget
 
@@ -54,6 +56,7 @@ class TopTabHost(QWidget):
         pane_fill_token: str | None = "surface.background",
         tab_style: "TabStyle | None" = None,
         tab_factory=None,
+        painted_tabs: bool = False,
     ) -> None:
         super().__init__(parent)
         # `None` = the host's page paints its own body and the pane must stay transparent (see `paint_pane_chrome`).
@@ -64,6 +67,10 @@ class TopTabHost(QWidget):
         self._pane_radius = self._pane_radii[0]
         self._pages: list[QWidget] = []
         self._labels: list[str] = []
+        #: Pages not laid out against the CURRENT stack size. Non-current pages
+        #: are invalidated on resize and fitted synchronously when they become
+        #: current -- QStackedLayout.StackOne never lays them out on its own.
+        self._dirty_pages: set[int] = set()
         # Stock-geometry answers: a host replacing a QTabWidget needs its pane to start exactly where the stock stack
         # did. PANE_CONTENT_INSET (2) and the 1 px chrome are right for a rounded pane and wrong for a flat one -
         # measured on a migrated page: with the defaults the tab bar pushed the pane 7 px down and 2 px in, and every
@@ -102,6 +109,7 @@ class TopTabHost(QWidget):
             style=self._tab_style,
             close_policy=close_policy,
             tab_factory=tab_factory,
+            painted_tabs=painted_tabs,
         )
         self.tab_bar.setObjectName("TopTabBar")
         # A bar that is wider than its host used to run past the pane and clip its last tabs with no affordance: the bar
@@ -127,21 +135,22 @@ class TopTabHost(QWidget):
             or self._chrome_inset > 0
             or bool(self._tab_style.border)
         )
-        self._pane = TopTabPane(self) if pane_paints else None
-        self.pages_stack = QStackedWidget(self._pane if pane_paints else self)
+        pane = TopTabPane(self) if pane_paints else None
+        self._pane = pane
+        self.pages_stack = QStackedWidget(pane if pane is not None else self)
         self.pages_stack.setObjectName("TopTabStack")
         self.pages_stack.setSizePolicy(
             QSizePolicy.Policy.Expanding,
             QSizePolicy.Policy.Expanding,
         )
-        if pane_paints:
-            pane_layout = QVBoxLayout(self._pane)
+        if pane is not None:
+            pane_layout = QVBoxLayout(pane)
             pane_layout.setContentsMargins(*self._content_margins)
             pane_layout.setSpacing(0)
             pane_layout.addWidget(self.pages_stack)
             pane_chrome.clear_stack_content_clip(self.pages_stack)
             pane_chrome.apply_stack_fill(self.pages_stack)
-            root.addWidget(self._pane, 1)
+            root.addWidget(pane, 1)
         else:
             # Nothing to fill, so the stack must not autofill either: the page behind shows through the gutter, exactly
             # as it did through the unpainted pane. Widget margins, not layout margins - see above.
@@ -173,6 +182,12 @@ class TopTabHost(QWidget):
         self._fit_pages()
         self._repaint_pane()
 
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().showEvent(event)
+        # The stack gains its real contentsRect on show: fit the current page
+        # before its first paint (non-current pages stay deferred).
+        self._fit_pages()
+
     def _repaint_pane(self) -> None:
         """Repaint the pane surface, if this host has one (a host that paints nothing has nothing to repaint)."""
         if self._pane is not None:
@@ -184,25 +199,27 @@ class TopTabHost(QWidget):
         return super().eventFilter(watched, event)
 
     def _fit_pages(self) -> None:
-        """Resize EVERY page to the stack and settle each page's own layout in the same call.
+        """Fit + settle only the CURRENT page; invalidate every other page.
 
-        `QStackedLayout` in its default `StackOne` mode lays out only the page it shows; the others keep whatever size
-        they had when they were last current (Qt's 640x480 at creation, or the window's old width). Show one of those and
-        it paints clipped at that stale rect - and the strip it does not cover keeps the previous page's pixels. The host
-        app measured pages at 434x592 and 480x515 inside a 500x571 host, with its controls cut mid-word at the stale
-        edge, healed only by a window resize (RVE, 2026-11-22).
-
-        Every page, not just the current one, plus `settle_layout`, is the toolkit's existing idiom: the inspector pane
-        does exactly this (`ui/inspector/view.py:108-128`) because a page whose scroll area caches a `sizeHint` would
-        otherwise open one frame stale. The settled widget is the PAGE, never the stack we are filtering.
+        `QStackedLayout` in StackOne mode lays out only the shown page; the others keep whatever size they had when last
+        current (Qt's 640x480 at creation, or a previous window width) and paint clipped at that stale rect when switched
+        to (RVE, 2026-11-22). The old idiom resized + settled EVERY page on every host resize -- layout activation for
+        pages that were not visible. Now the visible page is kept exact live; non-current pages are marked dirty and are
+        fitted synchronously in `_on_bar_changed`, in the same turn they become current and before their first paint.
         """
         size = self.pages_stack.contentsRect().size()
         if size.isEmpty():
             return
-        for page in self._pages:
-            if page.size() != size:
-                page.resize(size)
-            self._settle(page)
+        current = self.currentIndex()
+        for index, page in enumerate(self._pages):
+            if index == current:
+                if page.size() != size:
+                    page.resize(size)
+                self._settle(page)
+                self._dirty_pages.discard(index)
+            else:
+                # Invalidate only: no resize, no settle/layout activation while hidden.
+                self._dirty_pages.add(index)
 
     @staticmethod
     def _settle(page) -> None:
@@ -270,6 +287,7 @@ class TopTabHost(QWidget):
         if index < 0 or index >= self.count():
             return
         current = self.tab_bar.currentIndex()
+        self._dirty_pages.clear()  # indices shift below; the next fit re-marks them
         self._labels.pop(index)
         widget = self._pages.pop(index)
         self.pages_stack.removeWidget(widget)
@@ -296,6 +314,14 @@ class TopTabHost(QWidget):
 
     def setCurrentIndex(self, index: int) -> None:
         self.tab_bar.setCurrentIndex(index)
+
+    def set_tab_change_guard(self, guard: Callable[[int], bool] | None) -> None:
+        """Veto user-gesture tab switches (click / keyboard activation) before they happen.
+
+        The guard receives the target index and answers True to allow, False to stay put;
+        programmatic `setCurrentIndex` bypasses it. See `TopTabBar.set_tab_change_guard`.
+        """
+        self.tab_bar.set_tab_change_guard(guard)
 
     def currentWidget(self) -> QWidget | None:
         idx = self.currentIndex()

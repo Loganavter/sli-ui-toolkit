@@ -514,11 +514,20 @@ class _EdgeFade(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self._colour = QColor(0, 0, 0)
+        #: The area's corner radius: the ramp is clipped to it, so it can never square a rounded plate (reported
+        #: 2026-12-10: the band's solid end painted over the plate's bottom corners).
+        self._radius = 0
         self._top = False
         self._bottom = False
         self._top_px = 0
         self._bottom_px = 0
         self.hide()
+
+    def set_radius(self, radius: int) -> None:
+        radius = max(0, int(radius))
+        if radius != self._radius:
+            self._radius = radius
+            self.update()
 
     def set_colour(self, colour) -> None:
         colour = QColor(colour)
@@ -565,6 +574,15 @@ class _EdgeFade(QWidget):
 
     def paintEvent(self, event) -> None:  # noqa: N802 - Qt API
         painter = QPainter(self)
+        if self._radius > 0:
+            # The plate's own shape, not the widget's rect: the band's solid end would otherwise paint over the
+            # rounded corners and square them.
+            from PySide6.QtCore import QRectF
+            from PySide6.QtGui import QPainterPath
+
+            path = QPainterPath()
+            path.addRoundedRect(QRectF(self.rect()), float(self._radius), float(self._radius))
+            painter.setClipPath(path)
         solid = QColor(self._colour)
         solid.setAlpha(255)
         clear = QColor(self._colour)
@@ -636,6 +654,9 @@ class OverlayScrollArea(QScrollArea):
         self.setWidgetResizable(False if widget_resizable is False else True)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        # The overlay bars stay EAGER: they are public attributes and the wheel-over-bar routing
+        # (7b1b97c/1ab4f92) installs an event filter on both at construction. A lazy property would be
+        # materialised by `eventFilter`'s `watched in (...)` check on the first viewport event anyway.
         self.custom_v_scrollbar = MinimalistScrollBar(Qt.Orientation.Vertical, self)
         self.custom_h_scrollbar = MinimalistScrollBar(Qt.Orientation.Horizontal, self)
         # Names the control channel can address: the bars are auto-hiding children with no other handle, and
@@ -643,10 +664,11 @@ class OverlayScrollArea(QScrollArea):
         self.custom_v_scrollbar.setObjectName("overlayVScrollBar")
         self.custom_h_scrollbar.setObjectName("overlayHScrollBar")
         # Edge fades are opt-in: a host enables them (RVE does it for every area in one walk) and states the colour the
-        # content sits on, because the fade has to end in that colour, not in a guess.
+        # content sits on, because the fade has to end in that colour, not in a guess. The ramp itself is LAZY (W4):
+        # a fitting area carries no `_EdgeFade` child at all; one appears on the first real overflow.
         self._edge_fade_enabled = False
         self._edge_fade_colour: QColor | None = None
-        self._edge_fade = None
+        self._edge_fade: _EdgeFade | None = None
         self.verticalScrollBar().valueChanged.connect(self._sync_edge_fade)
         self.verticalScrollBar().rangeChanged.connect(self._sync_edge_fade)
         self._scrollbar_width = max(
@@ -712,6 +734,13 @@ class OverlayScrollArea(QScrollArea):
         )
         self.custom_v_scrollbar.setVisible(False)
         self.custom_h_scrollbar.setVisible(False)
+        # The overlay bars sit above the viewport and receive the wheel when the
+        # pointer is over them. Without this filter their stock QScrollBar
+        # wheelEvent consumed the event (jumping a dry step, no glide), while the
+        # viewport wheel path eased an accumulated target - the same notch moved
+        # at visibly different speeds depending on which strip the pointer was on.
+        self.custom_v_scrollbar.installEventFilter(self)
+        self.custom_h_scrollbar.installEventFilter(self)
         self._sync_steps_from_native()
         self._sync_h_steps_from_native()
         self._apply_viewport_mask()
@@ -746,6 +775,9 @@ class OverlayScrollArea(QScrollArea):
         self._queue_scrollbar_sync()
 
     def eventFilter(self, watched, event):
+        if watched in (self.custom_v_scrollbar, self.custom_h_scrollbar) and event.type() == QEvent.Type.Wheel:
+            self.wheelEvent(event)
+            return bool(event.isAccepted())
         if watched in (self.viewport(), self.widget()) and event.type() in (
             QEvent.Type.Resize,
             QEvent.Type.Show,
@@ -777,19 +809,50 @@ class OverlayScrollArea(QScrollArea):
         return self._reserve_scrollbar_space
 
     def set_edge_fade_enabled(self, enabled: bool) -> None:
-        """Show a gradient at the edge that continues (a cheap overlay, see ``_EdgeFade``)."""
+        """Show a gradient at the edge that continues (a cheap overlay, see ``_EdgeFade``).
+
+        Enabling is LAZY (W4): no widget is built here. The ramp child appears
+        on the first range/value change that reports real hidden content (or
+        on a theme/scale restate of an already-overflowing area). A fitting
+        area therefore carries no extra mapped child at all.
+        """
         enabled = bool(enabled)
         if enabled == self._edge_fade_enabled:
             return
         self._edge_fade_enabled = enabled
         if not enabled:
-            if getattr(self, "_edge_fade", None) is not None:
-                self._edge_fade.hide()
-                self._edge_fade.deleteLater()
-            self._edge_fade = None
+            self._discard_edge_fade()
             return
-        self._edge_fade = _EdgeFade(self)
+        # No eager `_EdgeFade(self)` here — `_sync_edge_fade` builds it when
+        # (and only when) the viewport actually clips content.
         self._sync_edge_fade(force=True)
+
+    def _discard_edge_fade(self) -> None:
+        """Tear down the ramp child; enabling again rebuilds it lazily."""
+        fade = getattr(self, "_edge_fade", None)
+        if fade is not None:
+            fade.hide()
+            fade.deleteLater()
+            self._edge_fade = None
+
+    def _ensure_edge_fade(self) -> _EdgeFade | None:
+        """Create the ramp child only once the enabled area really overflows.
+
+        The gate is the same `_EDGE_FADE_MIN_OVERFLOW` the ramp itself uses, so
+        an area configured at build time (before its content is laid out) does
+        not get a child merely for being enabled. Every update afterwards is
+        idempotent: the existing child is reused, never rebuilt.
+        """
+        if not self._edge_fade_enabled:
+            return None
+        fade = getattr(self, "_edge_fade", None)
+        if fade is None:
+            top_px, bottom_px = self.edge_fade_hidden_amounts()
+            if top_px < _EDGE_FADE_MIN_OVERFLOW and bottom_px < _EDGE_FADE_MIN_OVERFLOW:
+                return None
+            fade = _EdgeFade(self)
+            self._edge_fade = fade
+        return fade
 
     def scrub_report(self) -> dict:
         """The AREA's overlay bars, for the control channel's `state:` verb on the area itself.
@@ -872,14 +935,21 @@ class OverlayScrollArea(QScrollArea):
                 bottom_px >= _EDGE_FADE_MIN_OVERFLOW)
 
     def _sync_edge_fade(self, *args, force: bool = False) -> None:
-        fade = getattr(self, "_edge_fade", None)
+        # Lazily builds the overlay on the first real overflow; a fitting area
+        # keeps returning None without allocating or laying out a child.
+        fade = self._ensure_edge_fade()
         if fade is None:
             return
         viewport = self.viewport()
-        geometry = viewport.geometry()
+        # The ramp spans the area's own width, not the viewport's: the strip reserved for the overlay bar is INSIDE the
+        # block and the content scrolls under it, so a ramp that stopped at the viewport left a bare column of text
+        # beside the bar (reported 2026-12-10). The bar is raised above the ramp on the next two lines, so the bar
+        # still paints over it.
+        geometry = QRect(viewport.x(), viewport.y(), max(0, self.width() - viewport.x()), viewport.height())
         if force or geometry != fade.geometry():
             fade.setGeometry(geometry)
         fade.set_colour(self.edge_fade_colour())
+        fade.set_radius(self._corner_radius)
         fade.set_overflow(*self.edge_fade_hidden_amounts())
         # The bars own the right/bottom edge; keep them above the ramp.
         self.custom_v_scrollbar.raise_()
@@ -987,6 +1057,10 @@ class OverlayScrollArea(QScrollArea):
             return
         self._corner_radius = radius
         self._apply_viewport_mask()
+        # The ramp is clipped to the same radius; a host that re-states it on a
+        # scale change must not leave the lazy overlay carrying the old radius
+        # until the next scroll event. No-op when no ramp exists yet.
+        self._sync_edge_fade()
 
     def wheelEvent(self, event: QWheelEvent) -> None:  # noqa: N802
         """Glide the vertical scroll position to an accumulated target.
@@ -1305,6 +1379,8 @@ class SurfaceScrollArea(OverlayScrollArea):
         parent: QWidget | None = None,
         *,
         surface_token: str | None = "surface.background",
+        fade_token: str | None = None,
+        corner_radius: int = 0,
         **scroll_area_options,
     ) -> None:
         # Everything OverlayScrollArea accepts (content_inset, reserve policy,
@@ -1313,7 +1389,9 @@ class SurfaceScrollArea(OverlayScrollArea):
         # that replaces a stock scroll area needs both the surface answer and
         # the stock geometry.
         super().__init__(parent, **scroll_area_options)
-        self.set_corner_radius(0)
+        # The host states the PLATE's radius: the viewport mask and the edge ramp both follow it, so a rounded plate
+        # stays rounded under the fade. A host with a square plate passes 0 (the default).
+        self.set_corner_radius(corner_radius)
         self._surface_token: str | None = None
         self.viewport().setAutoFillBackground(False)
         try:
@@ -1322,7 +1400,9 @@ class SurfaceScrollArea(OverlayScrollArea):
             )
         except Exception:
             pass
+        self._fade_token: str | None = None
         self.set_surface_token(surface_token)
+        self.set_fade_token(fade_token)
 
     def set_surface_token(self, token: str | None) -> None:
         """Switch the surface between token fill and transparent mode."""
@@ -1342,6 +1422,29 @@ class SurfaceScrollArea(OverlayScrollArea):
         # role again.
         self._pin_content_transparent()
 
+    def set_fade_token(self, token: str | None) -> None:
+        """State the colour the edge ramp ends in, as a THEME TOKEN (``None`` = derive it from the surface).
+
+        A scroll area whose content sits on a plate it does not own - a transparent body inside a table that paints the
+        frame - cannot derive that colour from itself: the ancestor chain answers with whatever page the pane hangs in,
+        and a ramp in that colour reads as a veil over the content instead of the content fading into its plate
+        (reported 2026-12-10). The host that owns the plate states the token ONCE here, and the area re-resolves it on
+        every theme switch, next to its own surface.
+        """
+        self._fade_token = token
+        self._restate_fade_token()
+
+    def _restate_fade_token(self) -> None:
+        token = getattr(self, "_fade_token", None)
+        if not token:
+            return
+        try:
+            colour = ThemeManager.get_instance().try_get_color(token)
+        except Exception:
+            colour = None
+        if colour is not None:
+            self.set_edge_fade_colour(colour)
+
     def setWidget(self, widget):  # noqa: N802
         super().setWidget(widget)
         self._pin_content_transparent()
@@ -1358,5 +1461,6 @@ class SurfaceScrollArea(OverlayScrollArea):
         # would survive the widget and raise on the deleted C++ view.
         try:
             self.set_surface_token(self._surface_token)
+            self._restate_fade_token()
         except RuntimeError:
             pass

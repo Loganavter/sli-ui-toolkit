@@ -49,6 +49,27 @@ def _masked_field(qapp, *, selection):
     return field
 
 
+def _distinct_advances(masked_field) -> tuple[int, int]:
+    """The (bullet, model-text) advances the fixture needs, or a reasoned skip.
+
+    The whole file compares "measured on the bullets" against "measured on the
+    model text"; with one advance for both, the two candidates cannot be told
+    apart and the test would prove nothing. Measured Windows 11 / PySide6 6.8
+    (2026-12-11): ``'\\u2022' * 10`` and ``'M' * 10`` both advanced 120 px, so
+    the fixture's premise - not the widget - was unmet.
+    """
+    fm = masked_field.fontMetrics()
+    bullet_width = fm.horizontalAdvance("\u2022" * len(masked_field.text()))
+    text_width = fm.horizontalAdvance(masked_field.text())
+    if abs(bullet_width - text_width) <= 3:
+        pytest.skip(
+            f"this host's font gives the bullet and the model text the same "
+            f"advance ({bullet_width} px vs {text_width} px); a font whose bullet "
+            f"advance differs restores the check"
+        )
+    return bullet_width, text_width
+
+
 @pytest.fixture
 def selected_field(qapp):
     return _masked_field(qapp, selection=(0, 10))
@@ -61,10 +82,7 @@ def unselected_field(qapp):
 
 def test_password_selection_highlight_matches_the_painted_bullets(selected_field):
     masked_field = selected_field
-    fm = masked_field.fontMetrics()
-    bullet_width = fm.horizontalAdvance("\u2022" * len(masked_field.text()))
-    text_width = fm.horizontalAdvance(masked_field.text())
-    assert abs(bullet_width - text_width) > 3, "pick glyphs with a different advance"
+    bullet_width, text_width = _distinct_advances(masked_field)
 
     right = _right_edge_of_paint(masked_field, masked_field._paint_selection)
 
@@ -78,10 +96,8 @@ def test_password_selection_highlight_matches_the_painted_bullets(selected_field
 
 def test_password_caret_sits_on_the_painted_bullets(unselected_field):
     masked_field = unselected_field
-    fm = masked_field.fontMetrics()
     masked_field._cursor = len(masked_field.text())
-    bullet_width = fm.horizontalAdvance("\u2022" * len(masked_field.text()))
-    text_width = fm.horizontalAdvance(masked_field.text())
+    bullet_width, text_width = _distinct_advances(masked_field)
 
     right = _right_edge_of_paint(masked_field, masked_field._paint_caret)
 

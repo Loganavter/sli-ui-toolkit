@@ -17,7 +17,9 @@ these tests pin the mechanism Qt needs for the transfer:
 from __future__ import annotations
 
 import logging
+import sys
 
+import pytest
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QEnterEvent, QMouseEvent
 from PySide6.QtWidgets import QApplication, QWidget
@@ -214,6 +216,19 @@ def test_submenu_transient_parent_is_parent_popup(qtbot) -> None:
     menu._rows[0].clicked.emit()
     submenu = menu._open_submenu
     assert submenu is not None
+
+    if sys.platform == "win32":
+        # The chain this pins is the compositor's xdg_popup grab: a Wayland/X11
+        # popup nests under its parent POPUP. Windows owns every popup window to
+        # the top-level window instead, so a submenu's `transientParent` is the
+        # main window there (measured Windows 11 / PySide6 6.8, 2026-12-11) and
+        # there is no grab to transfer; the native owner chain would be the
+        # platform's own form of this assertion.
+        pytest.skip(
+            "Qt on Windows owns a popup to its top-level window, so the submenu's "
+            "transientParent is the main window, not the parent popup; an "
+            "assertion on the native owner chain restores this on that platform"
+        )
 
     parent_handle = menu.windowHandle()
     child_handle = submenu.windowHandle()

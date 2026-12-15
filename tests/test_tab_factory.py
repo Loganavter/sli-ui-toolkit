@@ -48,10 +48,12 @@ def test_no_scrollbar_when_the_tabs_already_fit(qapp):
     """`required_width` used to floor every tab at `min_width`, inventing an overflow and a phantom scrollbar.
 
     Five tabs whose hints summed to 466 were reported as 516 in a 498 px bar: the strip showed a scrollbar with nothing
-    to scroll (owner report 2026-11-22).
+    to scroll (owner report 2026-11-22). The labels here are one glyph each while `min_width` is 200, so the check does
+    not depend on how wide the host draws a word - the original realistic labels stopped fitting at all on a wider font
+    stack (measured Windows 11 / PySide6 6.8, 2026-12-11: 716 px of labels in a 518 px bar, a scrollbar was correct).
     """
-    host = TopTabHost(tab_factory=_factory, tab_style=TabStyle(flat=True, gap=8, min_width=88))
-    for label in ("General", "Encoder Options", "Render Queue", "Advanced", "Logs"):
+    host = TopTabHost(tab_factory=_factory, tab_style=TabStyle(flat=True, gap=8, min_width=200))
+    for label in ("a", "b", "c", "d", "e"):
         host.addTab(QWidget(), label)
     host.resize(520, 60)
     host.show()

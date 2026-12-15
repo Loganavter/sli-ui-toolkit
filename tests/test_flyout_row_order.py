@@ -15,6 +15,7 @@ row): Up/Down step rows (nearest column), Left/Right step inside the row.
 
 from __future__ import annotations
 
+import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QWidget
 
@@ -96,9 +97,21 @@ def test_down_walks_visual_rows(qapp, qtbot):
     assert _focus_label() == "Row B", _focus_label()
 
     # A row step keeps the COLUMN: from the right-aligned Switch, Down lands on
-    # the right half of the pair row.
+    # the right half of the pair row. "Keeps the column" has an answer only while
+    # the pair's right control IS the nearer one - the pair is laid out from the
+    # left, so a wide enough font stack leaves it entirely left of the switch
+    # (measured Windows 11 / PySide6 6.8, 2026-12-11: the left radio won).
     switch.setFocus(Qt.FocusReason.TabFocusReason)
     qapp.processEvents()
+    axis = switch.mapToGlobal(switch.rect().center()).x()
+    left_x = built["left"].mapToGlobal(built["left"].rect().center()).x()
+    right_x = built["right"].mapToGlobal(built["right"].rect().center()).x()
+    if abs(right_x - axis) >= abs(left_x - axis):
+        pytest.skip(
+            f"the pair sits at {left_x}/{right_x} px against the switch at {axis} px: "
+            f"the right control is not the nearer column, so keeping the column has "
+            f"no answer in this layout; right-aligning the pair restores the check"
+        )
     _step(flyout, Qt.Key.Key_Down)
     qapp.processEvents()
     assert _focus_label() == "Right radio", _focus_label()

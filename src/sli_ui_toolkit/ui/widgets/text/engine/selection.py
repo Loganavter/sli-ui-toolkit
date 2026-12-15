@@ -168,7 +168,7 @@ class SelectionState(Generic[Coord]):
         self._last_time = now
         return self.click_count
 
-    def caret(self) -> int | None:
+    def caret(self) -> Coord | None:
         """The caret offset - the moving end of the selection, set by every click."""
         return self.focus
 

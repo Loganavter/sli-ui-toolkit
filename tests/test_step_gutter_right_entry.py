@@ -36,6 +36,7 @@ from sli_ui_toolkit.ui.managers.navigation_sections import (
     NavSubTarget,
     ToolbarRowsSection,
 )
+from sli_ui_toolkit.ui.widgets.atomic._step_buttons import StepButton
 from sli_ui_toolkit.widgets import SpinBox, Stepper
 
 FIELD_W = 220
@@ -136,21 +137,18 @@ def test_right_from_the_field_lands_on_one_gutter_target(card):
     assert target.is_active() is True, "Right did not land on the gutter target"
     assert field.stepGutterFocused() is True
     assert QApplication.focusWidget() is field, "the gutter became a second focus stop"
-    for arrow in (field._up_button, field._down_button):
-        assert QApplication.focusWidget() is not arrow
+    assert field.findChildren(StepButton) == []
     # Keyboard entry is not the pointer-light state.
     assert field.stepFieldLit() is False
 
 
 def test_the_gutter_target_is_not_a_focus_stop(card):
     field = card.field
-    # The mixin still answers ONE row, and no child carries TabFocus.
+    # The mixin still answers ONE row; the arrows are ink, never child stops.
     assert field.nav_rows() == [[field]]
     stops = [child for child in field.findChildren(QWidget) if accepts_keyboard_focus(child)]
-    assert stops == [], f"the step arrows are still keyboard stops: {stops}"
-    for arrow in (field._up_button, field._down_button):
-        assert arrow.focusPolicy() == Qt.FocusPolicy.NoFocus
-        assert accepts_keyboard_focus(arrow) is False
+    assert stops == [], f"a step arrow is still a keyboard stop: {stops}"
+    assert field.findChildren(StepButton) == []
 
     # The target itself is not a QWidget, so no row scanner can ever find it.
     target = _target_in(card.section, field)
@@ -176,8 +174,13 @@ def test_up_and_down_inside_the_gutter_step(card):
     assert field.value() == before - card.step
     assert field.stepGutterFocused() is True
 
-    # The same `_step` the buttons call: a mouse press moves by the same amount.
-    QTest.mouseClick(field._up_button, Qt.MouseButton.LeftButton)
+    # The same `_step` the pointer path calls: a mouse press moves by the same amount.
+    QTest.mouseClick(
+        field,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        field._up_button_rect().center(),
+    )
     QApplication.processEvents()
     assert field.value() == before
     assert field.stepGutterFocused() is True, "a mouse step must not move the keyboard target"
@@ -286,12 +289,16 @@ def test_a_mouse_press_on_an_arrow_does_not_take_the_keyboard_target(card):
     QApplication.processEvents()
     before = field.value()
 
-    QTest.mouseClick(field._up_button, Qt.MouseButton.LeftButton)
+    QTest.mouseClick(
+        field,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        field._up_button_rect().center(),
+    )
     QApplication.processEvents()
 
     assert field.value() == before + card.step
     assert QApplication.focusWidget() is field, "the mouse press moved focus onto an arrow"
-    for arrow in (field._up_button, field._down_button):
-        assert QApplication.focusWidget() is not arrow
+    assert field.findChildren(StepButton) == []
     assert field.stepFieldLit() is True, "the pointer press must keep lighting the field"
     assert field.stepGutterFocused() is False, "the pointer light became a keyboard target"

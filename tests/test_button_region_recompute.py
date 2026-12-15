@@ -14,7 +14,7 @@ same.
 from __future__ import annotations
 
 import pytest
-from PySide6.QtCore import QSize
+from PySide6.QtCore import QPointF, QSize
 from PySide6.QtGui import QResizeEvent
 
 from sli_ui_toolkit.widgets import Button, ButtonRegion, HorizontalSplit
@@ -125,6 +125,38 @@ def test_a_region_change_still_recomputes_rects(qtbot):
     assert calls, "a rebuilt region list must not be masked by the geometry memo"
     after = _rects(button)
     assert after["left"][2] > before["left"][2]
+
+
+def test_a_hidden_resize_is_reflected_without_a_resize_event(qtbot):
+    """A pooled/hidden button resized through ``setGeometry`` gets no resizeEvent.
+
+    Measured 2026-12-13 on pooled queue rows: the memo token stayed at the
+    creation size after the window (and every bound row) resized, so
+    ``region_rect`` answered the pre-resize layout for every region -
+    title, properties, status, badge and menu alike. Reads must refresh
+    through the memo instead of trusting a non-empty snapshot.
+    """
+    button = Button(
+        regions=[
+            ButtonRegion(id="left", text="Left", group="row", weight=1.0),
+            ButtonRegion(id="right", text="Right", weight=1.0),
+        ],
+        split=HorizontalSplit(),
+        size=SIZE,
+    )
+    qtbot.addWidget(button)
+    assert not button.isVisible()
+
+    # Fixed-size by construction, so the size moves the way a layout moves it;
+    # still hidden, so still no resizeEvent.
+    button.setFixedSize(200, 60)
+    assert button.isVisible() is False
+    assert button.width() == 200
+
+    assert button.region_rect("right").x() == pytest.approx(100.0, abs=2.0)
+    assert button.region_rect("right").width() == pytest.approx(100.0, abs=2.0)
+    assert button._region_at(QPointF(150, 30)) == "right"
+    assert button._region_at(QPointF(50, 30)) == "left"
 
 
 @pytest.mark.parametrize(

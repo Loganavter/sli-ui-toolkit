@@ -73,8 +73,8 @@ commit `f471d71f` (its only `Qt.Popup` removed).
 
 ## MenuStrip — title-bar menu triggers
 
-`MenuStrip` is the row of File/Help-style triggers a title bar hosts. Each
-trigger is a toolkit `Button` (`variant="ghost"`); each dropdown is a
+`MenuStrip` is the row of File/Help-style triggers a title bar hosts. Triggers
+are painted regions of the strip (no per-menu child `Button`); each dropdown is a
 `ContextMenu` filled with the SAME `ContextMenuEntry` models documented above —
 actions, shortcuts, disabled/danger rows, separators, sections and submenus all
 work without a second menu model.

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, cast
 
-from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt
 from PySide6.QtGui import QBrush, QColor, QMouseEvent, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QApplication, QWidget
 
@@ -23,6 +23,7 @@ from sli_ui_toolkit.ui.widgets.composite.base_flyout import BaseFlyout
 from sli_ui_toolkit.ui.widgets.helpers import (
     calculate_centered_overlay_geometry,
     field_row_offset,
+    resolve_token,
 )
 from sli_ui_toolkit.ui.widgets.text.elide import elide_to_width
 from sli_ui_toolkit.ui.widgets.virtual_list import RowPool, visible_window
@@ -93,7 +94,8 @@ class _SlotBgLayer(Layer):
         p = ctx.painter
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QBrush(tm.get_color("list_item.background.hover")))
+        # Overrides live on the OWNER combo (the widget the host holds), not on pooled slots.
+        p.setBrush(QBrush(resolve_token(ctx.widget._overlay._owner, "list_item.background.hover")))
         # The wash IS the row's cell: no fixed vertical inset. The old
         # ``adjusted(0, 1, 0, -1)`` shrank only the highlight (2 px above, 3 px
         # below in the owner's build) while the row itself kept its full pitch,
@@ -143,6 +145,7 @@ class _CurrentIndexRingLayer(Layer):
         )
 
     def draw(self, ctx, tm: ThemeManager) -> None:
+        owner = ctx.widget._overlay._owner
         factor = UiScale.get_instance().factor()
         radius = max(0, ctx.corner_radius)
         design_radius = radius / factor if factor > 0 else radius
@@ -160,7 +163,7 @@ class _CurrentIndexRingLayer(Layer):
         path = QPainterPath()
         path.addRoundedRect(ring, design_radius, design_radius)
 
-        color = QColor(tm.get_color("accent"))
+        color = resolve_token(owner, "accent")
         color.setAlpha(220)
 
         p = ctx.painter
@@ -188,7 +191,7 @@ class _SlotContentLayer(Layer):
         padding = scaled_px(widget._text_padding)
         text_rect = rect.adjusted(padding, 0, -padding, 0)
         p = ctx.painter
-        p.setPen(QPen(tm.get_color("dialog.text")))
+        p.setPen(QPen(resolve_token(widget._overlay._owner, "dialog.text")))
         font = paint_font(widget)
         p.setFont(font)
         shown, _elided = elide_to_width(
@@ -287,6 +290,9 @@ class _DropdownOverlay(BaseFlyout):
         self.setMouseTracking(True)
         self.custom_v_scrollbar.valueChanged.connect(self._on_scrollbar_value_changed)
         self.custom_v_scrollbar.setVisible(False)
+        # A wheel over the list's bar must move one row per notch like the
+        # overlay's own wheelEvent, not QScrollBar's stock 3-step jump.
+        self.custom_v_scrollbar.installEventFilter(self)
         # True while the overlay is forwarding a scrollbar drag that started on
         # a press it received itself (i.e. the scrollbar got a synthesized
         # press instead of a real one and thus has no mouse grab of its own).
@@ -767,6 +773,12 @@ class _DropdownOverlay(BaseFlyout):
         if event.button() == Qt.MouseButton.LeftButton and self._forward_to_scrollbar(event):
             return
         super().mouseReleaseEvent(event)
+
+    def eventFilter(self, obj, event):
+        if obj is self.custom_v_scrollbar and event.type() == QEvent.Type.Wheel:
+            self.wheelEvent(event)
+            return bool(event.isAccepted())
+        return super().eventFilter(obj, event)
 
     def wheelEvent(self, event):
         max_offset = self._owner._max_scroll_offset()

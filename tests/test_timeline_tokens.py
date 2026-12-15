@@ -143,7 +143,7 @@ def test_no_hardcoded_theme_branches_in_paint_path():
     outside the central defaults table in theme.py; none at all in
     primitives.py / segments.py (transparent ``QColor(0, 0, 0, 0)`` and
     copies of live colors excepted)."""
-    theme_src = (WIDGET_DIR / "theme.py").read_text()
+    theme_src = (WIDGET_DIR / "theme.py").read_text(encoding="utf-8")
     code_lines = [
         line for line in theme_src.splitlines() if not line.lstrip().startswith("#")
     ]
@@ -159,7 +159,7 @@ def test_no_hardcoded_theme_branches_in_paint_path():
         for line in literals
     ), literals
     for name in ("primitives.py", "segments.py"):
-        src = (WIDGET_DIR / name).read_text()
+        src = (WIDGET_DIR / name).read_text(encoding="utf-8")
         assert "is_dark" not in src, name
         bad = [
             line.strip()

@@ -16,6 +16,7 @@ from PySide6.QtGui import QColor, QPainterPath, QPen
 from sli_ui_toolkit.core.debug_flags import any_flag
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.ui_scale import UiScale
+from sli_ui_toolkit.ui.widgets.helpers import resolve_token
 
 from ..context import DrawContext
 from ._base import Layer
@@ -102,7 +103,7 @@ class FocusLayer(Layer):
         path = QPainterPath()
         path.addRoundedRect(ring, design_radius, design_radius)
 
-        color = QColor(tm.get_color("accent"))
+        color = resolve_token(ctx.widget, "accent")
         color.setAlpha(220)
 
         painter = ctx.painter

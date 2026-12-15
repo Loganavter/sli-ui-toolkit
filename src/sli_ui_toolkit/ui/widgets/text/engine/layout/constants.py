@@ -7,6 +7,11 @@ SIDE_FIGURE_SPACING = 16.0
 SIDE_FIGURE_V_MARGIN = 4.0
 CAPTION_SPACING = 6.0
 LIST_INDENT = 8.0
+# Blockquote content indent (CommonMark ``>``), accumulating when nested.
+QUOTE_INDENT = 16.0
+# Thematic break: hairline with breathing room above (BLOCK_SPACING below).
+HR_MARGIN = 6.0
+HR_HEIGHT = 1.0
 CAPTION_FONT_PX = 13
 BODY_FONT_PX = 14
 # Heading scale (design px, scaled by UiScale) — monotonically decreasing

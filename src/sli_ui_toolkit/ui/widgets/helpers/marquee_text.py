@@ -167,7 +167,8 @@ def _blit_marquee_strip(
     origin_x = float(rect.x()) + offset
     y = float(rect.y())
     painter.save()
-    painter.setClipRect(QRectF(rect))
+    # Intersect, never replace: a caller clip (a clipped region's path) must survive into the blit.
+    painter.setClipRect(QRectF(rect), Qt.ClipOperation.IntersectClip)
     # Keep the float offset so slow speeds do not quantize into 1px jumps.
     painter.drawPixmap(QPointF(origin_x - cycle, y), strip)
     painter.drawPixmap(QPointF(origin_x, y), strip)
@@ -290,7 +291,8 @@ def _draw_marquee_text_direct(
     y = float(rect.y())
     h = float(rect.height())
     painter.save()
-    painter.setClipRect(QRectF(rect))
+    # Intersect, never replace: a caller clip (a clipped region's path) must survive into the copies.
+    painter.setClipRect(QRectF(rect), Qt.ClipOperation.IntersectClip)
     for copy_x in (x + offset, x + offset - cycle):
         painter.drawText(
             QRectF(copy_x, y, float(text_w + gap), h),

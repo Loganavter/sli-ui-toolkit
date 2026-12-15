@@ -296,7 +296,7 @@ constructor/builder API, and `defer_trigger` details:
 |------|-------------|
 | `ContextMenu` / `ContextMenuBuilder` / `ContextMenuAction` | Declarative right-click menus with a chainable builder. |
 | `popup_context_menu_for_anchor` / `show_context_menu` | Convenience popup helpers. |
-| `MenuStrip` / `MenuStripMenu` | Title-bar menu triggers over the same entries: each ghost `Button` opens its own `ContextMenu` below itself, one at a time, with a `ToolbarRowsSection` for host navigation. See [CONTEXT_MENU_API.md](CONTEXT_MENU_API.md#menustrip--title-bar-menu-triggers). |
+| `MenuStrip` / `MenuStripMenu` | Title-bar menu triggers over the same entries: triggers are painted regions of the bar (no per-menu child `Button`) and each opens its own `ContextMenu` below itself, one at a time, with a `ToolbarRowsSection` for host navigation. See [CONTEXT_MENU_API.md](CONTEXT_MENU_API.md#menustrip--title-bar-menu-triggers). |
 
 ### Labels
 
@@ -305,7 +305,7 @@ One painted text widget (`Text`), typography options, and built-in presets:
 
 | Widget | Description |
 |--------|-------------|
-| `Text` / `TextConfig` | The display widget: `mode="plain"` (static text), `mode="document"` (markdown engine, or an HTML body via `set_html` — the QLabel-equivalent rich path with caret + selection), `mode="code"` (editable buffer). See [LABELS_API.md](LABELS_API.md#text-plain-mode). `canvas()` returns the hosted painted surface in engine modes (`None` in plain mode) for host-owned chrome: line-number map, fold rows, `line_at`, event filters. |
+| `Text` / `TextConfig` | The display widget: `mode="plain"` (static text), `mode="document"` (markdown engine, or an HTML subset via `set_html` — paragraphs and rich headings with inline spans, blockquote, hr, figure/figcaption and sized img via `resolve_asset`, lists with nested ul/ol, tables with caption/thead/tbody/tfoot/align/colspan, pre, inline bold/italic/underline/strike/sub/sup/mark/code/links/colour plus inline CSS and simple `<style>` class/element/id rules; rowspan merging, full CSS/layout, dl/dt/dd semantics, interactive details and inline images are not modelled — not a full HTML/CSS/QLabel engine), `mode="code"` (editable buffer). See [LABELS_API.md](LABELS_API.md#text-plain-mode). `canvas()` returns the hosted painted surface in engine modes (`None` in plain mode) for host-owned chrome: line-number map, fold rows, `line_at`, event filters. |
 | `TextScrollArea` | Scroll host for one painted `Text` (the composition `TextView` used to be): toolkit scrollbar, transparent viewport, rounded border overlay, `set_panel_fill(color|None)`, and `canvas()`/`editor()` for the hosted surface. Import: `sli_ui_toolkit.widgets` (also reachable at `sli_ui_toolkit.ui.widgets.composite`). |
 | `LabelVariantSpec` | Preset entry for the variant registry. `register_label_variant` / `get_label_variant` are the names exported from `sli_ui_toolkit` and `sli_ui_toolkit.widgets` (`src/sli_ui_toolkit/__init__.py:31,37,41`); `register_text_variant` / `get_text_variant` live in `sli_ui_toolkit.ui.widgets.text` (`src/sli_ui_toolkit/ui/widgets/text/__init__.py:13,27`). |
 | `DropZoneLabel` | Drag-and-drop zone visuals with file accept logic (internally a `Label`, kept for that subclass). |
@@ -332,7 +332,7 @@ setters for every widget below: **[INPUTS_API.md](INPUTS_API.md)**.
 | `Switch` | Custom-painted toggle switch. |
 | `ComboBox` / `ScrollableComboBox` | Custom-painted combo box family. |
 | `TimeLineEdit` | Compact toolkit-painted `HH:mm` input. |
-| `MinimalistScrollBar` / `OverlayScrollArea` | Thin/overlay-style scrollbars. |
+| `MinimalistScrollBar` / `OverlayScrollArea` | Thin/overlay-style scrollbars; `OverlayScrollArea` builds its opt-in `_EdgeFade` child only on the first real overflow. |
 | `SurfaceScrollArea` | Scroll area painting its surface from a theme token (`surface.background` default, `src/sli_ui_toolkit/ui/widgets/atomic/minimalist_scrollbar.py:1256`) — token fill or transparent mode; `content_inset` reproduces a stock `QScrollArea` frame. |
 | `SurfacePanel` | Container that paints a token background (`background_token`, optional `radius` and `border_token`) — the toolkit answer to a page's `QWidget{background-color}` rule, with no stylesheet involved. |
 | `LoadingSpinner` | Animated conical-gradient loading spinner. |
@@ -365,21 +365,21 @@ tabs. Full constructor options and behavior: **[TABS_API.md](TABS_API.md)**.
 
 | Widget | Description |
 |--------|-------------|
-| `TopTabBar` / `TopTabHost` | Horizontal content-section tabs for dialogs (export settings, wizards). Not for closable workspace documents. |
-| `AdaptiveTabStrip` | Compact workspace-style tabs with a trailing add button, adaptive close buttons and opt-in drag reordering. |
+| `TopTabBar` / `TopTabHost` | Horizontal content-section tabs for dialogs (export settings, wizards). Not for closable workspace documents. `set_tab_change_guard(fn)` installs a veto consulted before a user-gesture switch (`fn(index) -> bool`); programmatic `setCurrentIndex` bypasses it. `painted_tabs=True` paints all tabs in the bar (no per-tab child `Button`; bar-owned hit-testing/focus/veto), while the default/`tab_factory` path retains child-button compatibility. `TopTabHost` resizes/settles only the current page and fits a deferred page synchronously when it becomes current. |
+| `AdaptiveTabStrip` | Compact workspace-style tabs with a trailing add button, painted close glyphs/hit regions (no per-tab close slot/Button QWidget children), adaptive close buttons and opt-in drag reordering; host-installed real close widgets via `setTabButton` remain supported. |
 
 ### Rows
 
 | Widget | Description |
 |--------|-------------|
-| `ControlRow` | One labelled control: `ControlRow(control, label=..., hint=..., units=..., label_variant="group-title", orientation="vertical")` puts a title above (default `vertical`) or left of (`horizontal`, fixed label column re-read through `UiScale`) any toolkit widget, with an optional `caption` hint below and a units suffix after the control. `set_control` swaps the hosted widget and releases the previous one (reparented to `None`, never deleted); `set_label`/`set_hint`/`set_units` toggle each part. No QSS: title, hint and suffix are `Text`. Import: `sli_ui_toolkit.widgets`. |
+| `ControlRow` | One labelled control: `ControlRow(control, label=..., hint=..., units=..., label_variant="group-title", orientation="vertical")` puts a title above (default `vertical`) or left of (`horizontal`, fixed label column re-read through `UiScale`) any toolkit widget, with an optional `caption` hint below and a units suffix after the control. `set_control` swaps the hosted widget and releases the previous one (reparented to `None`, never deleted); `set_label`/`set_hint`/`set_units` toggle each part. No QSS: title, hint and suffix are owner-painted text (no child `Text` by default); `ensure_text_widget(part)` materialises a real `Text` for hosts that need one. Import: `sli_ui_toolkit.widgets`. |
 
 ### Flyouts & Panels
 
 | Widget | Description |
 |--------|-------------|
 | `BaseFlyout` | Base class for anchored flyout widgets. |
-| `SimpleOptionsFlyout` | Flyout displaying a list of clickable text options. |
+| `SimpleOptionsFlyout` | Flyout displaying a list of clickable text options; default option rows paint their label in the `_SimpleRow` button (no child `Text` widget), while `set_rows` arbitrary widgets remain supported. |
 | `IconActionFlyout` / `IconAction` | Customizable horizontal flyout for icon action buttons. |
 | `IndexedToggleFlyout` | Flyout with numbered toggle slots (show/hide per instance). |
 | `ListPanel` | Generic scrollable multi-select list panel (marquee selection, drag&drop indicators); rows via a host row factory. Import: `sli_ui_toolkit.widgets`. |
@@ -456,7 +456,7 @@ full dataclass fields and runtime setters: **[CHARTS_API.md](CHARTS_API.md)**.
 | Widget | Description |
 |--------|-------------|
 | `SunburstChartWidget` / `SunburstSegmentData` / `SunburstSegmentItem` | Sunburst/donut chart (`QGraphicsView`-based). |
-| `CalendarWidget` / `CalendarDayButton` / `CalendarViewModel` | Three-level calendar (days/months/years). |
+| `CalendarWidget` / `CalendarDayButton` / `CalendarViewModel` | Three-level calendar (days/months/years) painted as one hit-tested surface (no child day/month/year widgets); `CalendarDayButton` remains exported as a compatibility leaf. |
 | `TimelineWidget` / `TimelineCallbacks` | Keyframe timeline with thumbnail strip, grouped tracks, zoom/scroll, range selection. Feed via `set_data()` (snapshots or `source: TimelineDataSource`); zoom via `set_zoom`/`set_pps`, frames via `get_visible_thumbnail_frame_indices`; signals `zoomChanged`/`viewportChanged`/`viewportChangedState`/`playPauseRequested` (bare Space; host connects it to its playback toggle); callbacks include `lane_value_color`. Full reference: [CHARTS_API.md](CHARTS_API.md). |
 | `TimelineDataSource` | Typed `set_data(source=...)` shape (`snapshots`/`fps`/`duration`/`timeline_model`). Import: `sli_ui_toolkit.ui.widgets.composite.timeline_widget.models`. |
 | `StripBand` | Opt-in `QRhiWidget` band over the timeline's strip row — host-rendered tiles (`set_renderer(render, release)`) with toolkit-owned placement (`place`/`band_rect`) and synchronous view (`set_view`/`view`); wired by `TimelineWidget.enable_strip_band()` / `disable_strip_band()` / `sync_strip_band()`. |
@@ -520,7 +520,7 @@ is named.
 | `draw_bottom_underline(painter, ...)` | Draw a themed bottom underline on a widget. Prefer widget-level underline APIs for `Button`, `CustomLineEdit`, and `ComboBox`. `token_prefix="input"` names the caller's own family (`{token_prefix}.underline`) instead of the button colour. |
 | `draw_rounded_shadow(painter, ...)` | Draw a rounded drop shadow behind a rect. |
 | `paint_focus_ring(widget, painter, theme_manager=None, *, corner_radius=None)` | Draw the one keyboard-focus ring for hand-painted atomic widgets (same accent/alpha/thickness as the button `FocusLayer`); returns whether it drew. Gate it on `widget._keyboard_focus and widget.hasFocus()`. |
-| `TokenOverrideMixin` | Per-instance colour overrides for a widget that paints from tokens: `set_token_overrides(mapping)`, `token_overrides()`, `clear_token_overrides(name=None)`. Values are `QColor` or a colour literal — never a palette key. Repaint-only: it never touches `ThemeManager` palettes. Adopted by `Button` (its `background_color` writes `Button.BACKGROUND_TOKEN`), `CustomLineEdit`, `CheckBox`, `Switch` and `Slider`. |
+| `TokenOverrideMixin` | Per-instance colour overrides for a widget that paints from tokens: `set_token_overrides(mapping)`, `token_overrides()`, `clear_token_overrides(name=None)`. Values are `QColor` or a colour literal — never a palette key. Repaint-only: it never touches `ThemeManager` palettes. Adopted by `Button` (its `background_color` writes `Button.BACKGROUND_TOKEN`; badge/divider/focus/underline/text layers resolve per instance) and therefore `ComboBox`/`ScrollableComboBox` field layers, `RadioButton`, `CustomLineEdit` (and `SpinBox`/`TimeLineEdit` through it), `CheckBox`, `Switch`, `Slider` and `ProgressBar`. Adopting painters MUST resolve through `resolve_token` — the `painter-token-resolve` gate fails a direct palette read there. |
 | `ContextMenuMixin` | Opt-in themed right-click menu for any toolkit `QWidget` (`class MyWidget(ContextMenuMixin, QWidget)`): implement `build_context_menu() -> (entries, on_triggered)` and the mixin owns the event, the `ContextMenu` popup at `globalPos()`, the fail-open guard and "a second right-click dismisses the first". An empty entry tuple falls through to Qt's default. First consumer: `ConsoleView` (Copy / Select all / Clear). |
 | `resolve_token(widget, key)` | The painters' one lookup: instance override → `ThemeManager.try_get_color(key)` → `NEUTRAL_TOKEN_FALLBACK`. A key defined by neither logs once per key instead of painting a silent black (`src/sli_ui_toolkit/ui/widgets/helpers/token_overrides.py:152-178`). |
 | `NEUTRAL_TOKEN_FALLBACK` | The mid-grey (`#808080`) `resolve_token` returns for a key neither the widget nor the palette defines (`src/sli_ui_toolkit/ui/widgets/helpers/token_overrides.py:49`). |
@@ -661,7 +661,7 @@ surface uses `flyout.background` / `flyout.border`; rows use
 
 | Name | Description |
 |------|-------------|
-| `python -m sli_ui_toolkit.gates <paths...>` | Plain-AST checker for the toolkit's host-facing UI conventions (`toolkit-qss`, `raw-chrome-px`, `double-scaled-px`, `qcolor-at-import`, `empty-stylesheet`, `silent-swallow`, `token-ownership` + `-dynamic` / `-unresolved`); importable as `check_source` / `check_paths`, with `--json`, `--rule NAME` and a per-file `--baseline` ratchet — see [GATES.md](GATES.md). |
+| `python -m sli_ui_toolkit.gates <paths...>` | Plain-AST checker for the toolkit's host-facing UI conventions (`toolkit-qss`, `raw-chrome-px`, `double-scaled-px`, `qcolor-at-import`, `empty-stylesheet`, `silent-swallow`, `token-ownership` + `-dynamic` / `-unresolved`, `painter-token-resolve`); importable as `check_source` / `check_paths`, with `--json`, `--rule NAME` and a per-file `--baseline` ratchet — see [GATES.md](GATES.md). |
 
 ---
 
@@ -682,7 +682,7 @@ manager adapters:
 - Console/text lists: `ConsoleLine`, `RichTextView`, `TextListWidget`
 - Tabs/composite: `TabStyle`, `TopTabItem`, `CloseButtonPolicy`, `ListRowSpec`
 - Calendar data: `CalendarDayInfo`, `CalendarMonthInfo`, `CalendarYearInfo`
-- Decks: `DeckTile`, `TileDeck`
+- Decks: `DeckTile`, `TileDeck` — `DeckTile` creates close/add/scroll/panel chrome lazily and exposes `set_face_image(pixmap|None)` / `set_header_image(pixmap|None)` for owner-painted static slots (`set_face_picture(QWidget|None)` / `set_header_picture(QWidget|None)` remain for hosted/animated previews)
 - Managers: `NavigationSection`, `IconListNavSection`, `GroupShowPolicy`, `bind_flyout`
 
 ---

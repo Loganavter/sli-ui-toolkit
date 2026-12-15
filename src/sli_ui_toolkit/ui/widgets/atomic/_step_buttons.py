@@ -21,35 +21,56 @@ Two gutters exist, and a host picks one with ``STEP_LAYOUT``: ``"horizontal"``
 ``QSpinBox`` has). The paint, the repeat timers and the pressed overlay are the
 same code in both.
 
-One control, one stop. The arrows are pointer-only (``NoFocus``): no row scanner
-can land on them, and ``nav_rows()`` answers one row, so Up/Down from the field
-leave the whole control instead of walking into ▲ then ▼ (either layout — a
-vertical pair used to read as a vertical composition). The gutter is still a
-keyboard target inside that one stop: ``nav_sub_targets()`` names it, Right from
-the field enters it, Up/Down there step the value, Left returns to the field,
-and the buttons never become focus stops. The gutter is also where the field's
+The arrows are NOT child widgets. Since 2026-12-15 the mixin paints the glyphs,
+the hover/pressed overlay, the press ripple and the gutter decoration directly
+in the host's paint path (``_paint_step_gutter``) using the toolkit's painter /
+``resolve_token`` / ``scaled_px`` helpers, and routes pointer press / move /
+release through the host using the same ``_button_area_rect`` /
+``_up_button_rect`` / ``_down_button_rect`` geometry. No ``StepButton`` is
+instantiated by a default host — the affordance is ink on the field, not a
+stack of little QWidget stops — while the public ``StepButton`` export stays
+for hosts that build a standalone arrow button.
+
+One control, one stop. The arrows are pointer-only: no row scanner can land on
+them (there is no child widget to land on), and ``nav_rows()`` answers one row,
+so Up/Down from the field leave the whole control instead of walking into ▲
+then ▼ (either layout — a vertical pair used to read as a vertical
+composition). The gutter is still a keyboard target inside that one stop:
+``nav_sub_targets()`` names it, Right from the field enters it, Up/Down there
+step the value, Left returns to the field. The gutter is also where the field's
 bottom underline ends (``_underline_trim_right``), and a step press lights the
 field's own active look (``stepFieldLit``) without claiming keyboard focus.
 
 The host keeps ownership of its own text/validation; this module only owns the
-buttons, their layout, the repeat behaviour, the gutter paint and those three
+gutter geometry, the repeat behaviour, the gutter paint and those three
 contract answers.
 """
 
+# token-family: input — this mixin paints the step gutter of the toolkit's input
+# widgets (SpinBox / DoubleSpinBox / TimeLineEdit / Stepper), so the input
+# family's border token is its own; only the text-colour read is a borrow.
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QEvent, QRect, QTimer, Qt
-from PySide6.QtGui import QColor, QFont, QPainter, QPen
+from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QTimer, Qt
+from PySide6.QtGui import QColor, QFont, QPainter, QPen, QRadialGradient
 from PySide6.QtWidgets import QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
+from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from sli_ui_toolkit.ui.widgets.buttons import Button
 from sli_ui_toolkit.ui.widgets.buttons.context import DrawContext
-from sli_ui_toolkit.ui.widgets.buttons.layers import ContentLayer, RippleLayer
 from sli_ui_toolkit.ui.widgets.buttons.layers._base import Layer
+from sli_ui_toolkit.ui.widgets.buttons.layers.ripple import (
+    RippleEffect,
+    wave_alpha,
+    wave_edge_band,
+    wave_edge_step,
+    wave_geometry,
+)
 from sli_ui_toolkit.ui.widgets.buttons.state import ButtonState
+from sli_ui_toolkit.ui.widgets.helpers import resolve_token
 
 
 class StepButtonOverlayLayer(Layer):
@@ -57,7 +78,7 @@ class StepButtonOverlayLayer(Layer):
         return ButtonState.HOVERED in ctx.states or ButtonState.PRESSED in ctx.states
 
     def draw(self, ctx: DrawContext, tm: ThemeManager) -> None:
-        color = QColor(tm.get_color("accent"))
+        color = resolve_token(ctx.widget, "accent")
         color.setAlpha(36 if ButtonState.PRESSED in ctx.states else 22)
         rect = ctx.rect.adjusted(0.0, 0.0, 0.0, -2.0)
         ctx.painter.setPen(Qt.PenStyle.NoPen)
@@ -66,7 +87,12 @@ class StepButtonOverlayLayer(Layer):
 
 
 class StepButton(Button):
-    """A step arrow: it must never forward its press to the host line edit."""
+    """A standalone step arrow that must never forward its press to a text field.
+
+    Kept as a public export for hosts that build their own arrow button. The
+    toolkit's ``SpinBox`` / ``DoubleSpinBox`` / ``Stepper`` / ``TimeLineEdit``
+    no longer create it — their gutter is painted by ``StepButtonsMixin``.
+    """
 
     def mousePressEvent(self, event):
         super().mousePressEvent(event)
@@ -86,8 +112,8 @@ if TYPE_CHECKING:
 
     # The mixin is only ever combined with a ``QWidget`` subclass (TimeLineEdit,
     # StepButtons hosts), so the type checker must see that base: without it every
-    # ``self.height()`` / ``QTimer(self)`` / ``parent=self`` reads as a misuse of a
-    # bare object. At runtime the base stays ``object`` so the MRO of a host is
+    # ``self.height()`` / ``QTimer(self)`` / ``setFocus(...)`` reads as a misuse of
+    # a bare object. At runtime the base stays ``object`` so the MRO of a host is
     # unchanged (``class Host(StepButtonsMixin, CustomLineEdit)``).
     class _StepMixinBase(QWidget):
         #: Host-provided: re-derive the text margins after the gutter moves.
@@ -125,10 +151,11 @@ class StepButtonsMixin(_StepMixinBase):
     def _step_button_enabled(self, delta: int) -> bool:
         """Whether an arrow may still move the value (a numeric host overrides).
 
-        The gutter is drawn and the arrows are widgets even when a bound makes
-        them inert; a host that keeps its value bounded answers per direction,
-        so the field itself says "no more" instead of silently swallowing
-        presses (the shape ``QAbstractSpinBox`` gives with its own arrows).
+        The gutter is drawn and the arrow is inked even when a bound makes it
+        inert; a host that keeps its value bounded answers per direction, so
+        the field itself says "no more" instead of silently swallowing presses
+        (the shape ``QAbstractSpinBox`` gives with its own arrows). The paint
+        dims that arrow and the pointer handler refuses to start a hold.
         """
         return True
 
@@ -137,11 +164,12 @@ class StepButtonsMixin(_StepMixinBase):
     def nav_rows(self) -> list[list[QWidget]]:
         """The step gutter belongs to the FIELD's single keyboard stop.
 
-        ▲/▼ are pointer-only (``NoFocus``): not in the tab chain and never a
-        landing target for a row scanner, so the control answers navigation as
-        ONE row. Without this a ``"vertical"`` gutter was two rows of its own —
-        ▲ above ▼ — and Up/Down from the field walked INTO the arrows instead
-        of leaving the control (owner decision 2026-12-04).
+        ▲/▼ are pointer-only (there is no child widget at all): not in the tab
+        chain and never a landing target for a row scanner, so the control
+        answers navigation as ONE row. Without this a ``"vertical"`` gutter was
+        two rows of its own — ▲ above ▼ — and Up/Down from the field walked
+        INTO the arrows instead of leaving the control. Measured 2026-12-04 on
+        a deck card whose vertical step pair was read as a composition.
 
         The gutter is reachable as the one sub-target ``nav_sub_targets()``
         declares (Right enters, Left returns, Up/Down step), so it does not
@@ -158,8 +186,8 @@ class StepButtonsMixin(_StepMixinBase):
         enter. The target is not a QWidget, so no row scanner can land on it and
         the field stays the one Tab stop; ``AutoNavigationSection`` inserts it
         next to the field in the field's row. Qt focus never moves — the arrows
-        keep ``NoFocus`` — and ``nav_sub_target_handles_key`` answers Up/Down
-        while the target is active.
+        are ink, not focusable widgets — and ``nav_sub_target_handles_key``
+        answers Up/Down while the target is active.
         """
         if not getattr(self, "_show_step_buttons", False):
             return []
@@ -195,7 +223,7 @@ class StepButtonsMixin(_StepMixinBase):
 
         The region has no focus widget of its own, so the section asks the
         owner before trial-dispatching the key. Up/Down step by the same
-        ``_step`` the buttons call (a held key repeats through Qt's key
+        ``_step`` the pointer handler calls (a held key repeats through Qt's key
         auto-repeat); Left returns to the field; Right stays on the gutter's
         edge. Anything else falls through to the field's own answers
         (PageUp/PageDown, Home/End).
@@ -234,14 +262,21 @@ class StepButtonsMixin(_StepMixinBase):
         self.update()
 
     def _underline_trim_right(self) -> int:
-        """The field's line stops where the gutter starts — one width, both layouts.
+        """The field's line stops short of the gutter — derived from the buttons' own rects, plus a small gap.
 
-        ``_step_gutter_width()`` is the same number the text margins and the
-        button rects use, so ``"vertical"`` (one narrow column) and
-        ``"horizontal"`` (two square buttons) both trim exactly to the gutter's
-        left edge, and a disabled field's dimmer line trims the same way.
+        The trim is measured from ``_button_area_rect().left()`` rather than
+        restating ``_step_gutter_width()``: whatever width the buttons are
+        actually laid out at (a host's ``step_button_width``, a future scale
+        rule), the line ends at that same edge - flush against the divider,
+        neither under the arrows nor short of them. A disabled field's
+        dimmer line trims the same way; no gutter, no trim.
         """
-        return self._step_gutter_width()
+        if self._step_gutter_width() <= 0:
+            return 0
+        try:
+            return max(0, self.width() - int(self._button_area_rect().left()))
+        except Exception:  # pragma: no cover - a host whose rects need a laid-out widget
+            return self._step_gutter_width()
 
     def _underline_active(self) -> bool:
         """Active = keyboard focus OR a step press lighting the field.
@@ -280,6 +315,8 @@ class StepButtonsMixin(_StepMixinBase):
         #: Lazily built ``NavSubTarget`` naming the gutter as one region.
         self._step_gutter_target = None
         self._step_repeat_delta = 0
+        #: Arrow (−1 down, +1 up, 0 none) under the pointer — hover overlay.
+        self._step_hover_delta = 0
         self._repeat_start_timer = QTimer(self)
         self._repeat_start_timer.setSingleShot(True)
         self._repeat_start_timer.setInterval(self.REPEAT_START_DELAY_MS)
@@ -287,8 +324,13 @@ class StepButtonsMixin(_StepMixinBase):
         self._repeat_timer = QTimer(self)
         self._repeat_timer.setInterval(self.REPEAT_INTERVAL_MS)
         self._repeat_timer.timeout.connect(self._repeat_step)
-        self._up_button = self._create_step_button("▲", 1)
-        self._down_button = self._create_step_button("▼", -1)
+        #: Material-style press wave, painted into the arrow's own rect. Owned
+        #: by the host so the gutter needs no child widget to animate.
+        self._step_ripple = RippleEffect(self)
+        # Hover (button up) drives the arrow overlay, so the host must see moves
+        # without a pressed button — the same tracking ``SpinBox`` already uses
+        # for its I-beam/arrow cursor split.
+        self.setMouseTracking(True)
         self._sync_text_margins()
         self._sync_step_buttons()
 
@@ -298,6 +340,9 @@ class StepButtonsMixin(_StepMixinBase):
             self.unsetCursor()
             self._stop_repeat()
             self._clear_step_gutter()
+            self._step_hover_delta = 0
+            if getattr(self, "_step_ripple", None) is not None:
+                self._step_ripple.cancel()
         self._set_step_lit(False)
         self._sync_text_margins()
         self._sync_step_buttons()
@@ -356,21 +401,13 @@ class StepButtonsMixin(_StepMixinBase):
         return QRect(left, 1, max(1, self.width() - left - 1), max(1, self.height() - 2))
 
     def _sync_step_buttons(self) -> None:
-        if getattr(self, "_up_button", None) is None:
-            # A host can reach this through setValue()/setEnabled() before its
-            # own gutter exists; the buttons are created right after.
-            return
-        visible = self._show_step_buttons
-        for button, delta in ((self._up_button, 1), (self._down_button, -1)):
-            button.setVisible(visible)
-            button.setEnabled(self.isEnabled() and visible and self._step_button_enabled(delta))
-        if visible:
-            up_rect = self._up_button_rect()
-            down_rect = self._down_button_rect()
-            self._up_button.setFixedSize(up_rect.size())
-            self._down_button.setFixedSize(down_rect.size())
-            self._up_button.setGeometry(up_rect)
-            self._down_button.setGeometry(down_rect)
+        """Repaint after an enabled/bound change.
+
+        With no child widgets there is nothing to size or move: the paint path
+        reads geometry, hover, press and bound state live. A value/range/font
+        change only needs the one repaint that reflects a possibly dimmed arrow.
+        """
+        self.update()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -381,26 +418,28 @@ class StepButtonsMixin(_StepMixinBase):
         if not enabled:
             # A disabled field cannot be "active": a lit underline would read as
             # focus on a control that refuses input. It cannot hold the gutter
-            # target either.
+            # target or a hover/press state either.
             self._set_step_lit(False)
             self._clear_step_gutter()
-        if getattr(self, "_up_button", None) is not None:
-            self._sync_step_buttons()
+            self._step_hover_delta = 0
+            self._stop_repeat()
+            if getattr(self, "_step_ripple", None) is not None:
+                self._step_ripple.cancel()
+        self._sync_step_buttons()
 
     # -- painting -----------------------------------------------------------
 
     def _paint_step_gutter(self, painter: QPainter) -> None:
         if not self._show_step_buttons:
             return
-        theme_manager = getattr(self, "theme_manager", None) or ThemeManager.get_instance()
         button_area = self._button_area_rect()
-        bg = QColor(theme_manager.get_color("accent"))
+        bg = resolve_token(self, "accent")
         bg.setAlpha(22 if self.isEnabled() else 10)
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(bg)
         painter.drawRect(button_area)
 
-        divider = QColor(theme_manager.get_color("input.border.thin"))
+        divider = resolve_token(self, "input.border.thin")
         divider.setAlpha(max(32, int(divider.alpha() * 0.75)))
         painter.setPen(QPen(divider, 0.66))
         painter.drawLine(button_area.left(), 4, button_area.left(), self.height() - 5)
@@ -417,34 +456,79 @@ class StepButtonsMixin(_StepMixinBase):
                 self.height() - 5,
             )
 
-    # -- buttons / repeat ---------------------------------------------------
+        # The arrows are painted last, on top of the wash and dividers — the
+        # same order the child Button widgets used to be drawn in.
+        self._paint_step_arrow(painter, self._up_button_rect(), 1)
+        self._paint_step_arrow(painter, self._down_button_rect(), -1)
 
-    def _create_step_button(self, text: str, delta: int) -> Button:
-        button = StepButton(
-            text=text,
-            variant="ghost",
-            size=(self.STEP_BUTTON_WIDTH, self.height() or 32),
-            corner_radius=0,
-            layers=[StepButtonOverlayLayer(), RippleLayer(), ContentLayer()],
-            parent=self,
+    def _paint_step_arrow(self, painter: QPainter, rect: QRect, delta: int) -> None:
+        """One ▲/▼: overlay, press ripple and glyph, all in the host's paint path."""
+        enabled = self.isEnabled() and self._step_button_enabled(delta)
+        pressed = self._step_repeat_delta == delta
+        hovered = self._step_hover_delta == delta
+
+        # ``StepButtonOverlayLayer``'s accent wash: 36 pressed / 22 hovered,
+        # inset two pixels at the bottom exactly as the layer drew it.
+        if hovered or pressed:
+            overlay = resolve_token(self, "accent")
+            overlay.setAlpha(36 if pressed else 22)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(overlay)
+            painter.drawRect(rect.adjusted(0, 0, 0, -2))
+
+        self._paint_step_ripple(painter, rect, delta)
+
+        color = QColor(resolve_token(self, "dialog.text"))
+        if not enabled:
+            color.setAlpha(max(40, int(color.alpha() * 0.4)))
+        painter.setPen(color)
+        font = QFont(self.font())
+        font.setPixelSize(max(1, int(self.STEP_ARROW_SIZE)))
+        painter.setFont(font)
+        painter.drawText(
+            rect,
+            Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter,
+            "▲" if delta == 1 else "▼",
         )
-        button.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-        button.setAutoFillBackground(False)
-        # Pointer-only child, the same rule the toolkit's tab close buttons and
-        # sidebar row buttons follow: the affordance inside a control is not a
-        # keyboard stop of its own. This is what makes the gutter disappear from
-        # every row scanner (``accepts_keyboard_focus`` needs ``TabFocus``), so
-        # Up/Down from the field leave the whole control and ▲/▼ never become
-        # two stops (see ``nav_rows``).
-        button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        font = QFont(button.font())
-        font.setPixelSize(self.STEP_ARROW_SIZE)
-        button.setFont(font)
-        button.setCursor(Qt.CursorShape.ArrowCursor)
-        button.pressed.connect(lambda d=delta: self._start_step_hold(d))
-        button.released.connect(self._stop_repeat)
-        button.installEventFilter(self)
-        return button
+
+    def _paint_step_ripple(self, painter: QPainter, rect: QRect, delta: int) -> None:
+        """Overlay-mode Material wave clipped to the pressed arrow's rect."""
+        effect = getattr(self, "_step_ripple", None)
+        if effect is None:
+            return
+        center = effect.center
+        if center is None or self._step_repeat_delta != delta:
+            return
+        rect_f = QRectF(rect)
+        pad_px = float(scaled_px(10.0))
+        wave_center, radius = wave_geometry(center, rect_f, effect.progress(), pad_px=pad_px)
+        if radius <= 0:
+            return
+        band = wave_edge_band(
+            radius, wave_edge_step(center, rect_f, effect.expand_ms(), pad_px=pad_px)
+        )
+        theme = getattr(self, "theme_manager", None) or ThemeManager.get_instance()
+        dark = theme.is_dark()
+        peak = 41 if dark else 31
+        alpha = int(round(peak * wave_alpha(effect.elapsed_ms(), effect.expand_ms())))
+        if alpha <= 0:
+            return
+        color = QColor(255, 255, 255, alpha) if dark else QColor(0, 0, 0, alpha)
+        gradient = QRadialGradient(wave_center, max(0.01, float(radius)))
+        gradient.setColorAt(0.0, color)
+        solid = 1.0 - max(0.0, min(1.0, band / max(radius, 0.01)))
+        gradient.setColorAt(solid, color)
+        edge = QColor(color)
+        edge.setAlpha(0)
+        gradient.setColorAt(1.0, edge)
+        painter.save()
+        painter.setClipRect(rect)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(gradient)
+        painter.drawEllipse(wave_center, radius, radius)
+        painter.restore()
+
+    # -- buttons / repeat ---------------------------------------------------
 
     def _start_step_hold(self, delta: int) -> None:
         # Ask BEFORE the step: at the last reachable value the press itself
@@ -456,6 +540,7 @@ class StepButtonsMixin(_StepMixinBase):
             self._set_step_lit(True)
         self._step_repeat_delta = delta
         self._repeat_start_timer.start()
+        self.update()
 
     def _start_repeat_timer(self) -> None:
         if self._step_repeat_delta:
@@ -466,28 +551,84 @@ class StepButtonsMixin(_StepMixinBase):
             self._step(self._step_repeat_delta)
 
     def _stop_repeat(self) -> None:
+        if self._step_repeat_delta:
+            self.update()
         self._step_repeat_delta = 0
         self._repeat_start_timer.stop()
         self._repeat_timer.stop()
 
     # -- events -------------------------------------------------------------
 
+    def _step_delta_at(self, point: QPoint) -> int:
+        """Which arrow (+1 up, −1 down) a widget-local point lands on, or 0.
+
+        Checked down-first so the one-pixel overlap of the horizontal gauge
+        belongs to ▼ — the z-order the two child buttons used to have.
+        """
+        if not self._show_step_buttons:
+            return 0
+        if self._down_button_rect().contains(point):
+            return -1
+        if self._up_button_rect().contains(point):
+            return 1
+        return 0
+
+    def mousePressEvent(self, event):
+        point = event.position().toPoint()
+        delta = self._step_delta_at(point) if event.button() == Qt.MouseButton.LeftButton else 0
+        if delta and self.isEnabled() and self._step_button_enabled(delta):
+            # A step press stays on the field: no child takes focus, and the
+            # focus the click grants is mouse focus (the NavigationManager rule
+            # the gutter's one-stop contract protects).
+            self.setFocus(Qt.FocusReason.MouseFocusReason)
+            self._step_ripple.trigger(QPointF(event.position()))
+            self._start_step_hold(delta)
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        super().mouseMoveEvent(event)
+        point = event.position().toPoint()
+        delta = self._step_delta_at(point)
+        if delta != self._step_hover_delta:
+            self._step_hover_delta = delta
+            self.update()
+        held = self._step_repeat_delta
+        if held and delta != held:
+            # Leaving the pressed arrow mid-hold ends the repeat, the same
+            # Leave-to-stop rule the child button's event filter enforced.
+            self._stop_repeat()
+            self._set_step_lit(False)
+
+    def mouseReleaseEvent(self, event):
+        if self._step_repeat_delta:
+            self._stop_repeat()
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        if self._step_delta_at(event.position().toPoint()):
+            # A double click on the gutter never reaches the text field's
+            # select-word/select-all handler (the old StepButton accepted it).
+            self._stop_repeat()
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
+
     def leaveEvent(self, event):
         """The active look a step press lit is pointer-scoped: leaving ends it."""
         self._set_step_lit(False)
+        if self._step_hover_delta:
+            self._step_hover_delta = 0
+            self.update()
+        if self._step_repeat_delta:
+            self._stop_repeat()
         super().leaveEvent(event)
 
     def focusOutEvent(self, event):
         """Keyboard focus leaving the field leaves the gutter target with it."""
         self._clear_step_gutter()
+        self._stop_repeat()
         super().focusOutEvent(event)
-
-    def eventFilter(self, obj, event):
-        if obj in {getattr(self, "_up_button", None), getattr(self, "_down_button", None)} and event.type() in {
-            QEvent.Type.Leave,
-            QEvent.Type.MouseButtonRelease,
-        }:
-            self._stop_repeat()
-            if event.type() == QEvent.Type.Leave:
-                self._set_step_lit(False)
-        return super().eventFilter(obj, event)

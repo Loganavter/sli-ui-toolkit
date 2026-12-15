@@ -20,7 +20,7 @@ import bisect
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Iterable
 
-from PySide6.QtCore import QPointF, QRect, QRectF, QSize, Qt
+from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, QSize, Qt
 from PySide6.QtGui import (
     QTextOption,
     QColor,
@@ -289,6 +289,10 @@ class ConsoleView(ContextMenuMixin, QWidget):
         self._vbar = MinimalistScrollBar(Qt.Orientation.Vertical, self)
         self._vbar.setVisible(False)
         self._vbar.valueChanged.connect(self._on_scroll_value_changed)
+        # A wheel over the bar is still a wheel over the console: route it
+        # through the same wheelEvent as the body (stock QScrollBar steps by
+        # wheelScrollLines*singleStep, a different distance per notch).
+        self._vbar.installEventFilter(self)
 
         self._refresh_theme()
         try:
@@ -431,7 +435,8 @@ class ConsoleView(ContextMenuMixin, QWidget):
         self._update_scroll_range()
         self.update()
 
-    def setFont(self, font: QFont) -> None:  # noqa: N802 - Qt spelling
+    # PySide6-stubs widened QWidget.setFont's accepted argument types; the console's pinned face is a QFont.
+    def setFont(self, font: QFont) -> None:  # type: ignore[override]  # noqa: N802 - Qt spelling
         """A host that sets the font the Qt way (`apply(widget, pt)`, `widget.setFont(...)`) gets the same pinned face.
 
         The console paints from its own `_font`, so a plain inherited setFont would change nothing visible - the trap
@@ -465,13 +470,12 @@ class ConsoleView(ContextMenuMixin, QWidget):
 
         A painted console has no rich-text engine: a log pane's HTML is the Designer's empty paragraph, and a host that
         passed real markup would lose its formatting here rather than at paint time. Stated in the docstring, not
-        silently truncated.
+        silently truncated. The flattening runs on the stdlib HTML parser
+        (``html_to_plain_text``) - no Qt text document for a string conversion.
         """
-        from PySide6.QtGui import QTextDocument
+        from sli_ui_toolkit.ui.widgets.text.engine.html_blocks import html_to_plain_text
 
-        document = QTextDocument()
-        document.setHtml(str(html))
-        self.setPlainText(document.toPlainText())
+        self.setPlainText(html_to_plain_text(str(html)))
 
     def setReadOnly(self, read_only: bool) -> None:  # noqa: N802
         """No-op: a console is always read-only. Present so a migrated `QTextEdit` keeps its call."""
@@ -718,6 +722,12 @@ class ConsoleView(ContextMenuMixin, QWidget):
         self._mark_dirty()
         self._update_scroll_range()
 
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802 - Qt API
+        if watched is self._vbar and event.type() == QEvent.Type.Wheel:
+            self.wheelEvent(event)
+            return bool(event.isAccepted())
+        return super().eventFilter(watched, event)
+
     def wheelEvent(self, event: QWheelEvent) -> None:  # noqa: N802
         bar = self._vbar
         if bar.minimum() == bar.maximum():
@@ -908,7 +918,13 @@ class ConsoleView(ContextMenuMixin, QWidget):
             )
             painter.restore()
 
-        self._paint_edge_fade(painter, rounded)
+        # The ramp is clipped to the plate's shape built on the FULL rect, not on the 0.5-inset stroke path: the inset
+        # left the outermost pixel row half covered, so the row cut by the edge showed at half strength while the ramp
+        # below it was solid - the fade read as if it started a pixel below the boundary it is there to soften
+        # (measured 2026-12-10 on the Logs tab: the clipped line's own top row painted its ink through).
+        outer = QPainterPath()
+        outer.addRoundedRect(QRectF(rect), radius, radius)
+        self._paint_edge_fade(painter, outer)
         painter.restore()
 
         if not self._surface_border:
@@ -920,8 +936,13 @@ class ConsoleView(ContextMenuMixin, QWidget):
         painter.drawRoundedRect(rounded, radius, radius)
         painter.end()
 
-    def _paint_edge_fade(self, painter: QPainter, bounds: QRectF) -> None:
-        """Ramp the surface over the edge that continues (see ``set_edge_fade_enabled``)."""
+    def _paint_edge_fade(self, painter: QPainter, clip: QPainterPath) -> None:
+        """Ramp the surface over the edge that continues (see ``set_edge_fade_enabled``).
+
+        `clip` is the console's own shape on its FULL rect: a ramp clipped to the inset stroke path leaves the
+        outermost pixel row of the edge uncovered, and the row the edge cuts then shows its ink at half strength - the
+        exact "the fade starts a little below the boundary" the ramp exists to prevent (measured 2026-12-10).
+        """
         if not self._edge_fade:
             return
         top, bottom = self.edge_fade_sides()
@@ -936,18 +957,19 @@ class ConsoleView(ContextMenuMixin, QWidget):
         clear = QColor(colour)
         clear.setAlpha(0)
         painter.save()
-        painter.setClipRect(bounds)
+        painter.setClipPath(clip)
+        width = float(self.width())
         if top:
             gradient = QLinearGradient(0, 0, 0, height)
             gradient.setColorAt(0.0, solid)
             gradient.setColorAt(1.0, clear)
-            painter.fillRect(QRectF(0, 0, bounds.width(), height), gradient)
+            painter.fillRect(QRectF(0, 0, width, height), gradient)
         if bottom:
             gradient = QLinearGradient(0, self.height() - height, 0, self.height())
             gradient.setColorAt(0.0, clear)
             gradient.setColorAt(1.0, solid)
             painter.fillRect(
-                QRectF(0, self.height() - height, bounds.width(), height), gradient
+                QRectF(0, self.height() - height, width, height), gradient
             )
         painter.restore()
 
@@ -1301,7 +1323,13 @@ class ConsoleView(ContextMenuMixin, QWidget):
         if not self._frag_tops:
             return 0
         row = max(0, min(row, self._row_count - 1))
-        y = self._pad + row * self._row_height
+        # The MIDDLE of the visual row, not its top: `_frag_tops` is a float
+        # accumulator (`y += rows * row_height`) and `_pad + row*row_height`
+        # is not, so with a fractional row height (measured on Windows,
+        # PySide6 6.8/DirectWrite: every row of a 20-row log mapped to the
+        # previous line) the row's own top can land one ULP BELOW its stored
+        # top and bisect to the line above.
+        y = self._pad + (row + 0.5) * self._row_height
         index = bisect.bisect_right(self._frag_tops, float(y)) - 1
         return max(0, min(index, len(self._frag_tops) - 1))
 

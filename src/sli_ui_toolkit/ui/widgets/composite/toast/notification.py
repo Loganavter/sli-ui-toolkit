@@ -13,14 +13,14 @@ from typing import Any, Callable, ClassVar, Iterable
 
 from PySide6.QtCore import QRectF, Qt, QTimer
 from PySide6.QtGui import QBrush, QColor, QFontMetrics, QPainter, QPen
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.inspector.spec import InspectSpec, SpecField
-from sli_ui_toolkit.ui.managers.ui_font import apply_text_color, apply_ui_font
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_FONT, AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from sli_ui_toolkit.ui.widgets.buttons import Button
+from sli_ui_toolkit.ui.widgets.text.text import Text
 
 from .progress_bar import ToastProgressBar
 
@@ -69,40 +69,34 @@ class ToastNotification(QWidget):
         self.root_layout.setContentsMargins(0, 0, 0, 0)
         self.root_layout.setSpacing(0)
 
-        self.content_widget = QWidget(self)
-        self.content_widget.setObjectName("ToastContentWidget")
-        self.content_widget.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)
-        self.content_widget.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-        self.main_layout = QVBoxLayout(self.content_widget)
-
-        self.message_label = QLabel()
-        self.message_label.setWordWrap(True)
+        # Content/action/progress are nested layouts on the toast itself. The
+        # old QWidget wrappers only grouped paint-free children; removing them
+        # drops three visual-only children per toast while the layout margins
+        # and spacing keep message, action and progress geometry unchanged.
+        self.main_layout = QVBoxLayout()
+        self.message_label = Text(
+            "", self, word_wrap=True, color_token="toast.text"
+        )
         self.message_label.setSizePolicy(
             QSizePolicy.Policy.Expanding,
             QSizePolicy.Policy.Preferred,
         )
         self.main_layout.addWidget(self.message_label)
 
-        self.action_row = QWidget(self.content_widget)
-        self.action_row_layout = QHBoxLayout(self.action_row)
+        self._actions_visible = False
+        self.action_row_layout = QHBoxLayout()
         self.action_row_layout.setContentsMargins(0, 0, 0, 0)
         self.action_row_layout.addStretch(1)
-        self.action_row.hide()
-        self.main_layout.addWidget(self.action_row)
-        self.root_layout.addWidget(self.content_widget)
+        self.main_layout.addLayout(self.action_row_layout)
+        self.root_layout.addLayout(self.main_layout)
 
-        self.progress_container = QWidget(self)
-        self.progress_container.setObjectName("ToastProgressContainer")
-        self.progress_container.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)
-        self.progress_container.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-        self.progress_layout = QVBoxLayout(self.progress_container)
+        self.progress_layout = QVBoxLayout()
         self.progress_layout.setSpacing(0)
-
-        self.progress_bar = ToastProgressBar(self.progress_container)
+        self.progress_bar = ToastProgressBar(self)
         self.progress_bar.setRange(0, 100)
         self.progress_layout.addWidget(self.progress_bar)
-        self.progress_container.hide()
-        self.root_layout.addWidget(self.progress_container)
+        self.progress_bar.hide()
+        self.root_layout.addLayout(self.progress_layout)
 
         # Design-px layout metrics, resolved at USE time and re-derived on the
         # appearance bus: the toast's fixed widths are fitted from the label's
@@ -132,7 +126,7 @@ class ToastNotification(QWidget):
         )
 
     def _apply_content_layout_state(self):
-        if self.action_row.isVisible():
+        if self._actions_visible:
             left, top, right, bottom = self._MARGINS_WITH_ACTION
             self.main_layout.setSpacing(scaled_px(8))
         else:
@@ -160,23 +154,21 @@ class ToastNotification(QWidget):
         self.update()
 
     def _apply_message_typography(self) -> None:
-        apply_ui_font(self.message_label)
-        apply_text_color(
-            self.message_label, self.theme_manager.get_color("toast.text")
-        )
+        # `Text` resolves its face and its `toast.text` ink itself on theme/scale changes;
+        # restating the token re-runs that resolution after this toast's own handlers.
+        self.message_label.setColorToken("toast.text")
 
     def _repolish_surface_widgets(self):
-        widgets = (self, self.content_widget, self.progress_container)
-        for widget in widgets:
+        for widget in (self, self.progress_bar):
             style = widget.style()
             style.unpolish(widget)
             style.polish(widget)
             widget.update()
 
     def _apply_surface_state(self):
-        has_progress = not self.progress_container.isHidden()
-        self.content_widget.setProperty("hasProgress", has_progress)
-        self.progress_container.setProperty("hasProgress", has_progress)
+        has_progress = not self.progress_bar.isHidden()
+        self.setProperty("hasProgress", has_progress)
+        self.progress_bar.setProperty("hasProgress", has_progress)
         self._repolish_surface_widgets()
 
     def show_message(
@@ -209,9 +201,9 @@ class ToastNotification(QWidget):
         if content is None and actions is None:
             # Progress-only tick: skip text/geometry/repolish entirely.
             if progress is not _PROGRESS_UNSET:
-                was_hidden = self.progress_container.isHidden()
+                was_hidden = self.progress_bar.isHidden()
                 self._set_progress(progress)
-                if was_hidden != self.progress_container.isHidden():
+                if was_hidden != self.progress_bar.isHidden():
                     self.adjustSize()
                     self.updateGeometry()
             self._apply_duration(duration)
@@ -246,7 +238,7 @@ class ToastNotification(QWidget):
             widget = self._build_action_widget(action)
             if widget is None:
                 continue
-            widget.setParent(self.action_row)
+            widget.setParent(self)
             self.action_row_layout.insertWidget(
                 self.action_row_layout.count() - 1,
                 widget,
@@ -255,7 +247,9 @@ class ToastNotification(QWidget):
             )
             self._action_widgets.append(widget)
 
-        self.action_row.setVisible(bool(self._action_widgets))
+        # No row widget to hide: the buttons exist only when actions exist,
+        # and the layout's trailing stretch carries no height on its own.
+        self._actions_visible = bool(self._action_widgets)
 
     def _build_action_widget(self, action) -> QWidget | None:
         if isinstance(action, QWidget):
@@ -278,7 +272,7 @@ class ToastNotification(QWidget):
             size=(0, 28),
             variant=spec.variant,
             density="compact",
-            parent=self.action_row,
+            parent=self,
         )
         button.clicked.connect(
             lambda spec=spec: self._handle_action_clicked(spec.callback, spec.dismiss)
@@ -300,7 +294,7 @@ class ToastNotification(QWidget):
 
         self._custom_content = widget
         self.message_label.hide()
-        widget.setParent(self.content_widget)
+        widget.setParent(self)
         if self.main_layout.indexOf(widget) < 0:
             self.main_layout.insertWidget(0, widget)
 
@@ -330,7 +324,9 @@ class ToastNotification(QWidget):
         safe_max_width = max(180, int(max_width))
         content_margins = self.main_layout.contentsMargins()
         progress_margins = self.progress_layout.contentsMargins()
-        actions_width = self.action_row.sizeHint().width() if self.action_row.isVisible() else 0
+        actions_width = (
+            self.action_row_layout.sizeHint().width() if self._actions_visible else 0
+        )
         text_width = max(
             80,
             safe_max_width
@@ -366,13 +362,9 @@ class ToastNotification(QWidget):
         )
 
         self.setFixedWidth(desired_toast_width)
-        self.content_widget.setFixedWidth(desired_toast_width)
-        self.progress_container.setFixedWidth(desired_toast_width)
         self.message_label.setFixedWidth(final_text_width)
         self.message_label.setText(message)
-        self.action_row.setFixedWidth(final_text_width)
         self.message_label.updateGeometry()
-        self.content_widget.adjustSize()
         self.adjustSize()
         self.updateGeometry()
 
@@ -384,7 +376,9 @@ class ToastNotification(QWidget):
             if self._custom_content is not None
             else self.message_label.sizeHint().width()
         )
-        actions_width = self.action_row.sizeHint().width() if self.action_row.isVisible() else 0
+        actions_width = (
+            self.action_row_layout.sizeHint().width() if self._actions_visible else 0
+        )
         desired_toast_width = max(
             180,
             content_width + content_margins.left() + content_margins.right(),
@@ -393,28 +387,22 @@ class ToastNotification(QWidget):
         )
         desired_toast_width = self._apply_fixed_width(desired_toast_width, max_width)
         self.setFixedWidth(desired_toast_width)
-        self.content_widget.setFixedWidth(desired_toast_width)
-        self.progress_container.setFixedWidth(desired_toast_width)
-        self.action_row.setFixedWidth(
-            max(80, desired_toast_width - content_margins.left() - content_margins.right())
-        )
-        self.content_widget.adjustSize()
         self.adjustSize()
         self.updateGeometry()
 
     def _set_progress(self, progress: int | None):
         if progress is None:
-            if self.progress_container.isHidden():
+            if self.progress_bar.isHidden():
                 return
-            self.progress_container.hide()
+            self.progress_bar.hide()
             self._apply_surface_state()
             return
 
         safe_progress = max(0, min(100, int(progress)))
         self.progress_bar.setValue(safe_progress)
-        if not self.progress_container.isHidden():
+        if not self.progress_bar.isHidden():
             return
-        self.progress_container.show()
+        self.progress_bar.show()
         self._apply_surface_state()
 
     def _apply_duration(self, duration: int):
@@ -449,8 +437,10 @@ class ToastNotification(QWidget):
         super().paintEvent(event)
 
     def mousePressEvent(self, event):
-        if self.action_row.isVisible() and self.action_row.rect().contains(
-            self.action_row.mapFrom(self, event.pos())
+        # With the row flattened into a layout, its geometry is already in
+        # toast-local coordinates (the old code mapped from the wrapper).
+        if self._actions_visible and self.action_row_layout.geometry().contains(
+            event.pos()
         ):
             return super().mousePressEvent(event)
         self.hide_and_close()

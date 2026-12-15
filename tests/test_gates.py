@@ -285,7 +285,52 @@ def test_rule_registry_is_the_documented_set() -> None:
         "token-ownership",
         "token-ownership-dynamic",
         "token-ownership-unresolved",
+        "painter-token-resolve",
     ]
+
+
+def test_painter_token_resolve_fires_on_a_direct_palette_read_in_an_adopting_painter() -> None:
+    source = """
+def draw(ctx, tm):
+    return tm.get_color("accent")
+"""
+    findings = findings_for(
+        source, "painter-token-resolve",
+        path="src/sli_ui_toolkit/ui/widgets/buttons/layers/focus.py")
+    assert findings, "a direct get_color in an adopting painter did not fire"
+    assert all(finding.rule == "painter-token-resolve" for finding in findings)
+
+
+def test_painter_token_resolve_allows_resolve_token_and_try_probes() -> None:
+    source = """
+def draw(ctx, tm):
+    accent = resolve_token(ctx.widget, "accent")
+    optional = tm.try_get_color("input.underline")
+    return accent, optional
+"""
+    assert findings_for(
+        source, "painter-token-resolve",
+        path="src/sli_ui_toolkit/ui/widgets/buttons/layers/focus.py") == []
+
+
+def test_painter_token_resolve_ignores_paths_outside_the_adopting_families() -> None:
+    source = """
+def draw(tm):
+    return tm.get_color("timeline.text")
+"""
+    assert findings_for(
+        source, "painter-token-resolve",
+        path="src/sli_ui_toolkit/ui/widgets/composite/timeline_widget/theme.py") == []
+
+
+def test_painter_token_resolve_allows_the_documented_fallback_arms() -> None:
+    source = """
+def draw(ctx, tm):
+    return tm.get_color(divider.fallback_token)
+"""
+    assert findings_for(
+        source, "painter-token-resolve",
+        path="src/sli_ui_toolkit/ui/widgets/buttons/layers/divider.py") == []
 
 
 def test_finding_format_is_path_line_rule_message() -> None:
@@ -309,6 +354,17 @@ def test_counts_group_by_rule_then_path() -> None:
 # ------------------------------------------------------------------ baseline
 
 
+def _key(path: Path) -> str:
+    """The baseline key the CLI records: the resolved path in POSIX spelling.
+
+    `str(path)` does not survive the border: on Windows it carries backslashes
+    and a drive letter, and the scan keys findings through
+    `Path.as_posix()` - so a baseline compared against `str(source)` reads as
+    "a new file with findings" (measured Windows 11 / PySide6 6.8, 2026-12-11).
+    """
+    return path.resolve().as_posix()
+
+
 def _write_bad_file(path: Path, count: int) -> None:
     calls = "\n".join(f"    w.setFixedWidth({10 + index})" for index in range(count))
     path.write_text(f"def build(w):\n{calls}\n", encoding="utf-8")
@@ -320,7 +376,7 @@ def test_baseline_accepts_a_shrinking_count(tmp_path: Path) -> None:
     baseline = tmp_path / "baseline.json"
     baseline.write_text(
         json.dumps(
-            {"version": 1, "counts": {"raw-chrome-px": {str(source): 2}}}
+            {"version": 1, "counts": {"raw-chrome-px": {_key(source): 2}}}
         ),
         encoding="utf-8",
     )
@@ -335,7 +391,7 @@ def test_baseline_rejects_a_growing_count(
     baseline = tmp_path / "baseline.json"
     baseline.write_text(
         json.dumps(
-            {"version": 1, "counts": {"raw-chrome-px": {str(source): 1}}}
+            {"version": 1, "counts": {"raw-chrome-px": {_key(source): 1}}}
         ),
         encoding="utf-8",
     )
@@ -351,7 +407,7 @@ def test_baseline_rejects_a_new_file_with_findings(
     baseline = tmp_path / "baseline.json"
     baseline.write_text(
         json.dumps(
-            {"version": 1, "counts": {"raw-chrome-px": {str(tmp_path / "other.py"): 1}}}
+            {"version": 1, "counts": {"raw-chrome-px": {_key(tmp_path / "other.py"): 1}}}
         ),
         encoding="utf-8",
     )
@@ -364,7 +420,27 @@ def test_write_baseline_round_trips(tmp_path: Path) -> None:
     _write_bad_file(source, count=2)
     baseline = tmp_path / "nested" / "baseline.json"
     assert main([str(source), "--write-baseline", str(baseline)]) == 0
-    assert load_baseline(baseline) == {"raw-chrome-px": {str(source): 2}}
+    assert load_baseline(baseline) == {"raw-chrome-px": {_key(source): 2}}
+    assert main([str(source), "--baseline", str(baseline)]) == 0
+
+
+def test_a_baseline_written_with_backslashes_still_matches(tmp_path: Path) -> None:
+    """A baseline authored on Windows (`str(Path)`) must ratchet, not read as a new file.
+
+    The scan keys findings with `as_posix()`, so the same file spelled with
+    backslashes used to match nothing and every entry reported "new file with
+    findings" (measured Windows 11 / PySide6 6.8, 2026-12-11).
+    """
+    source = tmp_path / "app.py"
+    _write_bad_file(source, count=1)
+    baseline = tmp_path / "baseline.json"
+    windows_spelling = str(source).replace("/", "\\")
+    assert windows_spelling != str(source), "the fixture must actually change the spelling"
+    baseline.write_text(
+        json.dumps({"version": 1, "counts": {"raw-chrome-px": {windows_spelling: 2}}}),
+        encoding="utf-8",
+    )
+    assert load_baseline(baseline) == {"raw-chrome-px": {_key(source): 2}}
     assert main([str(source), "--baseline", str(baseline)]) == 0
 
 
@@ -471,10 +547,10 @@ module = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = module
 spec.loader.exec_module(module)
 assert sorted(module.RULES) == [
-    "double-scaled-px", "empty-stylesheet", "qcolor-at-import",
-    "raw-chrome-px", "silent-swallow", "token-ownership",
-    "token-ownership-dynamic", "token-ownership-unresolved",
-    "toolkit-qss",
+    "double-scaled-px", "empty-stylesheet", "painter-token-resolve",
+    "qcolor-at-import", "raw-chrome-px", "silent-swallow",
+    "token-ownership", "token-ownership-dynamic",
+    "token-ownership-unresolved", "toolkit-qss",
 ]
 assert not [name for name in sys.modules if name.startswith("PySide6")]
 findings = module.check_source("def build(w):\\n    w.setFixedWidth(240)\\n")

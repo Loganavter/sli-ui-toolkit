@@ -94,6 +94,36 @@ def test_touchpad_pixel_delta_glides(qtbot):
     assert len(set(samples)) > 2
 
 
+def test_wheel_over_the_overlay_bar_takes_the_same_glide(qtbot):
+    """The wheel over the floating bar must not bypass the viewport's glide.
+
+    The bar is a child above the viewport, and without the area's filter it
+    took the wheel through QScrollBar's stock handler: an instant jump while
+    the same notch over the content eased a target over several ticks, which
+    read as the bar scrolling faster than the page.
+    """
+    area = _build_area(qtbot)
+    native = area.verticalScrollBar()
+    samples: list[int] = []
+    native.valueChanged.connect(samples.append)
+    QApplication.sendEvent(area.custom_v_scrollbar, _wheel())
+    assert area._scroll_target == 60
+    assert native.value() == 0, "wheel over the bar jumped instead of starting a glide"
+    qtbot.waitUntil(lambda: native.value() == 60, timeout=2000)
+    assert samples == sorted(samples)
+    assert len(set(samples)) > 3
+
+
+def test_wheel_over_the_overlay_bar_accumulates_during_glide(qtbot):
+    area = _build_area(qtbot)
+    native = area.verticalScrollBar()
+    QApplication.sendEvent(area.custom_v_scrollbar, _wheel())
+    qtbot.wait(50)
+    assert 0 < native.value() < 60
+    QApplication.sendEvent(area.custom_v_scrollbar, _wheel())
+    qtbot.waitUntil(lambda: native.value() == 120, timeout=2000)
+
+
 def test_no_scroll_range_ignores_wheel(qtbot):
     area = _build_area(qtbot, content_h=300)  # content fits the viewport
     native = area.verticalScrollBar()

@@ -73,24 +73,32 @@ def test_a_page_created_while_another_is_current_is_fitted_later(qapp):
     assert late.size() == host.pages_stack.contentsRect().size()
 
 
-def test_a_stack_resize_reaches_every_page_not_only_the_current_one(qapp):
-    """The inspector pane's idiom (ui/inspector/view.py:108-128): resize ALL pages and settle each.
+def test_a_stack_resize_fits_the_current_page_and_defers_the_rest(qapp):
+    """W2 contract: only the current page resizes/settles live; hidden pages wait for their switch.
 
-    Sizing only the page Qt happens to show is what left the others at their creation size, and a hidden page that is
-    later shown paints clipped at that old width.
+    A non-current page must not pay layout activation on every host resize, but it must
+    be fitted synchronously in the same turn it becomes current (the stale-page guarantee
+    below stays intact).
     """
     host, pages = _host(qapp)
+    before = [page.size() for page in pages]
+    assert host.currentIndex() == 0
     host.resize(760, 520)
     for _ in range(6):
         qapp.processEvents()
-    stack_size = host.pages_stack.size()
-    assert [page.size() for page in pages] == [stack_size] * len(pages), (
-        "a stack resize must reach every page"
-    )
+    stack_size = host.pages_stack.contentsRect().size()
+    assert pages[0].size() == stack_size, "the current page follows the stack resize live"
+    assert pages[1].size() == before[1], "a non-current page must not be resized while hidden"
+    assert pages[2].size() == before[2], "a non-current page must not be resized while hidden"
+
+    host.setCurrentIndex(1)
+    for _ in range(4):
+        qapp.processEvents()
+    assert pages[1].size() == stack_size, "the deferred page is fitted synchronously on switch"
 
 
 def test_a_page_with_a_scroll_area_is_settled_not_just_resized(qapp):
-    """A page whose scroll area caches a sizeHint would otherwise open one frame stale (`settle_layout`)."""
+    """The CURRENT page's scroll area layout absorbs a resize in the same call (`settle_layout`)."""
     from PySide6.QtWidgets import QScrollArea, QVBoxLayout
 
     host = TopTabHost()
@@ -109,14 +117,17 @@ def test_a_page_with_a_scroll_area_is_settled_not_just_resized(qapp):
     for _ in range(6):
         qapp.processEvents()
 
+    host.setCurrentIndex(1)
+    for _ in range(4):
+        qapp.processEvents()
     page_before, area_before = scrolling.width(), area.width()
-    host.resize(760, 520)
+    host.resize(760, 560)
     for _ in range(6):
         qapp.processEvents()
 
-    assert scrolling.size() == host.pages_stack.size()
+    assert scrolling.size() == host.pages_stack.contentsRect().size()
     # Margin-independent: the scroll area must absorb the page's growth in the SAME call (that is what settling the
-    # page's layout buys - without it the area keeps the opening-time width until the next event-loop turn).
+    # page's layout buys - without it the area keeps the previous width until the next event-loop turn).
     assert scrolling.width() > page_before, "the page itself grew"
     margins = scrolling.layout().contentsMargins()
     expected = scrolling.contentsRect().width() - margins.left() - margins.right()
@@ -124,4 +135,4 @@ def test_a_page_with_a_scroll_area_is_settled_not_just_resized(qapp):
         f"the page's own layout did not re-run with the resize: the scroll area is {area.width()} px wide where the "
         f"page's content rect allows {expected}"
     )
-    assert area.width() != area_before, "the scroll area kept the opening-time width (unsettled layout)"
+    assert area.width() != area_before, "the scroll area kept the previous width (unsettled layout)"

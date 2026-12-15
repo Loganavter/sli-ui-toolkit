@@ -48,6 +48,8 @@ from pathlib import Path
 SKIP_DIRS = {
     ".git", "venv", ".venv", "node_modules", "__pycache__", "build", "dist",
     ".mypy_cache", ".pytest_cache", ".ruff_cache", "libx264", "assets",
+    # Third-party sources vendored under their own tree keep upstream comments.
+    "_vendor",
 }
 DIRECTIVE = re.compile(
     r"^(noqa|type:|pylint|fmt:|isort:|coding[:=]|-\*-|mypy:|ruff:|nosec|coverage:|pragma)",

@@ -8,13 +8,15 @@ override wins, same trick as ``base_flyout``.
 
 from __future__ import annotations
 
+import bisect
 import logging
 import time
+from dataclasses import replace
 from typing import Any, Callable
 
 from sli_ui_toolkit.core.debug_flags import any_flag
 
-from PySide6.QtCore import QRect
+from PySide6.QtCore import QRect, QRectF
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter
 
 from sli_ui_toolkit.theme import ThemeManager
@@ -80,11 +82,12 @@ class _CanvasPaintApi:
     _fold_lines: set[int] | None
     _line_number_start: int | None
     _document_layout: Any
-    _rich: Any
     _doc_selection: Any
+    _doc_inset: tuple[int, int, int, int]
     height: Any
     rect: Any
     hasFocus: Any
+    palette: Any
     _selection_bounds: Callable[[], tuple[Position, Position] | None]
     _text_color: QColor | None
 
@@ -94,11 +97,8 @@ class _CanvasPaintApi:
         dbg = _debug_enabled()
         t0 = time.perf_counter() if dbg else 0
         global _paint_counter
-        if self._rich is not None:
-            self._paint_rich()
-            return
         if self._document_layout is not None:
-            self._paint_document()
+            self._paint_document(event.rect())
             if dbg:
                 dt = (time.perf_counter() - t0) * 1000
                 _paint_counter += 1
@@ -185,61 +185,74 @@ class _CanvasPaintApi:
             )
             _logger.warning(msg)
 
-    def _paint_rich(self) -> None:
-        """Rich (HTML) document mode: one ``QTextDocument`` paint pass."""
-        rich = getattr(self, "_rich", None)
-        if rich is None:
-            return
+    def _paint_document(self, exposed) -> None:
         painter = QPainter(self)  # type: ignore[call-overload]
-        theme = ThemeManager.get_instance()
-        text_color = getattr(self, "_text_color", None)
-        if text_color is None:
-            text_color = theme.try_get_color("dialog.text")
-        if text_color is None or not text_color.isValid():
-            text_color = theme.try_get_color("WindowText")
-        accent = theme.try_get_color("accent")
-        selection_color = QColor(accent) if accent is not None and accent.isValid() else QColor("#007acc")
-        selection_color.setAlpha(70)
-        rich.paint(
-            painter,
-            focused=self.hasFocus(),
-            caret_on=bool(getattr(self, "_caret_on", True)),
-            text_color=text_color,
-            selection_color=selection_color,
-        )
-        painter.end()
-
-    def _paint_document(self) -> None:
-        painter = QPainter(self)  # type: ignore[call-overload]
-        painter.translate(constants.PAD, constants.PAD)
+        left, top, _right, _bottom = self._doc_inset
+        painter.translate(left, top)
         selection_start = selection_end = None
         rng = self._doc_selection.paint_range()
         if rng is not None:
             selection_start, selection_end = rng
+        # The exposed slice, cut by bisect over the layout's fragment tops
+        # (rebuilt with the layout in `_relayout_document`): only the
+        # fragments the viewport shows reach the painter. The canvas is a
+        # full-height widget inside a scroll area, so its own rect would
+        # slice nothing - the event's rect is the viewport's part. Tables
+        # and pixmaps stay whole (few, and painter-clipped by Qt).
+        layout = self._visible_slice(exposed, top)
         paint_layout(
             painter,
-            self._document_layout,
+            layout,
             selection_start=selection_start,
             selection_end=selection_end,
             theme=ThemeManager.get_instance(),
         )
         # A read-only document still carries a caret: a click places it, it blinks while the body owns focus, and it is
-        # the only feedback a plain click gets (the selection highlight needs a drag). Same contract as the rich body,
-        # which paints through `RichDocumentSurface`.
+        # the only feedback a plain click gets (the selection highlight needs a drag).
         selection = getattr(self, "_doc_selection", None)
         offset = selection.caret() if selection is not None else None
         if (
-            offset is not None
+            selection is not None
+            and offset is not None
             and selection.paint_range() is None
             and self.hasFocus()
             and bool(getattr(self, "_caret_on", True))
         ):
             from .layout.caret import caret_rect
+            from .layout.hit_test import hit_test_link
 
             rect = caret_rect(self._document_layout, offset)
+            # No caret on a link: the pointer there is a hand, the click
+            # opens the href - a blinking text cursor inside a link span
+            # promises editing that read-only document mode never offers
+            # (browser rule; reported 2026-12-13 on the home changelog).
+            if rect is not None and hit_test_link(self._document_layout, rect.center()):
+                rect = None
             caret_colour = ThemeManager.get_instance().try_get_color("dialog.text")
+            if caret_colour is None or not caret_colour.isValid():
+                caret_colour = ThemeManager.get_instance().try_get_color("WindowText")
+            if (caret_colour is None or not caret_colour.isValid()) and rect is not None:
+                # No theme at all (a bare test harness): the widget palette
+                # is the ink the retired rich surface painted with.
+                from PySide6.QtGui import QPalette
+
+                caret_colour = self.palette().color(QPalette.ColorRole.WindowText)
             if rect is not None and caret_colour is not None and caret_colour.isValid():
                 painter.fillRect(rect, caret_colour)
+
+    def _visible_slice(self, exposed, top: int):
+        """The laid-out body restricted to the exposed viewport's fragments."""
+        layout = self._document_layout
+        tops = getattr(self, "_document_tops", None)
+        if layout is None or not tops:
+            return layout
+        clip_top = float(exposed.y() - top)
+        clip_bottom = clip_top + float(exposed.height())
+        first = max(0, bisect.bisect_right(tops, clip_top) - 1)
+        last = min(len(tops), bisect.bisect_left(tops, clip_bottom))
+        if first == 0 and last >= len(tops):
+            return layout
+        return replace(layout, text_fragments=layout.text_fragments[first:last])
 
     def _fold_arrow_reserve(self) -> int:
         """Constant gutter space for the fold arrow (0 when folding is

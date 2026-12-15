@@ -173,6 +173,23 @@ def test_the_wheel_moves_a_strip_that_only_overflows_sideways(qtbot):
     assert wheel.isAccepted()
 
 
+def test_the_wheel_over_the_floating_h_bar_also_moves_a_sideways_strip(qtbot):
+    """The horizontal overlay bar routes the wheel through the area too, not the stock QScrollBar step."""
+    from PySide6.QtGui import QWheelEvent
+
+    area, _content = _make_area(qtbot, 2000, 100, area_w=300, area_h=140, widget_resizable=False)
+    native = area.horizontalScrollBar()
+    assert native.maximum() > 0
+    assert area.verticalScrollBar().maximum() == 0
+    centre = QPointF(area.custom_h_scrollbar.rect().center())
+    wheel = QWheelEvent(centre, QPointF(area.custom_h_scrollbar.mapToGlobal(centre.toPoint())),
+                        QPoint(0, 0), QPoint(0, -120), Qt.MouseButton.NoButton,
+                        Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False)
+    QApplication.sendEvent(area.custom_h_scrollbar, wheel)
+    assert wheel.isAccepted()
+    assert native.value() > 0
+
+
 def test_a_vertical_area_still_scrolls_vertically(qtbot):
     """The fallback must not steal the wheel from the axis that can move."""
     from PySide6.QtGui import QWheelEvent

@@ -2,6 +2,140 @@
 
 ## Unreleased
 
+- **Fixed:** the combo dropdown's current-index focus ring resolves its owner
+  combo before reading the accent token, the vendored third-party parser
+  sources are excluded from the comment gates and mypy's vendor scan, and the
+  remaining stub-only type suppressions keep `mypy src/sli_ui_toolkit` green
+  under the current PySide6 stubs; the `dev` extra carries numpy for the
+  tile-deck pixel tests (2026-12-15).
+
+- **Changed:** toolkit widget-count reduction across the painted control surface
+  (2026-12-15): `StepButtonsMixin` paints its gutter arrows in the host (no
+  child `StepButton` widgets); `TopTabBar(painted_tabs=True)` paints tabs in
+  the bar and `TopTabHost` resizes/settles only the current page (hidden pages
+  are fitted synchronously on switch); `DeckTile` creates close/add/scroll/panel
+  chrome lazily and paints optional static face/header images via
+  `set_face_image`/`set_header_image`; `AdaptiveTabStrip` paints close glyphs
+  and hit regions without per-tab slot/Button children (real `setTabButton`
+  widgets remain supported); `CalendarWidget` paints one hit-tested day/month/
+  year surface with zero child day/month/year widgets (`CalendarDayButton` is a
+  compatibility export only); `MenuStrip` paints trigger regions with no
+  per-menu Button children; `CustomTitleBar`/`ToastNotification`/
+  `ProcessConsoleWidget` drop visual-only wrapper widgets;
+  `SimpleOptionsFlyout` rows and `ControlRow` paint their labels in the owner
+  (`ControlRow.ensure_text_widget(part)` still materialises a real `Text`);
+  `OverlayScrollArea` builds `_EdgeFade` only on first real overflow. Public
+  APIs and fallbacks are preserved; a new widget-census registry classifies
+  every public widget class.
+
+- **Fixed:** the deck now states each hosted picture's slot corner radius
+  (`set_corner_radius`, duck-typed) when parenting it - face 16 design px,
+  header 12. A preview painting its own corners at a larger radius than
+  its slot left a crescent of the dark well showing inside its arc at the
+  corners (2026-12-14).
+
+- **Added:** `TopTabBar.set_tab_change_guard` (and the `TopTabHost`
+  passthrough of the same name): a veto consulted before a user
+  gesture (click, Enter/Space activation) switches tabs, so a host
+  with unsaved state asks Apply/Discard/Stay before the switch
+  instead of switching first and reverting after. Programmatic
+  `setCurrentIndex` bypasses the guard (2026-12-14).
+
+- **Changed:** painter token reads across the adopting families now
+  resolve through `resolve_token`, so per-instance overrides reach
+  the parts that used to read the palette directly: button
+  background hover/pressed/border, badge, divider, focus ring,
+  underline and text content, radio indicator, combo dropdown slot
+  layers (resolved on the owner combo), and the spinbox step gutter.
+  `ProgressBar` adopts `TokenOverrideMixin` (2026-12-13).
+- **Changed:** the combo field layers resolve their `input.*` tokens
+  through `resolve_token`, so the generic per-instance token
+  overrides (`set_token_overrides`) pale or recolour one field
+  without disabling it - no combo-specific muting API is needed
+  (2026-12-13).
+- **Fixed:** tooltips wrap at a width cap instead of painting one line
+  across the window. The bubble body is now a `Text(mode="document")`
+  (HTML by that one setting, plain lines escaped), its column capped at
+  560 design px and never wider than the host; the engine height is
+  synced after the provisional show, when the layout at the pinned
+  width is real (2026-12-13).
+- **Changed:** the toolkit's own stock-`QLabel` instances are gone: the
+  tooltip bubble, calendar weekday labels, the toast message, the
+  simple-options row label and the inspector cursor HUD are `Text`
+  now, and the title-bar app icon is an `ImageLabel`. The legacy
+  `Label(QLabel)` widget stays - it carries rich-text semantics
+  (HTML links, interaction flags) that plain `Text` does not
+  reproduce, and its retirement is tracked separately (2026-12-13).
+- **Fixed:** marquee text and pixmap content no longer replace a caller's
+  clip with their own rect clip (same class as the underline trim bug
+  above): both intersect now, so a clipped region's rounded path survives
+  into marquee copies and pixmap blits (2026-12-13).
+- **Fixed:** closing a combobox no longer shoves the page scroll. The
+  navigation manager's visible-focus rule scrolled on EVERY focus change;
+  a popup close restores focus with `OtherFocusReason` and the
+  ensure-visible margin pushed the page. The scroll now follows only
+  keyboard-reason focus changes (Tab/Backtab/Shortcut) - pointer focus
+  needs no scroll help, and direct `_ensure_visible` nav calls are
+  unaffected (2026-12-13).
+- **Changed:** a step-gutter field's underline trim is derived from the
+  gutter buttons' own rects (`_button_area_rect().left()`) instead of
+  restating the width constant, so the line ends flush at the divider it
+  stops at (2026-12-13). The painter's per-segment clip now
+  INTERSECTS the caller's clip instead of replacing it, so the field's
+  gutter trim actually engages (before, a segment clip replaced it and the
+  band ran the full width under the arrows; the gutter's own wash merely
+  masked the last pixels).
+- **Added:** the field underline's drawing gap is configurable. `CustomLineEdit` (and
+  `SpinBox`/`DoubleSpinBox` through it) accept `underline_vertical_offset` (design px
+  the band floats above the bottom edge) and `underline_inset_x` (design px shaved
+  off each horizontal end), forwarded to `UnderlineConfig.vertical_offset` / the new
+  `UnderlineConfig.inset_x` in the underline painter. Both default to the flush,
+  full-width band, so existing fields paint byte-identically (2026-12-13).
+- **Added:** `RichTextView` markdown is full CommonMark+GFM now (via
+  `markdown-it-py` tokens adapted into engine blocks, with the toolkit's own
+  `:::figure` blocks and `{#anchor}` headings layered on top). Blockquotes,
+  thematic breaks, task lists, strikethrough, autolinks and reference links
+  render instead of degrading to plain text; the help corpus keeps its own
+  controlled parser (and its copy-as-Markdown geometry) untouched.
+- **Changed:** the text engine no longer carries a `QTextDocument` surface. HTML
+  is adapted into the engine's own blocks by a new stdlib-`html.parser`
+  adapter (`engine/html_blocks.py`, PSF licence - no new dependency), so
+  `RichTextView.setHtml`/`setMarkdown`, the `Text` rich body and
+  `ConsoleView.setHtml` all paint through the one engine - and
+  `RichDocumentSurface` is deleted. Inline colours have no home in the block
+  model (`InlineSpan` carries kind/text/href/bold) and paint as ordinary
+  runs from now on; links paint with the theme accent like every document.
+  Measured 2026-12-13 offscreen: a 2 520-line markdown body repainted in
+  ~19 ms a frame before (a full-document draw per scroll frame) and ~5 ms
+  after (the viewport slice below); a 5 000-line console was already ~1 ms.
+- **Fixed:** a document body no longer pays a full-document walk per scroll
+  frame. `paint_layout` gained a `clip` (content coordinates) and the
+  document paint cuts its fragment slice by bisect over the layout's tops -
+  the same shape the console always had - so scrolling a long markdown body
+  paints only what the viewport shows.
+
+- **Fixed:** `Button.region_rect()`/`region_rects()` and region hit-testing no
+  longer serve a stale snapshot after the button was resized while hidden.
+  Qt delivers no `resizeEvent` to a hidden widget resized through
+  `setGeometry`, so the memo refresh that ran only on an empty snapshot kept
+  answering the pre-resize layout for every region (measured 2026-12-13 on
+  pooled queue rows: the token stayed at the creation width after the window
+  resized). Reads now refresh through the memo - an unchanged key costs one
+  comparison. Regression test: `test_a_hidden_resize_is_reflected_without_a_resize_event`.
+- **Changed:** the PySide6 ceiling moves to `<6.13`, with **6.12.0 excluded**. The suite is green on 6.12.1 -
+  `3173 passed / 4 skipped` in 110 s, run twice, exit 0 and no `SIGABRT`, on CPython 3.14 offscreen (measured
+  2026-12-11) - and the two files the old cap blamed for the core dump (`test_combo_focus_reveal.py`,
+  `test_button_regions.py`) pass in place, in the full run and alone. 6.12.0 itself stays out: the abort was measured
+  on that release (3.10/3.11) and only the patch has been re-verified.
+- **Fixed:** the console maps a point to its SOURCE line through the middle of the visual row. `_frag_tops` is a float
+  accumulator while `_pad + row * _row_height` is not, so with a fractional row height (DirectWrite, measured
+  Windows 11 / PySide6 6.8 on 2026-12-11) a click one pixel into a row answered the line above it.
+- **Fixed:** a gate baseline authored with backslashes matches. Findings are keyed in `as_posix()` spelling, so a
+  baseline written on Windows (or by hand with `str(path)`) matched no file and every entry reported "a new file with
+  findings".
+- **Docs:** the `gates` and `RichTextView` examples read files with `encoding="utf-8"`, so a host that copies them does
+  not decode a UTF-8 source with the platform's ANSI code page (cp1251 on the measured Windows box).
+
 - **Added:** `ComboBox.set_chevron_muted(bool)`. The field's chevron is its affordance, and a host that lets the user
   overwrite a value the combo built needs to say so on the FIELD rather than by greying the control: the arrow is drawn
   at a lower alpha, the combo stays usable, and a value picked from it takes the line back. RVE's encoder rows use it

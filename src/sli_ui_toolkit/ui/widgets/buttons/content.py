@@ -22,6 +22,7 @@ from PySide6.QtGui import QColor, QFont, QFontMetrics, QImage, QPainter, QPixmap
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.ui_font import paint_font, ui_font
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
+from sli_ui_toolkit.ui.widgets.helpers import resolve_token
 from sli_ui_toolkit.ui.widgets.helpers.icon_pixmap import normalized_icon_pixmap
 from sli_ui_toolkit.ui.widgets.helpers.paint_device import painter_dpr
 from sli_ui_toolkit.ui.widgets.helpers.marquee_text import (
@@ -219,7 +220,7 @@ def _widget_paint_font(widget):
 def _text_color(ctx: DrawContext, tm: ThemeManager) -> QColor:
     """Цвет текста: style/theme; solid overrides can still set foregroundColor."""
     style = read_widget_style(ctx.widget)
-    return style.foreground_color or QColor(tm.get_color("dialog.text"))
+    return style.foreground_color or resolve_token(ctx.widget, "dialog.text")
 
 
 def resolve_content_insets(
@@ -580,7 +581,7 @@ class RowsContent(Content):
         if row.color:
             color = row.color
         else:
-            color = style.foreground_color or tm.get_color("dialog.text")
+            color = style.foreground_color or resolve_token(ctx.widget, "dialog.text")
         pen = color if isinstance(color, QColor) else QColor(color)
         h_align = getattr(row, "h_align", None)
         if h_align is None:
@@ -736,9 +737,10 @@ class PixmapContent(Content):
             # fringe pixels in the corners (visible as dirt on thumbs).
             p.setRenderHint(_QP.RenderHint.Antialiasing, True)
             clip = rounded_rect_path(QRectF(dest), radii)
-            p.setClipPath(clip)
+            # Intersect, never replace: a clip_content region's path (ContentLayer) must survive into the blit.
+            p.setClipPath(clip, Qt.ClipOperation.IntersectClip)
         else:
-            p.setClipRect(dest)
+            p.setClipRect(dest, Qt.ClipOperation.IntersectClip)
         p.drawPixmap(paint_rect, scaled)
         p.restore()
 

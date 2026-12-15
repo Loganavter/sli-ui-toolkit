@@ -218,7 +218,28 @@ def _ensure_visible(widget: QWidget) -> None:
         # The focus then sits below the window's edge while the harness says the move succeeded (measured 2026-12-04:
         # the deck's 359 px stage panel at a 700 px window - the first Down landed outside the viewport and a person saw
         # nothing change).
-        area: QWidget | None = widget.parentWidget()
+        # A widget that owns a caret (the text canvas) answers for its own
+        # visible rect: ensureWidgetVisible on a full-height document widget
+        # can only ever show its top edge, so every focus landing scrolled
+        # the pane back to its very beginning. Its rect is in ITS coordinates,
+        # valid only for the nearest scroll area - outer areas get neither
+        # the rect (wrong coordinate system) nor the whole-widget fallback.
+        rect_fn = getattr(widget, "nav_ensure_visible_rect", None)
+        if callable(rect_fn):
+            try:
+                rect = rect_fn()
+            except Exception:
+                rect = None
+            if rect is None:
+                return                      # nothing to show: do not scroll at all
+            area = widget.parentWidget()
+            while area is not None:
+                if isinstance(area, QScrollArea):
+                    area.ensureVisible(rect.x(), rect.y(), rect.width(), rect.height())
+                    return
+                area = area.parentWidget()
+            return
+        area = widget.parentWidget()
         while area is not None:
             if isinstance(area, QScrollArea):
                 area.ensureWidgetVisible(widget, 0, 40)

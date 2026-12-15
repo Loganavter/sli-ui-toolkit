@@ -45,6 +45,34 @@ def test_draw_marquee_text_does_not_raise(qapp):
     painter.end()
 
 
+def test_draw_marquee_text_respects_a_caller_clip(qapp):
+    """A caller clip (a clipped region's path) survives the marquee's own rect clip.
+
+    The marquee set its clip with a plain REPLACE, dropping whatever the
+    button painter had installed for a clip_content region - marquee text
+    could paint outside the region's rounded corners (same class as the
+    underline trim bug, 2026-12-13).
+    """
+    image = QImage(80, 24, QImage.Format.Format_ARGB32)
+    image.fill(0)
+    painter = QPainter(image)
+    painter.setFont(QFont())
+    painter.setClipRect(QRect(0, 0, 40, 24))   # caller's clip: left half only
+    draw_marquee_text(
+        painter,
+        QRect(0, 0, 80, 24),
+        "a long label that will not fit in eighty pixels easily",
+        phase=12.0,
+    )
+    painter.end()
+
+    def ink(x_range, y_range):
+        return any(image.pixelColor(x, y).alpha() > 0 for x in x_range for y in y_range)
+
+    assert ink(range(0, 40), range(24)), "the marquee drew nothing inside the caller clip"
+    assert not ink(range(40, 80), range(24)), "the marquee painted outside the caller clip - replace, not intersect"
+
+
 def test_button_row_marquee_uses_shared_driver(qapp):
     long_text = "Сравнение изображений " * 4
     btn = Button(

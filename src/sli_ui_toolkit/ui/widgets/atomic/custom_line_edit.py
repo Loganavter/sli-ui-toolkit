@@ -194,6 +194,8 @@ class CustomLineEdit(QWidget, TokenOverrideMixin):
         focused_underline_color: QColor | None = None,
         focused_underline_thickness: float | None = None,
         disabled_underline_color: QColor | None = None,
+        underline_vertical_offset: float = 0.0,
+        underline_inset_x: float = 0.0,
         submit_preset: bool = False,
     ):
         super().__init__(parent)
@@ -207,6 +209,11 @@ class CustomLineEdit(QWidget, TokenOverrideMixin):
         #: A host may state the disabled colour outright; `None` keeps the field's own colour at
         #: `DISABLED_UNDERLINE_ALPHA` (a grey line on every theme, no new palette key to forget).
         self._disabled_underline_color = disabled_underline_color
+        #: The underline band's drawing gap: design px lifted above the bottom edge (`vertical_offset` in the
+        #: painter config) and shaved off each horizontal end (`inset_x`). Both default to the flush band the
+        #: family has always painted; a host states a floating line by passing them here.
+        self._underline_vertical_offset = max(0.0, float(underline_vertical_offset))
+        self._underline_inset_x = max(0.0, float(underline_inset_x))
 
         self._text = ""
         self._cursor = 0
@@ -783,7 +790,8 @@ class CustomLineEdit(QWidget, TokenOverrideMixin):
             alpha=line_alpha,
             thickness=line_thickness,
             arc_radius=float(self.RADIUS),
-            vertical_offset=0.0,
+            vertical_offset=float(self._underline_vertical_offset),
+            inset_x=float(self._underline_inset_x),
         )
         trim = max(0, int(self._underline_trim_right()))
         if trim:

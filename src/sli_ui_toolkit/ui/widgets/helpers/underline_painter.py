@@ -43,6 +43,10 @@ class UnderlineConfig:
     # the two true outer ends are ever affected — interior seams between
     # color zones are always crisp regardless of this flag.
     fade: bool = True
+    # Design px shaved off EACH horizontal end of the band (scaled once, like
+    # ``arc_radius``): the strip then floats inside the corners instead of
+    # wrapping them. Ignored for ``ring`` - a ring is the widget's outline.
+    inset_x: float = 0.0
 
 
 def _rounded_rect_path(rect: QRectF, radius: float) -> QPainterPath:
@@ -206,6 +210,10 @@ def draw_bottom_underline(
     right = float(rect.right())
     top = float(rect.top())
     bottom = float(rect.bottom()) - vertical_offset
+    if not cfg.ring:
+        inset = max(0.0, float(cfg.inset_x) * factor)
+        left += inset
+        right = max(left, right - inset)
     band_rect = QRectF(left, top, right - left, bottom - top)
 
     band_path = _build_band_path(band_rect, arc_radius, thickness, reach, cfg.ring)
@@ -222,7 +230,9 @@ def draw_bottom_underline(
             seg_start = left + i * segment_width
             seg_end = left + (i + 1) * segment_width
             painter.save()
-            painter.setClipRect(QRectF(seg_start, top, seg_end - seg_start, bottom - top))
+            # Intersect, never replace: a caller clip (the field's gutter trim) must survive the segmenting.
+            painter.setClipRect(QRectF(seg_start, top, seg_end - seg_start, bottom - top),
+                                Qt.ClipOperation.IntersectClip)
 
             # Ordinary SourceOver blending only — deliberately never touches
             # the destination's own alpha (e.g. via CompositionMode_DestinationIn).

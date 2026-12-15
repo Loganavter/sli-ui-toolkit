@@ -77,6 +77,7 @@ class _ButtonEvents:
     get_capability: Callable[..., Any]
     setRegionChecked: Callable[..., None]
     _sync_region_aliases: Callable[[], None]
+    _recompute_region_rects: Callable[[], bool]
     _dispatch_region_behavior: Callable[..., None]
     _resolve_ripple_colors: Callable[..., Any]
     region_ripple: Callable[[str], Any]
@@ -559,6 +560,11 @@ class _ButtonEvents:
         return None
 
     def _region_at(self, pos) -> str | None:
+        # Hit-testing reads the controller's rects directly, bypassing the
+        # memo refresh in `region_rects()`; refresh here too (memo-gated,
+        # so an unchanged geometry costs one key comparison) or a widget
+        # resized while hidden hit-tests against the pre-resize layout.
+        self._recompute_region_rects()
         return self._controller.region_at(pos)
 
     def _set_region_state(

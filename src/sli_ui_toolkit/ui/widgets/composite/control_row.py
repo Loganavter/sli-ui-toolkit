@@ -6,24 +6,68 @@ title, the control, and an optional caption underneath. This class is that
 composition — surface only, no behaviour: the control keeps all of its own
 signals and setters, and the row never reaches into it.
 
-Nothing here paints. The label, hint and units suffix are toolkit ``Text``
-widgets, so typography follows ``label_variant``/``caption`` through
-``UiScale`` and the launcher theme, and no stylesheet or palette literal is
-involved.
+Since 2026-12-15 the three text parts are inked by the row's own
+``paintEvent`` with the toolkit's ``ui_font`` / ``resolve_token`` /
+``elide_to_width`` helpers. No ``Text`` child is created for the default row —
+the parts are visual ink, not widget stops — while the hosted control stays a
+real widget. ``row.label`` / ``row.hint`` / ``row.units`` are lightweight
+snapshots of the painted parts, and :meth:`ensure_text_widget` materialises a
+real ``Text`` for a host that genuinely needs a widget (e.g. a tooltip or a
+translator hook).
 """
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
+# token-family: dialog — the row paints its title/hint/units with the shared
+# dialog.text colour; the hosted control keeps its own family.
+from PySide6.QtCore import QEvent, QRect, QSize, Qt
+from PySide6.QtGui import QFont, QFontMetrics, QPainter, QResizeEvent
+from PySide6.QtWidgets import QWidget
 
+from sli_ui_toolkit.theme import ThemeManager
+from sli_ui_toolkit.ui.managers.ui_font import ui_font
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_FONT, AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
+from sli_ui_toolkit.ui.widgets.helpers import resolve_token
 from sli_ui_toolkit.ui.widgets.text import Text
+from sli_ui_toolkit.ui.widgets.text.elide import elide_to_width
+from sli_ui_toolkit.ui.widgets.text.variants import get_text_variant
 
 #: The two supported row shapes. ``horizontal`` puts the label in a fixed
 #: left column, ``vertical`` stacks the label above the control.
 ORIENTATIONS = ("vertical", "horizontal")
+
+_PART_NAMES = ("label", "hint", "units")
+
+
+class _PaintedPart:
+    """Non-widget snapshot of one painted text part of a :class:`ControlRow`.
+
+    Keeps the read surface hosts used on the old child ``Text`` (``text()``,
+    ``geometry()``, ``isVisible()``, ``width()``) without allocating a widget.
+    """
+
+    __slots__ = ("_row", "_name")
+
+    def __init__(self, row: "ControlRow", name: str) -> None:
+        self._row = row
+        self._name = name
+
+    def text(self) -> str:
+        return self._row._texts[self._name]
+
+    def geometry(self) -> QRect:
+        return QRect(self._row._rects.get(self._name, QRect()))
+
+    def isVisible(self) -> bool:  # noqa: N802 - Qt spelling kept
+        return bool(self._row._texts[self._name])
+
+    def width(self) -> int:
+        return self.geometry().width()
+
+    def sizeHint(self) -> QSize:  # noqa: N802 - Qt spelling kept
+        rect = self.geometry()
+        return QSize(rect.width(), rect.height())
 
 
 class ControlRow(QWidget):
@@ -37,14 +81,16 @@ class ControlRow(QWidget):
     width is :attr:`LABEL_COLUMN_WIDTH` design px, re-read through
     ``UiScale`` on every scale/font change (never cached scaled at import).
 
-    The row is a layout container only: the control's own signals remain the
-    host's API, and nothing is painted here. ``label_variant`` names a text
-    variant for the title (``group-title`` default); the hint and the units
-    suffix use ``caption``.
+    The row only positions the hosted control and paints its text parts: the
+    control's own signals remain the host's API.
+    ``label_variant`` names a text variant for the title (``group-title``
+    default); the hint and units suffix use ``caption``. Live theme, font and
+    scale changes re-resolve through ``ui_font`` / ``resolve_token`` at paint
+    time, so there is no static colour or size to go stale.
 
-    Widget lookup for hosts that need to restyle a part (no QSS):
-    ``findChild(Text, "controlRowLabel")``, ``"controlRowHint"``,
-    ``"controlRowUnits"``.
+    Compatibility: ``row.label`` / ``row.hint`` / ``row.units`` read the
+    painted part (text, geometry, visibility); :meth:`ensure_text_widget`
+    creates a real ``Text`` for a host that needs an actual widget.
     """
 
     #: Fixed label column width in design px (horizontal orientation only).
@@ -72,60 +118,30 @@ class ControlRow(QWidget):
             )
         self._orientation = orientation
         self._control: QWidget = control
-
-        root = QVBoxLayout(self)
-        root.setContentsMargins(0, 0, 0, 0)
-        root.setSpacing(self.ROW_SPACING)
-
-        self._label_widget = Text(
-            "", mode="plain", variant=label_variant, parent=self
-        )
-        self._label_widget.setObjectName("controlRowLabel")
-
-        self._main_row = QHBoxLayout()
-        self._main_row.setContentsMargins(0, 0, 0, 0)
-        self._main_row.setSpacing(self.LABEL_SPACING)
-
-        self._control_row = QHBoxLayout()
-        self._control_row.setContentsMargins(0, 0, 0, 0)
-        self._control_row.setSpacing(self.ROW_SPACING)
-        self._control_row.addWidget(control, 1)
-
-        self._units_widget = Text("", mode="plain", variant="caption", parent=self)
-        self._units_widget.setObjectName("controlRowUnits")
-        self._control_row.addWidget(
-            self._units_widget,
-            0,
-            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
-        )
-
-        if orientation == "horizontal":
-            self._main_row.addWidget(
-                self._label_widget,
-                0,
-                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-            )
-            self._main_row.addLayout(self._control_row, 1)
-            root.addLayout(self._main_row)
-        else:
-            root.addWidget(self._label_widget, 0, Qt.AlignmentFlag.AlignLeft)
-            root.addLayout(self._control_row)
-
-        self._hint_widget = Text("", mode="plain", variant="caption", parent=self)
-        self._hint_widget.setObjectName("controlRowHint")
-        root.addWidget(self._hint_widget, 0, Qt.AlignmentFlag.AlignLeft)
+        control.setParent(self)
+        self._label_variant = label_variant
+        self._texts = {"label": "", "hint": "", "units": ""}
+        self._rects: dict[str, QRect] = {}
+        self._text_widgets: dict[str, Text] = {}
+        self.label = _PaintedPart(self, "label")
+        self.hint = _PaintedPart(self, "hint")
+        self.units = _PaintedPart(self, "units")
 
         self.set_label(label)
         self.set_hint(hint)
         self.set_units(units)
-        self._apply_label_column()
-        # Font changes matter as well as scale: the title's own metrics move
-        # the row's geometry, and a font swap must not leave a stale column.
+        # Font changes matter as well as scale: each part's metrics move the
+        # row geometry, so a font swap must re-place the control and text.
         connect_ui_metrics(
             self,
             self._on_metrics_changed,
             axes=frozenset({AXIS_SCALE, AXIS_FONT}),
         )
+        try:
+            ThemeManager.get_instance().theme_changed.connect(self.update)
+        except Exception:
+            pass
+        self._place()
 
     # -------- public API --------
 
@@ -143,49 +159,194 @@ class ControlRow(QWidget):
         if control is self._control:
             return
         previous = self._control
-        self._control_row.removeWidget(previous)
         previous.setParent(None)
         self._control = control
-        self._control_row.insertWidget(0, control, 1)
+        control.setParent(self)
+        self._place()
         # A swap on a visible row must appear now, not on the next layout
-        # pass: a widget inserted into a live layout is not auto-shown until
+        # pass: a widget reparented into a shown row is not auto-shown until
         # the event loop reaches it.
         if self.isVisible():
             control.show()
 
     def set_label(self, text: str | None) -> None:
-        self._set_optional_text(self._label_widget, text)
+        self._set_part("label", text)
 
     def set_hint(self, text: str | None) -> None:
-        self._set_optional_text(self._hint_widget, text)
+        self._set_part("hint", text)
 
     def set_units(self, text: str | None) -> None:
-        self._set_optional_text(self._units_widget, text)
+        self._set_part("units", text)
 
     def orientation(self) -> str:
         """``"vertical"`` (default) or ``"horizontal"``."""
         return self._orientation
 
+    def ensure_text_widget(self, part: str) -> Text:
+        """Materialise a real ``Text`` for one painted part (compatibility).
+
+        The default row has no ``Text`` child. A host that needs an actual
+        widget on a part — to attach a tooltip, a translator binding or a
+        style override — calls this once; the widget is kept at the same rect
+        the painter used, and the owner stops inking that part so nothing is
+        drawn twice. ``part`` is one of ``"label"``, ``"hint"``, ``"units"``.
+        """
+        if part not in _PART_NAMES:
+            raise ValueError(f"unknown ControlRow part {part!r}; expected {_PART_NAMES!r}")
+        existing = self._text_widgets.get(part)
+        if existing is not None:
+            return existing
+        variant = self._label_variant if part == "label" else "caption"
+        widget = Text("", mode="plain", variant=variant, parent=self)
+        widget.setObjectName(f"controlRow{part.capitalize()}")
+        self._text_widgets[part] = widget
+        self._place()
+        widget.setText(self._texts[part])
+        widget.setVisible(bool(self._texts[part]))
+        return widget
+
     # -------- internals --------
 
-    @staticmethod
-    def _set_optional_text(widget: Text, text: str | None) -> None:
-        widget.setText(text or "")
-        widget.setVisible(bool(text))
+    def _set_part(self, name: str, text: str | None) -> None:
+        value = text or ""
+        self._texts[name] = value
+        widget = self._text_widgets.get(name)
+        if widget is not None:
+            widget.setText(value)
+            widget.setVisible(bool(value))
+        self._place()
+        self.updateGeometry()
+        self.update()
 
-    def _apply_label_column(self) -> None:
-        """Width the label column from the *unscaled* design constant.
+    def _font_for(self, variant: str) -> QFont:
+        spec = get_text_variant(variant)
+        return ui_font(pixel_size=spec.pixel_size, bold=spec.bold)
 
-        Reading ``scaled_px`` per call is the whole point: caching the result
-        would multiply the scale twice on the next change.
-        """
-        if self._orientation != "horizontal":
-            return
-        self._label_widget.setFixedWidth(scaled_px(self.LABEL_COLUMN_WIDTH))
+    def _part_width(self, name: str, font: QFont) -> int:
+        text = self._texts[name]
+        return QFontMetrics(font).boundingRect(text).width() if text else 0
+
+    def _place(self) -> None:
+        """Resolve painted-part rects and the hosted control's geometry."""
+        width, height = max(0, self.width()), max(0, self.height())
+        label_font = self._font_for(self._label_variant)
+        caption_font = self._font_for("caption")
+        label_h = QFontMetrics(label_font).height() if self._texts["label"] else 0
+        hint_h = QFontMetrics(caption_font).height() if self._texts["hint"] else 0
+        units_w = self._part_width("units", caption_font)
+        gap = self.ROW_SPACING
+
+        rects: dict[str, QRect] = {}
+        if self._orientation == "horizontal":
+            column = scaled_px(self.LABEL_COLUMN_WIDTH)
+            main_h = max(1, height - hint_h - (gap if hint_h else 0))
+            rects["label"] = QRect(0, 0, column, main_h) if self._texts["label"] else QRect()
+            ctrl_x = column + self.LABEL_SPACING
+            ctrl_w = max(1, width - ctrl_x - (units_w + gap if units_w else 0))
+            control_rect = QRect(ctrl_x, 0, ctrl_w, main_h)
+            rects["units"] = (
+                QRect(width - units_w, 0, units_w, main_h) if units_w else QRect()
+            )
+            rects["hint"] = (
+                QRect(0, main_h + gap, width, hint_h) if hint_h else QRect()
+            )
+        else:
+            y = 0
+            if self._texts["label"]:
+                rects["label"] = QRect(0, y, width, label_h)
+                y += label_h + gap
+            else:
+                rects["label"] = QRect()
+            ctrl_h = max(1, height - y - hint_h - (gap if hint_h else 0))
+            ctrl_w = max(1, width - units_w - (gap if units_w else 0))
+            control_rect = QRect(0, y, ctrl_w, ctrl_h)
+            rects["units"] = (
+                QRect(width - units_w, y, units_w, ctrl_h) if units_w else QRect()
+            )
+            y += ctrl_h + gap
+            rects["hint"] = QRect(0, y, width, hint_h) if hint_h else QRect()
+
+        self._rects = rects
+        self._control.setGeometry(control_rect)
+        for name, widget in self._text_widgets.items():
+            widget.setGeometry(rects.get(name, QRect()))
+            widget.setVisible(bool(self._texts[name]))
+
+    def paintEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt API
+        painter = QPainter(self)
+        color = resolve_token(self, "dialog.text")
+        for name in _PART_NAMES:
+            if name in self._text_widgets:
+                continue  # a real Text owns this part now
+            text = self._texts[name]
+            rect = self._rects.get(name)
+            if not text or rect is None or rect.isEmpty():
+                continue
+            variant = self._label_variant if name == "label" else "caption"
+            font = self._font_for(variant)
+            if get_text_variant(variant).elide:
+                shown, _ = elide_to_width(
+                    text, font, max(0, rect.width()), Qt.TextElideMode.ElideRight
+                )
+            else:
+                shown = text
+            painter.setFont(font)
+            painter.setPen(color)
+            align = Qt.AlignmentFlag.AlignVCenter | (
+                Qt.AlignmentFlag.AlignRight
+                if name == "units"
+                else Qt.AlignmentFlag.AlignLeft
+            )
+            painter.drawText(rect, int(align), shown)
+        painter.end()
+
+    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 - Qt API
+        super().resizeEvent(event)
+        self._place()
+
+    def sizeHint(self) -> QSize:  # noqa: N802 - Qt API
+        label_font = self._font_for(self._label_variant)
+        caption_font = self._font_for("caption")
+        label_h = QFontMetrics(label_font).height() if self._texts["label"] else 0
+        hint_h = QFontMetrics(caption_font).height() if self._texts["hint"] else 0
+        units_w = self._part_width("units", caption_font)
+        gap = self.ROW_SPACING
+        control = self._control.sizeHint()
+        if self._orientation == "horizontal":
+            column = scaled_px(self.LABEL_COLUMN_WIDTH)
+            w = column + self.LABEL_SPACING + control.width()
+            if units_w:
+                w += gap + units_w
+            h = max(label_h, control.height())
+        else:
+            w = control.width()
+            if units_w:
+                w += gap + units_w
+            h = control.height()
+            if label_h:
+                h += label_h + gap
+        if hint_h:
+            h += gap + hint_h
+        return QSize(max(1, w), max(1, h))
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt API
+        return self.sizeHint()
+
+    def changeEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt API
+        super().changeEvent(event)
+        if event.type() in (
+            QEvent.Type.FontChange,
+            QEvent.Type.PaletteChange,
+            QEvent.Type.StyleChange,
+        ):
+            self._place()
+            self.updateGeometry()
+            self.update()
 
     def _on_metrics_changed(self, _axes: frozenset[str]) -> None:
-        self._apply_label_column()
+        self._place()
         self.updateGeometry()
+        self.update()
 
 
 __all__ = ["ControlRow", "ORIENTATIONS"]

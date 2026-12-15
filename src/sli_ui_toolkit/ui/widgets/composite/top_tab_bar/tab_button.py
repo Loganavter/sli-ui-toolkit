@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from PySide6.QtCore import QEvent, QRect, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QCursor, QFontMetrics, QPainterPath, QPen
@@ -23,6 +23,9 @@ from sli_ui_toolkit.ui.widgets.composite.top_tab_bar.constants import (
 )
 from sli_ui_toolkit.ui.widgets.composite.top_tab_bar.variant import register_top_tab_variant
 from sli_ui_toolkit.ui.widgets.style_bridge import read_widget_style
+
+if TYPE_CHECKING:
+    from sli_ui_toolkit.ui.widgets.composite.top_tab_bar.style import TabStyle
 
 register_top_tab_variant()
 

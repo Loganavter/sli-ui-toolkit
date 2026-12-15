@@ -606,10 +606,15 @@ def test_overflowed_line_scrolls_to_keep_the_caret_where_it_paints(qtbot, qapp):
     start = edit._text_start_x(rect)
     caret = edit._caret_x(rect)
     assert edit._h_offset > 0
-    # The visible span is the field's own box, not the text origin.
-    assert rect.left() <= caret <= rect.right() + 0.01, (
+    # The visible span is the field's own box, not the text origin. `QRect.right()`
+    # is the last INSIDE pixel (left + width - 1), while the caret is an edge
+    # between pixels, so the box's right edge is `x() + width()`; against the
+    # inclusive value the end caret sat exactly one pixel outside on a font
+    # whose advance sums to whole pixels (measured Windows 11 / PySide6 6.8).
+    box_right = rect.x() + rect.width()
+    assert rect.left() <= caret <= box_right + 0.01, (
         f"the caret at the end ({caret}) is outside the visible box "
-        f"[{rect.left()}, {rect.right()}]"
+        f"[{rect.left()}, {box_right}]"
     )
     assert caret == pytest.approx(start + float(line.cursorToX(len(text))[0]), abs=0.01)
 

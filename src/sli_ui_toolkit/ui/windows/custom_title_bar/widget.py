@@ -15,11 +15,18 @@ from typing import Any
 
 from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtGui import QColor, QIcon
-from PySide6.QtWidgets import QApplication, QHBoxLayout, QLabel, QSizePolicy, QWidget
+from PySide6.QtWidgets import (
+    QApplication,
+    QHBoxLayout,
+    QSizePolicy,
+    QSpacerItem,
+    QWidget,
+)
 
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_FONT, AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import UiScale, scaled_px
+from sli_ui_toolkit.ui.widgets.atomic.image_label import ImageLabel
 from sli_ui_toolkit.ui.widgets.buttons import Button
 from sli_ui_toolkit.ui.widgets.text import Text
 from sli_ui_toolkit.ui.windows.window_controls import WindowControlsHandle
@@ -33,6 +40,31 @@ from .zones import (
     _zone_host,
     _TitleBarLayoutApi,
 )
+
+
+class _LayoutBalanceSpacer:
+    """Layout-native fixed-width pad for the centered-title balance.
+
+    The old chrome used zero-width QWidget spacers (``_left_balance`` /
+    ``_balance_spacer``) purely to reserve width in the stretch pair. A
+    QSpacerItem carries the same fixed width as a layout item with no
+    QWidget, no paint and no event surface, so the bar owns two fewer
+    visual-only children while ``_sync_balance_spacer`` and the geometry
+    tests keep the same ``width()`` / ``setFixedWidth()`` call shape.
+    """
+
+    __slots__ = ("_item",)
+
+    def __init__(self, item: QSpacerItem) -> None:
+        self._item = item
+
+    def width(self) -> int:
+        return self._item.sizeHint().width()
+
+    def setFixedWidth(self, width: int) -> None:
+        self._item.changeSize(
+            int(width), 0, QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
+        )
 
 
 class CustomTitleBar(
@@ -92,7 +124,7 @@ class CustomTitleBar(
 
         self._maximize_icon = maximize_icon
         self._restore_icon = restore_icon
-        self._app_icon_label: QLabel | None = None
+        self._app_icon_label: ImageLabel | None = None
         self._target_window: QWidget | None = None
         # (signal, slot) pairs installed by attach_window — kept so a
         # re-attach (or destroy) can disconnect exactly our slots.
@@ -124,19 +156,23 @@ class CustomTitleBar(
         self._layout.setContentsMargins(0, 0, 0, 0)
         self._layout.setSpacing(0)
 
-        # Leading chrome stays flush-left. Balance spacers sit *inside* the
+        # Leading chrome stays flush-left. Balance pads sit *inside* the
         # stretch pair so title centering does not shove File/Help when the
-        # menu strip width changes (e.g. language switch).
+        # menu strip width changes (e.g. language switch). The pads are
+        # QSpacerItem layout items, not QWidget children.
         # [leading][left_balance][stretch][center][stretch][trailing][right_balance][buttons]
         self._leading_host = _zone_host(self)
         self._layout.addWidget(self._leading_host)
 
-        self._left_balance = QWidget(self)
-        self._left_balance.setFixedWidth(0)
-        self._left_balance.setAttribute(
-            Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
+        # Legacy QWidget balance spacers replaced by layout items; the shim
+        # keeps the width()/setFixedWidth() call shape used by zones.py.
+        self._left_balance_item = QSpacerItem(
+            0, 0, QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
         )
-        self._layout.addWidget(self._left_balance)
+        self._left_balance = _LayoutBalanceSpacer(  # type: ignore[assignment]
+            self._left_balance_item
+        )
+        self._layout.addSpacerItem(self._left_balance_item)
 
         self._layout.addStretch(1)
 
@@ -166,12 +202,13 @@ class CustomTitleBar(
         self._trailing_host = _zone_host(self)
         self._layout.addWidget(self._trailing_host)
 
-        self._balance_spacer = QWidget(self)
-        self._balance_spacer.setFixedWidth(0)
-        self._balance_spacer.setAttribute(
-            Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
+        self._balance_spacer_item = QSpacerItem(
+            0, 0, QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
         )
-        self._layout.addWidget(self._balance_spacer)
+        self._balance_spacer = _LayoutBalanceSpacer(  # type: ignore[assignment]
+            self._balance_spacer_item
+        )
+        self._layout.addSpacerItem(self._balance_spacer_item)
 
         self._controls = WindowControlsCluster(
             self,

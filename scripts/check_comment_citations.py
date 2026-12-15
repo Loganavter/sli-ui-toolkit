@@ -195,6 +195,8 @@ SKIP_DIRS = frozenset(
         ".tox",
         ".eggs",
         "site-packages",
+        # Third-party sources vendored under their own tree keep upstream comments.
+        "_vendor",
     }
 )
 
