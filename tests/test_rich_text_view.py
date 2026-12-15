@@ -2,8 +2,8 @@
 
 Hosts kept stock editors for three panes: release notes (`setMarkdown`), a system panel (`setText`), a video panel
 (`setFontPointSize` + `setText` with HTML). The calls are pinned here, plus the two properties that make it a *rich*
-view rather than a label: a real caret that blinks while focused and disappears on focus out, and a body height that
-follows the engine's painted content at the viewport width (so a short body never scrolls at all).
+view rather than a label: drag selection/copy without a blinking insertion caret (it is read-only), and a body height
+that follows the engine's painted content at the viewport width (so a short body never scrolls at all).
 """
 
 from __future__ import annotations
@@ -150,22 +150,21 @@ def test_plain_text_reads_through_the_markup(qapp):
     assert view.text() == plain
 
 
-# -- caret and selection ------------------------------------------------
+# -- selection (read-only: no insertion caret) -------------------------
 
 
-def test_caret_blinks_while_focused_and_is_gone_after_focus_out(qapp):
-    """The caret is painted only while the surface has focus, and it toggles.
+def test_read_only_click_focuses_without_a_blinking_caret(qapp):
+    """A read-only pane selects and copies, but paints no insertion caret.
 
-    Falsification: a `QLabel` pane had no caret at all — selected text sat
-    in a static wash and nothing blinked.
+    Industry-standard read-only text (browser pages, PDF/text viewers): a click
+    focuses the pane for selection/copy, not editing. The old document caret
+    timer and pixels are gone; edit/code mode keeps its own caret.
     """
     view = _view(qapp)
     view.setText("alpha beta gamma delta")
     qapp.processEvents()
     canvas = _canvas(view)
     canvas.setFocus()
-    # The document caret exists once a click places it (the read-only body
-    # has no ambient cursor position, unlike the retired rich surface).
     left, top, _right, _bottom = view.padding()
     canvas.mousePressEvent(_mouse(QEvent.Type.MouseButtonPress, QPoint(left + 3, top + 8),
                                   button=Qt.MouseButton.LeftButton, buttons=Qt.MouseButton.LeftButton))
@@ -173,27 +172,16 @@ def test_caret_blinks_while_focused_and_is_gone_after_focus_out(qapp):
                                     button=Qt.MouseButton.LeftButton, buttons=Qt.MouseButton.NoButton))
     qapp.processEvents()
     assert canvas.hasFocus()
-    assert canvas._caret_blink.isActive(), "focus starts the 500 ms blink timer"
-    assert canvas._caret_blink.interval() == 500
+    assert not canvas._caret_blink.isActive(), "a read-only pane must not run the caret blink timer"
 
-    canvas._caret_on = True
-    canvas.update()
-    qapp.processEvents()
-    lit = canvas.grab().toImage()
-    canvas._toggle_caret_blink()  # the timer's own tick, no wall-clock sleep
-    assert canvas._caret_on is False
-    qapp.processEvents()
-    dark = canvas.grab().toImage()
-    assert lit != dark, "blink-off must remove the caret pixels"
+    on = canvas.grab().toImage()
     canvas._toggle_caret_blink()
-
+    qapp.processEvents()
+    off = canvas.grab().toImage()
+    assert on == off, "a read-only document must not paint insertion caret pixels"
     canvas.clearFocus()
     qapp.processEvents()
     assert not canvas._caret_blink.isActive()
-    canvas._caret_on = True
-    canvas.update()
-    qapp.processEvents()
-    assert canvas.grab().toImage() == dark, "an unfocused pane paints no caret"
 
 
 def test_mouse_drag_selects_text_and_ctrl_c_copies_it(qapp):

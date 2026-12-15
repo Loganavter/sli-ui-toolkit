@@ -545,11 +545,12 @@ class Text(QWidget):
             self._engine.set_rich_font(font)
 
     def set_html(self, html: str) -> None:
-        """Document mode: show an HTML body (rich text with caret + selection).
+        """Document mode: show a read-only HTML body (selection + copy).
 
         The markup is adapted into the engine's own blocks (``html_blocks``)
-        and painted like markdown with the same blinking caret, drag selection,
-        Ctrl+C and ``resolve_asset`` image path. Supported subset: paragraphs
+        and painted like markdown with the same drag selection, Ctrl+C and
+        ``resolve_asset`` image path; no insertion caret is painted because
+        the document is not editable. Supported subset: paragraphs
         and rich headings (inline spans kept), ``blockquote`` (nested blocks),
         ``hr``, ``figure``/``figcaption`` and sized ``img`` (width/height/align/
         CSS float), lists with nested ``ul``/``ol`` and ``<li><p>``, tables

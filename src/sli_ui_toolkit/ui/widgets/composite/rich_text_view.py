@@ -6,8 +6,8 @@ HTML). All three are a word-wrapped rich-text body inside a scroll area.
 
 The body is `Text(mode="document")`: the painted engine renders it through the engine's own document blocks
 (markdown through the markdown-it adapter, HTML through the HTML subset adapter), and the engine's canvas owns the
-caret, the drag selection and Ctrl+C. A `QLabel`-derived pane had none of those: selected text sat in a static wash
-with no blinking caret, and the caret was still there after the pane lost focus.
+drag selection and Ctrl+C. Like an editable viewer's read-only mode, a click focuses the pane for selection but
+paints no blinking insertion caret.
 
     view = RichTextView(parent)
     view.setMarkdown(open("CHANGELOG.md", encoding="utf-8").read())

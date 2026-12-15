@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Changed:** read-only document panes (`Text(mode="document")`, `RichTextView`) no longer paint a blinking insertion
+  caret or run the caret blink timer after a click (2026-12-15). A click still focuses the pane for selection, copy
+  and links, matching read-only browsers/PDF/text viewers where caret browsing is opt-in; editable code mode keeps
+  its caret. `tests/test_document_caret.py` pins the no-caret pixel contract.
+
 - **Fixed:** repeated equal markdown blocks keep distinct selection offsets (2026-12-15). Layout resolved a block's
   text segment through `blocks.index(block)`, which compares frozen block dataclasses by value, so later copies of
   the same `### Fixed`-style heading in the RVE Home changelog were laid out with the first copy's offsets: dragging
