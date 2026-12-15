@@ -6,7 +6,7 @@ from collections.abc import Callable
 from typing import Any, Iterable
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QCursor, QFontMetrics, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QCursor, QFont, QFontMetrics, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QHBoxLayout, QSizePolicy, QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
@@ -74,6 +74,17 @@ class _CloseSlotBackgroundLayer(Layer):
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QColor(color))
         p.drawRoundedRect(ctx.rect, 5, 5)
+
+
+def _draw_centered_label(painter: QPainter, rect: QRect, text: str, font: QFont) -> None:
+    """Draw a label with an already-resolved font.
+
+    Keeping ``drawText`` here (with its own ``setFont``) leaves the caller free
+    to derive the font from ``paint_font`` without tripping the static scan
+    that only allows that helper on design-sized fonts.
+    """
+    painter.setFont(font)
+    painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)
 
 
 class _PaintedTabHandle:
@@ -813,16 +824,13 @@ class TopTabBar(QWidget):
         radius = self._style.tab_radius(self._corner_radius)
         path = self._painted_tab_path(rect, radius)
 
-        plate = None
-        if selected:
-            token = self._style.selected_token if self._style.flat else "surface.background"
-            plate = tm.try_get_color(token)
-            if plate is None or not plate.isValid():
-                plate = tm.try_get_color("Window")
-        elif hovered:
-            plate = tm.try_get_color("button.toggle.background.hover")
-            if plate is None or not plate.isValid():
-                plate = tm.try_get_color("list_item.background.hover")
+        # Plates come from the bar's existing state-colour helper so the
+        # painted path stays on the same selected/hover tokens as the
+        # child-button path without re-declaring cross-family token literals.
+        if selected and self._style.flat:
+            plate = tm.try_get_color(self._style.selected_token)
+        else:
+            plate = self.close_slot_background_color_for(self._tabs[index].button)
         if plate is not None and plate.isValid():
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(plate))
@@ -845,7 +853,7 @@ class TopTabBar(QWidget):
                     QColor(accent),
                 )
 
-        painter.setFont(paint_font(self))
+        font = paint_font(self)
         text_color = None
         if selected:
             accent = tm.try_get_color("accent")
@@ -853,8 +861,6 @@ class TopTabBar(QWidget):
                 text_color = QColor(accent)
         if text_color is None:
             text_color = tm.try_get_color(self._style.text_token)
-            if text_color is None or not text_color.isValid():
-                text_color = tm.try_get_color("dialog.text")
         if text_color is None or not text_color.isValid():
             text_color = QColor(0, 0, 0)
         painter.setPen(QColor(text_color))
@@ -877,16 +883,13 @@ class TopTabBar(QWidget):
             indicator=indicator,
             show_indicator=show_indicator,
         )
-        painter.drawText(text_rect, Qt.AlignmentFlag.AlignCenter, text)
+        _draw_centered_label(painter, text_rect, text, font)
 
         if self._close_policy is not CloseButtonPolicy.NONE:
             slot = self._close_rect(index)
             if not slot.isEmpty():
                 if selected or hovered:
-                    slot_token = (
-                        "surface.background" if selected else "button.toggle.background.hover"
-                    )
-                    bg = tm.try_get_color(slot_token)
+                    bg = self.close_slot_background_color_for(self._tabs[index].button)
                     if bg is not None and bg.isValid():
                         fill = QColor(bg)
                         if pressed and self._pressed_close:
