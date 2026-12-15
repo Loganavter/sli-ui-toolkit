@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- **Changed:** toolkit widget-count reduction across the painted control surface
+  (2026-12-15): `StepButtonsMixin` paints its gutter arrows in the host (no
+  child `StepButton` widgets); `TopTabBar(painted_tabs=True)` paints tabs in
+  the bar and `TopTabHost` resizes/settles only the current page (hidden pages
+  are fitted synchronously on switch); `DeckTile` creates close/add/scroll/panel
+  chrome lazily and paints optional static face/header images via
+  `set_face_image`/`set_header_image`; `AdaptiveTabStrip` paints close glyphs
+  and hit regions without per-tab slot/Button children (real `setTabButton`
+  widgets remain supported); `CalendarWidget` paints one hit-tested day/month/
+  year surface with zero child day/month/year widgets (`CalendarDayButton` is a
+  compatibility export only); `MenuStrip` paints trigger regions with no
+  per-menu Button children; `CustomTitleBar`/`ToastNotification`/
+  `ProcessConsoleWidget` drop visual-only wrapper widgets;
+  `SimpleOptionsFlyout` rows and `ControlRow` paint their labels in the owner
+  (`ControlRow.ensure_text_widget(part)` still materialises a real `Text`);
+  `OverlayScrollArea` builds `_EdgeFade` only on first real overflow. Public
+  APIs and fallbacks are preserved; a new widget-census registry classifies
+  every public widget class.
+
 - **Fixed:** the deck now states each hosted picture's slot corner radius
   (`set_corner_radius`, duck-typed) when parenting it - face 16 design px,
   header 12. A preview painting its own corners at a larger radius than

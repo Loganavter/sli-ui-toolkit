@@ -19,6 +19,12 @@ tabs.currentChanged.connect(on_tab_changed)
 
 `TopTabBar` alone is enough when the host already owns a stack. Tab chrome is
 painter-driven (`top_tab` Button variant); do not style tabs with QSS.
+`TopTabBar(painted_tabs=True)` / `TopTabHost(painted_tabs=True)` paint every tab
+in the bar itself with bar-owned hit-testing, focus and tab-change veto (no
+per-tab child `Button`); the default or a supplied `tab_factory` keeps the
+child-button compatibility path. `TopTabHost` resizes and settles only the
+current page on a host resize; a non-current page is deferred and fitted
+synchronously in the turn it becomes current.
 
 Implementation lives under `sli_ui_toolkit.ui.widgets.composite.top_tab_bar/`
 (`bar`, `host`, `pane`, `chrome`, `tab_button`, …) — import the public types
@@ -67,6 +73,9 @@ tabs.currentChanged.connect(activate_workspace)
 The strip reserves close-button width for every tab, so switching the selected
 tab never changes tab widths. With the default close policy, every close button
 is shown while full-size tabs fit; otherwise only the current tab keeps one.
+Close glyphs and their hit/hover regions are painted in the strip's own
+surface (no per-tab close slot/Button `QWidget` children); a host that installs
+a real close widget through `setTabButton` keeps the widget path.
 
 Width follows the same "last resort" rule. Tabs start at their natural width;
 when the labels stop fitting they compress proportionally, down to a couple of
