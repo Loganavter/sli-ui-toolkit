@@ -37,6 +37,7 @@ from PySide6.QtWidgets import QToolTip, QWidget
 from sli_ui_toolkit.i18n import get_current_language, translator_for
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.navigation_sections import ToolbarRowsSection
+from sli_ui_toolkit.ui.managers.ui_font import ui_font
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_FONT, AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from sli_ui_toolkit.ui.widgets.composite.context_menu.menu import ContextMenu
@@ -46,6 +47,8 @@ from sli_ui_toolkit.ui.widgets.composite.context_menu.models import (
     ContextMenuSection,
 )
 from sli_ui_toolkit.ui.widgets.helpers import resolve_token
+from sli_ui_toolkit.ui.widgets.helpers.icon_pixmap import normalized_icon_pixmap
+from sli_ui_toolkit.ui.widgets.helpers.paint_device import painter_dpr
 
 __all__ = ["MenuStrip", "MenuStripMenu"]
 
@@ -478,7 +481,9 @@ class MenuStrip(QWidget):
         return scaled_px(self._trigger_height)
 
     def _trigger_width(self, trigger: _Trigger) -> int:
-        metrics = QFontMetrics(self.font())
+        # Measure with the resolved UI face, not the inherited widget font —
+        # the same font _paint_label sets on the painter.
+        metrics = QFontMetrics(ui_font())
         width = metrics.horizontalAdvance(trigger.text) + 2 * self._h_pad()
         if trigger.spec.icon is not None:
             width += self._icon_width() + self._h_pad()
@@ -570,13 +575,20 @@ class MenuStrip(QWidget):
         token = "menu.text.disabled" if not trigger.spec.enabled else "menu.text"
         painter.save()
         try:
+            painter.setFont(ui_font())
             painter.setPen(QColor(resolve_token(self, token)))
             text_rect = rect.adjusted(self._h_pad(), 0, -self._h_pad(), 0)
             icon = trigger.spec.icon
-            if isinstance(icon, QIcon) and not icon.isNull():
+            if icon is not None:
                 size = self._icon_width()
                 icon_rect = QRect(rect.left() + self._h_pad(), rect.center().y() - size // 2, size, size)
-                painter.drawPixmap(icon_rect, icon.pixmap(size, size))
+                # Rasterize at the paint device's ratio, not the application's:
+                # QIcon.pixmap uses the app ratio, which is wrong on a window
+                # with a different ratio under fractional scaling.
+                painter.drawPixmap(
+                    icon_rect,
+                    normalized_icon_pixmap(icon, size, dpr=painter_dpr(painter)),
+                )
                 text_rect.adjust(size + self._h_pad(), 0, 0, 0)
             painter.drawText(
                 text_rect,

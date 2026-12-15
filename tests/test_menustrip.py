@@ -599,3 +599,78 @@ def test_trigger_ink_follows_the_menu_token_on_theme_change(qapp, qtbot):
     dark_ink = strip.grab().toImage()
     assert _pixels_matching(dark_ink, QColor("#ffff00")) > 0, "a theme switch re-resolves the trigger ink"
     assert _pixels_matching(dark_ink, QColor("#00ff00")) == 0
+
+
+# ---------------------------------------------------------------------------
+# font measurement / DPR-safe icon raster (W7 follow-up)
+# ---------------------------------------------------------------------------
+
+
+def test_trigger_width_measures_with_the_resolved_ui_font(qapp, qtbot):
+    """Plate width follows the same UI font the painter sets, not the widget font."""
+    from PySide6.QtGui import QFontMetrics
+
+    from sli_ui_toolkit.ui.managers.ui_font import ui_font
+
+    UiScale.get_instance().set_factor(1.0)
+    try:
+        _host, strip = _make_strip(qtbot, [("File", FILE_ENTRIES)])
+        expected = max(1, int(QFontMetrics(ui_font()).horizontalAdvance("File") + 2 * strip._h_pad()))
+        assert strip._triggers[0].rect.width() == expected
+    finally:
+        UiScale.get_instance().set_factor(1.0)
+        qapp.processEvents()
+
+
+def test_trigger_icon_is_rasterized_at_the_painter_dpr(qapp, qtbot, monkeypatch):
+    """Icons go through the DPR-safe helper with the paint device's ratio."""
+    from PySide6.QtGui import QFontMetrics, QIcon, QPixmap
+
+    import sli_ui_toolkit.ui.widgets.composite.menustrip.widget as mw
+
+    pix = QPixmap(16, 16)
+    pix.fill(Qt.GlobalColor.red)
+    icon = QIcon(pix)
+
+    seen: dict[str, object] = {}
+
+    def fake_icon_pixmap(icon_value, size, *, dpr=None):
+        seen["dpr"] = dpr
+        seen["size"] = size
+        return pix
+
+    monkeypatch.setattr(mw, "normalized_icon_pixmap", fake_icon_pixmap)
+
+    _host, strip = _make_strip(
+        qtbot, [MenuStripMenu(title="File", entries=FILE_ENTRIES, icon=icon)]
+    )
+    from sli_ui_toolkit.ui.managers.ui_font import ui_font
+
+    plain_width = max(1, int(QFontMetrics(ui_font()).horizontalAdvance("File") + 2 * strip._h_pad()))
+    assert strip._triggers[0].rect.width() > plain_width, "an icon reserves plate width"
+    strip.grab()  # force the paint path that rasterizes the icon
+    assert "dpr" in seen, "the icon must be painted through normalized_icon_pixmap"
+    assert seen["dpr"] is not None, "the painter's device ratio must be passed through"
+
+
+def test_a_lazy_icon_provider_is_painted(qapp, qtbot):
+    """Non-QIcon handles resolve at paint time instead of being skipped."""
+    from PySide6.QtGui import QIcon, QPixmap
+
+    from sli_ui_toolkit.icons import lazy_icon
+
+    pix = QPixmap(16, 16)
+    pix.fill(Qt.GlobalColor.blue)
+    stable = QIcon(pix)
+    calls: list[int] = [0]
+
+    def provider():
+        calls[0] += 1
+        return stable
+
+    _host, strip = _make_strip(
+        qtbot,
+        [MenuStripMenu(title="File", entries=FILE_ENTRIES, icon=lazy_icon(provider))],
+    )
+    strip.grab()
+    assert calls[0] > 0, "a lazy icon handle must be resolved during paint"
