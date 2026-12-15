@@ -18,6 +18,8 @@ translator hook).
 
 from __future__ import annotations
 
+# token-family: dialog — the row paints its title/hint/units with the shared
+# dialog.text colour; the hosted control keeps its own family.
 from PySide6.QtCore import QEvent, QRect, QSize, Qt
 from PySide6.QtGui import QFont, QFontMetrics, QPainter
 from PySide6.QtWidgets import QWidget

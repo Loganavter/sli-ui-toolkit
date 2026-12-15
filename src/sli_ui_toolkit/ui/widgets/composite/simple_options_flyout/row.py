@@ -14,9 +14,11 @@ reads ``row.label.text()`` / ``.font()`` / ``.sizeHint()`` keeps working.
 
 from __future__ import annotations
 
+# token-family: list_item — this row paints the list_item background/indicator
+# and borrows the dialog text token for its painted label (one accepted borrow).
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QBrush, QFont, QFontMetrics, QGuiApplication, QPainter, QPen
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QHBoxLayout, QWidget
 
 from sli_ui_toolkit.ui.managers.ui_font import ui_font
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_FONT, AXIS_SCALE, connect_ui_metrics
@@ -204,6 +206,11 @@ class _SimpleRow(Button):
         # follows live interface-scale changes instead of staying at the
         # size captured when the row was built.
         self._design_font = item_font
+        # Keep the (empty) design-px pad layout: hosts/tests read its live
+        # contentsMargins, and _apply_row_metrics re-derives them on scale.
+        # No child widget is added — the label itself is painted by the layer.
+        self._pad_layout = QHBoxLayout(self)
+        self._apply_row_metrics()
         # Compatibility snapshot; no child Text widget is created.
         self.label = _PaintedLabel(self)
         try:
@@ -268,6 +275,10 @@ class _SimpleRow(Button):
         """Design-px horizontal inset for the label (accent indicator sits in it)."""
         return scaled_px(8)
 
+    def _apply_row_metrics(self) -> None:
+        """Re-derive the row's design-px horizontal pad at the live factor."""
+        self._pad_layout.setContentsMargins(self._row_pad(), 0, self._row_pad(), 0)
+
     def _apply_label_style(self):
         # Colour resolves live from the ``dialog.text`` token in the paint
         # path, so a theme flip needs only a repaint — there is no child Text
@@ -279,5 +290,6 @@ class _SimpleRow(Button):
         # The design font is re-resolved through ui_font() at paint/metrics
         # time; a scale change only needs to invalidate the row's cached
         # geometry and repaint so both the label ink and sizeHint follow it.
+        self._apply_row_metrics()
         self.updateGeometry()
         self.update()

@@ -239,6 +239,41 @@ def test_painted_label_survives_a_text_change_and_repaint(qtbot):
     assert not image.isNull()
 
 
+def test_painted_row_keeps_an_empty_pad_layout_compat_path(qtbot):
+    """The painted row keeps the old layout's live pad margins for hosts.
+
+    Hosts that read ``row.layout().contentsMargins()`` (and the live-scale
+    contract in ``test_live_stale_widgets.py``) still see the design-px
+    horizontal inset, re-derived at the current UiScale factor. The layout is
+    empty — no child widget — so the label stays owner-painted ink.
+    """
+    from sli_ui_toolkit.managers import UiScale
+
+    scale = UiScale.get_instance()
+    original = scale.factor()
+    try:
+        scale.set_factor(1.0)
+        qtbot.wait(20)
+        host = QWidget()
+        qtbot.addWidget(host)
+        row = _SimpleRow(0, "Padded option", False, 36, host.font())
+        qtbot.addWidget(row)
+
+        layout = row.layout()
+        assert layout is not None
+        assert layout.count() == 0  # no child widget — label is owner-painted
+        m = layout.contentsMargins()
+        assert (m.left(), m.top(), m.right(), m.bottom()) == (8, 0, 8, 0)
+
+        scale.set_factor(1.5)
+        qtbot.wait(20)
+        m = row.layout().contentsMargins()
+        assert (m.left(), m.right()) == (12, 12)
+    finally:
+        scale.set_factor(original)
+        qtbot.wait(20)
+
+
 def test_row_label_is_inked_by_the_owner_not_a_child(qtbot):
     """Clearing the label changes painted pixels even though no child exists."""
     from sli_ui_toolkit.ui.managers.ui_font import ui_font
