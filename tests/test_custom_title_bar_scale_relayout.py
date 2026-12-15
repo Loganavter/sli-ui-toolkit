@@ -17,6 +17,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFontMetrics
 from PySide6.QtWidgets import QVBoxLayout, QWidget
+from PySide6.QtWidgets import QSpacerItem as _QSpacerItem
 
 from sli_ui_toolkit.managers import UiScale, ui_font
 from sli_ui_toolkit.ui.windows.custom_title_bar import CustomTitleBar
@@ -40,6 +41,41 @@ def _make_host(qtbot) -> tuple[QWidget, CustomTitleBar]:
 
 def _title_text_width() -> int:
     return QFontMetrics(ui_font()).horizontalAdvance(TITLE)
+
+
+def test_balance_pads_are_layout_items_not_qwidgets(qapp):
+    """Centered-title balance reserves width with QSpacerItems, not QWidgets.
+
+    The old bar carried two zero-width QWidget spacers (_left_balance and
+    _balance_spacer) as pure layout padding. They are layout items now, so
+    the bar owns no visual-only balance children while the width contract
+    (_sync_balance_spacer + test_window_decorations) stays intact.
+    """
+    bar = CustomTitleBar(title="Balance")
+    try:
+        assert not isinstance(bar._left_balance, QWidget)
+        assert not isinstance(bar._balance_spacer, QWidget)
+        assert bar._left_balance not in bar.findChildren(QWidget)
+        assert bar._balance_spacer not in bar.findChildren(QWidget)
+
+        layout = bar._layout
+        spacer_items = [
+            layout.itemAt(i).spacerItem()
+            for i in range(layout.count())
+            if layout.itemAt(i).spacerItem() is not None
+        ]
+        assert len(spacer_items) >= 2
+        assert bar._left_balance.item() in spacer_items
+        assert bar._balance_spacer.item() in spacer_items
+        assert all(isinstance(item, _QSpacerItem) for item in spacer_items)
+
+        # The shim keeps the width/setFixedWidth call shape zones.py uses.
+        bar._left_balance.setFixedWidth(12)
+        assert bar._left_balance.width() == 12
+        bar._left_balance.setFixedWidth(0)
+        assert bar._left_balance.width() == 0
+    finally:
+        bar.deleteLater()
 
 
 def test_scale_change_relayouts_center_title(qtbot, qapp):
