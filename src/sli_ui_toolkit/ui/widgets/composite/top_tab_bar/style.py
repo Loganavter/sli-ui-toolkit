@@ -60,6 +60,10 @@ class TabStyle:
     #: Painted path: extra horizontal slack added to the measured label width (the built-in TopTabButton uses 2;
     #: a host matching its own Button factory's hint width sets 0).
     painted_width_extra: int = 2
+    #: Painted path: optional 1 px outline token around every flat tab plate (None = no outline).
+    outline_token: str | None = None
+    #: Restrict `outline_token` to one ThemeManager theme name (e.g. "light"); None paints it in every theme.
+    outline_theme: str | None = None
 
     def tab_radius(self, default: int) -> int:
         return default if self.radius is None else max(0, int(self.radius))

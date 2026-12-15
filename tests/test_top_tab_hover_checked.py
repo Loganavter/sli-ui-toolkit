@@ -210,6 +210,57 @@ def test_painted_style_resting_hover_inset_and_selected_ink_fallback(qapp):
         tm.set_theme("light", qapp, await_ripples=False)
 
 
+def test_painted_flat_tab_is_a_rounded_chip_with_theme_outline(qapp):
+    """A flat painted tab uses the Button's four-corner chip shape and optional theme-gated outline."""
+    from PySide6.QtCore import QPoint
+    from PySide6.QtGui import QImage
+
+    from sli_ui_toolkit.widgets import TabStyle, TopTabBar
+
+    tm = ThemeManager.get_instance()
+    tm.register_palettes(FLUENT_LIGHT, FLUENT_DARK)
+    try:
+        tm.set_theme("light", qapp, await_ripples=False)
+        style = TabStyle(
+            flat=True, border=False, gap=0, min_width=1, padding=12, spacing=4, radius=8,
+            selected_token="button.toggle.background.checked",
+            resting_token="dialog.background",
+            outline_token="dialog.text",
+            outline_theme="light",
+            tab_inset=4,
+            painted_width_extra=0,
+        )
+        bar = TopTabBar(painted_tabs=True, tab_height=34, style=style)
+        bar.add_item("One")
+        bar.setCurrentIndex(0)
+        bar.resize(bar.sizeHint())
+        bar.show()
+        qapp.processEvents()
+        rect = bar.tabRect(0)
+        image = QImage(bar.size(), QImage.Format.Format_ARGB32)
+        image.fill(QColor("#000000"))
+        bar.render(image)
+        plate = QColor(tm.get_color("button.toggle.background.checked")).name()
+        outline = QColor(tm.get_color("dialog.text")).name()
+        top = image.pixelColor(QPoint(rect.center().x(), rect.top()))
+        assert top.name() == outline, "the light-theme outline token did not stroke the chip's top edge"
+        assert image.pixelColor(QPoint(rect.center().x(), rect.top() + 4)).name() == plate
+        assert image.pixelColor(QPoint(rect.left(), rect.bottom())).name() != plate, (
+            "a flat tab must round its bottom corners like a Button chip, not use the folder-tab square base")
+
+        tm.set_theme("dark", qapp, await_ripples=False)
+        image.fill(QColor("#000000"))
+        bar.render(image)
+        top = image.pixelColor(QPoint(rect.center().x(), rect.top()))
+        dark_plate = QColor(tm.get_color("button.toggle.background.checked")).name()
+        assert top.name() != outline, "outline_theme='light' must not outline the dark tab"
+        assert top.name() == dark_plate
+        bar.deleteLater()
+    finally:
+        tm.register_palettes(FLUENT_LIGHT, FLUENT_DARK)
+        tm.set_theme("light", qapp, await_ripples=False)
+
+
 @pytest.mark.parametrize("theme", _THEMES)
 def test_inactive_hovered_tab_keeps_unchecked_hover(qapp, theme):
     tm = _palette(qapp, theme)
