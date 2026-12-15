@@ -8,7 +8,7 @@ every trigger is a painted region of the strip and every dropdown is a toolkit
 is no second menu model and no host strings.
 
 Since the widget-count wave W7 the strip owns **no** per-menu trigger widget:
-one bar with N menus has N painted regions and zero ``Button``/``_MenuTrigger``
+one bar with N menus has N painted regions and zero per-menu trigger
 children. Hit-testing, hover, the keyboard cursor, activation and menu-open
 state all live on the strip itself, so the public ``MenuStripMenu`` model,
 signals and methods are unchanged while the structural count drops to zero.

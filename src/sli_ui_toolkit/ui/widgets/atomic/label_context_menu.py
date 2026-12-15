@@ -12,7 +12,7 @@ current builder at call time.
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Callable, TypeAlias
+from typing import TYPE_CHECKING, Any, Callable, TypeAlias, cast
 
 from PySide6.QtCore import QPoint
 from PySide6.QtGui import QGuiApplication
@@ -88,16 +88,17 @@ def build_label_menu(
         elif action_id == SELECT_ALL_ACTION_ID:
             _surface_select_all(label)
 
+    surface = cast(Any, label)
     entries: tuple[ContextMenuEntry, ...] = (
         ContextMenuAction(
             COPY_ACTION_ID,
             "Copy",
-            enabled=label.hasSelectedText(),
+            enabled=surface.hasSelectedText(),
         ),
         ContextMenuAction(
             SELECT_ALL_ACTION_ID,
             "Select all",
-            enabled=bool(label.text()),
+            enabled=bool(surface.text()),
         ),
     )
     return entries, on_triggered

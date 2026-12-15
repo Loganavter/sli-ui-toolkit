@@ -435,7 +435,8 @@ class ConsoleView(ContextMenuMixin, QWidget):
         self._update_scroll_range()
         self.update()
 
-    def setFont(self, font: QFont) -> None:  # noqa: N802 - Qt spelling
+    # PySide6-stubs widened QWidget.setFont's accepted argument types; the console's pinned face is a QFont.
+    def setFont(self, font: QFont) -> None:  # type: ignore[override]  # noqa: N802 - Qt spelling
         """A host that sets the font the Qt way (`apply(widget, pt)`, `widget.setFont(...)`) gets the same pinned face.
 
         The console paints from its own `_font`, so a plain inherited setFont would change nothing visible - the trap

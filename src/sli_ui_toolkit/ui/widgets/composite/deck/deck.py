@@ -687,7 +687,7 @@ class DeckTile(QWidget):
             close.setAccessibleName("Close")
             # Refuse a host tooltip STRUCTURALLY: the toolkit's filter skips widgets carrying this flag, so no parent
             # can make the card's own name surface over the cross (measured 2026-12-07).
-            close._disable_custom_tooltip = True
+            setattr(close, "_disable_custom_tooltip", True)
             close.clicked.connect(lambda _checked=False: self.closed.emit(self._id))
             close.hide()
             self._close = close
@@ -1013,7 +1013,7 @@ class DeckTile(QWidget):
         if self._panel is not None and self._panel_suppress is not None:
             try:
                 if self._panel.graphicsEffect() is self._panel_suppress:
-                    self._panel.setGraphicsEffect(None)
+                    self._panel.setGraphicsEffect(None)  # type: ignore[arg-type]  # PySide6-stubs reject the Qt null effect
             except RuntimeError:
                 pass
         self._panel_suppress = None
@@ -1160,8 +1160,8 @@ class DeckTile(QWidget):
         for picture in (incoming, outgoing):
             if not picture.isVisible():
                 picture.setVisible(True)
-        incoming.set_paint_alpha(progress)
-        outgoing.set_paint_alpha(1.0 - progress)
+        incoming.set_paint_alpha(progress)  # type: ignore[attr-defined]  # hosted pictures implement the toolkit blend hook
+        outgoing.set_paint_alpha(1.0 - progress)  # type: ignore[attr-defined]
         incoming.raise_()
         if progress >= 1.0:
             # Hidden at zero: the next flight sets both alphas explicitly on its first tick, so no stale value is
@@ -1281,15 +1281,14 @@ class DeckTile(QWidget):
         snapshot = self._snapshot
         visible = bool(snapshot is not None and snapshot.isVisible())
         snapshot_rect = (0, 0, 0, 0)
-        if visible:
+        if snapshot is not None and snapshot.isVisible():
             snap_origin = snapshot.mapToGlobal(QPoint(0, 0))
             snapshot_rect = (snap_origin.x(), snap_origin.y(), snapshot.width(), snapshot.height())
         # The body the eye can see: the SCROLLER's actual placement clipped by the card. Not `body_rect()`, which
         # describes the DESTINATION box - on a close that is the grid tile, and it reported a 150x82 corner while the
         # form was still the whole stage body (measured 2026-12-06).
-        deck = self.parentWidget()
-        if not isinstance(deck, TileDeck):
-            deck = None
+        deck_widget = self.parentWidget()
+        deck: TileDeck | None = deck_widget if isinstance(deck_widget, TileDeck) else None
         placed = self._scroll.geometry() if self._scroll is not None else self.body_rect()
         body = placed.intersected(QRect(0, 0, self.width(), self.height()))
         if body.isEmpty():
@@ -1384,9 +1383,9 @@ class DeckTile(QWidget):
             elif self._state == "open" and self._morph < FACE_FADE and self._scroll is not None:
                 self._scroll.setMask(QRegion())          # the card's face is still on screen
             return
-        for child in (self._scroll, snapshot):
-            if child is not None and child.mask() is not None:
-                child.clearMask()
+        for remaining in (self._scroll, snapshot):
+            if remaining is not None and remaining.mask() is not None:
+                remaining.clearMask()
 
     def begin_paint_blend(self) -> None:
         """Freeze the look the tile has RIGHT NOW as the start of the next blend.
@@ -2190,7 +2189,7 @@ class TileDeck(QWidget):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self._escape = None
+        self._escape: object | None = None
         self._watched: list = []
         self._tiles: list[DeckTile] = []
         self._columns = 5
@@ -2432,7 +2431,7 @@ class TileDeck(QWidget):
         if target is not None and tile.final_geometry() != target:
             self._relayout(animate=bool(self._animated and self.isVisible()))
 
-    def close(self, tile_id: str | None = None) -> None:
+    def close(self, tile_id: str | None = None) -> None:  # type: ignore[override]  # QWidget.close takes no stage id
         """Close one stage (default: the primary) - the others stay open and re-stack."""
         target = str(tile_id) if tile_id is not None else self._open
         if target is None or target not in self._opens:
@@ -2492,7 +2491,7 @@ class TileDeck(QWidget):
             # measure the real one instead of opening short and fixing it a frame later.
             tile.prepare_stage_measure()
         hint = 0
-        if panel is not None:
+        if tile is not None and panel is not None:
             hint = (panel.sizeHint().height() + tile.header_height() + 2 * scaled_px(BODY_PAD))
         minimum = scaled_px(STAGE_MIN_HEIGHT)
         return max(minimum, min(self.stage_max_height(), max(hint, minimum)))
@@ -2522,10 +2521,10 @@ class TileDeck(QWidget):
         # grid. The RAIL keeps the deck's own tile order - it is a fixed column of the closed stages.
         stage_top = 0
         for open_id in self._opens:
-            tile = self.tile(open_id)
-            if tile is None:
+            stage_tile = self.tile(open_id)
+            if stage_tile is None:
                 continue
-            height = self._stage_height(tile)
+            height = self._stage_height(stage_tile)
             rects[open_id] = QRect(stage_left, stage_top, stage_width, height)
             stage_top += height + gap
         rail_index = 0

@@ -145,6 +145,7 @@ class _CurrentIndexRingLayer(Layer):
         )
 
     def draw(self, ctx, tm: ThemeManager) -> None:
+        owner = ctx.widget._overlay._owner
         factor = UiScale.get_instance().factor()
         radius = max(0, ctx.corner_radius)
         design_radius = radius / factor if factor > 0 else radius

@@ -11,6 +11,8 @@ The rect is in the canvas' own coordinates, the same space `paint_layout` draws 
 
 from __future__ import annotations
 
+from typing import Any, cast
+
 from PySide6.QtCore import QRectF
 
 from .coords import fragment_index_to_layout
@@ -36,7 +38,7 @@ def caret_rect(layout: LayoutResult | None, offset: int | None) -> QRectF | None
         if isinstance(x, tuple):  # bidi: (left, right) — the left edge is the caret
             x = x[0]
         return QRectF(
-            frag.rect.left() + float(x),
+            frag.rect.left() + float(cast(Any, x)),
             frag.rect.top() + float(line.y()),
             CARET_WIDTH,
             float(line.height()),

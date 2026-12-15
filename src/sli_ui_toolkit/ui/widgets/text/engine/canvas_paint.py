@@ -83,9 +83,11 @@ class _CanvasPaintApi:
     _line_number_start: int | None
     _document_layout: Any
     _doc_selection: Any
+    _doc_inset: tuple[int, int, int, int]
     height: Any
     rect: Any
     hasFocus: Any
+    palette: Any
     _selection_bounds: Callable[[], tuple[Position, Position] | None]
     _text_color: QColor | None
 
@@ -210,7 +212,8 @@ class _CanvasPaintApi:
         selection = getattr(self, "_doc_selection", None)
         offset = selection.caret() if selection is not None else None
         if (
-            offset is not None
+            selection is not None
+            and offset is not None
             and selection.paint_range() is None
             and self.hasFocus()
             and bool(getattr(self, "_caret_on", True))

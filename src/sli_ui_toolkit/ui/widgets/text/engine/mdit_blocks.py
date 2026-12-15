@@ -411,7 +411,9 @@ def _convert_list(cursor: _Cursor) -> tuple[HelpBlock, ...]:
                 items.append(item_spans)
             # list_item_close consumed inside
         elif tok.type in ("bullet_list_open", "ordered_list_open"):
-            items.extend(_convert_list(cursor)[0].items)  # flatten nested
+            nested_block = _convert_list(cursor)[0]
+            assert isinstance(nested_block, ListBlock)
+            items.extend(nested_block.items)  # flatten nested
         else:
             cursor.next()
     cursor.next()     # the list close
@@ -442,7 +444,9 @@ def _convert_list_item(cursor: _Cursor) -> tuple[tuple[InlineSpan, ...], list[tu
                     spans.append(InlineSpan(InlineKind.TEXT, "\n\n"))
                 spans.extend(part)
         elif tok.type in ("bullet_list_open", "ordered_list_open"):
-            nested.extend(_convert_list(cursor)[0].items)
+            nested_block = _convert_list(cursor)[0]
+            assert isinstance(nested_block, ListBlock)
+            nested.extend(nested_block.items)
         else:
             cursor.next()
     cursor.next()     # list_item_close

@@ -77,6 +77,7 @@ class _ButtonEvents:
     get_capability: Callable[..., Any]
     setRegionChecked: Callable[..., None]
     _sync_region_aliases: Callable[[], None]
+    _recompute_region_rects: Callable[[], bool]
     _dispatch_region_behavior: Callable[..., None]
     _resolve_ripple_colors: Callable[..., Any]
     region_ripple: Callable[[str], Any]

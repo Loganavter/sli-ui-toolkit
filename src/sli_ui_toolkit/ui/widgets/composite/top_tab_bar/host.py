@@ -135,21 +135,22 @@ class TopTabHost(QWidget):
             or self._chrome_inset > 0
             or bool(self._tab_style.border)
         )
-        self._pane = TopTabPane(self) if pane_paints else None
-        self.pages_stack = QStackedWidget(self._pane if pane_paints else self)
+        pane = TopTabPane(self) if pane_paints else None
+        self._pane = pane
+        self.pages_stack = QStackedWidget(pane if pane is not None else self)
         self.pages_stack.setObjectName("TopTabStack")
         self.pages_stack.setSizePolicy(
             QSizePolicy.Policy.Expanding,
             QSizePolicy.Policy.Expanding,
         )
-        if pane_paints:
-            pane_layout = QVBoxLayout(self._pane)
+        if pane is not None:
+            pane_layout = QVBoxLayout(pane)
             pane_layout.setContentsMargins(*self._content_margins)
             pane_layout.setSpacing(0)
             pane_layout.addWidget(self.pages_stack)
             pane_chrome.clear_stack_content_clip(self.pages_stack)
             pane_chrome.apply_stack_fill(self.pages_stack)
-            root.addWidget(self._pane, 1)
+            root.addWidget(pane, 1)
         else:
             # Nothing to fill, so the stack must not autofill either: the page behind shows through the gutter, exactly
             # as it did through the unpainted pane. Widget margins, not layout margins - see above.

@@ -933,11 +933,12 @@ class NavigationManager(QObject):
             app.installEventFilter(self)
             self._event_filter_installed = True
             if not getattr(self, "_focus_scroll_connected", False):
+                # QApplication.instance() is stubbed as QCoreApplication; focusChanged is a QGuiApplication signal.
                 # The contract's Visible-focus rule: EVERY focus change scrolls the panes that can bring the control into
                 # view. Arrow moves already do it through `_ensure_visible`; a Tab/Backtab move is Qt's own focus chain and
                 # calls nothing, so focus reached a control the page had not scrolled to (measured 2026-12-04: the queue
                 # card's pin, pane range 113, path Backtab/Backtab/Down/Backtab, `not-scrolled`).
-                app.focusChanged.connect(self._scroll_focus_into_view)
+                app.focusChanged.connect(self._scroll_focus_into_view)  # type: ignore[attr-defined]
                 self._focus_scroll_connected = True
 
     def _scroll_focus_into_view(self, _old, new) -> None:
@@ -983,7 +984,7 @@ class NavigationManager(QObject):
             app.removeEventFilter(self)
             if getattr(self, "_focus_scroll_connected", False):
                 try:
-                    app.focusChanged.disconnect(self._scroll_focus_into_view)
+                    app.focusChanged.disconnect(self._scroll_focus_into_view)  # type: ignore[attr-defined]
                 except Exception:
                     pass
                 self._focus_scroll_connected = False

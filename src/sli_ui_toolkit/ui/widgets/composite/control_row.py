@@ -21,7 +21,7 @@ from __future__ import annotations
 # token-family: dialog — the row paints its title/hint/units with the shared
 # dialog.text colour; the hosted control keeps its own family.
 from PySide6.QtCore import QEvent, QRect, QSize, Qt
-from PySide6.QtGui import QFont, QFontMetrics, QPainter
+from PySide6.QtGui import QFont, QFontMetrics, QPainter, QResizeEvent
 from PySide6.QtWidgets import QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
@@ -300,7 +300,7 @@ class ControlRow(QWidget):
             painter.drawText(rect, int(align), shown)
         painter.end()
 
-    def resizeEvent(self, event: QEvent) -> None:  # noqa: N802 - Qt API
+    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 - Qt API
         super().resizeEvent(event)
         self._place()
 

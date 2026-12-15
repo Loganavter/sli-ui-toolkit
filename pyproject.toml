@@ -91,3 +91,12 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+
+[tool.mypy]
+# Vendored third-party parser sources keep their upstream typing and imports.
+exclude = ["src/sli_ui_toolkit/_vendor/"]
+
+[[tool.mypy.overrides]]
+# Optional audit extras (devtools/) are not installed in the dev CI environment.
+module = ["numpy", "numpy.*", "PIL", "PIL.*"]
+ignore_missing_imports = true

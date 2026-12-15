@@ -386,7 +386,7 @@ class BackgroundLayer(Layer):
         draws_border = border_color is not None and (
             not is_subregion or ctx.region_id in (None, "_main")
         )
-        if draws_border:
+        if draws_border and border_color is not None:
             p.setPen(QPen(border_color, pen_width))
             p.setBrush(Qt.BrushStyle.NoBrush)
             if path is not None:

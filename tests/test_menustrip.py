@@ -9,7 +9,7 @@ both with a host-registered navigation section and without one.
 
 Since widget-count wave W7 the strip owns no per-menu trigger widget: the
 same behaviour is asserted against painted regions, plus structural tests
-that fail if a ``Button``/``_MenuTrigger`` child grows back.
+that fail if a per-menu trigger widget child grows back.
 """
 
 from __future__ import annotations

@@ -744,12 +744,13 @@ def install_translator(
         try:
             import shiboken6
 
-            pointer = shiboken6.getCppPointer(child)
+            # shiboken6's stub omits getCppPointer.
+            pointer = shiboken6.getCppPointer(child)  # type: ignore[attr-defined]
         except Exception:
             return child
         for candidate in parent.children():
             try:
-                if shiboken6.getCppPointer(candidate) == pointer:
+                if shiboken6.getCppPointer(candidate) == pointer:  # type: ignore[attr-defined]
                     return candidate
             except Exception:
                 continue

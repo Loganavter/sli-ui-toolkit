@@ -14,6 +14,8 @@ reads ``row.label.text()`` / ``.font()`` / ``.sizeHint()`` keeps working.
 
 from __future__ import annotations
 
+from typing import cast
+
 # token-family: list_item — this row paints the list_item background/indicator
 # and borrows the dialog text token for its painted label (one accepted borrow).
 from PySide6.QtCore import QSize, Qt, Signal
@@ -129,7 +131,7 @@ class _RowLabelLayer(Layer):
         return bool(getattr(ctx.widget, "_text", ""))
 
     def draw(self, ctx: DrawContext, tm: ThemeManager) -> None:
-        row = ctx.widget
+        row = cast("_SimpleRow", ctx.widget)
         rect = ctx.rect.toRect().adjusted(row._row_pad(), 0, -row._row_pad(), 0)
         font = row._label_font()
         painter = ctx.painter

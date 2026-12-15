@@ -80,7 +80,7 @@ def paint_pane_chrome(
     """
     tm = ThemeManager.get_instance()
     bg = None if fill_token is None else QColor(tm.try_get_color(fill_token) or _pane_fill_color(tm) or QColor(0, 0, 0))
-    border = tm.try_get_color("separator.color") if border else None
+    border_colour = tm.try_get_color("separator.color") if border else None
 
     painter = QPainter(pane)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -92,7 +92,7 @@ def paint_pane_chrome(
         painter.setBrush(_surface_color(tm))
         painter.drawRect(QRectF(pane.rect()))
 
-    if bg is None and border is None:
+    if bg is None and border_colour is None:
         painter.end()
         return
 
@@ -115,8 +115,8 @@ def paint_pane_chrome(
         painter.setBrush(bg)
         painter.drawPath(fill_path)
 
-    if border is not None:
-        pen = QPen(QColor(border), PANE_BORDER_WIDTH)
+    if border_colour is not None:
+        pen = QPen(QColor(border_colour), PANE_BORDER_WIDTH)
         pen.setCosmetic(True)
         pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
         pen.setCapStyle(Qt.PenCapStyle.FlatCap)

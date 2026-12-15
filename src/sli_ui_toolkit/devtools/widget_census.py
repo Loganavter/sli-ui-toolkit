@@ -57,9 +57,9 @@ def class_counts(root: QWidget, *, include_root: bool = False) -> dict[str, int]
 def census(root: QWidget) -> dict:
     """Return the widget/layout census of a widget tree.
 
-    ``total_widgets`` excludes *root* (the audit counts a widget's children);
-    ``visible`` counts descendants for which ``isVisible()`` is true;
-    ``layouts`` counts descendant QLayout objects only.
+    total_widgets excludes *root* (the audit counts a widget's children);
+    visible counts descendants for which isVisible() is true;
+    layouts counts descendant QLayout objects only.
     """
     widgets = child_widgets(root)
     layouts = [obj for obj in root.findChildren(QObject) if isinstance(obj, QLayout)]

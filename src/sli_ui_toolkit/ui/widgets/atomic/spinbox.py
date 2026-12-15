@@ -86,7 +86,8 @@ class SpinBox(WheelScrollPolicyMixin, StepButtonsMixin, CustomLineEdit):
         self.setFixedHeight(scaled_px(self._field_height))
         self._init_step_gutter(show_step_buttons)
         # Hover events without a pressed button, so the cursor can follow the region under the pointer - the shape
-        # `Text` already uses for "I-beam over the glyphs, arrow elsewhere" (text.py:779-799).
+        # `Text` already uses for "I-beam over the glyphs, arrow elsewhere"
+        # (src/sli_ui_toolkit/ui/widgets/text/text.py:779-799).
         self.setMouseTracking(True)
         self._pin_content_width()
 
@@ -358,7 +359,8 @@ class DoubleSpinBox(SpinBox):
         replacing the widget then sees a glyph change on every spin box (measured on the settings page: the text axis,
         not geometry). `setDecimals` still decides how many digits are shown.
         """
-        return QLocale().toString(float(value), "f", self._decimals)
+        # PySide6-stubs lacks the (float, format, precision) QLocale.toString overload.
+        return QLocale().toString(float(value), "f", self._decimals)  # type: ignore[call-overload]
 
     def _display_quantum(self) -> float:
         """The smallest change this field can SHOW: one unit in its last displayed digit."""
