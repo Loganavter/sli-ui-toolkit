@@ -20,7 +20,7 @@ import bisect
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Iterable
 
-from PySide6.QtCore import QPointF, QRect, QRectF, QSize, Qt
+from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, QSize, Qt
 from PySide6.QtGui import (
     QTextOption,
     QColor,
@@ -289,6 +289,10 @@ class ConsoleView(ContextMenuMixin, QWidget):
         self._vbar = MinimalistScrollBar(Qt.Orientation.Vertical, self)
         self._vbar.setVisible(False)
         self._vbar.valueChanged.connect(self._on_scroll_value_changed)
+        # A wheel over the bar is still a wheel over the console: route it
+        # through the same wheelEvent as the body (stock QScrollBar steps by
+        # wheelScrollLines*singleStep, a different distance per notch).
+        self._vbar.installEventFilter(self)
 
         self._refresh_theme()
         try:
@@ -716,6 +720,12 @@ class ConsoleView(ContextMenuMixin, QWidget):
         super().showEvent(event)
         self._mark_dirty()
         self._update_scroll_range()
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802 - Qt API
+        if watched is self._vbar and event.type() == QEvent.Type.Wheel:
+            self.wheelEvent(event)
+            return bool(event.isAccepted())
+        return super().eventFilter(watched, event)
 
     def wheelEvent(self, event: QWheelEvent) -> None:  # noqa: N802
         bar = self._vbar

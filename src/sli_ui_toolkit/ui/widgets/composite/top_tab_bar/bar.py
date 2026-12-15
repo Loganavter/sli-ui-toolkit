@@ -151,6 +151,10 @@ class TopTabBar(QWidget):
         self._h_scroll = MinimalistScrollBar(Qt.Orientation.Horizontal, self)
         self._h_scroll.set_animated_visible(False)
         self._h_scroll.valueChanged.connect(self._on_h_scroll)
+        # The wheel over the overflow bar must scroll the strip through the
+        # bar's own wheelEvent (same delta and step as over the tabs), not
+        # QScrollBar's stock singleStep line step.
+        self._h_scroll.installEventFilter(self)
         self._sync_strip_geometry()
 
         try:
@@ -492,6 +496,9 @@ class TopTabBar(QWidget):
         super().leaveEvent(event)
 
     def eventFilter(self, watched, event) -> bool:  # noqa: N802 - Qt API
+        if watched is self._h_scroll and event.type() == QEvent.Type.Wheel:
+            self.wheelEvent(event)
+            return bool(event.isAccepted())
         # A tab is a CHILD: hovering it sends the bar a `Leave`, so the strip would drop its hover the moment the pointer
         # is on a tab. The buttons report their own enter/leave instead.
         if watched is not self and event.type() == QEvent.Type.Enter:

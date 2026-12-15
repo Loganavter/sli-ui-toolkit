@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, cast
 
-from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt
 from PySide6.QtGui import QBrush, QColor, QMouseEvent, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QApplication, QWidget
 
@@ -289,6 +289,9 @@ class _DropdownOverlay(BaseFlyout):
         self.setMouseTracking(True)
         self.custom_v_scrollbar.valueChanged.connect(self._on_scrollbar_value_changed)
         self.custom_v_scrollbar.setVisible(False)
+        # A wheel over the list's bar must move one row per notch like the
+        # overlay's own wheelEvent, not QScrollBar's stock 3-step jump.
+        self.custom_v_scrollbar.installEventFilter(self)
         # True while the overlay is forwarding a scrollbar drag that started on
         # a press it received itself (i.e. the scrollbar got a synthesized
         # press instead of a real one and thus has no mouse grab of its own).
@@ -769,6 +772,12 @@ class _DropdownOverlay(BaseFlyout):
         if event.button() == Qt.MouseButton.LeftButton and self._forward_to_scrollbar(event):
             return
         super().mouseReleaseEvent(event)
+
+    def eventFilter(self, obj, event):
+        if obj is self.custom_v_scrollbar and event.type() == QEvent.Type.Wheel:
+            self.wheelEvent(event)
+            return bool(event.isAccepted())
+        return super().eventFilter(obj, event)
 
     def wheelEvent(self, event):
         max_offset = self._owner._max_scroll_offset()

@@ -20,7 +20,7 @@ content and the dialog's own scroll area scrolls the page.
 
 from __future__ import annotations
 
-from PySide6.QtCore import QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPalette, QPen, QRegion
 from PySide6.QtWidgets import QFrame, QScrollArea, QSizePolicy, QWidget
 
@@ -80,6 +80,10 @@ class TextScrollArea(QScrollArea):
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setVerticalScrollBar(MinimalistScrollBar())
+        # The wheel over the bar itself must go through this host's coalesced
+        # wheelEvent, not QScrollBar's stock per-event step: the two paths
+        # moved the same content 4x apart (15 px vs 60 px per notch).
+        self.verticalScrollBar().installEventFilter(self)
         self.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding
         )
@@ -252,6 +256,12 @@ class TextScrollArea(QScrollArea):
         super().resizeEvent(event)
         self._sync_overlay_geometry()
         self._apply_panel_mask()
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802 - Qt API
+        if watched is self.verticalScrollBar() and event.type() == QEvent.Type.Wheel:
+            self.wheelEvent(event)
+            return bool(event.isAccepted())
+        return super().eventFilter(watched, event)
 
     def wheelEvent(self, event) -> None:  # noqa: N802
         # Coalesce high-frequency touchpad wheel events (Wayland/X11 smooth

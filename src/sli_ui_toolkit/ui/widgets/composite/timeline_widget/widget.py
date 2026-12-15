@@ -3,12 +3,12 @@ from sli_ui_toolkit.ui.inspector.spec import InspectSpec, SpecField  # noqa: E40
 
 from typing import Any, ClassVar
 
-from PySide6.QtCore import QEasingCurve, QRect, QRectF, Qt, QTimer, Signal, QVariantAnimation
+from PySide6.QtCore import QEasingCurve, QEvent, QPointF, QRect, QRectF, Qt, QTimer, Signal, QVariantAnimation
 
 import shiboken6 as sip
 
 from .state import TimelineViewportState
-from PySide6.QtGui import QCloseEvent, QColor, QHideEvent, QPainter, QPixmap, QResizeEvent
+from PySide6.QtGui import QCloseEvent, QColor, QHideEvent, QPainter, QPixmap, QResizeEvent, QWheelEvent
 from PySide6.QtWidgets import QScrollBar, QSizePolicy, QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
@@ -142,6 +142,9 @@ class TimelineWidget(QWidget):
         self._v_scrollbar = MinimalistScrollBar(Qt.Orientation.Vertical, self)
         self._v_scrollbar.setVisible(False)
         self._v_scrollbar.valueChanged.connect(lambda _value: self.update())
+        # The wheel over the floating bar must take the timeline's own wheel
+        # path (one singleStep per notch, Ctrl+wheel zooms), like the body.
+        self._v_scrollbar.installEventFilter(self)
 
         fps = 60
         if store and hasattr(store, "settings"):
@@ -280,6 +283,24 @@ class TimelineWidget(QWidget):
         super().closeEvent(event)
 
     def eventFilter(self, obj, event):
+        if obj is self._v_scrollbar and event.type() == QEvent.Type.Wheel:
+            # Map the event into timeline coordinates: Ctrl+wheel zooms around
+            # the cursor, and a position relative to the bar would anchor the
+            # zoom at its left edge instead of under the pointer.
+            local = QPointF(self.mapFromGlobal(event.globalPosition().toPoint()))
+            forwarded = QWheelEvent(
+                local,
+                event.globalPosition(),
+                event.pixelDelta(),
+                event.angleDelta(),
+                event.buttons(),
+                event.modifiers(),
+                event.phase(),
+                event.inverted(),
+            )
+            self.wheelEvent(forwarded)
+            event.setAccepted(forwarded.isAccepted())
+            return bool(forwarded.isAccepted())
         # Listener only: the interaction body pings the settle gate and never
         # consumes the event, so sibling filters on the same window (the CSD
         # chrome filter) still receive the Resize/WindowStateChange.
