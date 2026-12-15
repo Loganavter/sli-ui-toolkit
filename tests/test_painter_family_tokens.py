@@ -27,9 +27,6 @@ from sli_ui_toolkit.gates.rules import (
     check_token_ownership_unresolved,
     token_ownership_family,
 )
-from sli_ui_toolkit.ui.widgets.composite.calendar_widget.day_button import (
-    CalendarDayButton,
-)
 from sli_ui_toolkit.ui.widgets.composite.calendar_widget.models import (
     build_default_view_model,
 )
@@ -109,10 +106,16 @@ def _count(image: QImage, colour: str, tolerance: int = 40) -> int:
     return found
 
 
-def _day_button(widget: CalendarWidget, date) -> CalendarDayButton:
-    for button in widget.findChildren(CalendarDayButton):
-        if button.date == date:
-            return button
+def _day_cell(widget: CalendarWidget, date):
+    """The painted cell bound to *date*, with its resolved plate colour.
+
+    The calendar no longer owns 42 ``CalendarDayButton`` children; the data
+    chip is painted from the cell's own state, so the token owner is checked
+    on that state (and on the rendered pixels) instead of on a child Button.
+    """
+    for cell in widget._layout().cells:
+        if cell.kind == "day" and cell.date == date:
+            return cell
     raise AssertionError(f"no day cell for {date.toString('yyyy-MM-dd')}")
 
 
@@ -154,15 +157,18 @@ def test_calendar_data_chip_follows_the_calendar_family(qapp, theme):
     marked.is_available = True
     widget.update_view(view_model)
 
-    chip = _day_button(widget, marked.date)
-    assert chip.getBackgroundColor() is not None
-    assert chip.getBackgroundColor().name() == _OWNED
+    cell = _day_cell(widget, marked.date)
+    assert widget._plate_for(cell.info) == _OWNED
+    assert _count(_render(widget), _OWNED) > 0
+    assert _count(_render(widget), _BORROWED) == 0
 
     manager.set_color("button.toggle.background.checked", QColor("#123456"))
-    assert _day_button(widget, marked.date).getBackgroundColor().name() == _OWNED
+    assert widget._plate_for(_day_cell(widget, marked.date).info) == _OWNED
 
     manager.set_color("calendar.background.data", QColor("#fedcba"))
-    assert _day_button(widget, marked.date).getBackgroundColor().name() == "#fedcba"
+    assert widget._plate_for(_day_cell(widget, marked.date).info) == "#fedcba"
+    assert _count(_render(widget), _OWNED) == 0
+    assert _count(_render(widget), "#fedcba") > 0
 
 
 @pytest.mark.parametrize("theme", ["light", "dark"])
