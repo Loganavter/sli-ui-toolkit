@@ -11,16 +11,26 @@ edge so the selection does not freeze or collapse.
 from __future__ import annotations
 
 import pytest
-from PySide6.QtCore import QEvent, QPointF, Qt
-from PySide6.QtGui import QMouseEvent
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt
+from PySide6.QtGui import QColor, QImage, QMouseEvent, QPainter
 
+from sli_ui_toolkit.theme import ThemeManager
+from sli_ui_toolkit.ui.widgets.text.engine.html_blocks import parse_html_blocks
+from sli_ui_toolkit.ui.widgets.text.engine.layout.builder import layout_document
+from sli_ui_toolkit.ui.widgets.text.engine.layout.constants import (
+    QUOTE_INDENT,
+    QUOTE_RULE_WIDTH,
+    QUOTE_RULE_X,
+)
 from sli_ui_toolkit.ui.widgets.text.engine.layout.hit_test import (
     hit_test_text_offset,
     nearest_text_offset,
 )
+from sli_ui_toolkit.ui.widgets.text.engine.layout.paint import paint_layout
 from sli_ui_toolkit.ui.widgets.text.engine.markdown import (
     BlockquoteBlock,
     CodeBlock,
+    FigureBlock,
     HeadingBlock,
     HrBlock,
     InlineKind,
@@ -28,6 +38,7 @@ from sli_ui_toolkit.ui.widgets.text.engine.markdown import (
     ParagraphBlock,
     TableBlock,
     blocks_to_plain_text,
+    parse_help_blocks,
     spans_to_plain,
 )
 from sli_ui_toolkit.ui.widgets.text.engine.mdit_blocks import (
@@ -37,6 +48,50 @@ from sli_ui_toolkit.ui.widgets.text.engine.text_index import (
     assert_index_matches_blocks,
     build_text_index,
 )
+
+_WHITE = QColor(255, 255, 255)
+
+
+def _layout(blocks, width: float = 400.0):
+    index = build_text_index(blocks)
+    assert_index_matches_blocks(blocks, index)
+    theme = ThemeManager.get_instance()
+    return index, layout_document(blocks, index, width, theme), theme
+
+
+def _render(blocks, width: float = 400.0):
+    index, layout, theme = _layout(blocks, width)
+    image = QImage(
+        max(1, int(width)),
+        max(1, int(layout.height) + 2),
+        QImage.Format.Format_ARGB32,
+    )
+    image.fill(_WHITE)
+    painter = QPainter(image)
+    paint_layout(
+        painter,
+        layout,
+        selection_start=None,
+        selection_end=None,
+        theme=theme,
+    )
+    painter.end()
+    return index, layout, image, theme
+
+
+def _ink_bbox(image: QImage, rect: QRectF) -> tuple[int, int] | None:
+    xs: list[int] = []
+    x0 = max(0, int(rect.left()))
+    x1 = min(image.width(), int(rect.right()) + 1)
+    y0 = max(0, int(rect.top()))
+    y1 = min(image.height(), int(rect.bottom()) + 1)
+    for y in range(y0, y1):
+        for x in range(x0, x1):
+            if image.pixelColor(x, y) != _WHITE:
+                xs.append(x)
+    if not xs:
+        return None
+    return min(xs), max(xs)
 
 MD_HEADINGS = "# Heading One\n## Heading Two\n\nBody text here.\n"
 
@@ -192,6 +247,140 @@ def test_list_items_keep_other_nested_blocks_and_task_state():
     assert isinstance(tasks, ListBlock)
     assert [spans_to_plain(item) for item in tasks.items] == ["☐ todo", "☑ done"]
     assert_index_matches_blocks((tasks,), build_text_index((tasks,)))
+
+
+def test_figure_directive_inside_code_fence_stays_code():
+    fenced = parse_markdown_blocks(
+        "```\n"
+        ":::figure{side=right}\n"
+        "![alt](pic.png)\n"
+        "Cap\n"
+        ":::\n"
+        "```\n"
+    )
+    assert len(fenced) == 1 and isinstance(fenced[0], CodeBlock)
+    assert fenced[0].lines == (
+        ":::figure{side=right}",
+        "![alt](pic.png)",
+        "Cap",
+        ":::",
+    )
+
+    normal = parse_markdown_blocks(
+        ":::figure{side=right}\n![alt](pic.png)\nCap\n:::\n"
+    )
+    assert len(normal) == 1 and isinstance(normal[0], FigureBlock)
+    assert normal[0].side == "right" and normal[0].caption == "Cap"
+
+
+def test_inline_html_subset_reuses_html_styles_and_breaks_lines():
+    blocks = parse_markdown_blocks(
+        'a <b>bold</b> <i>it</i> <u>u</u> <s>s</s> '
+        '<span style="color:#ff0000; font-weight:bold">red</span> '
+        '<a href="https://x.y">link</a><br>next <foo>raw</foo>\n'
+    )
+    assert len(blocks) == 1 and isinstance(blocks[0], ParagraphBlock)
+    spans = blocks[0].spans
+    by_text = {span.text.strip(): span for span in spans if span.text.strip()}
+    assert by_text["bold"].kind is InlineKind.BOLD and by_text["bold"].bold
+    assert by_text["it"].kind is InlineKind.ITALIC
+    assert by_text["u"].underline and by_text["s"].strike
+    red = next(span for span in spans if "red" in span.text)
+    assert red.bold is True and red.color == "#ff0000"
+    link = next(span for span in spans if "link" in span.text)
+    assert link.kind is InlineKind.LINK and link.href == "https://x.y"
+    assert "raw" in spans_to_plain(spans)
+    assert spans_to_plain(spans) == "a bold it u s red link\nnext raw"
+    assert build_text_index(blocks).text == "a bold it u s red link\nnext raw"
+
+    malformed = parse_markdown_blocks("before <b>unclosed\n")
+    assert "before unclosed" in blocks_to_plain_text(malformed)
+
+
+def test_gfm_table_alignment_reaches_blocks_and_layout():
+    blocks = parse_markdown_blocks(
+        "| left | center | right |\n"
+        "|:--|:-:|--:|\n"
+        "| one | two | three |\n"
+    )
+    table = blocks[0]
+    assert isinstance(table, TableBlock)
+    assert table.aligns == (
+        ("left", "center", "right"),
+        ("left", "center", "right"),
+    )
+
+    index, layout, image, _theme = _render(blocks, 480)
+    alignment_by_text = {}
+    for frag in layout.text_fragments:
+        text = index.text[frag.global_start:frag.global_end]
+        alignment_by_text[text] = int(frag.layout.textOption().alignment())
+    assert alignment_by_text["one"] == int(Qt.AlignmentFlag.AlignLeft)
+    assert alignment_by_text["two"] == int(Qt.AlignmentFlag.AlignHCenter)
+    assert alignment_by_text["three"] == int(Qt.AlignmentFlag.AlignRight)
+
+    frag_by_text = {
+        index.text[f.global_start:f.global_end]: f for f in layout.text_fragments
+    }
+    left_bbox = _ink_bbox(image, frag_by_text["one"].rect)
+    center_bbox = _ink_bbox(image, frag_by_text["two"].rect)
+    right_bbox = _ink_bbox(image, frag_by_text["three"].rect)
+    assert left_bbox and center_bbox and right_bbox
+    assert center_bbox[0] > frag_by_text["two"].rect.left() + 5
+    assert right_bbox[1] > frag_by_text["three"].rect.right() - 10
+
+
+def test_ordered_list_start_is_kept_by_both_parsers_and_html():
+    for parse in (parse_markdown_blocks, parse_help_blocks):
+        blocks = parse("3. third\n4. fourth\n")
+        first = blocks[0]
+        assert isinstance(first, ListBlock)
+        assert first.ordered is True and first.start == 3
+        assert blocks_to_plain_text(blocks) == "3. third\n\n4. fourth"
+        index = build_text_index(blocks)
+        assert index.text == "3. third\n\n4. fourth"
+        assert_index_matches_blocks(blocks, index)
+
+    html_blocks = parse_html_blocks('<ol start="3"><li>third</li></ol>')
+    assert isinstance(html_blocks[0], ListBlock)
+    assert html_blocks[0].start == 3
+    assert blocks_to_plain_text(html_blocks) == "3. third"
+
+
+def test_inline_code_and_image_inside_link_keep_target():
+    blocks = parse_markdown_blocks(
+        "[`code`](https://e.com) [![alt](pic.png)](https://img.example)\n"
+    )
+    spans = blocks[0].spans
+    code = next(span for span in spans if span.text == "code")
+    assert code.kind is InlineKind.CODE and code.href == "https://e.com"
+    alt = next(span for span in spans if span.text == "alt")
+    assert alt.kind is InlineKind.LINK and alt.href == "https://img.example"
+
+
+def test_blockquote_layout_paints_outer_and_nested_left_rules():
+    blocks = parse_markdown_blocks(
+        "> outer\n>\n> inner\n> > nested\n"
+    )
+    index, layout, image, _theme = _render(blocks, 400)
+    assert len(layout.quote_rules) == 2
+    outer_rule = min(layout.quote_rules, key=lambda rule: rule.rect.x())
+    inner_rule = max(layout.quote_rules, key=lambda rule: rule.rect.x())
+    assert outer_rule.rect.left() == pytest.approx(QUOTE_RULE_X)
+    assert outer_rule.rect.width() == pytest.approx(QUOTE_RULE_WIDTH)
+    assert inner_rule.rect.left() == pytest.approx(QUOTE_INDENT + QUOTE_RULE_X)
+    assert outer_rule.rect.height() > inner_rule.rect.height()
+    assert inner_rule.rect.top() >= outer_rule.rect.top()
+    for rule in (outer_rule, inner_rule):
+        pixel = image.pixelColor(
+            round(rule.rect.center().x()), round(rule.rect.center().y())
+        )
+        assert pixel != _WHITE
+    nested_frag = next(
+        frag for frag in layout.text_fragments
+        if index.text[frag.global_start:frag.global_end] == "nested"
+    )
+    assert nested_frag.rect.left() >= 2 * QUOTE_INDENT
 
 
 # -- selection across separate heading blocks -------------------------------

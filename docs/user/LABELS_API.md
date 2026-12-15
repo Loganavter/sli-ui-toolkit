@@ -129,6 +129,16 @@ note = Text(config=TextConfig(text="Pinned", bold=True, selectable=True))
   these instead of setting the clipboard themselves). `set_resolve_asset(fn)` replaces the
   image resolver and re-lays out. Text never scrolls: wrap it in a
   `QScrollArea`; a change in content height re-lays out the host.
+  Markdown uses the markdown-it token adapter: ATX/setext headings, paragraphs,
+  nested blockquotes with a left rule, thematic breaks, fenced and indented
+  code, nested lists (task checkboxes and ordered-list `start` numbers kept),
+  emphasis/strikethrough, links/autolinks, hard/soft breaks, GFM pipe tables
+  with per-column alignment, `:::figure{...}` blocks and `{#anchor}` heading
+  suffixes. Inline HTML reuses the `set_html` inline style subset (`b`/`strong`,
+  `i`/`em`, `u`, `s`/`strike`/`del`, `sub`, `sup`, `mark`, `code`, `a[href]`,
+  `span`/`font` inline CSS and `<br>`); inline images inside a text run
+  degrade to alt text, interactive `details`/`summary` renders as ordinary
+  paragraphs, and `<style>` class rules do not apply to markdown-inline HTML.
 - `set_html(html)` adapts an HTML subset into the same document blocks (one
   painted engine, not QLabel/QTextDocument): paragraphs and headings with
   inline spans, `blockquote` (nested blocks), `hr`, `figure`/`figcaption` and

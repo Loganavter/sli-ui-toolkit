@@ -62,6 +62,7 @@ def paint_layout(
     else:
         highlight = QColor(highlight)
 
+    _paint_quote_rules(painter, layout, theme, clip)
     _paint_tables(painter, layout, theme, clip)
     _paint_code_boxes(painter, layout, theme, clip)
 
@@ -145,14 +146,35 @@ def _paint_code_boxes(
     painter.restore()
 
 
-def _paint_tables(painter: QPainter, layout: LayoutResult, theme: ThemeManager, clip: QRectF | None = None) -> None:
-    if not layout.tables:
-        return
+def _structural_border_color(theme: ThemeManager) -> QColor:
     border = theme.try_get_color("help.separator")
     if border is None or not border.isValid():
         border = theme.try_get_color("dialog.border")
     if border is None or not border.isValid():
         border = QColor(128, 128, 128, 160)
+    return border
+
+
+def _paint_quote_rules(
+    painter: QPainter, layout: LayoutResult, theme: ThemeManager, clip: QRectF | None = None
+) -> None:
+    if not layout.quote_rules:
+        return
+    border = _structural_border_color(theme)
+    painter.save()
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(border)
+    for rule in layout.quote_rules:
+        if clip is not None and not rule.rect.intersects(clip):
+            continue
+        painter.drawRect(rule.rect)
+    painter.restore()
+
+
+def _paint_tables(painter: QPainter, layout: LayoutResult, theme: ThemeManager, clip: QRectF | None = None) -> None:
+    if not layout.tables:
+        return
+    border = _structural_border_color(theme)
     painter.save()
     pen = painter.pen()
     pen.setColor(border)

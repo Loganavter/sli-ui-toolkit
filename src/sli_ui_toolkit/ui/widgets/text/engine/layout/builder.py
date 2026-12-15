@@ -44,6 +44,8 @@ from sli_ui_toolkit.ui.widgets.text.engine.layout.constants import (
     LIST_INDENT,
     PARAGRAPH_TAB_STOP_PX,
     QUOTE_INDENT,
+    QUOTE_RULE_WIDTH,
+    QUOTE_RULE_X,
     SIDE_FIGURE_SPACING,
     SIDE_FIGURE_V_MARGIN,
     TABLE_CELL_PAD_X,
@@ -61,6 +63,7 @@ from sli_ui_toolkit.ui.widgets.text.engine.layout.types import (
     AssetResolver,
     LayoutResult,
     PixmapFragment,
+    QuoteRule,
     TableGeometry,
     TextFragment,
 )
@@ -117,6 +120,7 @@ class _LayoutBuilder:
     pixmaps: list[PixmapFragment] = field(default_factory=list)
     anchors: dict[str, float] = field(default_factory=dict)
     tables: list[TableGeometry] = field(default_factory=list)
+    quote_rules: list[QuoteRule] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         self._segment_map = build_segment_map(self.text_index)
@@ -142,6 +146,7 @@ class _LayoutBuilder:
             pixmaps=tuple(self.pixmaps or []),
             anchors=dict(self.anchors or {}),
             tables=tuple(self.tables or []),
+            quote_rules=tuple(self.quote_rules or []),
         )
 
     def _body_font(self) -> QFont:
@@ -382,21 +387,35 @@ class _LayoutBuilder:
 
     def _layout_blockquote(self, block: BlockquoteBlock, *, x_offset: float = 0.0,
                            block_index: int | None = None, item_base: int = 0) -> None:
-        """Quoted children, indented by QUOTE_INDENT (accumulating if nested).
+        """Quoted children, indented by QUOTE_INDENT under a left rule.
 
         Segment keys mirror the text index's namespacing (child ``i`` at
         ``(item_base + i + 1)*10000`` under the quote's own block index) so
-        selection and caret resolve through the same layout.
+        selection and caret resolve through the same layout. Nested quotes
+        indent and paint their own rule inside the parent's span.
         """
         parent_index = self._block_index(block) if block_index is None else block_index
+        top = self.y
+        nested = x_offset + QUOTE_INDENT
         for child_no, child in enumerate(block.children):
             base = (item_base + child_no + 1) * 10000
-            nested = x_offset + QUOTE_INDENT
             self._layout_nested_block(
                 child,
                 x_offset=nested,
                 item_base=base,
                 block_index=parent_index,
+            )
+        bottom = max(top, self.y - BLOCK_SPACING)
+        if bottom > top:
+            self.quote_rules.append(
+                QuoteRule(
+                    rect=QRectF(
+                        x_offset + QUOTE_RULE_X,
+                        top,
+                        QUOTE_RULE_WIDTH,
+                        bottom - top,
+                    )
+                )
             )
 
     def _layout_hr(self, block: HrBlock) -> None:

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Fixed:** the markdown-it adapter now handles the remaining CommonMark/GFM conversion gaps (2026-12-15):
+  `:::figure` directives inside fenced code stay code; inline HTML in markdown reuses the `html_blocks` inline-style
+  subset and `<br>` produces a line break; GFM table `:--`/`:-:`/`--:` alignment reaches `TableBlock.aligns` and
+  layout; ordered-list `start` numbers survive in both markdown parsers, the text index, layout and HTML `<ol start>`;
+  inline code and images inside links keep their href; blockquotes paint a left separator rule (outer and nested).
+  Inline images in a text run still degrade to alt text and interactive `details`/`summary` stays ordinary paragraphs.
+
 - **Fixed:** document drag selection clamps off-glyph pointers to the nearest block boundary, so selecting
   across separate markdown blocks (for example adjacent `#`/`##` headings in `RichTextView`) no longer freezes
   or collapses at block gaps or past short lines; the markdown-it adapter also preserves inline heading spans,
