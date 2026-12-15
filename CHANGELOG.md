@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Fixed:** painted `TopTabBar` shows its focus ring only from keyboard modality (the retained
+  child `Button` path's mouse-focus no-ring rule), uses the folder tab's selected outline and
+  checked-hover plate, and keeps the child close slot's control ink, hover wash and geometry
+  (2026-12-15).
+
 - **Fixed:** painted `TopTabBar` keeps flat tabs as rounded four-corner Button chips and supports an optional
   theme-gated 1 px outline (`TabStyle.outline_token` / `outline_theme`), restoring RVE's light-theme control
   hairline on the painted tab strips (2026-12-15).

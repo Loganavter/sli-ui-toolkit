@@ -130,6 +130,58 @@ def test_top_tab_bar_arrows_move_focus_without_activating(qapp, qtbot):
     assert bar.currentIndex() == 0
 
 
+def test_painted_top_tab_bar_ring_is_keyboard_only(qapp, qtbot):
+    from PySide6.QtTest import QTest
+
+    from sli_ui_toolkit import FLUENT_DARK, FLUENT_LIGHT, ThemeManager
+    from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
+
+    tm = ThemeManager.get_instance()
+    tm.register_palettes(FLUENT_LIGHT, FLUENT_DARK)
+    tm.set_theme("light", qapp, await_ripples=False)
+
+    # The ring modality comes from the navigation manager's input source; seed it as a key press would.
+    manager = NavigationManager.get_instance()
+    previous_input = manager._last_input_keyboard
+    bar = TopTabBar(painted_tabs=True)
+    try:
+        bar.set_items(["Standard", "Manual", "Output"])
+        bar.setCurrentIndex(0)
+        _show(qtbot, bar)
+        qtbot.wait(20)
+
+        # Tab focus grants keyboard modality and paints the ring on the focused tab.
+        manager._last_input_keyboard = True
+        bar.clearFocus()
+        bar.setFocus(Qt.FocusReason.TabFocusReason)
+        qtbot.wait(20)
+        assert bar.hasFocus()
+        assert bar._keyboard_focus is True
+        keyboard_img = _render(bar)
+
+        # A real mouse click focuses the bar and its tab under the pointer, but must not flash the keyboard ring.
+        manager._last_input_keyboard = False
+        QTest.mouseClick(bar, Qt.MouseButton.LeftButton, pos=bar.tabRect(0).center())
+        qtbot.wait(20)
+        assert bar.hasFocus()
+        assert bar._keyboard_focus is False
+        mouse_img = _render(bar)
+        outer, inner = _ring_metrics(mouse_img, keyboard_img)
+        assert outer + inner > 0, "mouse click left the keyboard ring visible on the painted tab bar"
+
+        # Keyboard movement turns the ring on for the focused tab without changing selection.
+        qtbot.keyClick(bar, Qt.Key.Key_Right)
+        qtbot.wait(20)
+        assert bar._keyboard_focus is True
+        assert bar._focused_index == 1
+        assert bar.currentIndex() == 0
+        moved_img = _render(bar)
+        outer, inner = _ring_metrics(mouse_img, moved_img)
+        assert outer + inner > 0, "keyboard focus movement painted no ring on the painted tab bar"
+    finally:
+        manager._last_input_keyboard = previous_input
+
+
 def test_top_tab_bar_activation_only_on_activation_keys(qapp, qtbot):
     bar = TopTabBar()
     bar.set_items(["Standard", "Manual", "Output"])
