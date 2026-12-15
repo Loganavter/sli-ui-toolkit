@@ -89,12 +89,19 @@ class InlineKind(str, Enum):
 class InlineSpan:
     """One inline run. ``bold`` carries the weight inherited from an
     enclosing ``**…**`` when the run has its own kind (code/link/italic),
-    since the layout and selection index style by kind per character."""
+    since the layout and selection index style by kind per character.
+
+    ``color`` is an optional CSS/Qt colour string (normalized to
+    ``#rrggbb`` / ``#aarrggbb`` by the HTML adapter); ``None`` keeps the
+    containing block's ink. It lives in the block model so HTML inline
+    colour survives the same adapter path as bold/italic/link.
+    """
 
     kind: InlineKind
     text: str
     href: str | None = None
     bold: bool = False
+    color: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

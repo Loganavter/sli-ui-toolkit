@@ -9,10 +9,11 @@ body paid a full-document draw per frame while scrolling.
 
 The subset is what hosts actually feed (release notes, system/video info
 panels, Designer-era markup): paragraphs, headings, lists, pipe-shaped
-tables, fenced ``pre``, inline bold/italic/code/link, images. Inline colour
-has no home in the block model (``InlineSpan`` carries kind/text/href/bold
-only), so a ``style="color:..."`` run paints as ordinary text - stated here
-rather than silently dropped into a different-looking lie. Unknown tags are
+tables, fenced ``pre``, inline bold/italic/code/link/colour, images.
+Inline colour comes from ``style="color:..."`` (on any inline tag) or
+``<font color=...>``; hex, ``rgb()``/``rgba()`` and named colours are
+normalized to a canonical string on ``InlineSpan.color``, which the
+layout applies as a QTextCharFormat foreground. Unknown tags are
 transparent; ``script``/``style``/``head`` content is skipped.
 """
 
@@ -43,6 +44,83 @@ _BLOCK_TAGS = frozenset({
 })
 _HEADING_TAGS = {"h1": 1, "h2": 2, "h3": 3, "h4": 4, "h5": 5, "h6": 6}
 _WS_RE = re.compile(r"\s+")
+_RGB_RE = re.compile(r"^rgba?\(([^)]*)\)$")
+_NAMED_COLOR_RE = re.compile(r"^[a-zA-Z]+$")
+
+
+def _normalize_color(raw: str | None) -> str | None:
+    """Normalize a CSS/Qt colour to ``#rrggbb`` / ``#aarrggbb`` (``None`` when unsupported).
+
+    Hex (3/4/6/8 digits), ``rgb()`` and ``rgba()`` are converted here; a plain
+    CSS colour name (``red``) is left for QColor to resolve at paint time.
+    """
+    text = str(raw or "").strip().lower()
+    if not text:
+        return None
+    if text.endswith("!important"):
+        text = text[: -len("!important")].strip()
+    if text.startswith("#"):
+        digits = text[1:]
+        if not all(ch in "0123456789abcdef" for ch in digits):
+            return None
+        if len(digits) == 3:
+            digits = "".join(ch * 2 for ch in digits)
+        elif len(digits) == 4:
+            digits = "".join(ch * 2 for ch in digits)
+        if len(digits) == 6:
+            return "#" + digits
+        if len(digits) == 8:
+            # CSS is #rrggbbaa; Qt's 8-digit form is #aarrggbb.
+            return "#" + digits[6:8] + digits[0:6]
+        return None
+    match = _RGB_RE.match(text)
+    if match:
+        parts = [part.strip() for part in match.group(1).split(",")]
+        if len(parts) not in (3, 4):
+            return None
+        channels: list[int] = []
+        for index, part in enumerate(parts):
+            try:
+                if part.endswith("%"):
+                    value = round(float(part[:-1]) * 255 / 100)
+                elif index == 3:
+                    value = round(float(part) * 255)
+                else:
+                    value = round(float(part))
+            except ValueError:
+                return None
+            channels.append(max(0, min(255, int(value))))
+        if len(channels) == 3:
+            return "#%02x%02x%02x" % tuple(channels)
+        return "#%02x%02x%02x%02x" % (channels[3], channels[0], channels[1], channels[2])
+    if _NAMED_COLOR_RE.match(text):
+        return text
+    return None
+
+
+def _style_color(style: str) -> str | None:
+    """The CSS ``color`` declaration of a style attribute (last one wins)."""
+    found: str | None = None
+    for declaration in str(style or "").split(";"):
+        if ":" not in declaration:
+            continue
+        name, value = declaration.split(":", 1)
+        if name.strip().lower() == "color":
+            parsed = _normalize_color(value)
+            if parsed is not None:
+                found = parsed
+    return found
+
+
+def _tag_color(tag: str, attr: dict[str, str]) -> str | None:
+    """Inline colour stated by a tag's ``style`` or ``<font color=...>``."""
+    if "style" in attr:
+        colour = _style_color(attr["style"])
+        if colour is not None:
+            return colour
+    if tag == "font" and "color" in attr:
+        return _normalize_color(attr["color"])
+    return None
 
 
 class _Inline:
@@ -53,15 +131,16 @@ class _Inline:
     def __init__(self) -> None:
         self.spans: list[InlineSpan] = []
 
-    def add(self, text: str, kind: InlineKind, href: str | None, bold: bool) -> None:
+    def add(self, text: str, kind: InlineKind, href: str | None, bold: bool,
+            color: str | None = None) -> None:
         if not text:
             return
         if self.spans:
             last = self.spans[-1]
-            if last.kind is kind and last.href == href and last.bold == bold:
-                self.spans[-1] = InlineSpan(kind=kind, text=last.text + text, href=href, bold=bold)
+            if last.kind is kind and last.href == href and last.bold == bold and last.color == color:
+                self.spans[-1] = InlineSpan(kind=kind, text=last.text + text, href=href, bold=bold, color=color)
                 return
-        self.spans.append(InlineSpan(kind=kind, text=text, href=href, bold=bold))
+        self.spans.append(InlineSpan(kind=kind, text=text, href=href, bold=bold, color=color))
 
     def plain(self) -> str:
         return "".join(span.text for span in self.spans)
@@ -73,14 +152,14 @@ class _Inline:
             first = out[0].text.lstrip()
             if first:
                 if first != out[0].text:
-                    out[0] = InlineSpan(kind=out[0].kind, text=first, href=out[0].href, bold=out[0].bold)
+                    out[0] = InlineSpan(kind=out[0].kind, text=first, href=out[0].href, bold=out[0].bold, color=out[0].color)
                 break
             out.pop(0)
         while out:
             last = out[-1].text.rstrip()
             if last:
                 if last != out[-1].text:
-                    out[-1] = InlineSpan(kind=out[-1].kind, text=last, href=out[-1].href, bold=out[-1].bold)
+                    out[-1] = InlineSpan(kind=out[-1].kind, text=last, href=out[-1].href, bold=out[-1].bold, color=out[-1].color)
                 break
             out.pop()
         return tuple(out)
@@ -94,7 +173,7 @@ class _HtmlBlockParser(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.blocks: list[HelpBlock] = []
         self._para = _Inline()
-        self._fmt: list[tuple[str, str | None]] = []          # (tag, href)
+        self._fmt: list[tuple[str, str | None, str | None]] = []  # (tag, href, color)
         self._skip = 0
         self._list: dict | None = None                        # {ordered, items, cur}
         self._heading: int | None = None
@@ -105,11 +184,12 @@ class _HtmlBlockParser(HTMLParser):
 
     # -- inline state ------------------------------------------------------
 
-    def _current_format(self) -> tuple[InlineKind, str | None, bool]:
+    def _current_format(self) -> tuple[InlineKind, str | None, bool, str | None]:
         kind = InlineKind.TEXT
         href: str | None = None
         bold = False
-        for tag, tag_href in self._fmt:
+        color: str | None = None
+        for tag, tag_href, tag_color in self._fmt:
             if tag in ("b", "strong"):
                 bold = True
                 if kind is InlineKind.TEXT:
@@ -122,7 +202,9 @@ class _HtmlBlockParser(HTMLParser):
             elif tag == "a":
                 kind = InlineKind.LINK
                 href = tag_href
-        return kind, href, bold
+            if tag_color is not None:
+                color = tag_color
+        return kind, href, bold, color
 
     def _collector(self) -> _Inline | None:
         if self._heading is not None:
@@ -143,8 +225,8 @@ class _HtmlBlockParser(HTMLParser):
         # A whitespace-only run between blocks is not content.
         if not text.strip() and not collector:
             return
-        kind, href, bold = self._current_format()
-        collector.add(text, kind, href, bold)
+        kind, href, bold, color = self._current_format()
+        collector.add(text, kind, href, bold, color)
 
     # -- block flushing ------------------------------------------------------
 
@@ -213,8 +295,8 @@ class _HtmlBlockParser(HTMLParser):
         if tag == "br":
             collector = self._collector()
             if collector is not None:
-                kind, href, bold = self._current_format()
-                collector.add("\n", kind, href, bold)
+                kind, href, bold, color = self._current_format()
+                collector.add("\n", kind, href, bold, color)
             return
         if tag in _HEADING_TAGS:
             self._flush_all()
@@ -272,7 +354,7 @@ class _HtmlBlockParser(HTMLParser):
             self._flush_all()
             return
         if tag == "code" and self._pre is not None:
-            self._fmt.append((tag, None))
+            self._fmt.append((tag, None, None))
             klass = attr.get("class", "")
             for token in klass.split():
                 if token.startswith("language-"):
@@ -284,10 +366,10 @@ class _HtmlBlockParser(HTMLParser):
             self._flush_heading()
             return
         if tag == "a":
-            self._fmt.append((tag, attr.get("href") or None))
+            self._fmt.append((tag, attr.get("href") or None, _tag_color(tag, attr)))
             return
         if tag in ("b", "strong", "i", "em", "code", "span", "u", "s", "small", "sub", "sup", "font"):
-            self._fmt.append((tag, None))
+            self._fmt.append((tag, None, _tag_color(tag, attr)))
             return
         # Unknown inline/container tag: transparent.
 

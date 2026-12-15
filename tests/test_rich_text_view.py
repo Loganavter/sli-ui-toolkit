@@ -78,13 +78,8 @@ def test_html_passes_through(qapp):
 
 
 def test_html_styling_survives_as_rich_text(qapp):
-    """HTML is adapted into the engine's blocks, not shown as tags or flattened to plain.
-
-    Inline colour has no home in the block model (``InlineSpan`` carries
-    kind/text/href/bold only), so a coloured run paints as ordinary text -
-    bold/italic/link survive, colour does not. Pinned on the blocks the
-    adapter produced, which is what the painter consumes.
-    """
+    """HTML is adapted into the engine's blocks, not shown as tags or flattened to plain: bold, italic and inline
+    colour all survive. Pinned on the blocks the adapter produced, which is what the painter consumes."""
     from sli_ui_toolkit.ui.widgets.text.engine.markdown import InlineKind, ParagraphBlock
 
     view = _view(qapp)
@@ -97,6 +92,51 @@ def test_html_styling_survives_as_rich_text(qapp):
     texts = "".join(span.text for span in blocks[0].spans)
     assert InlineKind.BOLD in kinds and InlineKind.ITALIC in kinds, kinds
     assert "bold" in texts and "italic" in texts and "red" in texts, texts
+    red = [span for span in blocks[0].spans if "red" in span.text]
+    assert red and red[0].color == "#ff0000", [span.color for span in blocks[0].spans]
+
+
+def test_html_inline_color_normalizes_hex_rgb_and_font_color(qapp):
+    from sli_ui_toolkit.ui.widgets.text.engine.html_blocks import parse_html_blocks
+    from sli_ui_toolkit.ui.widgets.text.engine.markdown import ParagraphBlock
+
+    parsed = parse_html_blocks(
+        '<p><span style="color:#abc">hex3</span> '
+        '<span style="color:rgba(255, 0, 0, 0.5)">half</span> '
+        '<font color="purple">named</font> '
+        '<span style="color:not-a-colour">plain</span></p>'
+    )
+    assert parsed and isinstance(parsed[0], ParagraphBlock), parsed
+    spans = parsed[0].spans
+    colours = {span.text.strip(): span.color for span in spans}
+    assert colours["hex3"] == "#aabbcc", colours
+    assert colours["half"] == "#80ff0000", colours
+    assert colours["named"] == "purple", colours
+    assert colours["plain"] is None, colours
+
+
+def test_html_inline_color_is_painted(qapp):
+    from PySide6.QtGui import QColor
+    from sli_ui_toolkit.ui.widgets.text.engine.layout.text_layout import styles_from_spans
+    from sli_ui_toolkit.ui.widgets.text.engine.html_blocks import parse_html_blocks
+    from sli_ui_toolkit.ui.widgets.text.engine.markdown import ParagraphBlock
+
+    blocks = parse_html_blocks('<p><span style="color:#ff0000">red</span> tail</p>')
+    assert isinstance(blocks[0], ParagraphBlock)
+    styles, _roles = styles_from_spans(blocks[0].spans)
+    assert styles[0].color == "#ff0000" and styles[-1].color is None
+
+    view = _view(qapp)
+    view.setHtml('<p><span style="color:#ff0000">red</span> tail</p>')
+    qapp.processEvents()
+    image = _canvas(view).grab().toImage()
+    red_pixels = sum(
+        1
+        for y in range(image.height())
+        for x in range(image.width())
+        if (c := image.pixelColor(x, y)).red() > 180 and c.green() < 90 and c.blue() < 90
+    )
+    assert red_pixels > 0, "the inline colour was not painted by the document engine"
 
 
 def test_plain_text_reads_through_the_markup(qapp):

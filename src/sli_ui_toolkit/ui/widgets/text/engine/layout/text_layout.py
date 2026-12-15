@@ -32,7 +32,7 @@ def styles_from_spans(
     styles: list[CharStyle] = []
     roles: list[TextRole] = []
     for span in spans:
-        style = CharStyle(span.kind, span.href, span.bold)
+        style = CharStyle(span.kind, span.href, span.bold, span.color)
         role = TextRole(TextRoleKind.BODY)
         for _ch in span.text:
             styles.append(style)
@@ -134,6 +134,12 @@ def build_text_layout(
                 fmt.setForeground(link_colour)
             fmt.setUnderlineStyle(QTextCharFormat.UnderlineStyle.NoUnderline)
             link_ranges.append((i, j, style.href))
+        if style.color:
+            # Explicit inline colour wins over the base/link ink; invalid CSS
+            # values are ignored (the block ink stays).
+            inline_colour = QColor(style.color)
+            if inline_colour.isValid():
+                fmt.setForeground(inline_colour)
         fr = QTextLayout.FormatRange()
         fr.start = i
         fr.length = j - i

@@ -35,6 +35,8 @@ class CharStyle:
     kind: InlineKind
     href: str | None = None
     bold: bool = False
+    #: Optional inline colour (canonical ``#rrggbb`` / ``#aarrggbb`` or CSS name), ``None`` = block ink.
+    color: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -203,7 +205,7 @@ class _TextIndexBuilder:
     def _append_spans(self, spans: tuple[InlineSpan, ...]) -> None:
         for span in spans:
             role = TextRole(TextRoleKind.BODY)
-            style = CharStyle(span.kind, span.href, span.bold)
+            style = CharStyle(span.kind, span.href, span.bold, span.color)
             self._append_plain(span.text, style=style, role=role)
 
     def add_block_separator(self) -> None:
