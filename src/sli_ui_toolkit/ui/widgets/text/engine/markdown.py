@@ -4,7 +4,8 @@ Authoring contract (v2):
 
 - ``#`` … ``######`` headings; optional ``{#anchor}``
 - paragraphs with ``**bold**``, ``*italic*``, ``\\`code\\```, ``[text](url)``
-- ``-`` / ``*`` bullet lists and ``1.`` ordered lists
+- ``-`` / ``*`` bullet lists and ordered lists (``3.`` starts at 3; the
+  first number is preserved as ``ListBlock.start``)
 - standalone ``![alt](path)``
 - fenced code blocks::
 
@@ -40,13 +41,14 @@ Authoring contract (v2):
     | `hover` | keep hover overlays |
 
   The first row becomes the (bold) header when the second line is a
-  ``---`` separator row (alignment markers ``:---:`` / ``---:`` are
-  accepted and ignored — all cells render left-aligned). Without a
-  separator the table has no header. Rows may be shorter than the header —
-  missing cells are padded empty. ``\\|`` escapes a literal pipe inside a
-  cell. Cells support the same inline formatting as paragraphs. Tables
-  render as bordered label/value grids — the same ``TableBlock`` surface
-  the Image Properties dialog uses.
+  ``---`` separator row. Alignment markers ``:---`` (left), ``---:``
+  (right) and ``:---:`` (center) are preserved on ``TableBlock.aligns``
+  and honoured by layout. Without a separator the table has no header.
+  Rows may be shorter than the header — missing cells are padded empty.
+  ``\\|`` escapes a literal pipe inside a cell. Cells support the same
+  inline formatting as paragraphs. Tables render as bordered
+  label/value grids — the same ``TableBlock`` surface the Image
+  Properties dialog uses.
 
 This is intentionally narrower than CommonMark — Help pages are authored for
 a widget-tree renderer, not a browser.
@@ -203,6 +205,9 @@ class ListBlock:
     #: ``pre``, table, quote, figure, or extra paragraph inside an HTML
     #: ``<li>``. Markdown lists flatten nested items as before (empty).
     nested: tuple[tuple[HelpBlock, ...], ...] = ()
+    #: First ordered-list number (CommonMark ``3.`` / HTML ``<ol start=3>``);
+    #: ignored for bullet lists. Defaults to 1 for constructors without it.
+    start: int = 1
 
 
 @dataclass(frozen=True, slots=True)
@@ -903,7 +908,7 @@ def parse_help_blocks(markdown: str) -> tuple[HelpBlock, ...]:
             items: list[tuple[InlineSpan, ...]] = []
             sources: list[SegmentSource] = []
             is_ordered = ordered is not None
-            marker_len = 3 if is_ordered else 2
+            start = int(ordered.group("num")) if is_ordered and ordered else 1
             while i < n:
                 row = lines[i].strip()
                 if not row:
@@ -911,6 +916,9 @@ def parse_help_blocks(markdown: str) -> tuple[HelpBlock, ...]:
                 match = (_ORDERED_RE if is_ordered else _BULLET_RE).match(row)
                 if not match:
                     break
+                marker_len = (
+                    len(match.group("num")) + 2 if is_ordered else 2
+                )
                 spans, source = _list_item(
                     match, lines[i], i, starts, marker_len=marker_len
                 )
@@ -918,7 +926,12 @@ def parse_help_blocks(markdown: str) -> tuple[HelpBlock, ...]:
                 sources.append(source)
                 i += 1
             blocks.append(
-                ListBlock(ordered=is_ordered, items=tuple(items), sources=tuple(sources))
+                ListBlock(
+                    ordered=is_ordered,
+                    items=tuple(items),
+                    sources=tuple(sources),
+                    start=start if is_ordered else 1,
+                )
             )
             continue
 
@@ -1237,7 +1250,9 @@ def blocks_to_plain_text(blocks: Iterable[HelpBlock]) -> str:
                 parts.append(spans_to_plain(block.spans))
             elif isinstance(block, ListBlock):
                 for index, item in enumerate(block.items, start=1):
-                    prefix = f"{index}. " if block.ordered else "• "
+                    prefix = (
+                        f"{block.start + index - 1}. " if block.ordered else "• "
+                    )
                     parts.append(prefix + spans_to_plain(item))
                     if index - 1 < len(block.nested):
                         collect(block.nested[index - 1])

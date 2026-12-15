@@ -25,7 +25,8 @@ Blocks:
 - ``pre``/``code[class=language-*]`` -> ``CodeBlock``;
 - ``ul``/``ol``/``li`` -> ``ListBlock``; nested ``ul``/``ol`` and other
   blocks inside ``li`` live in ``ListBlock.nested``; ``<li><p>`` paragraphs
-  join with a line break in the item's spans; ``start``/``type`` are ignored;
+  join with a line break in the item's spans; ``<ol start=...>`` sets the
+  first item number, while ``type`` is ignored;
 - ``table`` -> ``TableBlock`` with ``caption``, ``thead``/``tbody``/``tfoot``
   (first ``thead`` row is the header), per-cell ``align``/CSS
   ``text-align`` and ``colspan`` (layout widens the cell and omits its
@@ -908,10 +909,24 @@ class _Converter:
 
     # -- lists -------------------------------------------------------------
 
+    @staticmethod
+    def _list_start(node: _Node, ordered: bool) -> int:
+        if not ordered:
+            return 1
+        raw = (node.attrs.get("start") or "").strip()
+        if not raw:
+            return 1
+        try:
+            value = int(raw)
+        except ValueError:
+            return 1
+        return value if value >= 0 else 1
+
     def _parse_list(
         self, node: _Node, ctx: _InlineStyle, inherited_align: str
     ) -> list[HelpBlock]:
         ordered = node.tag.lower() == "ol"
+        start = self._list_start(node, ordered)
         list_style = self._apply_node(node, ctx)
         list_align = list_style.align or inherited_align
         items: list[tuple[InlineSpan, ...]] = []
@@ -958,6 +973,7 @@ class _Converter:
             ordered=ordered,
             items=tuple(items),
             nested=tuple(nested) if has_nested else (),
+            start=start,
         )]
 
     def _parse_li(
@@ -1243,6 +1259,55 @@ class _Converter:
         )
 
 
+_INLINE_STYLE_CONVERTER = _Converter([])
+
+
+def _inline_html_style(node: _Node, parent: _InlineStyle) -> _InlineStyle:
+    """Apply the inline HTML tag/style rules of this adapter to *node*.
+
+    Shared with the markdown-it adapter so inline HTML in markdown follows
+    the same tag defaults and inline ``style`` cascade as HTML bodies.
+    """
+    return _INLINE_STYLE_CONVERTER._apply_node(node, parent)
+
+
+def _parse_inline_html_events(
+    fragment: str,
+) -> tuple[tuple[str, str, dict[str, str]], ...]:
+    """Tag events of an inline HTML fragment: ``(kind, tag, attrs)``.
+
+    ``kind`` is ``"start"``, ``"end"`` or ``"void"``; comments, declarations
+    and stray text yield no events, and malformed markup never raises.
+    """
+    events: list[tuple[str, str, dict[str, str]]] = []
+
+    class _TagParser(HTMLParser):
+        def handle_starttag(self, tag, attrs) -> None:
+            events.append((
+                "start",
+                tag.lower(),
+                {key.lower(): (value or "") for key, value in (attrs or [])},
+            ))
+
+        def handle_startendtag(self, tag, attrs) -> None:
+            events.append((
+                "void",
+                tag.lower(),
+                {key.lower(): (value or "") for key, value in (attrs or [])},
+            ))
+
+        def handle_endtag(self, tag) -> None:
+            events.append(("end", tag.lower(), {}))
+
+    parser = _TagParser(convert_charrefs=True)
+    try:
+        parser.feed(fragment)
+        parser.close()
+    except Exception:
+        return ()
+    return tuple(events)
+
+
 def parse_html_blocks(html: str) -> tuple[HelpBlock, ...]:
     """Parse host HTML into the document engine's blocks (see module docstring)."""
     builder = _TreeBuilder()
@@ -1289,7 +1354,9 @@ def html_to_plain_text(html: str) -> str:
                 parts.append(block.text or spans_to_plain(block.spans))
             elif isinstance(block, ListBlock):
                 for index, item in enumerate(block.items):
-                    marker = f"{index + 1}. " if block.ordered else "• "
+                    marker = (
+                        f"{block.start + index}. " if block.ordered else "• "
+                    )
                     parts.append(marker + spans_to_plain(item))
                     if index < len(block.nested):
                         collect(block.nested[index])

@@ -9,6 +9,9 @@ CAPTION_SPACING = 6.0
 LIST_INDENT = 8.0
 # Blockquote content indent (CommonMark ``>``), accumulating when nested.
 QUOTE_INDENT = 16.0
+# Left rule of a blockquote: offset from the quote's x, stroke width.
+QUOTE_RULE_X = 4.0
+QUOTE_RULE_WIDTH = 2.0
 # Thematic break: hairline with breathing room above (BLOCK_SPACING below).
 HR_MARGIN = 6.0
 HR_HEIGHT = 1.0

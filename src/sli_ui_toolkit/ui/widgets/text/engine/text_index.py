@@ -320,16 +320,19 @@ class _TextIndexBuilder:
         block_index: int,
         list_item_index: int,
         source: SegmentSource | None = None,
+        start: int = 1,
     ) -> None:
         self.add_block_separator()
-        start = self._begin_segment()
-        prefix = f"{index}. " if ordered else "• "
+        segment_start = self._begin_segment()
+        prefix = (
+            f"{start + index - 1}. " if ordered else "• "
+        )
         marker_role = TextRole(TextRoleKind.LIST_MARKER)
         marker_style = CharStyle(InlineKind.TEXT)
         self._append_plain(prefix, style=marker_style, role=marker_role)
         self._append_spans(spans)
         self._end_segment(
-            start,
+            segment_start,
             block_index=block_index,
             list_item_index=list_item_index,
             source=source,
@@ -415,6 +418,7 @@ def build_text_index(blocks: tuple[HelpBlock, ...]) -> DocumentTextIndex:
                     block_index=block_index,
                     list_item_index=base + item_index - 1,
                     source=_source_at(block.sources, item_index - 1),
+                    start=block.start,
                 )
                 if item_index - 1 < len(block.nested):
                     nested_base = (base + item_index) * 10000

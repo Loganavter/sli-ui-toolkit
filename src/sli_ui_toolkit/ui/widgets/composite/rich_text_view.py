@@ -4,10 +4,10 @@ Three kinds of host pane are the same control seen from different call sites: a 
 system-information panel (`setText` with lines) and a video-information panel (`setFontPointSize` + `setText` with
 HTML). All three are a word-wrapped rich-text body inside a scroll area.
 
-The body is `Text(mode="document")`: the painted engine renders it (bold/italic/colour/tables exactly as the
-`QLabel` that came before — the rich path IS Qt's own `QTextDocument`), and the engine's canvas owns the caret, the
-drag selection and Ctrl+C. A `QLabel`-derived pane had none of those: selected text sat in a static wash with no
-blinking caret, and the caret was still there after the pane lost focus.
+The body is `Text(mode="document")`: the painted engine renders it through the engine's own document blocks
+(markdown through the markdown-it adapter, HTML through the HTML subset adapter), and the engine's canvas owns the
+caret, the drag selection and Ctrl+C. A `QLabel`-derived pane had none of those: selected text sat in a static wash
+with no blinking caret, and the caret was still there after the pane lost focus.
 
     view = RichTextView(parent)
     view.setMarkdown(open("CHANGELOG.md", encoding="utf-8").read())
@@ -190,15 +190,14 @@ class RichTextView(ContextMenuMixin, SurfacePanel):
         self._set_markup(str(html))
 
     def setMarkdown(self, markdown: str) -> None:  # noqa: N802
-        """Parse markdown straight into THIS pane's document.
+        """Adapt markdown into this pane's painted document blocks.
 
-        A temporary document plus `toHtml()` is not a safe conversion: Qt
-        bakes that document's font size into every block, and loading the HTML
-        pins the body at 12 px even when the pane asked for 16 (owner,
-        2026-12-01: the changelog pane did not match the system pane beside
-        it). Parsing into the destination document keeps the size relative to
-        its own font, so a later font/scale change moves it too - no source
-        caching or re-conversion needed.
+        The markdown-it token adapter (`mdit_blocks`) maps CommonMark+GFM to
+        engine blocks; the pane's body font and live scale are resolved by the
+        layout on every relayout, so no HTML conversion or cached source
+        bakes a fixed size into the pane. Unsupported constructs degrade as
+        documented by `mdit_blocks` (inline images to alt text, interactive
+        details/summary as ordinary paragraphs).
         """
         engine = self.label.canvas()
         assert engine is not None  # mode="document" always hosts the engine

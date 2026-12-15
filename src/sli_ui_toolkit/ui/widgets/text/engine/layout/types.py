@@ -56,6 +56,13 @@ class TableGeometry:
 
 
 @dataclass(frozen=True, slots=True)
+class QuoteRule:
+    """Left rule painted for one ``BlockquoteBlock`` (theme separator token)."""
+
+    rect: QRectF
+
+
+@dataclass(frozen=True, slots=True)
 class LayoutResult:
     width: float
     height: float
@@ -63,3 +70,4 @@ class LayoutResult:
     pixmaps: tuple[PixmapFragment, ...]
     anchors: dict[str, float]
     tables: tuple[TableGeometry, ...] = ()
+    quote_rules: tuple[QuoteRule, ...] = ()
