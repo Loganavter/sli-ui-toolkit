@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Fixed:** repeated equal markdown blocks keep distinct selection offsets (2026-12-15). Layout resolved a block's
+  text segment through `blocks.index(block)`, which compares frozen block dataclasses by value, so later copies of
+  the same `### Fixed`-style heading in the RVE Home changelog were laid out with the first copy's offsets: dragging
+  across list items skipped those headings and also painted matching headings far outside the selection. Blocks now
+  resolve by object identity (`_block_indices[id(block)]`), pinned by
+  `test_repeated_equal_blocks_keep_distinct_selection_offsets`.
+
 - **Fixed:** the markdown-it adapter now handles the remaining CommonMark/GFM conversion gaps (2026-12-15):
   `:::figure` directives inside fenced code stay code; inline HTML in markdown reuses the `html_blocks` inline-style
   subset and `<br>` produces a line break; GFM table `:--`/`:-:`/`--:` alignment reaches `TableBlock.aligns` and

@@ -468,6 +468,64 @@ def test_drag_across_block_gap_does_not_collapse_the_selection(qapp):
         view.deleteLater()
 
 
+def test_repeated_equal_blocks_keep_distinct_selection_offsets(qapp):
+    """Repeated headings in a changelog are distinct blocks, not aliases.
+
+    Regression for the RVE Home changelog drag: markdown-it produces equal
+    ``### Fixed`` ``HeadingBlock`` dataclasses on every release. A value-based
+    ``blocks.index(block)`` lookup laid every later copy out with the first
+    copy's text-index offsets, so dragging between list items skipped the
+    repeated headings in the viewport and painted matching headings far below
+    the selection.
+    """
+    from sli_ui_toolkit.widgets import RichTextView
+
+    markdown = (
+        "# RVE 2.4.1\n"
+        "### Fixed\n"
+        " - first item\n"
+        "# RVE 2.4.0\n"
+        "### Fixed\n"
+        " - second item\n"
+    )
+    view = RichTextView()
+    view.resize(520, 320)
+    view.show()
+    qapp.processEvents()
+    try:
+        view.setMarkdown(markdown)
+        qapp.processEvents()
+        canvas = _canvas(view)
+        layout = canvas._document_layout
+        index = canvas._document_index
+        fixed_frags = [f for f in layout.text_fragments if f.layout.text() == "Fixed"]
+        assert len(fixed_frags) == 2
+        first = index.text.find("Fixed")
+        second = index.text.find("Fixed", first + len("Fixed"))
+        assert second > first
+        assert [f.global_start for f in fixed_frags] == [first, second]
+
+        def point_at(frag, fraction: float) -> QPointF:
+            line = frag.layout.lineAt(0)
+            x = line.cursorToX(int(fraction * line.textLength()))[0]
+            return QPointF(
+                canvas._doc_inset[0] + frag.rect.left() + x,
+                canvas._doc_inset[1] + frag.rect.top() + line.y() + line.height() / 2,
+            )
+
+        second_item = next(
+            f for f in layout.text_fragments if "second item" in f.layout.text()
+        )
+        _drag(canvas, point_at(fixed_frags[1], 0.0), point_at(second_item, 1.0))
+        selected = canvas.selected_plain_text()
+        assert selected.startswith("Fixed")
+        assert "second item" in selected
+        assert "first item" not in selected
+    finally:
+        view.close()
+        view.deleteLater()
+
+
 def test_nearest_text_offset_clamps_off_glyph_drags(qapp):
     view = _heading_view(qapp, "text")
     try:
