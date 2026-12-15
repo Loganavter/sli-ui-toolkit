@@ -21,7 +21,8 @@ def _qt_enum_value(value) -> int:
 class ProcessConsoleWidget(QWidget):
     """Interactive process console backed by the painted :class:`ConsoleView`.
 
-    Signals, the input row, and the ``output`` semantics are unchanged.
+    Signals, the input row geometry, and the ``output`` semantics are
+    unchanged; the row is owned by the layout, not a wrapper QWidget.
     """
 
     outputReceived = Signal(str)
@@ -54,17 +55,19 @@ class ProcessConsoleWidget(QWidget):
         # The monospace size is the system FixedFont × the scale factor.
         connect_ui_metrics(self, self._apply_fixed_font, axes=frozenset({AXIS_SCALE}))
 
-        self.input_row = QWidget(self)
-        input_layout = QHBoxLayout(self.input_row)
+        # The input row is a layout, not a visual-only wrapper QWidget: the
+        # edit and Send button are direct children of the console and their
+        # row geometry is owned by this vertical layout below the output.
+        input_layout = QHBoxLayout()
         input_layout.setContentsMargins(0, 0, 0, 0)
         input_layout.setSpacing(8)
 
-        self.input_edit = CustomLineEdit(self.input_row)
+        self.input_edit = CustomLineEdit(self)
         self.input_edit.setObjectName("ProcessConsoleInput")
         self.input_edit.setPlaceholderText("Enter command")
         self.input_edit.setFont(self._fixed_font)
 
-        self.send_button = Button(text="Send", variant="surface", parent=self.input_row)
+        self.send_button = Button(text="Send", variant="surface", parent=self)
         self.send_button.clicked.connect(self.submit_current_input)
         self.input_edit.returnPressed.connect(self.submit_current_input)
 
@@ -72,7 +75,7 @@ class ProcessConsoleWidget(QWidget):
         input_layout.addWidget(self.send_button)
 
         layout.addWidget(self.output, 1)
-        layout.addWidget(self.input_row)
+        layout.addLayout(input_layout)
 
         self.process.readyReadStandardOutput.connect(self._on_stdout_ready)
         self.process.readyReadStandardError.connect(self._on_stderr_ready)
