@@ -4,11 +4,15 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import QColor
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
+from sli_ui_toolkit.ui.widgets.buttons import Button
 from sli_ui_toolkit.ui.widgets.composite.toast import (
+    ToastAction,
     ToastNotification,
     ToastProgressBar,
 )
@@ -65,3 +69,86 @@ def test_toast_width_does_not_shrink_on_shorter_label():
     )
     assert toast.width() == wide
     assert toast.progress_bar.value() == 100
+
+
+def _plain_wrapper_children(toast):
+    return [c for c in toast.findChildren(QWidget) if type(c) is QWidget]
+
+
+def test_toast_has_no_visual_only_wrapper_widgets():
+    """Content/action/progress sections are layouts, not wrapper QWidgets."""
+    _register_toast_palette()
+    host = QWidget()
+    host.resize(800, 600)
+    toast = ToastNotification(host)
+
+    for name in ("content_widget", "action_row", "progress_container"):
+        assert not hasattr(toast, name)
+
+    # The painted leaves hang off the toast, with no wrapper in between.
+    assert toast.message_label.parentWidget() is toast
+    assert toast.progress_bar.parentWidget() is toast
+    assert _plain_wrapper_children(toast) == []
+
+    toast.show_message("Hello", max_width=320, duration=0)
+    assert toast.progress_bar.isHidden()
+    assert not toast._actions_visible
+    assert not [c for c in toast.findChildren(Button)]
+
+    # Action buttons appear only when actions exist, directly on the toast.
+    toast.update_message(
+        "Hello",
+        max_width=320,
+        success=True,
+        duration=0,
+        actions=[ToastAction("Retry", callback=lambda: None)],
+    )
+    buttons = [c for c in toast.findChildren(Button) if c.parentWidget() is toast]
+    assert len(buttons) == 1
+    assert toast._actions_visible
+    assert _plain_wrapper_children(toast) == []
+
+    toast.show_message("Done", max_width=320, progress=100, duration=0)
+    assert not toast.progress_bar.isHidden()
+    assert toast.progress_bar.value() == 100
+    assert not toast._actions_visible
+    assert _plain_wrapper_children(toast) == []
+    toast.hide_and_close()
+
+
+def test_action_row_hit_region_survives_flattening():
+    """The flattened row still shields the toast from a click on its free space."""
+    _register_toast_palette()
+    host = QWidget()
+    host.resize(800, 600)
+    host.show()
+    toast = ToastNotification(host)
+    called = []
+    toast.show_message(
+        "Hello",
+        max_width=320,
+        duration=0,
+        actions=[ToastAction("Retry", callback=lambda: called.append(1), dismiss=False)],
+    )
+    QApplication.processEvents()
+
+    button = next(c for c in toast.findChildren(Button))
+    row = toast.action_row_layout.geometry()
+    # The flattened layout reports toast-local geometry, same as the old
+    # wrapper's rect mapped from the toast.
+    assert row.contains(button.pos()), (
+        f"row {row} does not contain button at {button.pos()}"
+    )
+
+    # The trailing stretch is empty: a click there reaches the toast's
+    # mousePressEvent, which must NOT dismiss while the row is visible.
+    QTest.mouseClick(
+        toast,
+        Qt.MouseButton.LeftButton,
+        pos=QPoint(row.right() - 2, row.center().y()),
+    )
+    assert not toast._closing
+
+    # A click outside the row (top-left margin, no child there) still closes.
+    QTest.mouseClick(toast, Qt.MouseButton.LeftButton, pos=QPoint(2, 2))
+    assert toast._closing
