@@ -327,6 +327,7 @@ class StepButtonsMixin(_StepMixinBase):
         #: Material-style press wave, painted into the arrow's own rect. Owned
         #: by the host so the gutter needs no child widget to animate.
         self._step_ripple = RippleEffect(self)
+        self._step_ripple_delta = 0
         # Hover (button up) drives the arrow overlay, so the host must see moves
         # without a pressed button — the same tracking ``SpinBox`` already uses
         # for its I-beam/arrow cursor split.
@@ -341,6 +342,7 @@ class StepButtonsMixin(_StepMixinBase):
             self._stop_repeat()
             self._clear_step_gutter()
             self._step_hover_delta = 0
+            self._step_ripple_delta = 0
             if getattr(self, "_step_ripple", None) is not None:
                 self._step_ripple.cancel()
         self._set_step_lit(False)
@@ -422,6 +424,7 @@ class StepButtonsMixin(_StepMixinBase):
             self._set_step_lit(False)
             self._clear_step_gutter()
             self._step_hover_delta = 0
+            self._step_ripple_delta = 0
             self._stop_repeat()
             if getattr(self, "_step_ripple", None) is not None:
                 self._step_ripple.cancel()
@@ -468,15 +471,17 @@ class StepButtonsMixin(_StepMixinBase):
         hovered = self._step_hover_delta == delta
 
         # ``StepButtonOverlayLayer``'s accent wash: 36 pressed / 22 hovered,
-        # inset two pixels at the bottom exactly as the layer drew it.
-        if hovered or pressed:
+        # inset two pixels at the bottom exactly as the layer drew it. A bound-
+        # disabled arrow is inert, so it gets no hover/press wash either.
+        if enabled and (hovered or pressed):
             overlay = resolve_token(self, "accent")
             overlay.setAlpha(36 if pressed else 22)
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(overlay)
             painter.drawRect(rect.adjusted(0, 0, 0, -2))
 
-        self._paint_step_ripple(painter, rect, delta)
+        if enabled:
+            self._paint_step_ripple(painter, rect, delta)
 
         color = QColor(resolve_token(self, "dialog.text"))
         if not enabled:
@@ -497,7 +502,7 @@ class StepButtonsMixin(_StepMixinBase):
         if effect is None:
             return
         center = effect.center
-        if center is None or self._step_repeat_delta != delta:
+        if center is None or delta != self._step_ripple_delta:
             return
         rect_f = QRectF(rect)
         pad_px = float(scaled_px(10.0))
@@ -581,6 +586,7 @@ class StepButtonsMixin(_StepMixinBase):
             # focus the click grants is mouse focus (the NavigationManager rule
             # the gutter's one-stop contract protects).
             self.setFocus(Qt.FocusReason.MouseFocusReason)
+            self._step_ripple_delta = delta
             self._step_ripple.trigger(QPointF(event.position()))
             self._start_step_hold(delta)
             event.accept()
@@ -591,8 +597,9 @@ class StepButtonsMixin(_StepMixinBase):
         super().mouseMoveEvent(event)
         point = event.position().toPoint()
         delta = self._step_delta_at(point)
-        if delta != self._step_hover_delta:
-            self._step_hover_delta = delta
+        hover = delta if delta and self.isEnabled() and self._step_button_enabled(delta) else 0
+        if hover != self._step_hover_delta:
+            self._step_hover_delta = hover
             self.update()
         held = self._step_repeat_delta
         if held and delta != held:

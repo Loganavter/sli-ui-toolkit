@@ -64,6 +64,8 @@ class AdaptiveTabStrip(QWidget):
 
         self.tab_bar = _AdaptiveTabBar(
             close_button_design_width=self._close_button_size,
+            close_icon=self._close_icon,
+            close_icon_size=self._close_icon_size,
             parent=self,
         )
         self.add_button = Button(add_icon, parent=self)

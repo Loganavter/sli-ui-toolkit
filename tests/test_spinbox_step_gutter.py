@@ -338,6 +338,15 @@ def test_a_disabled_bound_arrow_never_steps(qapp):
     field.close()
 
 
+def test_a_bound_disabled_arrow_shows_no_hover_wash(qapp):
+    field = _host_field()
+    field.setValue(10.0)
+    QTest.mouseMove(field, field._up_button_rect().center())
+    qapp.processEvents()
+    assert field._step_hover_delta == 0
+    field.close()
+
+
 # -- scale / font change and DPR paint -------------------------------------
 
 

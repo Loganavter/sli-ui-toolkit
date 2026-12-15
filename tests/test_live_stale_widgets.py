@@ -88,11 +88,13 @@ def test_toast_margins_re_derive_on_live_scale(qtbot):
     toast = ToastNotification(parent=host)
     qtbot.addWidget(toast)
     toast.show_message("Hello", max_width=320)
-
     assert _margins(toast.main_layout) == (12, 10, 12, 6)
     assert toast.main_layout.spacing() == 0
-    assert _margins(toast.progress_layout) == (12, 0, 12, 10)
+    assert _margins(toast.progress_layout) == (0, 0, 0, 0)
     assert toast.action_row_layout.spacing() == 6
+
+    toast.update_message("Hello", max_width=320, success=True, progress=40, duration=0)
+    assert _margins(toast.progress_layout) == (12, 0, 12, 10)
 
     _to_factor(1.5, qtbot)
 

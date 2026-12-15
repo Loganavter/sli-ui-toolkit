@@ -16,7 +16,8 @@ import ast
 from pathlib import Path
 
 import pytest
-from PySide6.QtWidgets import QWidget
+from PySide6.QtCore import QSize
+from PySide6.QtWidgets import QVBoxLayout, QWidget
 
 from sli_ui_toolkit import FLUENT_DARK, FLUENT_LIGHT, ThemeManager
 from sli_ui_toolkit.managers import UiScale
@@ -185,6 +186,38 @@ def test_a_plain_composite_widget_is_hosted_too(qtbot):
     row = _row(qtbot, composite, label="Composite")
     assert row.control() is composite
     assert inner.parent() is composite
+
+
+def test_a_plain_composite_control_keeps_a_real_geometry_in_a_layout(qtbot):
+    """A composite QWidget reports (-1, -1) as its hint; the old layout still sized it to the row."""
+    composite = QWidget()
+    CheckBox("inside", row=True, parent=composite)
+    row = ControlRow(composite, label="Resolution", hint="Higher costs more time.", units="px")
+    host = QWidget()
+    layout = QVBoxLayout(host)
+    layout.addWidget(row)
+    qtbot.addWidget(host)
+    host.resize(200, 200)
+    host.show()
+    qtbot.waitExposed(host)
+    qtbot.wait(20)
+
+    assert row.sizeHint().width() >= row.hint.sizeHint().width()
+    assert row.height() >= 50, "the row collapsed despite its painted label/hint/units"
+    assert composite.width() > 100 and composite.height() >= 10, (
+        f"the hosted composite collapsed to {composite.width()}x{composite.height()}")
+
+
+def test_painted_part_snapshots_report_natural_size_hints(qtbot):
+    row = _row(qtbot, label="Resolution", hint="Higher costs more time.", units="px")
+    label_hint = row.label.sizeHint()
+    hint_hint = row.hint.sizeHint()
+    units_hint = row.units.sizeHint()
+    assert 0 < label_hint.width() < 200
+    assert 0 < hint_hint.width() < 300
+    assert units_hint.height() <= hint_hint.height() + 2
+    assert isinstance(label_hint, QSize)
+    assert row.label.font().pixelSize() == row.label.font().pixelSize() > 0
 
 
 def test_the_label_column_re_resolves_through_ui_scale_without_double_scaling(qtbot):

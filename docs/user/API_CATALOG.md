@@ -682,7 +682,7 @@ manager adapters:
 - Console/text lists: `ConsoleLine`, `RichTextView`, `TextListWidget`
 - Tabs/composite: `TabStyle`, `TopTabItem`, `CloseButtonPolicy`, `ListRowSpec`
 - Calendar data: `CalendarDayInfo`, `CalendarMonthInfo`, `CalendarYearInfo`
-- Decks: `DeckTile`, `TileDeck` — `DeckTile` creates close/add/scroll/panel chrome lazily and exposes `set_face_image(pixmap|None)` / `set_header_image(pixmap|None)` for owner-painted static slots (`set_face_picture(QWidget|None)` / `set_header_picture(QWidget|None)` remain for hosted/animated previews)
+- Decks: `DeckTile`, `TileDeck` — `DeckTile` creates close/add/scroll/panel chrome lazily and exposes `set_face_image(pixmap|None)` / `set_header_image(pixmap|None)` for owner-painted static slots (`set_face_picture(QWidget|None)` / `set_header_picture(QWidget|None)` remain for hosted/animated previews). A closed tile's `set_panel` keeps the host widget parentless/hidden until first open (then reparents it into the internal scroll area before measuring); the host owns it and must hide it on handoff, and a window-wide typography/theme walk has to include each panel explicitly, because `window.findChildren` cannot reach a parentless panel
 - Managers: `NavigationSection`, `IconListNavSection`, `GroupShowPolicy`, `bind_flyout`
 
 ---

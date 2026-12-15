@@ -701,16 +701,49 @@ def test_close_glyph_click_and_hover_target_the_right_tab(qapp):
     assert bar._hover_close_index == 1, "the glyph itself must be highlighted"
 
     requested = []
+    slot_clicked = []
     strip.tabCloseRequested.connect(requested.append)
+    slot.button.clicked.connect(lambda: slot_clicked.append(True))
     QTest.mouseClick(bar, Qt.MouseButton.LeftButton, pos=center)
     qapp.processEvents()
     assert requested == [1]
+    assert slot_clicked == [True], "a real painted click must emit slot.button.clicked too"
 
     # A press that leaves the glyph before release is not a close.
     QTest.mousePress(bar, Qt.MouseButton.LeftButton, pos=center)
     QTest.mouseRelease(bar, Qt.MouseButton.LeftButton, pos=QPoint(bar.width() // 2, center.y()))
     qapp.processEvents()
     assert requested == [1]
+
+
+def test_close_icon_and_size_reach_the_painted_glyph(qapp, monkeypatch):
+    from PySide6.QtGui import QColor, QIcon, QPixmap
+
+    import sli_ui_toolkit.ui.widgets.composite.adaptive_tab_strip.tab_bar as tb
+    from sli_ui_toolkit.ui.managers.ui_scale import UiScale
+
+    pix = QPixmap(16, 16)
+    pix.fill(QColor("#00ff00"))
+    seen: list[int] = []
+    monkeypatch.setattr(tb, "resolve_icon", lambda value: QIcon(pix))
+    monkeypatch.setattr(
+        tb,
+        "normalized_icon_pixmap",
+        lambda icon, size, *, dpr=None: (seen.append(size), pix)[1],
+    )
+    previous = UiScale.get_instance().factor()
+    try:
+        UiScale.get_instance().set_factor(1.0)
+        strip = AdaptiveTabStrip(add_icon="add", close_icon="custom-close",
+                                 close_icon_size=18, close_policy=CloseButtonPolicy.ALL)
+        strip.addTab("First")
+        strip.resize(400, strip.sizeHint().height())
+        strip.show()
+        qapp.processEvents()
+        strip.tab_bar.grab()
+    finally:
+        UiScale.get_instance().set_factor(previous)
+    assert seen and seen[-1] == 18, "the painted close glyph must honour close_icon_size"
 
 
 def test_close_glyph_geometry_follows_scale_and_paints_at_device_ratio(qapp):

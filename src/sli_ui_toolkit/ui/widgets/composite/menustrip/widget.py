@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from typing import Callable, Iterable, Literal, Sequence
 
 import shiboken6
-from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFontMetrics, QHelpEvent, QIcon, QPainter, QPen
 from PySide6.QtWidgets import QToolTip, QWidget
 
@@ -39,7 +39,7 @@ from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.navigation_sections import ToolbarRowsSection
 from sli_ui_toolkit.ui.managers.ui_font import ui_font
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_FONT, AXIS_SCALE, connect_ui_metrics
-from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
+from sli_ui_toolkit.ui.managers.ui_scale import UiScale, scaled_px
 from sli_ui_toolkit.ui.widgets.composite.context_menu.menu import ContextMenu
 from sli_ui_toolkit.ui.widgets.composite.context_menu.models import (
     ContextMenuAction,
@@ -131,13 +131,15 @@ class MenuStrip(QWidget):
     #: Visible gap between the trigger's bottom edge and the dropdown.
     MENU_OFFSET = 2
     #: Horizontal breathing room around a trigger's label (design px).
-    TRIGGER_H_PAD = 10
+    TRIGGER_H_PAD = 12
     #: Gap between neighbouring triggers (design px).
-    TRIGGER_GAP = 4
+    TRIGGER_GAP = 2
     #: Corner radius of a trigger plate and its keyboard ring (design px).
-    TRIGGER_RADIUS = 4
+    TRIGGER_RADIUS = 2
     #: Reserved width for a declarative icon, when a menu supplies one.
-    TRIGGER_ICON = 16
+    TRIGGER_ICON = 22
+    #: Gap between a trigger's icon and its label (design px).
+    TRIGGER_ICON_GAP = 6
 
     def __init__(
         self,
@@ -166,10 +168,11 @@ class MenuStrip(QWidget):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setMouseTracking(True)
         self.setAccessibleName("Menu strip")
-        self.setAccessibleDescription(
+        self._base_accessible_description = (
             "Left and Right move between menu triggers, Down or Enter opens the "
             "focused menu, Escape closes it."
         )
+        self.setAccessibleDescription(self._base_accessible_description)
         self._focused_index = -1
         self._hover_index = -1
         self._pressed_index = -1
@@ -361,7 +364,13 @@ class MenuStrip(QWidget):
         if index == self._focused_index:
             return
         self._focused_index = index
+        self._update_accessible_description()
         self.update()
+
+    def _update_accessible_description(self) -> None:
+        index = self._focused_trigger()
+        focus = f"Focused menu: {self._triggers[index].text}. " if index >= 0 else ""
+        self.setAccessibleDescription(f"{focus}{self._base_accessible_description}")
 
     def _move_focus(self, delta: int) -> None:
         """Step the keyboard cursor, skipping disabled trigger regions.
@@ -486,7 +495,7 @@ class MenuStrip(QWidget):
         metrics = QFontMetrics(ui_font())
         width = metrics.horizontalAdvance(trigger.text) + 2 * self._h_pad()
         if trigger.spec.icon is not None:
-            width += self._icon_width() + self._h_pad()
+            width += self._icon_width() + scaled_px(self.TRIGGER_ICON_GAP)
         return max(1, int(width))
 
     def _relayout(self) -> None:
@@ -539,10 +548,13 @@ class MenuStrip(QWidget):
             if self._keyboard_focus and self.hasFocus():
                 index = self._focused_trigger()
                 if index >= 0:
-                    ring_rect = QRect(self._triggers[index].rect)
-                    ring_rect.setHeight(max(1, self.height()))
-                    ring_rect.adjust(1, 1, -1, -1)
-                    self._paint_region_ring(painter, theme, ring_rect)
+                    factor = UiScale.get_instance().factor()
+                    thickness = max(1.0, 2.0 * factor)
+                    inset = thickness * 0.5
+                    ring_rect = QRectF(self._trigger_region_rect(index)).adjusted(
+                        inset, inset, -inset, -inset
+                    )
+                    self._paint_region_ring(painter, theme, ring_rect, thickness)
         finally:
             painter.end()
 
@@ -589,7 +601,7 @@ class MenuStrip(QWidget):
                     icon_rect,
                     normalized_icon_pixmap(icon, size, dpr=painter_dpr(painter)),
                 )
-                text_rect.adjust(size + self._h_pad(), 0, 0, 0)
+                text_rect.adjust(size + scaled_px(self.TRIGGER_ICON_GAP), 0, 0, 0)
             painter.drawText(
                 text_rect,
                 Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
@@ -599,7 +611,9 @@ class MenuStrip(QWidget):
             painter.restore()
 
     @staticmethod
-    def _paint_region_ring(painter: QPainter, theme: ThemeManager, rect: QRect) -> None:
+    def _paint_region_ring(
+        painter: QPainter, theme: ThemeManager, rect: QRectF, thickness: float
+    ) -> None:
         """Keyboard ring around ONE trigger region, not the whole bar.
 
         ``focus_ring.paint_focus_ring`` paints ``widget.rect()`` — the entire
@@ -611,7 +625,7 @@ class MenuStrip(QWidget):
         color = QColor(ring if ring is not None else theme.get_color("accent"))
         color.setAlpha(220)
         pen = QPen(color)
-        pen.setWidthF(2.0)
+        pen.setWidthF(thickness)
         radius = float(scaled_px(MenuStrip.TRIGGER_RADIUS))
         painter.save()
         try:
@@ -623,9 +637,15 @@ class MenuStrip(QWidget):
 
     # -------- hit-testing / pointer --------
 
+    def _trigger_region_rect(self, index: int) -> QRect:
+        """Actual painted plate rect of a trigger (fills a vertically stretched bar)."""
+        rect = QRect(self._triggers[index].rect)
+        rect.setHeight(max(rect.height(), self.height()))
+        return rect
+
     def _trigger_at(self, local_pos: QPoint) -> int:
-        for index, trigger in enumerate(self._triggers):
-            if trigger.rect.contains(local_pos):
+        for index in range(len(self._triggers)):
+            if self._trigger_region_rect(index).contains(local_pos):
                 return index
         return -1
 
@@ -639,14 +659,14 @@ class MenuStrip(QWidget):
         """
         if not (0 <= index < len(self._triggers)):
             return False
-        return self._triggers[index].rect.contains(self.mapFromGlobal(global_pos))
+        return self._trigger_region_rect(index).contains(self.mapFromGlobal(global_pos))
 
     def flyoutAnchorRect(self):  # noqa: N802 - flyout placement hook
         """Place a dropdown under its trigger, not the strip's left edge."""
         index = self._open_index
         if index is None or not (0 <= index < len(self._triggers)):
             return None
-        return QRect(self._triggers[index].rect)
+        return self._trigger_region_rect(index)
 
     def mousePressEvent(self, event):  # noqa: N802 - Qt API
         local = event.position().toPoint()
@@ -747,6 +767,14 @@ class MenuStrip(QWidget):
         setattr(  # type: ignore[attr-defined]
             menu,
             "trigger_contains_global",
+            lambda pos, i=index: self._trigger_hit_global(i, pos),
+        )
+        # FlyoutManager's passive-dismiss probe treats the whole anchor rect as
+        # "inside"; the anchor is the strip, so narrow it to the active trigger
+        # region or a press on a gap/disabled sibling can never dismiss the menu.
+        setattr(  # type: ignore[attr-defined]
+            menu,
+            "anchor_contains_global",
             lambda pos, i=index: self._trigger_hit_global(i, pos),
         )
         self._open_menu = menu

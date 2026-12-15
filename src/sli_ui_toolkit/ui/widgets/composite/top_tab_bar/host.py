@@ -67,10 +67,9 @@ class TopTabHost(QWidget):
         self._pane_radius = self._pane_radii[0]
         self._pages: list[QWidget] = []
         self._labels: list[str] = []
-        #: Pages not laid out against the CURRENT stack size. Non-current pages
-        #: are invalidated on resize and fitted synchronously when they become
-        #: current -- QStackedLayout.StackOne never lays them out on its own.
-        self._dirty_pages: set[int] = set()
+        #: Pages not laid out against the CURRENT stack size. Non-current pages keep their previous
+        #: size and are fitted synchronously when they become current -- QStackedLayout.StackOne
+        #: never lays them out on its own.
         # Stock-geometry answers: a host replacing a QTabWidget needs its pane to start exactly where the stock stack
         # did. PANE_CONTENT_INSET (2) and the 1 px chrome are right for a rounded pane and wrong for a flat one -
         # measured on a migrated page: with the defaults the tab bar pushed the pane 7 px down and 2 px in, and every
@@ -199,13 +198,13 @@ class TopTabHost(QWidget):
         return super().eventFilter(watched, event)
 
     def _fit_pages(self) -> None:
-        """Fit + settle only the CURRENT page; invalidate every other page.
+        """Fit + settle only the CURRENT page; non-current pages wait for their switch.
 
         `QStackedLayout` in StackOne mode lays out only the shown page; the others keep whatever size they had when last
         current (Qt's 640x480 at creation, or a previous window width) and paint clipped at that stale rect when switched
         to (RVE, 2026-11-22). The old idiom resized + settled EVERY page on every host resize -- layout activation for
-        pages that were not visible. Now the visible page is kept exact live; non-current pages are marked dirty and are
-        fitted synchronously in `_on_bar_changed`, in the same turn they become current and before their first paint.
+        pages that were not visible. Now the visible page is kept exact live; each deferred page is fitted synchronously
+        in `_on_bar_changed`, in the same turn it becomes current and before its first paint.
         """
         size = self.pages_stack.contentsRect().size()
         if size.isEmpty():
@@ -216,10 +215,6 @@ class TopTabHost(QWidget):
                 if page.size() != size:
                     page.resize(size)
                 self._settle(page)
-                self._dirty_pages.discard(index)
-            else:
-                # Invalidate only: no resize, no settle/layout activation while hidden.
-                self._dirty_pages.add(index)
 
     @staticmethod
     def _settle(page) -> None:
@@ -287,7 +282,6 @@ class TopTabHost(QWidget):
         if index < 0 or index >= self.count():
             return
         current = self.tab_bar.currentIndex()
-        self._dirty_pages.clear()  # indices shift below; the next fit re-marks them
         self._labels.pop(index)
         widget = self._pages.pop(index)
         self.pages_stack.removeWidget(widget)
