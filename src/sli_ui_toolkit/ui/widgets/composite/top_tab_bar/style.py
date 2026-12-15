@@ -44,6 +44,22 @@ class TabStyle:
     #: `True` reserves the bar's row under the tabs ALWAYS - the way a normal scrollbar occupies its space - so showing
     #: the bar on hover cannot reflow the strip. `False` (the toolkit default) keeps a stock `QTabWidget`'s geometry.
     reserve_scroll_row: bool = False
+    #: Painted path: plate token for a resting (unselected) tab. `None` keeps the legacy state-based painted plate
+    #: (selected/hover slots and transparent otherwise), so hosts that never set it keep their old look.
+    resting_token: str | None = None
+    #: Painted path: plate token for a hovered resting tab. Falls back to `resting_token` when `None`.
+    hover_token: str | None = None
+    #: Painted path: text token for a selected tab (`accent` by default, matching the child-button path).
+    selected_text_token: str = "accent"
+    #: Painted path: text token used when `selected_text_token` fails `selected_text_contrast` against the plate.
+    selected_text_fallback_token: str | None = None
+    #: Painted path: minimum WCAG contrast for the selected tab's word; `0` disables the check (old behaviour).
+    selected_text_contrast: float = 0.0
+    #: Painted path: total vertical inset (widget px) subtracted from the tab height, split above/below the plate.
+    tab_inset: int = 0
+    #: Painted path: extra horizontal slack added to the measured label width (the built-in TopTabButton uses 2;
+    #: a host matching its own Button factory's hint width sets 0).
+    painted_width_extra: int = 2
 
     def tab_radius(self, default: int) -> int:
         return default if self.radius is None else max(0, int(self.radius))
