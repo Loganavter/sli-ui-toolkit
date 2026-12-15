@@ -37,6 +37,60 @@ def test_pane_inset_is_independent_of_the_radius(qapp):
     assert host.pages_stack.geometry().left() == 0
 
 
+def test_non_current_page_is_deferred_then_fitted_on_switch(qapp):
+    """Only the current page is laid out on resize; a hidden page is fitted synchronously when shown."""
+    from PySide6.QtWidgets import QLabel, QVBoxLayout
+
+    class CountingLayout(QVBoxLayout):
+        def __init__(self) -> None:
+            super().__init__()
+            self.activations = 0
+
+        def activate(self) -> bool:
+            self.activations += 1
+            return super().activate()
+
+    host = TopTabHost()
+    pages: list[QWidget] = []
+    layouts: list[CountingLayout] = []
+    for index in range(3):
+        page = QWidget()
+        page.setObjectName(f"page{index}")
+        label = QLabel(f"control-{index}", page)
+        layout = CountingLayout()
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        layout.addWidget(label)
+        page.setLayout(layout)
+        host.addTab(page, f"tab {index}")
+        pages.append(page)
+        layouts.append(layout)
+    host.resize(600, 400)
+    host.show()
+    qapp.processEvents()
+
+    stack_size = host.pages_stack.contentsRect().size()
+    assert pages[0].size() == stack_size
+    baseline = [layout.activations for layout in layouts]
+
+    # Page 1 is hidden while the host grows: no resize, no layout activation.
+    host.resize(760, 460)
+    qapp.processEvents()
+    stack_size = host.pages_stack.contentsRect().size()
+    assert pages[0].size() == stack_size, "the current page stays exact on resize"
+    assert layouts[0].activations > baseline[0]
+    assert pages[1].size() != stack_size, "a hidden page must not be resized on host resize"
+    assert layouts[1].activations == baseline[1], "a hidden page must not be layout-activated"
+
+    # Switching fits the target page in the same turn, before its first paint.
+    host.setCurrentIndex(1)
+    assert host.currentIndex() == 1
+    assert pages[1].size() == stack_size, "exact geometry in the same turn as the switch"
+    assert layouts[1].activations > baseline[1]
+    assert pages[1].findChild(QLabel).geometry().width() == stack_size.width()
+    host.deleteLater()
+
+
 def test_pane_inset_accepts_four_sides(qapp):
     """A host replacing a `QStackedWidget` that carried `padding:5px 10px` needs unequal gutters.
 

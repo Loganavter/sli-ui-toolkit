@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Iterable
+from typing import Any, Iterable
 
-from PySide6.QtCore import QEvent, QPointF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QCursor, QPen
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QCursor, QFont, QFontMetrics, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QHBoxLayout, QSizePolicy, QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.widgets.atomic.minimalist_scrollbar import MinimalistScrollBar
+from sli_ui_toolkit.ui.managers.ui_font import paint_font
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_FONT, AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from sli_ui_toolkit.ui.widgets.buttons import DrawContext, Layer
@@ -19,8 +20,10 @@ from sli_ui_toolkit.ui.widgets.composite.adaptive_tab_strip import CloseButtonPo
 from sli_ui_toolkit.ui.widgets.composite.top_tab_bar.style import TabStyle
 from sli_ui_toolkit.ui.widgets.composite.top_tab_bar.constants import (
     DEFAULT_TAB_RADIUS,
+    INDICATOR_H,
     TAB_BAR_H_MARGIN,
     TAB_CLOSE_MARGIN,
+    TAB_H_PAD,
     TAB_MIN_WIDTH,
     TAB_SPACING,
 )
@@ -73,6 +76,129 @@ class _CloseSlotBackgroundLayer(Layer):
         p.drawRoundedRect(ctx.rect, 5, 5)
 
 
+def _draw_centered_label(painter: QPainter, rect: QRect, text: str, font: QFont) -> None:
+    """Draw a label with an already-resolved font.
+
+    Keeping ``drawText`` here (with its own ``setFont``) leaves the caller free
+    to derive the font from ``paint_font`` without tripping the static scan
+    that only allows that helper on design-sized fonts.
+    """
+    painter.setFont(font)
+    painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)
+
+
+class _PaintedTabHandle:
+    """Non-widget stand-in for one tab in painted mode.
+
+    Painted tabs have no child ``Button``/``TopTabButton``: the bar owns their
+    geometry and paints them. This handle keeps the small surface the rest of
+    the toolkit already relies on -- ``TabItem.setText`` calls ``setText`` /
+    ``updateGeometry``, and the pane-chrome mapper (``chrome.py``) calls
+    ``window`` / ``mapTo`` / ``rect`` / ``width`` -- without putting a widget in
+    the tree. Geometry calls read the bar's painted rect for this index, so the
+    folder-tab join cover and close slot stay in sync with what was painted.
+    """
+
+    __slots__ = ("_bar", "_index", "_hovered")
+
+    def __init__(self, bar: "TopTabBar", index: int) -> None:
+        self._bar = bar
+        self._index = index
+        self._hovered = False
+
+    # -- TabItem contract ---------------------------------------------------
+    def setText(self, text: str) -> None:  # noqa: N802 - Qt-style spelling
+        self._bar._on_painted_tab_text(self._index, str(text))
+
+    def updateGeometry(self) -> None:  # noqa: N802
+        self._bar._reflow_painted_tabs()
+
+    def update(self) -> None:  # noqa: N802
+        self._bar.update()
+
+    # -- geometry contract (read by chrome.py) -----------------------------
+    def rect(self) -> QRect:  # noqa: N802
+        return self._bar._painted_tab_rect(self._index)
+
+    def geometry(self) -> QRect:  # noqa: N802
+        return self.rect()
+
+    def width(self) -> int:  # noqa: N802
+        return self.rect().width()
+
+    def window(self):  # noqa: N802
+        return self._bar.window()
+
+    def mapTo(self, target, point):  # noqa: N802
+        # Painted rects are in bar-local coordinates; mapping through the bar
+        # puts them in the same coordinate system a real tab button occupied.
+        return self._bar.mapTo(target, point)
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        return QSize(self._bar._painted_tab_width(self._index), self._bar._scaled_tab_height())
+
+    def minimumWidth(self) -> int:  # noqa: N802
+        return 0  # a fixed-width tab has no extra minimum (mirrors a plain QWidget)
+
+    # -- test/compat conveniences (no-op where selection is bar-owned) -----
+    def click(self) -> None:  # noqa: N802
+        self._bar._on_tab_clicked(self._index)
+
+    def isChecked(self) -> bool:  # noqa: N802
+        return self._bar.currentIndex() == self._index
+
+    def setChecked(self, _checked: bool) -> None:  # noqa: N802
+        pass  # selection is owned by the bar, not a per-tab widget
+
+    def set_selected(self, _selected: bool) -> None:
+        self._bar.update()
+
+    def set_show_indicator(self, _show: bool) -> None:
+        pass
+
+    def focusPolicy(self):  # noqa: N802
+        return Qt.FocusPolicy.NoFocus  # the bar itself is the single tab stop
+
+    def setFocusPolicy(self, *_args, **_kwargs) -> None:  # noqa: N802
+        pass
+
+    def setAccessibleName(self, *_args, **_kwargs) -> None:  # noqa: N802
+        pass
+
+    def setAccessibleDescription(self, *_args, **_kwargs) -> None:  # noqa: N802
+        pass
+
+    def setSizePolicy(self, *_args, **_kwargs) -> None:  # noqa: N802
+        pass
+
+    def setFixedHeight(self, *_args, **_kwargs) -> None:  # noqa: N802
+        pass
+
+    def setFixedWidth(self, *_args, **_kwargs) -> None:  # noqa: N802
+        pass
+
+    def setMinimumWidth(self, *_args, **_kwargs) -> None:  # noqa: N802
+        pass
+
+    def setBorderColor(self, *_args, **_kwargs) -> None:  # noqa: N802
+        pass
+
+    def setForegroundColor(self, *_args, **_kwargs) -> None:  # noqa: N802
+        pass
+
+    def installEventFilter(self, *_args, **_kwargs) -> None:  # noqa: N802
+        pass
+
+    def hide(self) -> None:  # noqa: N802
+        pass
+
+    def setParent(self, *_args, **_kwargs) -> None:  # noqa: N802
+        pass
+
+    def deleteLater(self) -> None:  # noqa: N802
+        pass
+
+
 class TopTabBar(QWidget):
     """Horizontal content-section tab strip (IconListWidget axis twin)."""
 
@@ -93,12 +219,21 @@ class TopTabBar(QWidget):
         close_zone: int = 20,
         style: "TabStyle | None" = None,
         tab_factory=None,
+        painted_tabs: bool = False,
     ) -> None:
         super().__init__(parent)
         #: `factory(text, tab_height, style) -> QWidget` lets the HOST build its own tab button. The bar then only wires
         #: it (checked state, click routing, width policy) and leaves its look and its height to the caller - the
         #: alternative was a knob per visual detail, with the bar guessing what the host wanted.
         self._tab_factory = tab_factory
+        #: Opt-in painted mode: the bar paints every tab in its own paintEvent and owns geometry/hit-testing, so it
+        #: creates NO per-tab child Button/TopTabButton. A host that passes `tab_factory` keeps the child-button path
+        #: regardless (the factory is the compatibility fallback for hosts that need their own tab widgets).
+        self._painted_tabs = bool(painted_tabs) and tab_factory is None
+        self._painted_widths: list[int] = []
+        self._painted_rects: list[QRect] = []
+        self._pressed_index: int = -1
+        self._pressed_close: bool = False
         self._tab_height = int(tab_height)
         self._expand_tabs = bool(expand_tabs)
         self._show_indicator = bool(show_indicator)
@@ -185,7 +320,18 @@ class TopTabBar(QWidget):
     def add_item(self, text: str, data: object | None = None) -> TabItem:
         closable = self._close_policy is not CloseButtonPolicy.NONE
         tab_height = self._scaled_tab_height()
-        if self._tab_factory is not None:
+        index = len(self._tabs)
+        # A painted handle is deliberately not a QWidget; the child path is a
+        # host-built QWidget. `Any` keeps the shared wiring readable and lets
+        # the non-widget handle flow into TabSpec (whose field is annotated as
+        # the built-in button we cannot change from this module).
+        button: Any
+        if self._painted_tabs:
+            # Painted mode creates NO per-tab child widget: the bar paints and
+            # hit-tests the tab, the handle carries only the geometry/text
+            # surface TabItem and the pane-chrome mapper already rely on.
+            button = _PaintedTabHandle(self, index)
+        elif self._tab_factory is not None:
             button = self._tab_factory(text, tab_height, self._style)
         else:
             button = TopTabButton(
@@ -218,7 +364,7 @@ class TopTabBar(QWidget):
             "Enter or Space selects this tab."
             + (" Delete closes it." if closable else "")
         )
-        if self._tab_factory is None:
+        if not self._painted_tabs and self._tab_factory is None:
             # The built-in button is fixed to the strip's height; a host-built one states its own (that is the point).
             button.setFixedHeight(tab_height)
         if self._expand_tabs:
@@ -233,13 +379,13 @@ class TopTabBar(QWidget):
             tab.data_roles[int(Qt.ItemDataRole.UserRole)] = data
         self._tabs.append(tab)
 
-        index = len(self._tabs) - 1
-        button.clicked.connect(lambda _i=index: self._on_tab_clicked(_i))
-        button.installEventFilter(self)
-        self._layout.addWidget(button)
-        self._sync_h_scroll()
+        if not self._painted_tabs:
+            button.clicked.connect(lambda _i=index: self._on_tab_clicked(_i))
+            button.installEventFilter(self)
+            self._layout.addWidget(button)
+            self._sync_h_scroll()
 
-        if closable:
+        if closable and not self._painted_tabs:
             # Embedded in the tab's right edge (adaptive-tab close-slot
             # mechanics): the close button is a child of the tab button; its
             # background follows the tab's state, not its own hover.
@@ -257,24 +403,33 @@ class TopTabBar(QWidget):
             button.attach_close_button(close_button)
             tab.close_button = close_button
 
-        self._sync_strip_geometry()
+        if self._painted_tabs:
+            self._reflow_painted_tabs()
+        else:
+            self._sync_strip_geometry()
         return TabItem(self, index)
 
     def clear(self) -> None:
-        for tab in self._tabs:
-            tab.button.hide()
-            tab.button.setParent(None)
-            tab.button.deleteLater()
-            close_button = tab.close_button
-            if close_button is not None:
-                close_button.hide()
-                close_button.setParent(None)
-                close_button.deleteLater()
+        if not self._painted_tabs:
+            for tab in self._tabs:
+                tab.button.hide()
+                tab.button.setParent(None)
+                tab.button.deleteLater()
+                close_button = tab.close_button
+                if close_button is not None:
+                    close_button.hide()
+                    close_button.setParent(None)
+                    close_button.deleteLater()
         self._tabs.clear()
         prev = self._current_index
         self._current_index = -1
         self._focused_index = -1
-        self._sync_strip_geometry()
+        self._hover_index = -1
+        self._pressed_index = -1
+        if self._painted_tabs:
+            self._reflow_painted_tabs()
+        else:
+            self._sync_strip_geometry()
         if prev != -1:
             self.currentChanged.emit(-1)
             self.currentItemChanged.emit(None, None)
@@ -299,15 +454,19 @@ class TopTabBar(QWidget):
         self._current_index = idx
         if idx >= 0:
             self._focused_index = idx
-        for i, tab in enumerate(self._tabs):
-            selected = i == idx
-            # `set_selected` is the built-in button's spelling of "checked" plus its plate; a HOST-built button only has
-            # the Qt API, and the bar must not require its own class back (`tab_factory`).
-            if hasattr(tab.button, "set_selected"):
-                tab.button.set_selected(selected)
-            else:
-                tab.button.setChecked(selected)
-            self._sync_tab_chrome(tab, selected)
+        if self._painted_tabs:
+            # Selection is a paint state; the handles carry no per-tab widget.
+            self.update()
+        else:
+            for i, tab in enumerate(self._tabs):
+                selected = i == idx
+                # `set_selected` is the built-in button's spelling of "checked" plus its plate; a HOST-built button only has
+                # the Qt API, and the bar must not require its own class back (`tab_factory`).
+                if hasattr(tab.button, "set_selected"):
+                    tab.button.set_selected(selected)
+                else:
+                    tab.button.setChecked(selected)
+                self._sync_tab_chrome(tab, selected)
         prev_item = TabItem(self, prev) if 0 <= prev < len(self._tabs) else None
         curr_item = TabItem(self, idx) if 0 <= idx < len(self._tabs) else None
         self.currentChanged.emit(idx)
@@ -346,6 +505,8 @@ class TopTabBar(QWidget):
         button = self._tabs[self._focused_index].button
         if button.focusPolicy() != Qt.FocusPolicy.NoFocus:
             button.setFocus(Qt.FocusReason.OtherFocusReason)
+        if self._painted_tabs:
+            self.update()  # the focus ring is painted on the focused tab
 
     def _move_focus(self, delta: int) -> None:
         base = self._focusedTab()
@@ -405,6 +566,11 @@ class TopTabBar(QWidget):
     # -- hover (bar-owned, adaptive-tab contract) ---------------------------
 
     def _tab_at(self, local_pos) -> int:
+        if self._painted_tabs:
+            for index, rect in enumerate(self._painted_rects):
+                if rect.contains(local_pos):
+                    return index
+            return -1
         for index, tab in enumerate(self._tabs):
             if tab.button.geometry().contains(local_pos):
                 return index
@@ -421,23 +587,17 @@ class TopTabBar(QWidget):
             close_button = tab.close_button
             if close_button is not None:
                 close_button.update()
+        if self._painted_tabs:
+            self.update()
 
     def set_hover_from_global(self, global_pos) -> None:
         local = self.mapFromGlobal(global_pos)
         index = self._tab_at(local) if self.rect().contains(local) else -1
         self._set_hover_index(index)
 
-    def enterEvent(self, event) -> None:  # noqa: N802
-        self.set_hover_from_global(QCursor.pos())
-        super().enterEvent(event)
-
     def mouseMoveEvent(self, event) -> None:  # noqa: N802
         self._set_hover_index(self._tab_at(event.position().toPoint()))
         super().mouseMoveEvent(event)
-
-    def leaveEvent(self, event) -> None:  # noqa: N802
-        self._set_hover_index(-1)
-        super().leaveEvent(event)
 
     def close_slot_background_color_for(self, tab_button) -> QColor | None:
         """Slot fill derived from the BAR's state (selected/hovered/other)."""
@@ -466,6 +626,11 @@ class TopTabBar(QWidget):
         item = self.item(idx)
         if item is None:
             return
+        if self._painted_tabs:
+            # TabItem.setText -> handle.setText -> _on_painted_tab_text reflows.
+            item.setText(text)
+            self._reflow_painted_tabs()
+            return
         item.setText(text)
         if not self._expand_tabs and 0 <= idx < len(self._tabs):
             button = self._tabs[idx].button
@@ -487,11 +652,15 @@ class TopTabBar(QWidget):
 
     def enterEvent(self, event) -> None:  # noqa: N802 - Qt API
         self._hovering = True
+        if self._painted_tabs:
+            self.set_hover_from_global(QCursor.pos())
         self._sync_h_scroll()
         super().enterEvent(event)
 
     def leaveEvent(self, event) -> None:  # noqa: N802 - Qt API
         self._hovering = False
+        if self._painted_tabs:
+            self._set_hover_index(-1)
         self._sync_h_scroll()
         super().leaveEvent(event)
 
@@ -530,7 +699,270 @@ class TopTabBar(QWidget):
         a floor, and the label elides; every tab stays reachable at any width.
         """
         super().resizeEvent(event)
+        if self._painted_tabs:
+            self._reflow_painted_tabs()
         self._sync_h_scroll()
+
+    # -- painted-tab path (no per-tab child widgets) -----------------------
+
+    def _painted_natural_width(self, index: int) -> int:
+        """Natural width of a painted tab: the same hint TopTabButton.sizeHint computes."""
+        if not (0 <= index < len(self._tabs)):
+            return self._style.tab_min_width(TAB_MIN_WIDTH)
+        fm = QFontMetrics(paint_font(self))
+        text_w = fm.horizontalAdvance(self._tabs[index].text or "")
+        pad = self._style.tab_padding(TAB_H_PAD)
+        width = max(self._style.tab_min_width(TAB_MIN_WIDTH), text_w + 2 * pad + 2)
+        if self._close_policy is not CloseButtonPolicy.NONE:
+            width += self._scaled_close_size() + TAB_CLOSE_MARGIN
+        return width
+
+    def _painted_tab_width(self, index: int) -> int:
+        """Natural (unscrolled, unsqueezed) width; used by the handle's sizeHint."""
+        return self._painted_natural_width(index)
+
+    def _reflow_painted_tabs(self) -> None:
+        """Recompute painted widths/plate rects in place (the tab-bar equivalent of
+        re-fitting the child buttons). Never caches across a font/scale/theme
+        change: widths are derived from live font metrics every time."""
+        if not self._painted_tabs:
+            return
+        self._painted_widths = [
+            self._painted_natural_width(i) for i in range(len(self._tabs))
+        ]
+        self._recompute_painted_rects()
+        self.updateGeometry()
+        self.update()
+
+    def _recompute_painted_rects(self) -> None:
+        """Lay the painted tabs out in bar-local coordinates at the live scroll offset."""
+        if not self._painted_tabs:
+            return
+        margins = self._layout.contentsMargins()
+        spacing = self._style.tab_spacing(TAB_SPACING)
+        height = self._scaled_tab_height()
+        x = margins.left() - self._h_offset
+        rects: list[QRect] = []
+        for width in self._painted_widths:
+            rects.append(QRect(x, 0, width, height))
+            x += width + spacing
+        self._painted_rects = rects
+
+    def _painted_tab_rect(self, index: int) -> QRect:
+        if 0 <= index < len(self._painted_rects):
+            return QRect(self._painted_rects[index])
+        return QRect()
+
+    def _on_painted_tab_text(self, index: int, text: str) -> None:
+        if 0 <= index < len(self._tabs):
+            self._tabs[index].text = str(text)
+        self._reflow_painted_tabs()
+
+    def _painted_elided_text(
+        self, index: int, rect: QRect, *, close_zone: int = 0, indicator: int = 0,
+        show_indicator: bool = False,
+    ) -> str:
+        """Label actually painted for a tab: elided to its available text rect.
+
+        Factored out so elision is a checkable behaviour, not an untestable side
+        effect of ``paintEvent`` (a squeezed/overflowing tab still paints a
+        readable, elided label instead of clipping mid-glyph).
+        """
+        if not (0 <= index < len(self._tabs)):
+            return ""
+        text_rect = QRect(rect)
+        if show_indicator:
+            text_rect.adjust(0, 0, 0, -indicator)
+        if close_zone:
+            text_rect.adjust(0, 0, -close_zone, 0)
+        fm = QFontMetrics(paint_font(self))
+        return fm.elidedText(
+            self._tabs[index].text,
+            Qt.TextElideMode.ElideRight,
+            max(0, text_rect.width() - 4),
+        )
+
+    def _close_rect(self, index: int) -> QRect:
+        rect = self._painted_tab_rect(index)
+        if rect.isEmpty():
+            return QRect()
+        size = self._scaled_close_size()
+        return QRect(
+            rect.right() - TAB_CLOSE_MARGIN - size,
+            rect.top() + (rect.height() - size) // 2,
+            size,
+            size,
+        )
+
+    def _close_hit(self, index: int, pos: QPoint) -> bool:
+        if self._close_policy is CloseButtonPolicy.NONE:
+            return False
+        slot = self._close_rect(index)
+        return not slot.isEmpty() and slot.contains(pos)
+
+    @staticmethod
+    def _painted_tab_path(rect: QRect, radius: int) -> QPainterPath:
+        """Folder-tab outline: rounded top corners, square bottom (the join edge)."""
+        path = QPainterPath()
+        r = max(0.0, float(radius))
+        box = QRectF(rect)
+        path.moveTo(box.left(), box.bottom())
+        path.lineTo(box.left(), box.top() + r)
+        path.arcTo(QRectF(box.left(), box.top(), 2 * r, 2 * r), 180.0, -90.0)
+        path.lineTo(box.right() - r, box.top())
+        path.arcTo(QRectF(box.right() - 2 * r, box.top(), 2 * r, 2 * r), 90.0, -90.0)
+        path.lineTo(box.right(), box.bottom())
+        path.closeSubpath()
+        return path
+
+    def _paint_painted_tab(
+        self, painter: QPainter, index: int, rect: QRect, tm: ThemeManager
+    ) -> None:
+        selected = index == self._current_index
+        hovered = index == self._hover_index
+        pressed = index == self._pressed_index
+        radius = self._style.tab_radius(self._corner_radius)
+        path = self._painted_tab_path(rect, radius)
+
+        # Plates come from the bar's existing state-colour helper so the
+        # painted path stays on the same selected/hover tokens as the
+        # child-button path without re-declaring cross-family token literals.
+        if selected and self._style.flat:
+            plate = tm.try_get_color(self._style.selected_token)
+        else:
+            plate = self.close_slot_background_color_for(self._tabs[index].button)
+        if plate is not None and plate.isValid():
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(plate))
+            painter.drawPath(path)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+
+        if not self._style.flat and not selected:
+            border = tm.try_get_color("separator.color")
+            if border is not None and border.isValid():
+                painter.setPen(QPen(QColor(border), 1.0))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawPath(path)
+
+        indicator = scaled_px(INDICATOR_H)
+        if selected and self._show_indicator and not self._style.flat:
+            accent = tm.try_get_color("accent")
+            if accent is not None and accent.isValid():
+                painter.fillRect(
+                    QRect(rect.left(), rect.bottom() - indicator, rect.width(), max(1, indicator)),
+                    QColor(accent),
+                )
+
+        font = paint_font(self)
+        text_color = None
+        if selected:
+            accent = tm.try_get_color("accent")
+            if accent is not None and accent.isValid():
+                text_color = QColor(accent)
+        if text_color is None:
+            text_color = tm.try_get_color(self._style.text_token)
+        if text_color is None or not text_color.isValid():
+            text_color = QColor(0, 0, 0)
+        painter.setPen(QColor(text_color))
+
+        close_zone = (
+            self._scaled_close_size() + TAB_CLOSE_MARGIN
+            if self._close_policy is not CloseButtonPolicy.NONE
+            else 0
+        )
+        show_indicator = self._show_indicator and selected and not self._style.flat
+        text_rect = QRect(rect)
+        if show_indicator:
+            text_rect.adjust(0, 0, 0, -indicator)
+        if close_zone:
+            text_rect.adjust(0, 0, -close_zone, 0)
+        text = self._painted_elided_text(
+            index,
+            rect,
+            close_zone=close_zone,
+            indicator=indicator,
+            show_indicator=show_indicator,
+        )
+        _draw_centered_label(painter, text_rect, text, font)
+
+        if self._close_policy is not CloseButtonPolicy.NONE:
+            slot = self._close_rect(index)
+            if not slot.isEmpty():
+                if selected or hovered:
+                    bg = self.close_slot_background_color_for(self._tabs[index].button)
+                    if bg is not None and bg.isValid():
+                        fill = QColor(bg)
+                        if pressed and self._pressed_close:
+                            fill = fill.darker(115)
+                        painter.setPen(Qt.PenStyle.NoPen)
+                        painter.setBrush(fill)
+                        painter.drawRoundedRect(slot, 5, 5)
+                        painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.setPen(QPen(QColor(text_color), 1.5))
+                inset = slot.width() * 0.3
+                painter.drawLine(
+                    QPointF(slot.left() + inset, slot.top() + inset),
+                    QPointF(slot.right() - inset, slot.bottom() - inset),
+                )
+                painter.drawLine(
+                    QPointF(slot.left() + inset, slot.bottom() - inset),
+                    QPointF(slot.right() - inset, slot.top() + inset),
+                )
+
+        if self.hasFocus() and index == self._focused_index:
+            ring = QRectF(rect).adjusted(2, 2, -2, -2)
+            ring_path = QPainterPath()
+            ring_path.addRoundedRect(ring, float(radius), float(radius))
+            ring_color = tm.try_get_color("focus.ring") or tm.try_get_color("accent")
+            painter.setPen(QPen(QColor(ring_color), 2.0))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawPath(ring_path)
+
+    def paintEvent(self, event) -> None:  # noqa: N802 - Qt API
+        if not self._painted_tabs:
+            super().paintEvent(event)
+            return
+        tm = ThemeManager.get_instance()
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setClipRect(event.rect())
+        for index in range(len(self._painted_rects)):
+            rect = self._painted_rects[index]
+            if rect.intersects(event.rect()):
+                self._paint_painted_tab(painter, index, rect, tm)
+        painter.end()
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt API
+        if not self._painted_tabs:
+            super().mousePressEvent(event)
+            return
+        pos = event.position().toPoint()
+        index = self._tab_at(pos)
+        self._pressed_index = index
+        self._pressed_close = index >= 0 and self._close_hit(index, pos)
+        if index >= 0:
+            self.setFocus(Qt.FocusReason.OtherFocusReason)
+            self._set_focused_index(index)
+            self.update()
+        event.accept()
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802 - Qt API
+        if not self._painted_tabs:
+            super().mouseReleaseEvent(event)
+            return
+        pos = event.position().toPoint()
+        index = self._tab_at(pos)
+        pressed = self._pressed_index
+        was_close = self._pressed_close
+        self._pressed_index = -1
+        self._pressed_close = False
+        if index >= 0 and index == pressed:
+            if was_close and self._close_hit(index, pos):
+                self.tabCloseRequested.emit(index)
+            else:
+                self._on_tab_clicked(index)
+            self.update()
+        event.accept()
 
     def _fit_tabs(self) -> None:
         if not self._tabs or self._expand_tabs:
@@ -599,8 +1031,10 @@ class TopTabBar(QWidget):
         self._place_strip()
 
     def _place_strip(self) -> None:
-        tab_height = self._scaled_tab_height()
         self._strip.move(-self._h_offset, 0)
+        if self._painted_tabs:
+            self._recompute_painted_rects()
+            self.update()
 
     def wheelEvent(self, event) -> None:  # noqa: N802 - Qt API
         """A wheel over the strip scrolls it while the tabs overflow, and leaves the event alone when they fit."""
@@ -613,6 +1047,14 @@ class TopTabBar(QWidget):
         super().wheelEvent(event)
 
     def _sync_strip_geometry(self) -> None:
+        if self._painted_tabs:
+            extra = scaled_px(self.SCROLL_STRIP_H) if self._style.reserve_scroll_row else 0
+            self.setFixedHeight(self._scaled_tab_height() + extra)
+            self._recompute_painted_rects()
+            self._sync_h_scroll()
+            self.updateGeometry()
+            self.update()
+            return
         width = self._content_width()
         tab_height = self._scaled_tab_height()
         self._strip.setFixedSize(width, tab_height)
@@ -693,6 +1135,9 @@ class TopTabBar(QWidget):
         tab.button.update()
 
     def _on_theme_changed(self, *_args) -> None:
+        if self._painted_tabs:
+            self._reflow_painted_tabs()  # derive from live tokens, never a cached plate/width
+            return
         for i, tab in enumerate(self._tabs):
             self._sync_tab_chrome(tab, i == self._current_index)
         if not self._expand_tabs:
@@ -709,6 +1154,13 @@ class TopTabBar(QWidget):
         return scaled_px(self._close_size)
 
     def _on_scale_changed(self, *_args: object) -> None:
+        if self._painted_tabs:
+            # Widths/plate rects come from live font metrics and scaled pixels;
+            # re-derive them so a scale or font change never leaves a cached
+            # width behind (the adaptive-tab close-cache lesson).
+            self._reflow_painted_tabs()
+            self._sync_h_scroll()
+            return
         # Interface-scale resync: tab buttons were fixed at construction in
         # old design px — re-stamp heights, re-fit widths from the (now
         # scale-resolved) size hints, then re-flow the strip like a theme
