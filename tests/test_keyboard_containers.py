@@ -203,21 +203,25 @@ def test_top_tab_button_arrow_moves_real_focus(qapp, qtbot):
 # -- CalendarWidget ----------------------------------------------------------
 
 
-def _day_button(cal: CalendarWidget, date: QDate):
+def _day_cell(cal: CalendarWidget, date: QDate):
+    """The painted cell bound to *date* — each date owns its own cell."""
     return next(
-        b
-        for b in cal._day_buttons
-        if not b.isHidden() and b.date == date
+        cell
+        for cell in cal._layout().cells
+        if cell.kind == "day" and cell.date == date and cell.info is not None
     )
 
 
 def test_calendar_day_cells_take_focus_and_name_themselves(qapp):
     cal = CalendarWidget()
     cal.update_view(build_default_view_model(2026, 1, 15))
-    btn = _day_button(cal, QDate(2026, 1, 15))
-    assert btn.focusPolicy() == Qt.FocusPolicy.StrongFocus
-    assert "15" in btn.accessibleName()
-    assert btn.accessibleDescription()
+    # One painted surface is the keyboard target; a cell is a hit region, not
+    # a child widget with its own focus policy/accessible name.
+    assert cal.focusPolicy() == Qt.FocusPolicy.StrongFocus
+    assert cal.accessibleName() == "Calendar"
+    assert cal.accessibleDescription()
+    assert cal._focused_date == QDate(2026, 1, 15)
+    assert _day_cell(cal, QDate(2026, 1, 15)).info.is_in_current_month
     cal.deleteLater()
 
 
@@ -226,20 +230,20 @@ def test_calendar_arrows_and_week_edges(qapp, qtbot):
     cal.update_view(build_default_view_model(2026, 1, 15))
     _show(qtbot, cal, (460, 380))
     qtbot.wait(20)
-    btn = _day_button(cal, QDate(2026, 1, 15))
-    btn.setFocus(Qt.FocusReason.TabFocusReason)
+    cal.setFocus(Qt.FocusReason.TabFocusReason)
     qtbot.wait(20)
 
-    qtbot.keyClick(btn, Qt.Key.Key_Right)
-    assert QApplication.focusWidget() is _day_button(cal, QDate(2026, 1, 16))
-    qtbot.keyClick(QApplication.focusWidget(), Qt.Key.Key_Down)
-    assert QApplication.focusWidget() is _day_button(cal, QDate(2026, 1, 23))
-    qtbot.keyClick(QApplication.focusWidget(), Qt.Key.Key_Up)
-    assert QApplication.focusWidget() is _day_button(cal, QDate(2026, 1, 16))
-    qtbot.keyClick(QApplication.focusWidget(), Qt.Key.Key_Home)
-    assert QApplication.focusWidget() is _day_button(cal, QDate(2026, 1, 12))
-    qtbot.keyClick(QApplication.focusWidget(), Qt.Key.Key_End)
-    assert QApplication.focusWidget() is _day_button(cal, QDate(2026, 1, 18))
+    qtbot.keyClick(cal, Qt.Key.Key_Right)
+    assert QApplication.focusWidget() is cal
+    assert cal._focused_date == QDate(2026, 1, 16)
+    qtbot.keyClick(cal, Qt.Key.Key_Down)
+    assert cal._focused_date == QDate(2026, 1, 23)
+    qtbot.keyClick(cal, Qt.Key.Key_Up)
+    assert cal._focused_date == QDate(2026, 1, 16)
+    qtbot.keyClick(cal, Qt.Key.Key_Home)
+    assert cal._focused_date == QDate(2026, 1, 12)
+    qtbot.keyClick(cal, Qt.Key.Key_End)
+    assert cal._focused_date == QDate(2026, 1, 18)
 
 
 def test_calendar_page_and_cross_month_focus_follows_view(qapp, qtbot):
@@ -251,24 +255,24 @@ def test_calendar_page_and_cross_month_focus_follows_view(qapp, qtbot):
     cal.navigate_next.connect(lambda: navigated.append("next"))
     cal.navigate_previous.connect(lambda: navigated.append("previous"))
 
-    btn = _day_button(cal, QDate(2026, 1, 31))
-    btn.setFocus(Qt.FocusReason.TabFocusReason)
+    cal.setFocus(Qt.FocusReason.TabFocusReason)
+    cal._focused_date = QDate(2026, 1, 31)
     qtbot.wait(20)
-    qtbot.keyClick(btn, Qt.Key.Key_Right)
+    qtbot.keyClick(cal, Qt.Key.Key_Right)
     assert navigated == ["next"], "crossing a month edge must switch the view"
     assert cal._pending_focus_date == QDate(2026, 2, 1)
 
     # Host answers the navigation signal with a fresh view model.
     cal.update_view(build_default_view_model(2026, 2, 1))
     qtbot.wait(20)
-    assert QApplication.focusWidget() is _day_button(cal, QDate(2026, 2, 1))
+    assert cal._focused_date == QDate(2026, 2, 1)
 
-    qtbot.keyClick(QApplication.focusWidget(), Qt.Key.Key_PageDown)
+    qtbot.keyClick(cal, Qt.Key.Key_PageDown)
     assert navigated[-1] == "next"
     assert cal._pending_focus_date == QDate(2026, 3, 1)
     cal.update_view(build_default_view_model(2026, 3, 1))
     qtbot.wait(20)
-    qtbot.keyClick(QApplication.focusWidget(), Qt.Key.Key_PageUp)
+    qtbot.keyClick(cal, Qt.Key.Key_PageUp)
     assert navigated[-1] == "previous"
 
 
@@ -279,31 +283,49 @@ def test_calendar_activation_keys_select_the_focused_day(qapp, qtbot):
     qtbot.wait(20)
     selected: list[QDate] = []
     cal.date_clicked.connect(selected.append)
-    btn = _day_button(cal, QDate(2026, 1, 10))
-    btn.setFocus(Qt.FocusReason.TabFocusReason)
+    cal.setFocus(Qt.FocusReason.TabFocusReason)
+    cal._focused_date = QDate(2026, 1, 10)
     qtbot.wait(20)
 
-    qtbot.keyClick(btn, Qt.Key.Key_Right)
+    qtbot.keyClick(cal, Qt.Key.Key_Right)
     assert selected == [], "moving focus must not select a day"
-    qtbot.keyClick(QApplication.focusWidget(), Qt.Key.Key_Return)
+    qtbot.keyClick(cal, Qt.Key.Key_Return)
     assert selected == [QDate(2026, 1, 11)]
-    qtbot.keyClick(QApplication.focusWidget(), Qt.Key.Key_Space)
+    qtbot.keyClick(cal, Qt.Key.Key_Space)
     assert selected == [QDate(2026, 1, 11), QDate(2026, 1, 11)]
 
 
 def test_calendar_day_ring_is_keyboard_only(qapp, qtbot):
     cal = CalendarWidget()
+    # A pinned accent makes the ring visible even with no palette registered
+    # (the default accent falls back to black on this bare test app).
+    cal.set_colors(accent_color="#ff00ff", bg_color="#101010")
     cal.update_view(build_default_view_model(2026, 1, 15))
     _show(qtbot, cal, (460, 380))
     qtbot.wait(20)
-    btn = _day_button(cal, QDate(2026, 1, 15))
-    btn.setFocus(Qt.FocusReason.TabFocusReason)
+    cal.setFocus(Qt.FocusReason.TabFocusReason)
+    # Ring on a plain cell: a selected cell's plate is the accent the ring
+    # uses too, so the two would be indistinguishable in a pixel diff.
+    cal._focused_date = QDate(2026, 1, 16)
     qtbot.wait(20)
-    _assert_keyboard_ring(qtbot, btn)
-    btn.clearFocus()
-    btn.setFocus(Qt.FocusReason.MouseFocusReason)
+
+    # The ring is drawn around the focused *cell* on the painted surface, so
+    # compare the whole surface render with and without the keyboard flag
+    # (the same technique every other keyboard-ring test uses here).
+    cal._keyboard_focus = True
+    cal.update()
     qtbot.wait(20)
-    assert btn._keyboard_focus is False
+    focused = bytes(_render(cal).constBits())
+    cal._keyboard_focus = False
+    cal.update()
+    qtbot.wait(20)
+    unfocused = bytes(_render(cal).constBits())
+    assert focused != unfocused, "keyboard focus painted no cell ring"
+
+    cal.clearFocus()
+    cal.setFocus(Qt.FocusReason.MouseFocusReason)
+    qtbot.wait(20)
+    assert cal._keyboard_focus is False
 
 
 # -- ListPanel ---------------------------------------------------------------

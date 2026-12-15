@@ -1,22 +1,21 @@
 from __future__ import annotations
 
-from PySide6.QtCore import QDate, QEvent, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QWheelEvent
-from PySide6.QtWidgets import (
-    QApplication,
-    QGridLayout,
-    QHBoxLayout,
-    QSizePolicy,
-    QStackedWidget,
-    QVBoxLayout,
-    QWidget,
-)
+from dataclasses import dataclass
+
+from PySide6.QtCore import QDate, QPoint, QRect, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPainterPath, QPen, QWheelEvent
+from PySide6.QtWidgets import QApplication, QWidget
 
 from sli_ui_toolkit.i18n import tr
+from sli_ui_toolkit.managers import ui_font
 from sli_ui_toolkit.theme import ThemeManager
-from sli_ui_toolkit.ui.widgets.buttons import Button, ButtonRow
-from sli_ui_toolkit.ui.widgets.text.text import Text
-from sli_ui_toolkit.ui.widgets.composite.calendar_widget.day_button import CalendarDayButton
+from sli_ui_toolkit.ui.managers.navigation_manager import resolve_keyboard_focus
+from sli_ui_toolkit.ui.managers.ui_metrics import (
+    AXIS_FONT,
+    AXIS_SCALE,
+    connect_ui_metrics,
+)
+from sli_ui_toolkit.ui.managers.ui_scale import UiScale
 from sli_ui_toolkit.ui.widgets.composite.calendar_widget.models import (
     CalendarViewModel,
 )
@@ -60,11 +59,49 @@ def _contrast_color(color: QColor) -> QColor:
     return QColor("#111111") if luminance > 150 else QColor("#F5F5F5")
 
 
-class CalendarWidget(QWidget):
-    """Generic three-level calendar (days / months / years).
+@dataclass
+class _Cell:
+    """One hit-testable region of the painted calendar.
 
-    Feed data via ``update_view(CalendarViewModel)``.
-    Connect to signals for navigation and selection.
+    ``kind`` is ``day``/``month``/``year`` for grid cells and
+    ``prev``/``next``/``title`` for the header. A grid cell carries its *own*
+    datum (``info``/``date``/``year``/``month``): hit-testing never samples a
+    neighbouring index, so a sparse/absent day stays empty instead of
+    reporting a neighbour's date.
+    """
+
+    kind: str
+    index: int
+    rect: QRect
+    date: QDate | None = None
+    info: object | None = None
+    year: int | None = None
+    month: int | None = None
+
+
+@dataclass
+class _Layout:
+    prev: QRect
+    title: QRect
+    next: QRect
+    weekdays: list[QRect]
+    cells: list[_Cell]
+
+
+def _event_pos(event) -> QPoint:
+    position = getattr(event, "position", None)
+    if position is not None:
+        return position().toPoint()
+    return event.pos()  # pragma: no cover - older Qt fallback
+
+
+class CalendarWidget(QWidget):
+    """Generic three-level calendar (days / months / years), painted in one surface.
+
+    Feed data via ``update_view(CalendarViewModel)``. Every cell is a hit
+    region on this widget, not a child button, so a month of 42 days costs one
+    QWidget instead of 42+ children. Connect to the signals for navigation and
+    selection; the public API is unchanged from the child-widget era.
     """
 
     date_clicked = Signal(QDate)
@@ -111,11 +148,6 @@ class CalendarWidget(QWidget):
 
         self._resolve_palette()
 
-        self._day_buttons: list[CalendarDayButton] = []
-        self._month_buttons: list[Button] = []
-        self._year_buttons: list[Button] = []
-        self._weekday_labels_widgets: list[Text] = []
-
         self._weekday_names = weekday_labels or [
             tr("common.calendar.weekday.mon", default="Mon"),
             tr("common.calendar.weekday.tue", default="Tue"),
@@ -132,13 +164,33 @@ class CalendarWidget(QWidget):
         #: so focus follows the view switch instead of being lost with the
         #: hidden cell (Qt's own QCalendarWidget behaviour).
         self._pending_focus_date: QDate | None = None
+        self._focused_date: QDate | None = None
+        self._focused_month_index: int = 0
+        self._focused_year_index: int = 0
+        self._hover_cell: tuple[str, int] | None = None
+        self._press_cell: tuple[str, int] | None = None
+        self._keyboard_focus: bool = False
+        self._can_go_previous: bool = True
+        self._can_go_next: bool = True
+
         self.setAccessibleName("Calendar")
         self.setAccessibleDescription(
             "Arrows move by day, Page Up and Page Down by month, Home and End "
             "by week edge. Enter or Space selects the focused day."
         )
-        self._setup_ui()
+        # The surface itself is the single keyboard target; a painted cell is
+        # never a child QWidget focus stop. Mouse clicks still move the roving
+        # cell, but only keyboard-granted focus paints the ring.
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setAttribute(Qt.WidgetAttribute.WA_MacShowFocusRect, False)
+        self.setMouseTracking(True)
+
         self._theme_manager.theme_changed.connect(self._on_theme_changed)
+        connect_ui_metrics(
+            self,
+            self._on_ui_metrics_changed,
+            axes=frozenset({AXIS_FONT, AXIS_SCALE}),
+        )
 
     def _resolve_palette(self) -> None:
         """Pull theme defaults; user overrides win."""
@@ -205,27 +257,26 @@ class CalendarWidget(QWidget):
             else:
                 self._color_overrides[name] = value
         self._resolve_palette()
-        self._apply_styles()
         self.update()
 
     def _on_theme_changed(self, *args, **kwargs) -> None:
         self._resolve_palette()
-        self._apply_styles()
         self.update()
 
-    def paintEvent(self, event) -> None:  # noqa: N802
-        """Fill the calendar surface from the resolved ``surface.background``
-        token (``self._bg``) — a plain QWidget would otherwise fall back to
-        the QPalette ``Window`` role, darker than the surface token.
-        The view stack, the views and the day buttons are transparent, so
-        the fill shows through them."""
-        painter = QPainter(self)
-        painter.fillRect(self.rect(), QColor(self._bg))
-        painter.end()
+    def _on_ui_metrics_changed(self, *args: object) -> None:
+        # Font/scale are design inputs to every cell rect; a change reflows the
+        # whole painted grid through one geometry invalidation.
+        self.updateGeometry()
+        self.update()
 
     def _font_unit(self) -> int:
-        """Базовая единица — высота строки шрифта виджета."""
-        return max(12, self.fontMetrics().height())
+        """Базовая единица — высота строки UI-шрифта.
+
+        `ui_font` applies UiScale once, so every derived cell rect reflows on
+        a live scale change instead of pinning geometry to the pre-scale
+        widget font.
+        """
+        return max(12, QFontMetrics(ui_font(pixel_size=12)).height())
 
     def _spacing_unit(self) -> int:
         """Spacing для layout'ов — ~30% от font_unit."""
@@ -235,54 +286,6 @@ class CalendarWidget(QWidget):
         """Высота nav/title кнопок (квадратные для nav)."""
         return max(28, int(self._font_unit() * 1.8))
 
-    def _month_year_row_sizes(self) -> tuple[int, int]:
-        """Размеры (title, sub) для строк кнопок месяцев/годов в пикселях.
-
-        Масштабируется от высоты CalendarWidget — на больших диалогах текст крупнее.
-        """
-        h = max(120, self.height())
-        title_px = max(11, h // 35)
-        sub_px = max(9, h // 45)
-        return title_px, sub_px
-
-    def _set_button_availability(self, btn: Button, is_available: bool) -> None:
-        btn.setEnabled(is_available)
-        btn.setCursor(
-            Qt.CursorShape.PointingHandCursor
-            if is_available
-            else Qt.CursorShape.ArrowCursor
-        )
-
-    def _period_rows(
-        self,
-        title: str,
-        value: str,
-        *,
-        title_px: int,
-        sub_px: int,
-        sub_color: QColor,
-        strike: bool,
-        title_color: QColor | None = None,
-    ) -> list[ButtonRow]:
-        return [
-            ButtonRow(
-                title, size=title_px, weight="bold", color=title_color, ratio=0.6,
-                strikethrough=strike, italic=strike,
-            ),
-            ButtonRow(
-                value, size=sub_px, color=sub_color, ratio=0.4,
-                strikethrough=strike,
-            ),
-        ]
-
-    def _set_period_disabled_export(self, btn: Button, is_disabled: bool) -> None:
-        if is_disabled:
-            btn.set_override_bg_color(QColor(self._disabled_bg))
-            btn.set_bg_locked(True)
-        else:
-            btn.set_override_bg_color(None)
-            btn.set_bg_locked(False)
-
     def _faded_color(self, factor: float = 0.6) -> str:
         bg = QColor(self._bg)
         txt = QColor(self._text)
@@ -291,136 +294,462 @@ class CalendarWidget(QWidget):
         b = int(txt.blue() * factor + bg.blue() * (1 - factor))
         return QColor(r, g, b).name()
 
-    def _setup_ui(self):
-        root = QVBoxLayout(self)
-        root.setContentsMargins(0, 0, 0, 0)
-        root.setSpacing(self._spacing_unit())
+    # -- geometry / hit testing --------------------------------------------
 
-        header = QHBoxLayout()
-        nav_h = self._nav_button_size()
-        self.prev_button = Button(text="‹", size=(nav_h, nav_h), corner_radius=4, variant="surface")
-        self.title_button = Button(text="", size=(0, nav_h), corner_radius=4, variant="surface")
-        self.next_button = Button(text="›", size=(nav_h, nav_h), corner_radius=4, variant="surface")
+    def _layout(self) -> _Layout:
+        """Compute every painted region in logical px from the current view model."""
+        m = self._spacing_unit()
+        nav = self._nav_button_size()
+        w, h = self.width(), self.height()
+        prev = QRect(m, 0, nav, nav)
+        next_rect = QRect(w - m - nav, 0, nav, nav)
+        title = QRect(
+            prev.right() + m,
+            0,
+            max(0, next_rect.left() - prev.right() - 2 * m),
+            nav,
+        )
+        body_top = nav + m
+        body = QRect(m, body_top, max(0, w - 2 * m), max(0, h - body_top - m))
 
-        self.title_button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        vm = self._last_vm
+        mode = vm.view_mode if vm is not None else "days"
+        weekdays: list[QRect] = []
+        cells: list[_Cell] = []
 
-        header.addWidget(self.prev_button)
-        header.addWidget(self.title_button, 1)
-        header.addWidget(self.next_button)
-        root.addLayout(header)
-
-        self.prev_button.clicked.connect(self.navigate_previous.emit)
-        self.next_button.clicked.connect(self.navigate_next.emit)
-        self.title_button.clicked.connect(self.title_clicked.emit)
-
-        self._view_stack = QStackedWidget()
-        self._day_view = self._create_day_view()
-        self._month_view = self._create_month_view()
-        self._year_view = self._create_year_view()
-        self._view_stack.addWidget(self._day_view)
-        self._view_stack.addWidget(self._month_view)
-        self._view_stack.addWidget(self._year_view)
-        root.addWidget(self._view_stack, 1)
-
-        self._apply_styles()
-
-
-    def _apply_styles(self) -> None:
-        # Color via palette on children — never setStyleSheet("color:…") on this
-        # widget (QSS on text widgets makes Qt ignore setFont when painting).
-        self._style_weekday_labels()
-        for btn in (
-            getattr(self, "prev_button", None),
-            getattr(self, "title_button", None),
-            getattr(self, "next_button", None),
-        ):
-            if btn is not None:
-                btn.setForegroundColor(QColor(self._text))
-                btn.setAccentColor(QColor(self._accent))
-                btn.update()
-        for btn in self._month_buttons + self._year_buttons:
-            btn.setForegroundColor(QColor(self._text))
-            btn.setAccentColor(QColor(self._accent))
-            btn.update()
-        for btn in self._day_buttons:
-            btn.setForegroundColor(QColor(self._text))
-            btn.setAccentColor(QColor(self._accent))
-            btn.update()
-
-        if self._last_vm is not None:
-            self.update_view(self._last_vm)
-
-    def _style_weekday_labels(self) -> None:
-        # Bold is the labels' constructor statement; the ink is re-stated per theme here.
-        for lbl in self._weekday_labels_widgets:
-            lbl.setTextColor(QColor(self._text))
-
-    def _create_day_view(self) -> QWidget:
-        widget = QWidget()
-        layout = QVBoxLayout(widget)
-        layout.setSpacing(self._spacing_unit())
-
-        weekday_grid = QGridLayout()
-        for i, name in enumerate(self._weekday_names):
-            lbl = Text(name, bold=True, alignment=Qt.AlignmentFlag.AlignCenter)
-            lbl.setProperty("weekday", True)
-            lbl.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
-            weekday_grid.addWidget(lbl, 0, i)
-            self._weekday_labels_widgets.append(lbl)
-        self._style_weekday_labels()
-        layout.addLayout(weekday_grid)
-
-        days_grid = QGridLayout()
-        days_grid.setSpacing(max(1, self._spacing_unit() // 2))
-        for i in range(42):
-            btn = CalendarDayButton()
-            btn.date_clicked.connect(self.date_clicked.emit)
-            btn.date_context_menu.connect(self.date_context_menu.emit)
-            btn.installEventFilter(self)
-            self._day_buttons.append(btn)
-            days_grid.addWidget(btn, i // 7, i % 7)
-        layout.addLayout(days_grid)
-        return widget
-
-    def _create_month_view(self) -> QWidget:
-        widget = QWidget()
-        grid = QGridLayout(widget)
-        grid.setSpacing(self._spacing_unit())
-        min_w = max(50, self._font_unit() * 4)
-        min_h = max(40, int(self._font_unit() * 2.5))
-        for i in range(12):
-            btn = Button(size=(0, 0), corner_radius=6, variant="surface", parent=widget)
-            btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-            btn.setMinimumSize(min_w, min_h)
-            btn.clicked.connect(lambda _=False, m=i + 1: self.month_selected.emit(self._current_year, m))
-            btn.rightClicked.connect(
-                lambda m=i + 1: self.month_context_menu.emit(self._current_year, m)
+        if mode == "days":
+            wd_h = max(self._font_unit() + m, int(self._font_unit() * 1.6))
+            col_w = body.width() // 7
+            for i in range(7):
+                weekdays.append(
+                    QRect(body.left() + i * col_w, body.top(), col_w, wd_h)
+                )
+            grid = QRect(
+                body.left(),
+                body.top() + wd_h + m,
+                body.width(),
+                max(0, body.height() - wd_h - m),
             )
-            self._month_buttons.append(btn)
-            grid.addWidget(btn, i // 3, i % 3)
-        for row in range(4):
-            grid.setRowStretch(row, 1)
-        return widget
+            col_w = grid.width() // 7
+            row_h = grid.height() // 6
+            for i in range(42):
+                row, col = divmod(i, 7)
+                rect = QRect(
+                    grid.left() + col * col_w,
+                    grid.top() + row * row_h,
+                    col_w,
+                    row_h,
+                )
+                day_info = vm.days[i] if vm is not None and i < len(vm.days) else None
+                cells.append(_Cell("day", i, rect, date=getattr(day_info, "date", None), info=day_info))
+        elif mode == "months":
+            col_w = body.width() // 3
+            row_h = body.height() // 4
+            for i in range(12):
+                row, col = divmod(i, 3)
+                rect = QRect(
+                    body.left() + col * col_w,
+                    body.top() + row * row_h,
+                    col_w,
+                    row_h,
+                )
+                month_info = vm.months[i] if vm is not None and i < len(vm.months) else None
+                cells.append(
+                    _Cell(
+                        "month",
+                        i,
+                        rect,
+                        year=getattr(vm, "current_year", None),
+                        month=getattr(month_info, "month", i + 1),
+                        info=month_info,
+                    )
+                )
+        else:  # years
+            years = list(vm.years) if vm is not None else []
+            rows = max(1, (len(years) + 2) // 3)
+            col_w = body.width() // 3
+            row_h = body.height() // rows
+            for i, yi in enumerate(years):
+                row, col = divmod(i, 3)
+                rect = QRect(
+                    body.left() + col * col_w,
+                    body.top() + row * row_h,
+                    col_w,
+                    row_h,
+                )
+                cells.append(
+                    _Cell("year", i, rect, year=getattr(yi, "year", None), info=yi)
+                )
 
-    def _create_year_view(self) -> QWidget:
-        widget = QWidget()
-        year_layout = QGridLayout()
-        widget.setLayout(year_layout)
-        year_layout.setSpacing(self._spacing_unit())
-        return widget
+        return _Layout(prev, title, next_rect, weekdays, cells)
 
-    # -- keyboard navigation -----------------------------------------------
+    def _hit_test(self, pos: QPoint) -> _Cell | None:
+        """Map a point to its own cell; empty cells carry no datum."""
+        layout = self._layout()
+        for cell in (
+            _Cell("prev", -1, layout.prev),
+            _Cell("next", -1, layout.next),
+            _Cell("title", -1, layout.title),
+        ):
+            if cell.rect.contains(pos):
+                return cell
+        for cell in layout.cells:
+            if cell.rect.contains(pos):
+                return cell
+        return None
 
-    def eventFilter(self, watched, event) -> bool:  # noqa: N802 - Qt API
-        # Day cells are the tab stops; the grid owns the movement keys. Enter
-        # and Space are NOT consumed here — Button emits the click (and thus
-        # ``date_clicked``) for those, keeping one selection path.
-        if watched in self._day_buttons and event.type() == QEvent.Type.KeyPress:
-            date = getattr(watched, "date", None)
-            if date is not None and self._handle_day_key(date, event.key()):
-                event.accept()
-                return True
-        return super().eventFilter(watched, event)
+    def _cell_of_date(self, date: QDate) -> _Cell | None:
+        for cell in self._layout().cells:
+            if cell.kind == "day" and cell.date == date and cell.info is not None:
+                return cell
+        return None
+
+    # -- painting ----------------------------------------------------------
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        """Paint the whole calendar — surface, header, weekday row and cells —
+        in one pass. There are no child widgets to show through the fill."""
+        painter = QPainter(self)
+        try:
+            painter.fillRect(self.rect(), QColor(self._bg))
+            layout = self._layout()
+            self._paint_header(painter, layout)
+            vm = self._last_vm
+            mode = vm.view_mode if vm is not None else "days"
+            if mode == "days":
+                self._paint_weekdays(painter, layout.weekdays)
+            for cell in layout.cells:
+                if cell.kind == "day":
+                    self._paint_day_cell(painter, cell)
+                else:
+                    self._paint_period_cell(painter, cell)
+            self._paint_focus_ring(painter, layout, mode)
+        finally:
+            painter.end()
+
+    def _draw_text(
+        self,
+        painter: QPainter,
+        rect: QRect,
+        text: str,
+        *,
+        size: int,
+        color: str,
+        bold: bool = False,
+        strike: bool = False,
+        italic: bool = False,
+        alignment: Qt.AlignmentFlag = Qt.AlignmentFlag.AlignCenter,
+    ) -> None:
+        painter.setFont(
+            ui_font(
+                pixel_size=size,
+                bold=bold,
+                italic=italic,
+                strike_out=strike,
+            )
+        )
+        painter.setPen(QColor(color))
+        painter.drawText(rect, alignment, text)
+
+    def _paint_plate(self, painter: QPainter, rect: QRect, color: str, radius: float) -> None:
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(color))
+        painter.drawRoundedRect(rect, radius, radius)
+
+    def _paint_header(self, painter: QPainter, layout: _Layout) -> None:
+        nav = self._nav_button_size()
+        radius = max(3.0, nav * 0.11)
+        for rect, available, glyph in (
+            (layout.prev, self._can_go_previous, "‹"),
+            (layout.next, self._can_go_next, "›"),
+        ):
+            self._paint_plate(painter, rect, self._hover, radius)
+            ink = self._text if available else self._muted_text
+            self._draw_text(
+                painter, rect, glyph,
+                size=max(14, int(self._font_unit() * 1.4)), color=ink, bold=True,
+            )
+        title = getattr(self._last_vm, "navigation_title", "") or ""
+        h = max(120, self.height())
+        title_px = max(11, h // 35)
+        self._draw_text(
+            painter, layout.title, title,
+            size=title_px, color=self._text, bold=True,
+        )
+
+    def _paint_weekdays(self, painter: QPainter, weekdays: list[QRect]) -> None:
+        for i, rect in enumerate(weekdays):
+            if i >= len(self._weekday_names):
+                break
+            self._draw_text(
+                painter, rect, self._weekday_names[i],
+                size=max(10, self._font_unit() - 1), color=self._text, bold=True,
+            )
+
+    @staticmethod
+    def _cell_key(cell: _Cell) -> tuple[str, int]:
+        return cell.kind, cell.index
+
+    def _plate_for(self, info: object) -> str | None:
+        if bool(getattr(info, "is_disabled", False)):
+            return self._disabled_bg
+        if bool(getattr(info, "is_selected", False)):
+            return self._accent
+        if getattr(info, "date", None) is not None and int(getattr(info, "date").dayOfWeek()) >= 6:
+            return self._weekend_bg
+        if bool(getattr(info, "message_count", "")):
+            return self._data_bg
+        return None
+
+    def _paint_day_cell(self, painter: QPainter, cell: _Cell) -> None:
+        h = max(120, self.height())
+        num_px = max(11, h // 28)
+        sub_px = max(8, h // 42)
+        rect = cell.rect
+        info = cell.info
+        radius = max(3.0, self._spacing_unit())
+
+        plate = self._plate_for(info) if info is not None else None
+        if self._hover_cell == self._cell_key(cell) and plate is None:
+            plate = self._hover
+        if plate is not None:
+            self._paint_plate(painter, rect, plate, radius)
+        if info is None or not bool(getattr(info, "is_in_current_month", False)):
+            return
+
+        date = cell.date
+        num = str(date.day()) if date is not None else ""
+        count = str(getattr(info, "message_count", "") or "")
+        is_disabled = bool(getattr(info, "is_disabled", False))
+        is_selected = bool(getattr(info, "is_selected", False))
+        has_data = bool(count)
+        strike = is_disabled
+
+        if is_selected and not is_disabled:
+            ink = _contrast_color(QColor(self._accent)).name()
+        elif is_disabled:
+            ink = self._disabled_text
+        elif has_data and bool(getattr(info, "is_available", False)):
+            ink = self._data_text
+        else:
+            ink = self._muted_text
+
+        if bool(getattr(info, "is_available", False)):
+            third = rect.height() // 3
+            bands = (
+                QRect(rect.left(), rect.top(), rect.width(), third),
+                QRect(rect.left(), rect.top() + third, rect.width(), third),
+                QRect(rect.left(), rect.top() + 2 * third, rect.width(), rect.height() - 2 * third),
+            )
+            # Ballast above the number matches the count row below it, so the
+            # glyph stays vertically centred whether or not a count is shown.
+            self._draw_text(painter, bands[0], count, size=sub_px, color="#00000000")
+            self._draw_text(
+                painter, bands[1], num, size=num_px, color=ink,
+                strike=strike, italic=strike,
+            )
+            self._draw_text(painter, bands[2], count, size=sub_px, color=ink, strike=strike)
+        else:
+            self._draw_text(
+                painter, rect, num, size=num_px, color=ink,
+                strike=strike, italic=strike,
+            )
+
+    def _paint_period_cell(self, painter: QPainter, cell: _Cell) -> None:
+        info = cell.info
+        rect = cell.rect
+        radius = max(3.0, self._spacing_unit())
+        if info is not None and bool(getattr(info, "is_disabled", False)):
+            self._paint_plate(painter, rect, self._disabled_bg, radius)
+        elif self._hover_cell == self._cell_key(cell):
+            self._paint_plate(painter, rect, self._hover, radius)
+
+        if info is None:
+            return
+        h = max(120, self.height())
+        title_px = max(11, h // 35)
+        sub_px = max(9, h // 45)
+        is_disabled = bool(getattr(info, "is_disabled", False))
+        title_ink = self._disabled_text if is_disabled else self._text
+        sub_ink = self._disabled_text if is_disabled else self._muted_text
+        third = rect.height() // 3
+        self._draw_text(
+            painter,
+            QRect(rect.left(), rect.top() + third, rect.width(), third),
+            str(getattr(info, "name", "")),
+            size=title_px, color=title_ink, bold=True,
+            strike=is_disabled, italic=is_disabled,
+        )
+        self._draw_text(
+            painter,
+            QRect(rect.left(), rect.top() + 2 * third, rect.width(), rect.height() - 2 * third),
+            str(getattr(info, "message_count", "") or ""),
+            size=sub_px, color=sub_ink, strike=is_disabled,
+        )
+
+    def _paint_focus_ring(self, painter: QPainter, layout: _Layout, mode: str) -> None:
+        if not (self._keyboard_focus and self.hasFocus()):
+            return
+        rect: QRect | None = None
+        if mode == "days":
+            if self._focused_date is not None:
+                cell = self._cell_of_date(self._focused_date)
+                if cell is not None:
+                    rect = cell.rect
+        elif mode == "months":
+            for cell in layout.cells:
+                if cell.kind == "month" and cell.index == self._focused_month_index:
+                    rect = cell.rect
+                    break
+        else:
+            for cell in layout.cells:
+                if cell.kind == "year" and cell.index == self._focused_year_index:
+                    rect = cell.rect
+                    break
+        if rect is None:
+            return
+
+        # Same accent/alpha/thickness as buttons/layers/focus.py::FocusLayer —
+        # only the target rect changes (a painted cell, not the whole widget).
+        factor = UiScale.get_instance().factor()
+        thickness = max(1.0, 2.0 * factor)
+        inset = thickness * 0.5
+        ring = QRectF(rect).adjusted(inset, inset, -inset, -inset)
+        if ring.width() <= 0 or ring.height() <= 0:
+            return
+        token = self._theme_manager.try_get_color("focus.ring")
+        color = QColor(token if token is not None else self._accent)
+        color.setAlpha(220)
+        path = QPainterPath()
+        radius = max(3.0, self._spacing_unit()) * factor
+        path.addRoundedRect(ring, radius, radius)
+        pen = QPen(color)
+        pen.setWidthF(thickness)
+        painter.save()
+        try:
+            painter.setPen(pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawPath(path)
+        finally:
+            painter.restore()
+
+    # -- focus / activation -------------------------------------------------
+
+    def focusInEvent(self, event) -> None:  # noqa: N802
+        self._keyboard_focus = resolve_keyboard_focus(event.reason())
+        self.update()
+        super().focusInEvent(event)
+
+    def focusOutEvent(self, event) -> None:  # noqa: N802
+        self._keyboard_focus = False
+        self.update()
+        super().focusOutEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802
+        cell = self._hit_test(_event_pos(event))
+        key = self._cell_key(cell) if cell is not None and cell.kind not in ("prev", "next", "title") else None
+        if key != self._hover_cell:
+            self._hover_cell = key
+            self.update()
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        if self._hover_cell is not None:
+            self._hover_cell = None
+            self.update()
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        cell = self._hit_test(_event_pos(event))
+        if cell is None:
+            super().mousePressEvent(event)
+            return
+        key = self._cell_key(cell)
+        self._press_cell = key
+        if event.button() == Qt.MouseButton.RightButton:
+            self._emit_context(cell)
+            event.accept()
+            return
+        if cell.kind in ("day", "month", "year"):
+            self._focus_cell(cell)
+            self.update()
+        event.accept()
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        cell = self._hit_test(_event_pos(event))
+        press = self._press_cell
+        self._press_cell = None
+        if (
+            event.button() == Qt.MouseButton.LeftButton
+            and cell is not None
+            and press == self._cell_key(cell)
+        ):
+            self._activate(cell)
+        event.accept()
+
+    def _focus_cell(self, cell: _Cell) -> None:
+        if cell.kind == "day":
+            if cell.date is not None and cell.info is not None:
+                self._focused_date = cell.date
+        elif cell.kind == "month":
+            self._focused_month_index = cell.index
+        elif cell.kind == "year":
+            self._focused_year_index = cell.index
+
+    def _emit_context(self, cell: _Cell) -> None:
+        if cell.kind == "day":
+            if cell.info is not None and bool(getattr(cell.info, "is_in_current_month", False)) and cell.date is not None:
+                self.date_context_menu.emit(cell.date)
+        elif cell.kind == "month":
+            if cell.info is not None:
+                self.month_context_menu.emit(int(cell.year or self._current_year), int(cell.month or 1))
+        elif cell.kind == "year":
+            if cell.info is not None and cell.year is not None:
+                self.year_context_menu.emit(int(cell.year))
+
+    def _activate(self, cell: _Cell) -> None:
+        if cell.kind == "prev":
+            if self._can_go_previous:
+                self.navigate_previous.emit()
+        elif cell.kind == "next":
+            if self._can_go_next:
+                self.navigate_next.emit()
+        elif cell.kind == "title":
+            self.title_clicked.emit()
+        elif cell.kind == "day":
+            if (
+                cell.date is not None
+                and cell.info is not None
+                and bool(getattr(cell.info, "is_available", False))
+                and bool(getattr(cell.info, "is_in_current_month", False))
+            ):
+                self.date_clicked.emit(cell.date)
+        elif cell.kind == "month":
+            if cell.info is not None and bool(getattr(cell.info, "is_available", False)):
+                self.month_selected.emit(int(cell.year or self._current_year), int(cell.month or 1))
+        elif cell.kind == "year":
+            if cell.info is not None and bool(getattr(cell.info, "is_available", False)) and cell.year is not None:
+                self.year_selected.emit(int(cell.year))
+
+    def _activate_focused(self) -> None:
+        mode = self._last_vm.view_mode if self._last_vm is not None else "days"
+        if mode == "days":
+            if self._focused_date is not None:
+                cell = self._cell_of_date(self._focused_date)
+                if cell is not None:
+                    self._activate(cell)
+        elif mode == "months":
+            for cell in self._layout().cells:
+                if cell.kind == "month" and cell.index == self._focused_month_index:
+                    self._activate(cell)
+                    break
+        else:
+            for cell in self._layout().cells:
+                if cell.kind == "year" and cell.index == self._focused_year_index:
+                    self._activate(cell)
+                    break
+
+    # -- keyboard navigation ------------------------------------------------
 
     @staticmethod
     def _month_step(date: QDate, step: int) -> QDate:
@@ -435,222 +764,120 @@ class CalendarWidget(QWidget):
         day = min(date.day(), QDate(year, month, 1).daysInMonth())
         return QDate(year, month, day)
 
-    def _handle_day_key(self, date: QDate, key: int) -> bool:
+    def _handle_day_key(self, key: Qt.Key) -> bool:
+        base = self._focused_date
+        if base is None:
+            base = self._last_vm.get_current_date() if self._last_vm is not None else QDate.currentDate()
         if key == Qt.Key.Key_Left:
-            target = date.addDays(-1)
+            target = base.addDays(-1)
         elif key == Qt.Key.Key_Right:
-            target = date.addDays(1)
+            target = base.addDays(1)
         elif key == Qt.Key.Key_Up:
-            target = date.addDays(-7)
+            target = base.addDays(-7)
         elif key == Qt.Key.Key_Down:
-            target = date.addDays(7)
+            target = base.addDays(7)
         elif key == Qt.Key.Key_Home:
-            target = date.addDays(1 - date.dayOfWeek())
+            target = base.addDays(1 - base.dayOfWeek())
         elif key == Qt.Key.Key_End:
-            target = date.addDays(7 - date.dayOfWeek())
+            target = base.addDays(7 - base.dayOfWeek())
         elif key == Qt.Key.Key_PageUp:
-            target = self._month_step(date, -1)
+            target = self._month_step(base, -1)
         elif key == Qt.Key.Key_PageDown:
-            target = self._month_step(date, 1)
+            target = self._month_step(base, 1)
         else:
             return False
 
-        for button in self._day_buttons:
-            if not button.isHidden() and button.date == target:
-                button.setFocus(Qt.FocusReason.OtherFocusReason)
-                self._pending_focus_date = None
-                return True
-        # Target is outside the displayed month: ask the host to switch views
-        # and remember where focus must land once the new grid is bound.
-        if date.daysTo(target) > 0:
+        cell = self._cell_of_date(target)
+        if cell is not None and bool(getattr(cell.info, "is_in_current_month", False)):
+            self._focused_date = target
+            self._pending_focus_date = None
+            self.update()
+            return True
+        # Target outside the displayed month: ask the host to switch views and
+        # remember where focus must land once the new grid is bound.
+        if base.daysTo(target) > 0:
             self.navigate_next.emit()
         else:
             self.navigate_previous.emit()
         self._pending_focus_date = target
         return True
 
+    def _handle_index_key(self, key: Qt.Key, count: int, attr: str) -> bool:
+        if count <= 0:
+            return False
+        current = getattr(self, attr)
+        current = max(0, min(count - 1, current))
+        if key == Qt.Key.Key_Left:
+            target = current - 1
+        elif key == Qt.Key.Key_Right:
+            target = current + 1
+        elif key == Qt.Key.Key_Up:
+            target = current - 3
+        elif key == Qt.Key.Key_Down:
+            target = current + 3
+        elif key == Qt.Key.Key_Home:
+            target = 0
+        elif key == Qt.Key.Key_End:
+            target = count - 1
+        else:
+            return False
+        target = max(0, min(count - 1, target))
+        setattr(self, attr, target)
+        self.update()
+        return True
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802
+        key = event.key()
+        if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
+            self._activate_focused()
+            event.accept()
+            return
+        mode = self._last_vm.view_mode if self._last_vm is not None else "days"
+        if mode == "days":
+            handled = self._handle_day_key(key)
+        elif mode == "months":
+            handled = self._handle_index_key(
+                key, len(self._last_vm.months) if self._last_vm else 0, "_focused_month_index"
+            )
+        else:
+            handled = self._handle_index_key(
+                key, len(self._last_vm.years) if self._last_vm else 0, "_focused_year_index"
+            )
+        if handled:
+            event.accept()
+        else:
+            super().keyPressEvent(event)
+
+    # -- public API ---------------------------------------------------------
+
     def update_view(self, vm: CalendarViewModel) -> None:
         self._last_vm = vm
-        self.title_button.setText(vm.navigation_title)
-        self._set_button_availability(self.prev_button, vm.can_go_previous)
-        self._set_button_availability(self.next_button, vm.can_go_next)
+        self._can_go_previous = vm.can_go_previous
+        self._can_go_next = vm.can_go_next
         self._current_year = vm.current_year
 
-        if vm.view_mode == "days":
-            self._view_stack.setCurrentWidget(self._day_view)
-            self._update_day_view(vm)
-        elif vm.view_mode == "months":
-            self._view_stack.setCurrentWidget(self._month_view)
-            self._update_month_view(vm)
-        elif vm.view_mode == "years":
-            self._view_stack.setCurrentWidget(self._year_view)
-            self._update_year_view(vm)
+        if vm.view_mode == "days" and self._focused_date is None:
+            self._focused_date = vm.get_current_date()
+        if vm.view_mode == "months":
+            self._focused_month_index = max(0, min(11, vm.current_month - 1))
 
-    def _update_day_view(self, vm: CalendarViewModel) -> None:
-        h = max(120, self.height())
-        num_px = max(11, h // 28)
-        sub_px = max(8, h // 42)
-
-        for i, day in enumerate(vm.days):
-            if i >= len(self._day_buttons):
-                break
-            btn = self._day_buttons[i]
-
-            if not day.is_in_current_month:
-                btn.hide()
-                continue
-            btn.show()
-
-            is_weekend = day.date.dayOfWeek() >= 6
-            has_messages = day.message_count and int(day.message_count) > 0
-            btn.set_date(day.date)
-            btn.set_weekend(is_weekend, QColor(self._weekend_bg))
-            btn.set_disabled_export(day.is_disabled, QColor(self._disabled_bg))
-            btn.set_data(bool(has_messages), QColor(self._data_bg))
-            self._set_button_availability(btn, day.is_available)
-            btn.blockSignals(True)
-            btn.setChecked(day.is_selected, emit=False)
-            btn.blockSignals(False)
-
-            num = str(day.date.day())
-            if day.is_selected and not day.is_disabled:
-                selected_text = _contrast_color(QColor(self._accent))
-                num_color = selected_text
-                sub_text_color = selected_text
-            elif day.is_disabled:
-                num_color = QColor(self._disabled_text)
-                sub_text_color = QColor(self._disabled_text)
-            elif has_messages and day.is_available:
-                num_color = QColor(self._data_text)
-                sub_text_color = QColor(self._data_text)
-            else:
-                num_color = QColor(self._muted_text)
-                sub_text_color = QColor(self._muted_text)
-
-            strike = bool(day.is_disabled)
-
-            if day.is_available:
-                # «Балласт» сверху равной высоты с count: цифра остаётся по центру ячейки
-                rows = [
-                    ButtonRow(str(day.message_count), size=sub_px, color=QColor(0, 0, 0, 0)),
-                    ButtonRow(
-                        num, size=num_px, color=num_color,
-                        strikethrough=strike, italic=strike,
-                    ),
-                    ButtonRow(
-                        str(day.message_count), size=sub_px, color=sub_text_color,
-                        strikethrough=strike,
-                    ),
-                ]
-            else:
-                rows = [
-                    ButtonRow(
-                        num, size=num_px, color=num_color,
-                        strikethrough=strike, italic=strike,
-                    )
-                ]
-
-            btn.setRows(rows, compact=True)
-            btn.update()
-
-        # A cross-month key press changed the view: move focus onto the same
-        # date in the new grid, but only if the calendar still owns focus
+        # A cross-month key press changed the view: move roving focus onto the
+        # same date in the new grid, but only if the calendar still owns focus
         # (never steal it from the host on a data-only refresh).
         pending = self._pending_focus_date
-        if pending is not None:
+        if pending is not None and vm.view_mode == "days":
             focused = QApplication.focusWidget()
             if focused is self or self.isAncestorOf(focused):
-                for button in self._day_buttons:
-                    if not button.isHidden() and button.date == pending:
-                        button.setFocus(Qt.FocusReason.OtherFocusReason)
-                        self._pending_focus_date = None
-                        break
-
-    def _update_month_view(self, vm: CalendarViewModel) -> None:
-        sub_color_obj = QColor(self._muted_text)
-        title_px, sub_px = self._month_year_row_sizes()
-        for mi in vm.months:
-            idx = mi.month - 1
-            if idx >= len(self._month_buttons):
-                continue
-            btn = self._month_buttons[idx]
-            self._set_button_availability(btn, mi.is_available)
-            self._set_period_disabled_export(btn, mi.is_disabled)
-
-            strike = bool(mi.is_disabled)
-            row_text = QColor(self._disabled_text if mi.is_disabled else self._text)
-            row_sub = QColor(self._disabled_text if mi.is_disabled else sub_color_obj)
-            btn.setRows(
-                self._period_rows(
-                    mi.name,
-                    mi.message_count,
-                    title_px=title_px,
-                    sub_px=sub_px,
-                    sub_color=row_sub,
-                    strike=strike,
-                    title_color=row_text,
-                ),
-                compact=True,
-            )
-            btn.setCornerRadiusPx(6)
-
-    def _update_year_view(self, vm: CalendarViewModel) -> None:
-        layout = self._year_view.layout()
-        while item := layout.takeAt(0):
-            if w := item.widget():
-                w.deleteLater()
-
-        self._year_buttons.clear()
-
-        sub_color_obj = QColor(self._muted_text)
-        title_px, sub_px = self._month_year_row_sizes()
-        min_w = max(50, self._font_unit() * 4)
-        min_h = max(40, int(self._font_unit() * 2.5))
-        row, col = 0, 0
-        for yi in vm.years:
-            btn = Button(size=(0, 0), corner_radius=6, variant="surface", parent=self._year_view)
-            btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-            btn.setMinimumSize(min_w, min_h)
-            btn.clicked.connect(lambda _=False, y=yi.year: self.year_selected.emit(y))
-            btn.rightClicked.connect(
-                lambda y=yi.year: self.year_context_menu.emit(y)
-            )
-            self._set_button_availability(btn, yi.is_available)
-            self._set_period_disabled_export(btn, yi.is_disabled)
-            self._year_buttons.append(btn)
-
-            layout.addWidget(btn, row, col)
-
-            strike = bool(yi.is_disabled)
-            row_text = QColor(self._disabled_text if yi.is_disabled else self._text)
-            row_sub = QColor(self._disabled_text if yi.is_disabled else sub_color_obj)
-            btn.setRows(
-                self._period_rows(
-                    yi.name,
-                    yi.message_count,
-                    title_px=title_px,
-                    sub_px=sub_px,
-                    sub_color=row_sub,
-                    strike=strike,
-                    title_color=row_text,
-                ),
-                compact=True,
-            )
-            btn.setCornerRadiusPx(6)
-
-            col += 1
-            if col > 2:
-                col = 0
-                row += 1
-        layout.setRowStretch(row + 1, 1)
+                if self._cell_of_date(pending) is not None:
+                    self._focused_date = pending
+                    self._pending_focus_date = None
+        self.update()
 
     def set_weekday_labels(self, names: list[str]) -> None:
         self._weekday_names = names
-        for i, lbl in enumerate(self._weekday_labels_widgets):
-            if i < len(names):
-                lbl.setText(names[i])
+        self.update()
 
-    def wheelEvent(self, event: QWheelEvent):
+    def wheelEvent(self, event: QWheelEvent) -> None:  # noqa: N802
         delta = event.angleDelta().y()
         if delta > 0:
             self.navigate_previous.emit()
@@ -658,22 +885,8 @@ class CalendarWidget(QWidget):
             self.navigate_next.emit()
         event.accept()
 
-    def resizeEvent(self, event):
+    def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
-        # Пересчитываем шрифты строк дней/месяцев/годов при изменении размера.
-        # Защита от рекурсии: ререндер не должен запускать ресайз заново.
-        if getattr(self, "_in_resize_refresh", False):
-            return
-        if self._last_vm is None:
-            return
-        self._in_resize_refresh = True
-        try:
-            mode = self._last_vm.view_mode
-            if mode == "days":
-                self._update_day_view(self._last_vm)
-            elif mode == "months":
-                self._update_month_view(self._last_vm)
-            elif mode == "years":
-                self._update_year_view(self._last_vm)
-        finally:
-            self._in_resize_refresh = False
+        # Geometry is derived from the current rect at paint time; a resize is
+        # one invalidation, with no child relayout and no re-entrancy guard.
+        self.update()
