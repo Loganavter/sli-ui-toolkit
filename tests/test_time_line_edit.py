@@ -8,15 +8,18 @@ behaviour first; they must stay green, unchanged, when the duplicate classes and
 privates are deleted.
 
 Falsification story (what fails if the gauge is deleted):
-deleting the ▲/▼ gutter (its buttons, layout, paint, hold-to-repeat) makes
+deleting the ▲/▼ gutter (its paint, layout, hold-to-repeat) makes
 ``test_up_arrow_*``, ``test_arrow_press_focuses_the_field``,
 ``test_stepping_down_from_midnight_wraps_to_2359``, ``test_hold_*``,
 ``test_release_*``, ``test_leaving_*``, ``test_hiding_the_buttons_hides_*``,
 ``test_disabling_*``, ``test_the_gutter_*``, ``test_hiding_the_buttons_releases_*``,
 ``test_snake_case_aliases_agree`` and ``test_painting_the_gutter_does_not_crash``
-fail (missing ``_up_button`` / raised ``NotImplementedError``). The keyboard,
-wheel and text-normalisation tests deliberately survive that deletion — they
-prove the host behaviour the fold must not disturb.
+fail (the arrow rects stop responding / raised ``NotImplementedError``). The
+keyboard, wheel and text-normalisation tests deliberately survive that deletion —
+they prove the host behaviour the fold must not disturb. Since 2026-12-15 the
+arrows are painted by ``StepButtonsMixin`` in the host paint path, so the mouse
+helpers press the field at the arrow rect instead of emitting a child button's
+signal.
 """
 
 from __future__ import annotations
@@ -24,8 +27,10 @@ from __future__ import annotations
 import pytest
 from PySide6.QtCore import QEvent, QPoint, QPointF, QTime, Qt
 from PySide6.QtGui import QFocusEvent, QKeyEvent, QWheelEvent
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QPushButton, QVBoxLayout, QWidget
 
+from sli_ui_toolkit.ui.widgets.atomic._step_buttons import StepButton
 from sli_ui_toolkit.widgets import TimeLineEdit
 
 
@@ -39,11 +44,16 @@ def field(qapp):
 
 
 def _press(edit, direction: str, release: bool = True) -> None:
-    """Press a step arrow the way the mouse does (optionally hold it)."""
-    button = edit._up_button if direction == "up" else edit._down_button
-    button.pressed.emit()
+    """Press a step arrow the way the mouse does (optionally hold it).
+
+    The arrows are painted ink: the press goes to the field at the same rect the
+    paint path inks, and its mousePressEvent routes it through the repeat timers.
+    """
+    rect = edit._up_button_rect() if direction == "up" else edit._down_button_rect()
+    pos = rect.center()
+    QTest.mousePress(edit, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, pos)
     if release:
-        button.released.emit()
+        QTest.mouseRelease(edit, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, pos)
 
 
 def _key_event(key, text: str = ""):
@@ -73,8 +83,7 @@ def _gutter(edit) -> int:
 
 def test_the_gutter_is_visible_and_reserves_the_text_room(field):
     assert field.stepButtonsVisible() is True
-    assert field._up_button.isVisible() is True
-    assert field._down_button.isVisible() is True
+    assert field.findChildren(StepButton) == []
     up = field._up_button_rect()
     down = field._down_button_rect()
     assert up.left() < down.left(), "up arrow sits left of the down arrow"
@@ -90,8 +99,8 @@ def test_the_gutter_geometry_is_unchanged(field):
     assert TimeLineEdit.STEP_ARROW_SIZE == 22
     assert TimeLineEdit.REPEAT_START_DELAY_MS == 350
     assert TimeLineEdit.REPEAT_INTERVAL_MS == 70
-    assert field._up_button.width() == TimeLineEdit.STEP_BUTTON_WIDTH + TimeLineEdit.STEP_BUTTON_OVERLAP
-    assert field._down_button.width() == TimeLineEdit.STEP_BUTTON_WIDTH
+    assert field._up_button_rect().width() == TimeLineEdit.STEP_BUTTON_WIDTH + TimeLineEdit.STEP_BUTTON_OVERLAP
+    assert field._down_button_rect().width() == TimeLineEdit.STEP_BUTTON_WIDTH
 
 
 def test_up_arrow_adds_one_minute_and_down_arrow_subtracts_one(field):
@@ -148,7 +157,12 @@ def test_release_stops_both_timers_and_the_repeat(field):
     field._repeat_start_timer.timeout.emit()
     assert field._repeat_timer.isActive() is True
 
-    field._up_button.released.emit()
+    QTest.mouseRelease(
+        field,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        field._up_button_rect().center(),
+    )
 
     assert field._repeat_start_timer.isActive() is False
     assert field._repeat_timer.isActive() is False
@@ -161,7 +175,7 @@ def test_leaving_the_button_stops_the_repeat(field, qapp):
     field._repeat_start_timer.timeout.emit()
     assert field._repeat_timer.isActive() is True
 
-    qapp.sendEvent(field._down_button, QEvent(QEvent.Type.Leave))
+    qapp.sendEvent(field, QEvent(QEvent.Type.Leave))
 
     assert field._repeat_start_timer.isActive() is False
     assert field._repeat_timer.isActive() is False
@@ -184,10 +198,15 @@ def test_hiding_the_buttons_hides_the_arrows_and_the_release_stops_the_repeat(fi
     assert field._repeat_timer.isActive() is True
 
     field.setStepButtonsVisible(False)
-    assert field._up_button.isVisible() is False
-    assert field._down_button.isVisible() is False
+    assert field.findChildren(StepButton) == []
+    assert field.stepButtonsVisible() is False
 
-    field._down_button.released.emit()
+    QTest.mouseRelease(
+        field,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        field._up_button_rect().center(),
+    )
     assert field._repeat_start_timer.isActive() is False
     assert field._repeat_timer.isActive() is False
     stepped = field.text()
@@ -347,14 +366,16 @@ def test_disabling_the_field_disables_the_arrows_and_keeps_the_gutter(field):
 
     field.setEnabled(False)
 
-    assert field._up_button.isEnabled() is False
-    assert field._down_button.isEnabled() is False
+    # No child buttons to disable: the paint dims the arrows and the pointer
+    # handler refuses a hold once the host is disabled.
+    assert field.isEnabled() is False
+    assert field.findChildren(StepButton) == []
     assert field._up_button_rect() == up_rect
     assert field._down_button_rect() == down_rect
     assert field.textMargins().right() == right_margin
 
     field.setEnabled(True)
-    assert field._up_button.isEnabled() is True
+    assert field.isEnabled() is True
 
 
 def test_hiding_the_buttons_releases_the_text_room(field):
@@ -366,8 +387,7 @@ def test_hiding_the_buttons_releases_the_text_room(field):
     field.setStepButtonsVisible(False)
 
     assert field.stepButtonsVisible() is False
-    assert field._up_button.isVisible() is False
-    assert field._down_button.isVisible() is False
+    assert field.findChildren(StepButton) == []
     assert field.textMargins().right() == shown_right - gutter
     assert field.sizeHint().width() == field.minimumSizeHint().width()
     assert field.sizeHint().width() < shown_hint
@@ -397,3 +417,19 @@ def test_painting_the_gutter_does_not_crash(field):
     field.setEnabled(True)
     field.setStepButtonsVisible(False)
     assert field.grab().isNull() is False
+
+
+def test_a_fresh_time_line_edit_has_no_stepbutton_children(field):
+    """The default gauge is host-painted ink, never two child StepButton widgets."""
+    assert field.findChildren(StepButton) == []
+
+
+def test_hover_and_leave_are_pointer_scoped(field, qapp):
+    """Hover tracks the arrow under the pointer; leaving clears it and any hold."""
+    up = field._up_button_rect()
+    QTest.mouseMove(field, up.center())
+    qapp.processEvents()
+    assert field._step_hover_delta == 1
+    qapp.sendEvent(field, QEvent(QEvent.Type.Leave))
+    qapp.processEvents()
+    assert field._step_hover_delta == 0
