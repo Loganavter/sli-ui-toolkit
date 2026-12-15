@@ -717,7 +717,10 @@ class TopTabBar(QWidget):
         """
         super().resizeEvent(event)
         if self._painted_tabs:
-            self._reflow_painted_tabs()
+            # Widths are font/label facts cached by _painted_widths; a bar resize only changes the viewport/scroll
+            # range and the rects' offset, never every tab's natural width. Recomputing font metrics here repeated for
+            # every splitter pixel (measured in RVE: 60 resizes per gesture).
+            self._recompute_painted_rects()
         self._sync_h_scroll()
 
     # -- painted-tab path (no per-tab child widgets) -----------------------
@@ -1059,10 +1062,18 @@ class TopTabBar(QWidget):
         width = margins.left() + margins.right()
         if not self._tabs:
             return max(width, self._style.tab_min_width(TAB_MIN_WIDTH))
-        # The width a tab ACTUALLY occupies: `tab_min_width` is applied to the button when it is built (a fixed width
-        # for the built-in button, a minimum in expand mode), so flooring here again invented an overflow - five tabs
-        # whose hints summed to 500 were reported as 516 and the strip showed a scrollbar with nothing to scroll.
-        widths = [max(tab.button.minimumWidth(), tab.button.sizeHint().width()) for tab in self._tabs]
+        if self._painted_tabs:
+            # `_painted_widths` is refreshed on label/font/scale/theme changes; a resize or scroll query must not
+            # remeasure every label's font metrics.
+            widths = list(self._painted_widths) or [
+                self._painted_natural_width(index) for index in range(len(self._tabs))
+            ]
+        else:
+            # The width a tab ACTUALLY occupies: `tab_min_width` is applied to the button when it is built (a fixed
+            # width for the built-in button, a minimum in expand mode), so flooring here again invented an overflow -
+            # five tabs whose hints summed to 500 were reported as 516 and the strip showed a scrollbar with nothing to
+            # scroll.
+            widths = [max(tab.button.minimumWidth(), tab.button.sizeHint().width()) for tab in self._tabs]
         width += sum(widths)
         if len(widths) > 1:
             width += self._layout.spacing() * (len(widths) - 1)
