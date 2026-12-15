@@ -369,7 +369,7 @@ class DoubleSpinBox(SpinBox):
 
         A host migrating a Designer ``QDoubleSpinBox`` passes the adapter's fine step (``0.1``) and then pins the display
         with ``setDecimals(0)`` - one whole unit per shown digit. Left alone, every ▲ press moved the value by 0.1 while
-        the text stayed ``2``, so the arrows read as dead (owner, 2026-11-22: "the arrows do nothing"). A field may not
+        the text stayed ``2``, so the arrows read as dead (owner decision 2026-11-22). A field may not
         step by less than it can display: the step is raised to the display quantum, and the value re-snaps onto it.
         """
         # `0` stays `0`: it is the host's "free entry, no snapping" statement, and its arrows are already inert

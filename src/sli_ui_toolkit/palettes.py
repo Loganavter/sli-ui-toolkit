@@ -31,8 +31,7 @@ FLUENT_LIGHT = {
     "accent": QColor("#0078D4"),
     #: The keyboard focus ring's own colour. It is NOT `accent`: a host may pin `accent` to whatever its brand needs
     #: (REAL Video Enhancer sets it to pure white in the dark theme), and a white ring on a light card face is
-    #: invisible - the ring must stay the blue that reads on both surfaces (owner, 2026-12-04: "нужно использовать
-    #: акцентный голубой цвет ибо на белом не видно что выбрано").
+    #: invisible - the ring must stay the blue that reads on both surfaces (owner decision 2026-12-04).
     "focus.ring": QColor("#0078D4"),
     #: Anchor colour for rich text (a `QLabel` used `QPalette.Link`): a host that keeps one text colour still needs links
     #: to read as links, so this is a token like any other.

@@ -123,8 +123,8 @@ class TopTabHost(QWidget):
         # A pane frame exists to PAINT something: the fill, the rounded stroke, the selected-tab cover, the 1 px chrome
         # ring. A host that paints none of it (RVE: `pane_fill_token=None`, `pane_radius=0`, `chrome_inset=0`,
         # `TabStyle(border=False)`) was left with an empty QFrame whose only job was the page gutter - one widget level
-        # between the host and the pages, doing nothing but margins (owner, 2026-11-23: "why does this nesting exist
-        # here, when BlinkTable does not have it"). Such a host puts the stack where the pane was and gives the gutter
+        # between the host and the pages, doing nothing but margins (owner decision 2026-11-23).
+        # Such a host puts the stack where the pane was and gives the gutter
         # to the stack itself: `QStackedLayout` ignores the LAYOUT's margins (measured: `layout().setContentsMargins
         # (20,10,20,10)` still laid the page out at (0,0,400,300)), but it honours the WIDGET's `contentsRect`, which is
         # what a QSS `padding` has always done (measured: `stack.setContentsMargins(20,10,20,10)` -> page (20,10,360,280),

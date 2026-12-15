@@ -279,7 +279,7 @@ def test_a_step_moves_the_value_the_field_can_show(qapp):
     """A whole-number field steps by whole units, so ▲ is never a press that changes nothing on screen.
 
     The host's migrated rows pass the adapter's fine step (``0.1``) and then pin ``decimals(0)``; with the step left at
-    0.1 every press added a tenth under a text that stayed ``2`` (owner, 2026-11-22: "the arrows do nothing").
+    0.1 every press added a tenth under a text that stayed ``2`` (owner decision 2026-11-22).
     """
     field = DoubleSpinBox(show_step_buttons=True, single_step=0.1, decimals=1)
     field.setRange(1.0, 4.0)

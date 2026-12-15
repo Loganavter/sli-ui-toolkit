@@ -671,8 +671,7 @@ class CustomLineEdit(QWidget, TokenOverrideMixin):
         A field whose right-hand part is NOT text (``StepButtonsMixin``'s ▲/▼ gut-
         ter) reports that width here: the underline ends where the field ends and
         the gutter begins, as if the line were cut off, instead of running under a
-        control it does not describe (owner, 2026-12-04: "сделать подчеркивание
-        снизу вплоть до начала кнопки, то есть немного справа обрезать").
+        control it does not describe (owner decision 2026-12-04).
 
         The line is CLIPPED, not re-shaped: the widget keeps its rect and its
         border, and the left corner still wraps the widget's own radius. Every

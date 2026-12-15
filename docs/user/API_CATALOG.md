@@ -391,6 +391,16 @@ use vertical-horizontal tokens such as `"top-left"`, `"center-right"`, or
 for example `"top"`. Shorter `position="top"` / `"bottom-left"` forms are also
 accepted (deprecated alias of the point API).
 
+`animation` defaults to `None` (resolving to
+`FlyoutTimingConfig.default_flyout_animation`, itself `"none"` unless a host
+sets it via `configure_toolkit`). Modes: `"none"` (appears in place), `"slide"`
+(slides in from the direction opposite its offset), `"fade"` (opacity 0→1 at
+the final position), `"slide-fade"` (both). A `"fade"`/`"slide-fade"` show makes
+the matching `hide` fade out too. `animation_axis`: `"auto"` (default, along the
+anchor→flyout vector), `"vertical"`/`"horizontal"` (Y/X only), `"diagonal"`
+(both axes at full `animation_distance` independently, for corner-aligned
+flyouts). Focus and preview-mode rules are in the `show_aligned` docstring.
+
 ### Dialogs & Navigation
 
 Sidebar-shell dialogs, in-dialog navigation lists, and markdown/native help

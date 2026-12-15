@@ -3,7 +3,7 @@
 `hit_test.py` maps a point to a text offset; this is the inverse, for the one thing document mode was missing: a visible
 cursor. The document body is read-only, but a click still has to *show* where it landed - without a caret the only
 feedback is a selection highlight, which appears after the drag threshold, so a plain click on a character looked like a
-dead click (owner, 2026-11-22: "document mode has no caret").
+dead click (owner decision 2026-11-22).
 
 The rect is in the canvas' own coordinates, the same space `paint_layout` draws the fragments in
 (``frag.rect.topLeft()`` + the line's own offset inside the fragment).

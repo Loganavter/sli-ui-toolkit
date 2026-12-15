@@ -178,7 +178,7 @@ class SplitterHandle(QSplitterHandle):
 
         A host whose two panes sit on the same plate (RVE's Process page: the column and the preview are one ground)
         wants no divider line and no handle fill; without this the handle paints `surface.background`, which is a bar
-        the design never draws (owner, 2026-12-09: "сплиттер стоит сделать невидимым").
+        the design never draws (owner decision 2026-12-09).
         """
         self._divider_visible = bool(visible)
         self.update()

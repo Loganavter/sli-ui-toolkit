@@ -1,0 +1,6 @@
+# Accepted path/doc findings (toolkit citation audit 2026-12-14).
+# The two doc paths and the BlinkTable source path are correct cross-repo
+# citations that this single-checkout gate cannot resolve.
+src/sli_ui_toolkit/ui/widgets/themed.py:3:missing-doc-path
+tests/test_flyout_show_policy.py:437:missing-doc-path
+tests/test_nav_nested_section.py:3:unresolved-path
