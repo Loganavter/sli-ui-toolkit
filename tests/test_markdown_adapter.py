@@ -117,7 +117,7 @@ def _heading_view(qapp, kind: str):
     from sli_ui_toolkit.widgets import RichTextView, Text
 
     if kind == "text":
-        view = Text("", mode="document")
+        view = Text("", mode="rich")
         view.resize(520, 320)
         view.show()
         qapp.processEvents()

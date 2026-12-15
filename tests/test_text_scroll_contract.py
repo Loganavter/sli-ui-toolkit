@@ -32,7 +32,7 @@ MD = (
 SHORT_MD = "- **one** — first.\n- **two** — second.\n"
 
 
-def _area(qtbot, md: str = MD, *, mode: str = "document", size=(320, 180)) -> TextScrollArea:
+def _area(qtbot, md: str = MD, *, mode: str = "rich", size=(320, 180)) -> TextScrollArea:
     area = TextScrollArea("", mode=mode)
     qtbot.addWidget(area)
     area.resize(*size)

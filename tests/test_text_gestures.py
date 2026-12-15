@@ -35,7 +35,7 @@ from sli_ui_toolkit.ui.widgets.text.engine.selection import (
 )
 from sli_ui_toolkit.widgets import Text
 
-#: Markdown, not HTML: `Text(mode="document")` renders markdown (that is what the rich panes are fed).
+#: Markdown, not HTML: `Text(mode="rich")` renders markdown (that is what the rich panes are fed).
 LINK_HTML = 'Some text before [the link](https://example.com/x) and after it.' 
 LINK_HREF = "https://example.com/x"
 
@@ -107,7 +107,7 @@ def test_a_russian_word_is_one_word():
 # --- the document canvas (rich panes) -------------------------------------------------------------------------------
 
 def _document(app):
-    widget = Text(LINK_HTML, mode="document")
+    widget = Text(LINK_HTML, mode="rich")
     widget.resize(600, 200)
     widget.show()
     _settle(app)

@@ -537,7 +537,7 @@ _MD = (
 def test_text_view_document_mode(qapp):
     from PySide6.QtGui import QPixmap
 
-    view = TextScrollArea("", mode="document")
+    view = TextScrollArea("", mode="rich")
     view.resize(400, 300)
     view.show()
     qapp.processEvents()
@@ -569,7 +569,7 @@ def test_text_view_document_mode(qapp):
 
 
 def test_text_view_document_mode_sizing(qapp):
-    view = TextScrollArea("", mode="document")
+    view = TextScrollArea("", mode="rich")
     view.resize(400, 300)
     view.show()
     qapp.processEvents()
@@ -587,7 +587,7 @@ def test_text_view_document_selection_and_copy(qapp):
     from PySide6.QtCore import QPoint, Qt
     from PySide6.QtTest import QTest
 
-    view = TextScrollArea("", mode="document")
+    view = TextScrollArea("", mode="rich")
     view.resize(400, 300)
     view.show()
     qapp.processEvents()
@@ -644,7 +644,7 @@ def test_text_view_document_double_click_selects_word(qapp):
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
 
-    view = TextScrollArea("", mode="document")
+    view = TextScrollArea("", mode="rich")
     view.resize(400, 300)
     view.show()
     qapp.processEvents()
@@ -667,7 +667,7 @@ def test_text_view_document_triple_click_selects_paragraph(qapp):
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
 
-    view = TextScrollArea("", mode="document")
+    view = TextScrollArea("", mode="rich")
     view.resize(400, 300)
     view.show()
     qapp.processEvents()
@@ -690,7 +690,7 @@ def test_text_view_document_triple_click_in_code_selects_line(qapp):
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
 
-    view = TextScrollArea("", mode="document")
+    view = TextScrollArea("", mode="rich")
     view.resize(400, 300)
     view.show()
     qapp.processEvents()
@@ -719,7 +719,7 @@ def test_text_view_document_drag_after_double_click_extends_by_words(qapp):
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
 
-    view = TextScrollArea("", mode="document")
+    view = TextScrollArea("", mode="rich")
     view.resize(400, 300)
     view.show()
     qapp.processEvents()
@@ -746,7 +746,7 @@ def test_text_view_document_link_click_emits(qapp):
     from PySide6.QtCore import QPoint, Qt
     from PySide6.QtTest import QTest
 
-    view = TextScrollArea("", mode="document")
+    view = TextScrollArea("", mode="rich")
     view.resize(400, 300)
     view.show()
     qapp.processEvents()

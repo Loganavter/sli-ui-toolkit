@@ -161,7 +161,7 @@ def test_text_widget_copies_a_two_label_selection(qapp, qtbot):
     """Widget-level wiring: ``Text.selected_markdown`` maps the live selection."""
     from sli_ui_toolkit.widgets import Text
 
-    widget = Text("", mode="document")
+    widget = Text("", mode="rich")
     qtbot.addWidget(widget)
     widget.set_blocks(parse_help_blocks(MD))
     canvas = widget.canvas()

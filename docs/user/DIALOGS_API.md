@@ -8,8 +8,8 @@ viewers.
 | `SidebarDialogShell` | Sidebar + stacked pages dialog container. |
 | `ScrollableDialogPage` | Ready-made scrollable page for dialog content. |
 | `IconListWidget` / `IconListItem` | Icon-based navigation list for sidebar shells. Selected icons support `selected_icon_mode="invert"` (default color inversion) or `"replace"` with `selected_icon=` / `(normal_icon, selected_icon)` pairs. |
-| `MarkdownHelpDialog` / `MarkdownHelpSection` | Painted markdown help dialog: markdown is parsed by the toolkit text view (document mode) and rendered through the painter pipeline — no `QTextBrowser`/HTML. Anchors, TOC, `help://slug#anchor` navigation, and an optional `resolve_asset` for inline images. |
-| `Text` (`mode="document"`) + host chrome | A help page: the painted document body. The TOC list, the image lightbox and the search box compose in the HOST (`Text` emits `linkActivated`/`imageActivated`); see [LABELS_API.md](LABELS_API.md) and [API_CATALOG.md](API_CATALOG.md). `HelpDocumentView` was deleted in text-unification wave C. |
+| `MarkdownHelpDialog` / `MarkdownHelpSection` | Painted markdown help dialog: markdown is parsed by the toolkit text view (rich mode) and rendered through the painter pipeline — no `QTextBrowser`/HTML. Anchors, TOC, `help://slug#anchor` navigation, and an optional `resolve_asset` for inline images. |
+| `Text` (`mode="rich"`) + host chrome | A help page: the painted document body. The TOC list, the image lightbox and the search box compose in the HOST (`Text` emits `linkActivated`/`imageActivated`); see [LABELS_API.md](LABELS_API.md) and [API_CATALOG.md](API_CATALOG.md). `HelpDocumentView` was deleted in text-unification wave C. |
 | `MessageDialog` / `MessageResult` | Painted message/confirm dialog — the `QMessageBox` replacement. Selectable body, optional "don't show again" box, `information`/`warning`/`critical`/`question` conveniences. |
 | `TextInputDialog` | Single-line prompt on `CustomLineEdit` — the `QInputDialog.getText` replacement: `(text, ok)`, validator gate, Enter/Escape. |
 | `DialogActionBar` | One primary (+optional secondary) button row with `accepted`/`rejected`; shared by both dialogs, usable standalone. |
@@ -26,7 +26,7 @@ Block parsers for a help body live under
 `sli_ui_toolkit.ui.widgets.text.engine.markdown`
 (`parse_help_blocks` — `src/sli_ui_toolkit/ui/widgets/text/engine/markdown.py:700`,
 `collect_heading_anchors` — `:1088`, `FigureBlock` — `:185`) — they are the
-engine's, shared by `Text(mode="document")` and `MarkdownHelpDialog`.
+engine's, shared by `Text(mode="rich")` and `MarkdownHelpDialog`.
 
 `SidebarDialogShell(*, sidebar_width=200, content_margins=(20, 20, 20, 20), content_spacing=10, sidebar_header=None, resizable_sidebar=False, footer_separator=False, parent=None)`
 (`src/sli_ui_toolkit/ui/widgets/composite/dialog_shell.py:245`)
@@ -117,7 +117,7 @@ help_dialog = MarkdownHelpDialog(
 # A help page body: painted document, host owns scrolling/TOC/lightbox.
 page_body = Text(
     "# Intro\n\n...",
-    mode="document",
+    mode="rich",
     resolve_asset=lambda name: f"assets/{name}",
     open_external_links=False,
 )

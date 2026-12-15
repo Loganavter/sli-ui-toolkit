@@ -4,7 +4,7 @@ Three kinds of host pane are the same control seen from different call sites: a 
 system-information panel (`setText` with lines) and a video-information panel (`setFontPointSize` + `setText` with
 HTML). All three are a word-wrapped rich-text body inside a scroll area.
 
-The body is `Text(mode="document")`: the painted engine renders it through the engine's own document blocks
+The body is `Text(mode="rich")`: the painted engine renders it through the engine's own document blocks
 (markdown through the markdown-it adapter, HTML through the HTML subset adapter), and the engine's canvas owns the
 drag selection and Ctrl+C. Like an editable viewer's read-only mode, a click focuses the pane for selection but
 paints no blinking insertion caret.
@@ -88,7 +88,7 @@ class RichTextView(ContextMenuMixin, SurfacePanel):
 
     The plate is the pane's own look (a `surface.list` fill with a 10 px radius is what a read-only editor carried in a
     stylesheet); it is a `SurfacePanel` so the colour comes from a token and the corners are painted, never styled.
-    The body inside is a painted `Text(mode="document")` surface — the engine paints the text, so no block paints a
+    The body inside is a painted `Text(mode="rich")` surface — the engine paints the text, so no block paints a
     surface of its own over the plate.
     """
 
@@ -141,10 +141,10 @@ class RichTextView(ContextMenuMixin, SurfacePanel):
         # The painted rich body. Its canvas owns the caret, the selection and
         # the height; the pane owns the scroll host and the plate. The
         # attribute keeps the name hosts read when this pane was a `QLabel`.
-        self.label = Text(mode="document")
+        self.label = Text(mode="rich")
         self.label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         engine = self.label.canvas()
-        assert engine is not None  # mode="document" always hosts the engine
+        assert engine is not None  # mode="rich" always hosts the engine
         engine.set_doc_inset(self._padding)
         self._apply_body_font()
         #: Kept for call-site compatibility: links now paint with the theme's
@@ -200,7 +200,7 @@ class RichTextView(ContextMenuMixin, SurfacePanel):
         details/summary as ordinary paragraphs).
         """
         engine = self.label.canvas()
-        assert engine is not None  # mode="document" always hosts the engine
+        assert engine is not None  # mode="rich" always hosts the engine
         self._markup = str(markdown)
         self._is_markdown = True
         # Full CommonMark+GFM via the token adapter (the help corpus keeps

@@ -2,7 +2,11 @@
 
 ## Unreleased
 
-- **Changed:** read-only document panes (`Text(mode="document")`, `RichTextView`) no longer paint a blinking insertion
+- **Changed:** `Text` mode `"document"` is renamed to `"rich"` (2026-12-15). The mode is the read-only rich-document
+  surface — markdown, the HTML subset, or pre-parsed blocks — not markdown-only; the old `"document"` value is now
+  rejected by mode validation. Toolkit call sites, tests, docs and host usages in BlinkTable and RVE are updated.
+
+- **Changed:** read-only rich panes (`Text(mode="rich")`, `RichTextView`) no longer paint a blinking insertion
   caret or run the caret blink timer after a click (2026-12-15). A click still focuses the pane for selection, copy
   and links, matching read-only browsers/PDF/text viewers where caret browsing is opt-in; editable code mode keeps
   its caret. `tests/test_document_caret.py` pins the no-caret pixel contract.

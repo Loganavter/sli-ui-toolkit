@@ -14,7 +14,7 @@ and out of scope.
 Three display widgets (`Label`, `TextView`, `HelpDocumentView`) paint
 text with three behavior sets: caret blink exists only in code mode,
 empty-click clears only in some paths, hover I-beam promises
-unselectable space in document mode. Fixes have to be carried from one
+unselectable space in rich mode. Fixes have to be carried from one
 to the other by hand. Raw paint cost is not the argument (text is
 cheap); the split is functional — static (native Qt behavior for free)
 vs interactive (toolkit rules) — but the interactive side itself is
@@ -27,7 +27,7 @@ IME, or custom selection — the reverse migration is impossible).
 deleted. Where behaviors diverge, exactly one variant is kept (§6).
 
 **Superseded in wave C:** `TextView` was deleted too — `Text`'s painted engine
-(`mode="document"` / `mode="code"`) absorbed it, and `Label` survives only as
+(`mode="rich"` / `mode="code"`) absorbed it, and `Label` survives only as
 the internal base of `DropZoneLabel` plus the three named gaps in
 `docs/user/LABELS_API.md`.
 
@@ -55,13 +55,13 @@ Configurable per instance — three channels like `Button`
 |---|---|
 | Flat kwargs | `text/mode/editable/selectable/variant/...` (`Text.__init__`, `ui/widgets/text/text.py:137-167`) |
 | `config=` | frozen `TextConfig` with `to_kwargs()` (`text.py:62,90`; mirrors `ButtonConfig`, `specs.py:142`; `Label` already has this shape as `LabelConfig`) |
-| Modes, not subclasses | `mode="plain"` (static, `Label` parity) / `"document"` (markdown) / `"code"` (editable buffer). Micro-settings, not classes: `editable`, `selectable`, `word_wrap`, `elide`, `marquee`, `resolve_asset`, `open_external_links`, `text_key` (`Text.__init__`, `ui/widgets/text/text.py:137-167`). **Not implemented** as constructor options, though this plan proposed them: `formatting` (document mode always renders inline markdown formatting), `line_numbers` (code mode paints the line-number gutter; the host sets the first number with `Text.set_line_number_start(n)` (`text.py:607`) / `Text.canvas().set_line_number_map(...)` (`engine/canvas.py:676`)) and `show_toc` (TOC is a separate list widget composed by hosts — `Text` has no `show_toc` option) |
+| Modes, not subclasses | `mode="plain"` (static, `Label` parity) / `"rich"` (read-only markdown/HTML document) / `"code"` (editable buffer). Micro-settings, not classes: `editable`, `selectable`, `word_wrap`, `elide`, `marquee`, `resolve_asset`, `open_external_links`, `text_key` (`Text.__init__`, `ui/widgets/text/text.py:137-167`). **Not implemented** as constructor options, though this plan proposed them: `formatting` (rich mode always renders inline markdown formatting), `line_numbers` (code mode paints the line-number gutter; the host sets the first number with `Text.set_line_number_start(n)` (`text.py:607`) / `Text.canvas().set_line_number_map(...)` (`engine/canvas.py:676`)) and `show_toc` (TOC is a separate list widget composed by hosts — `Text` has no `show_toc` option) |
 
 Constructor sketch:
 
 ```python
 Text("Caption", mode="plain", variant="body", pixel_size=16, elide=True)
-Text(md, mode="document", selectable=True, resolve_asset=...,
+Text(md, mode="rich", selectable=True, resolve_asset=...,
      alignment=Qt.AlignLeft)                      # document formatting is always on
 Text(code, mode="code", editable=True)            # gutter on; see set_line_number_start
 Text("x", config=TextConfig(mode="plain", variant="body", ...))
@@ -126,7 +126,7 @@ alignment, minimum_width/expanding): option names do not change, so
 | Selection state | shared `DocumentSelection` / `TextSelection` | per-viewer machines (none remain) |
 | Hit-test | strict glyph (`hit_test.py`, #57; whitespace counts) | full-block-width + clamp-to-nearest |
 | Empty click | clear selection + drop caret (#56 code, doc already clears) | jump-to-nearest |
-| Caret | blink while focused + editing (500 ms, `CustomLineEdit` parity, #56); document modes paint none | solid caret |
+| Caret | blink while focused + editing (500 ms, `CustomLineEdit` parity, #56); rich modes paint none | solid caret |
 | Hover cursor | I-beam iff glyph hit, Arrow otherwise (#56 code; #57 doc via shared hit-test) | widget-wide I-beam |
 | Tab-accept/Enter-submit | toolkit submit preset on the input side (#55); display widget has no submit | hand-rolled per-surface |
 | Scrolling | host-composed (`QScrollArea`), widget is plain `QWidget` | `TextView(QScrollArea)` inheritance |
@@ -140,8 +140,8 @@ alignment, minimum_width/expanding): option names do not change, so
 |---|---|---|
 | `Label(...)` (measured 2026-10-20, tests excluded: 27 toolkit sites / 10 files, 44 app `src` sites / 17 files) | `Text(..., mode="plain")` | kwargs overlap 1:1 by design; codemod-able. Gallery domain done (12 sites, app PR #429) |
 | `TextView` code/edit (+ preview panel, inspector) | `Text(..., mode="code", editable=True)` | editor surface as-is, re-homed |
-| `TextView` document (`MarkdownHelpDialog`, inspector) | `Text(..., mode="document")` | same |
-| `HelpDocumentView` (app help dialog, topic search, image props) | `Text(..., mode="document", figures/links/search...)` + external TOC | last mover (richest surface) |
+| `TextView` document (`MarkdownHelpDialog`, inspector) | `Text(..., mode="rich")` | same |
+| `HelpDocumentView` (app help dialog, topic search, image props) | `Text(..., mode="rich", figures/links/search...)` + external TOC | last mover (richest surface) |
 | `help_document/*`, `text_view/*` (old), `text_labels.py` | deleted | only after callers are gone + tests moved |
 | `CustomLineEdit` family | untouched | input category, out of scope |
 
@@ -189,7 +189,7 @@ rate-limited.
   controls, shelf, ui_inspector); toolkit 27 sites over 10 files (inspector
   rendering/code/tree/view, base_flyout builder, help_document view,
   marquee_text, custom title bar, text_labels itself).
-- Document-surface slice (P3 tail) still open: `Text(mode="document")` hosts the
+- Document-surface slice (P3 tail) still open: `Text(mode="rich")` hosts the
   engine but does not yet offer the HelpDocumentView-only surface (TOC, lightbox,
   scroll_to_text/scroll_to_anchor), so those callers stay on the old class.
   **Resolved by wave C:** `Text.scroll_to_text` (`ui/widgets/text/text.py:684`)

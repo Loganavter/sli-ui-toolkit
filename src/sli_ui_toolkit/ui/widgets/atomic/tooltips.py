@@ -39,12 +39,12 @@ class _TooltipBubble(QWidget):
         layout.setSpacing(0)
         # Local import: `text.text` imports `atomic.label_context_menu`, and this module is
         # loaded through the atomic package - a module-level import would cycle through it.
-        # HTML is the one setting (`mode="document"` + `set_html`): the same body `RichTextView`
+        # HTML is the one setting (`mode="rich"` + `set_html`): the same body `RichTextView`
         # paints, so rich tooltip documents and plain lines share one text surface.
         from sli_ui_toolkit.ui.widgets.text.text import Text
 
         self.label = Text(
-            mode="document", parent=self, word_wrap=True, color_token="tooltip.text"
+            mode="rich", parent=self, word_wrap=True, color_token="tooltip.text"
         )
         self.label.setObjectName("TooltipContentWidget")
         self.label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)

@@ -32,7 +32,7 @@ def _theme(app):
 
 
 def _document(app, markup: str = "Hello caret world."):
-    widget = Text(markup, mode="document")
+    widget = Text(markup, mode="rich")
     widget.resize(600, 200)
     widget.show()
     for _ in range(6):

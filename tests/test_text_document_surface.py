@@ -7,7 +7,7 @@ Closes the document-surface gaps recorded in ``docs/dev/TEXT_UNIFICATION.md``
 already-present ``imageActivated`` / ``textContextMenuRequested`` wiring.
 
 Parity numbers below were measured before the change with an offscreen probe
-(that host's canvas vs ``Text(mode="document")``, width 640, default theme) and
+(that host's canvas vs ``Text(mode="rich")``, width 640, default theme) and
 are pinned here so the surface cannot drift silently:
 
     doc        Text.sizeHint  size_hint_from_content  anchors
@@ -161,7 +161,7 @@ def test_document_size_metrics_match_the_measured_host_parity(qapp, doc, with_im
     which a font cannot break.
     """
     kwargs = {"resolve_asset": (lambda p: _pixmap())} if with_image else {}
-    widget = _show(Text(doc, mode="document", **kwargs), width=_W, height=_H)
+    widget = _show(Text(doc, mode="rich", **kwargs), width=_W, height=_H)
     engine_height = widget._engine.minimumHeight()
     assert engine_height > 0, "precondition: the document laid out at all"
     # Default hint: no width (a host sizes documents from content).
@@ -181,7 +181,7 @@ def test_more_content_is_always_taller(qapp):
     heights = []
     for doc, has_image in ((DOC_HEADINGS, False), (DOC_FIGURE, True), (DOC_LONG, False)):
         kwargs = {"resolve_asset": (lambda p: _pixmap())} if has_image else {}
-        widget = _show(Text(doc, mode="document", **kwargs), width=_W, height=_H)
+        widget = _show(Text(doc, mode="rich", **kwargs), width=_W, height=_H)
         heights.append(widget.size_hint_from_content().height())
     assert heights[0] < heights[1] < heights[2], heights
 
@@ -195,14 +195,14 @@ def test_document_anchor_y_matches_the_measured_host_offsets(qapp):
     host is: the id resolves, the offsets are ordered in TEXT order, and an
     unknown id is ``None``.
     """
-    widget = _show(Text(DOC_HEADINGS, mode="document"))
+    widget = _show(Text(DOC_HEADINGS, mode="rich"))
     one, two = widget.anchor_y("one"), widget.anchor_y("two")
     assert one is not None and two is not None, "both heading ids must resolve"
     assert 0 < one < two < widget.size_hint_from_content().height()
     # The widget reports the engine's own map (the engine owns block geometry).
     assert (one, two) == (widget._engine.anchor_y("one"), widget._engine.anchor_y("two"))
     assert widget.anchor_y("missing") is None
-    figure = _show(Text(DOC_FIGURE, mode="document", resolve_asset=lambda p: _pixmap()))
+    figure = _show(Text(DOC_FIGURE, mode="rich", resolve_asset=lambda p: _pixmap()))
     deep = figure.anchor_y("deep")
     assert deep is not None and 0 < deep < figure.size_hint_from_content().height()
 
@@ -212,7 +212,7 @@ def test_document_plain_text_is_the_parsed_block_text(qapp):
 
     The oracle is the block parser (independent of the painted layout), so
     the measured 231-character parity the retired host pinned stays pinned."""
-    widget = _show(Text(DOC_HEADINGS, mode="document"))
+    widget = _show(Text(DOC_HEADINGS, mode="rich"))
     assert widget.plain_text() == blocks_to_plain_text(parse_help_blocks(DOC_HEADINGS))
     assert len(widget.plain_text()) == 231
     assert widget.plain_text() == widget.text()
@@ -221,7 +221,7 @@ def test_document_plain_text_is_the_parsed_block_text(qapp):
 def test_document_render_is_pixel_identical_to_the_painted_document_path(qapp):
     """The engine hosting on ``Text`` must not repaint differently: parity
     against ``TextCanvas`` (the painted document path) is the pixel gate."""
-    view = _show(Text(DOC_HEADINGS, mode="document"))
+    view = _show(Text(DOC_HEADINGS, mode="rich"))
     reference = _show(TextCanvas(""))
     reference.set_document(DOC_HEADINGS)
     assert _pixel_diff(_grab(view), _grab(reference)) == 0
@@ -231,7 +231,7 @@ def test_document_scroll_to_text_target_matches_the_measured_offset(qapp):
     """The offset a host scrolls to is the engine's own text-space y — a font
     metric, so the ASSERTION is the engine parity plus "inside the document",
     not the 689 recorded on one machine."""
-    widget = _show(Text(DOC_LONG, mode="document", selectable=True), height=120)
+    widget = _show(Text(DOC_LONG, mode="rich", selectable=True), height=120)
     target = widget.scroll_to_text("needle")
     assert target is not None
     assert 0 < target < widget.size_hint_from_content().height()
@@ -244,7 +244,7 @@ def test_document_scroll_to_text_target_matches_the_measured_offset(qapp):
 def test_scroll_to_anchor_is_anchor_y_in_the_same_coordinate_space(qapp):
     """Falsification: pre-change ``Text`` has no ``scroll_to_anchor``
     (AttributeError); the old host returns a widget, not a y."""
-    widget = _show(Text(DOC_HEADINGS, mode="document"))
+    widget = _show(Text(DOC_HEADINGS, mode="rich"))
     for anchor in ("one", "two"):
         y = widget.scroll_to_anchor(anchor)
         assert isinstance(y, int) and not isinstance(y, bool)
@@ -254,7 +254,7 @@ def test_scroll_to_anchor_is_anchor_y_in_the_same_coordinate_space(qapp):
 
 
 def test_scroll_to_anchor_requires_document_mode(qapp):
-    with pytest.raises(RuntimeError, match='mode="document"'):
+    with pytest.raises(RuntimeError, match='mode="rich"'):
         Text("caption").scroll_to_anchor("one")
 
 
@@ -263,7 +263,7 @@ def test_scroll_to_anchor_requires_document_mode(qapp):
 
 def test_source_markdown_tracks_markdown_and_clears_on_blocks(qapp):
     """Falsification: pre-change ``Text`` has no ``source_markdown``."""
-    widget = _show(Text(DOC_HEADINGS, mode="document"))
+    widget = _show(Text(DOC_HEADINGS, mode="rich"))
     assert widget.source_markdown() == DOC_HEADINGS
     widget.set_markdown(DOC_FIGURE)
     assert widget.source_markdown() == DOC_FIGURE
@@ -274,7 +274,7 @@ def test_source_markdown_tracks_markdown_and_clears_on_blocks(qapp):
 
 
 def test_plain_text_reports_engine_text_in_every_mode(qapp):
-    document = _show(Text(DOC_HEADINGS, mode="document"))
+    document = _show(Text(DOC_HEADINGS, mode="rich"))
     assert "Intro paragraph" in document.plain_text()
     assert "# Title" not in document.plain_text()
     code = _show(Text("alpha\nbeta", mode="code"))
@@ -290,7 +290,7 @@ def test_set_asset_resolver_feeds_the_same_resolver_path(qapp):
     """Falsification: pre-change ``Text`` has no ``set_asset_resolver``
     (AttributeError); the spelling is the old host's."""
     calls: list[str] = []
-    widget = _show(Text(_IMG_DOC, mode="document", resolve_asset=lambda p: None))
+    widget = _show(Text(_IMG_DOC, mode="rich", resolve_asset=lambda p: None))
     widget.set_asset_resolver(lambda path: calls.append(path))
     QApplication.processEvents()
     assert "figure.png" in calls
@@ -304,7 +304,7 @@ def test_set_resolve_asset_and_set_asset_resolver_share_one_field(qapp):
     def second(path):
         return None
 
-    widget = Text("", mode="document")
+    widget = Text("", mode="rich")
     widget.set_asset_resolver(first)
     assert widget._resolve_asset is first
     widget.set_resolve_asset(second)
@@ -321,7 +321,7 @@ def test_image_click_emits_the_asset_reference_and_opens_no_popup(qapp):
         hit_test_pixmap,
     )
 
-    widget = _show(Text(_IMG_DOC, mode="document", resolve_asset=lambda p: _pixmap()))
+    widget = _show(Text(_IMG_DOC, mode="rich", resolve_asset=lambda p: _pixmap()))
     received: list[str] = []
     widget.imageActivated.connect(received.append)
     before = set(QApplication.topLevelWidgets())
@@ -353,7 +353,7 @@ def test_image_click_emits_the_asset_reference_and_opens_no_popup(qapp):
 def test_document_context_menu_is_requested_not_opened(qapp):
     """Falsification: nothing routes a document right-click to the host, so
     the signal never fires and the widget would have to own a menu."""
-    widget = _show(Text(DOC_HEADINGS, mode="document"))
+    widget = _show(Text(DOC_HEADINGS, mode="rich"))
     received: list[QPoint] = []
     widget.textContextMenuRequested.connect(received.append)
     before = set(QApplication.topLevelWidgets())
@@ -376,7 +376,7 @@ def test_right_press_keeps_the_document_selection(qapp):
     the legacy document core both ignore non-left buttons; this pins the
     unified document canvas to the same rule.
     """
-    widget = _show(Text(DOC_HEADINGS, mode="document"))
+    widget = _show(Text(DOC_HEADINGS, mode="rich"))
     canvas = widget.canvas()
 
     canvas.select_all_text()
@@ -413,7 +413,7 @@ def test_right_release_does_not_activate_a_document_link(qapp):
     The link sits in the second paragraph; the legacy document core ignored
     non-left releases for the same reason.
     """
-    widget = _show(Text(DOC_HEADINGS, mode="document"))
+    widget = _show(Text(DOC_HEADINGS, mode="rich"))
     canvas = widget.canvas()
     activated: list[str] = []
     canvas.linkActivated.connect(activated.append)
@@ -463,7 +463,7 @@ def test_panel_fill_paints_the_theme_surface_behind_the_document(qapp, light_pal
     sentinel corner would survive the render."""
     sentinel = QColor("#ff00ff")
     surface = light_palette.get_color("surface.background")
-    widget = _show(Text(DOC_HEADINGS, mode="document"))
+    widget = _show(Text(DOC_HEADINGS, mode="rich"))
     assert widget.panel_fill is False
     assert _grab(widget, sentinel).pixelColor(widget.width() - 1, widget.height() - 1) == sentinel
 
@@ -489,7 +489,7 @@ def _document_in_scroll_area(doc: str = DOC_LONG):
     scroll = QScrollArea()
     scroll.setWidgetResizable(True)
     scroll.resize(300, 120)
-    widget = Text(doc, mode="document")
+    widget = Text(doc, mode="rich")
     scroll.setWidget(widget)
     scroll.show()
     QApplication.processEvents()
@@ -540,5 +540,5 @@ def test_wheel_edge_forwarding_false_keeps_the_edge_wheel(qapp):
 def test_toc_and_tab_stop_surface_stays_outside_text(qapp, name):
     """Documented decision (TEXT_UNIFICATION §4): TOC chrome and the
     host-measured tab column compose outside the widget."""
-    widget = Text("", mode="document")
+    widget = Text("", mode="rich")
     assert not hasattr(widget, name)

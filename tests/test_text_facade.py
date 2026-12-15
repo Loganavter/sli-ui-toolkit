@@ -147,7 +147,7 @@ def test_plain_format_is_a_plain_text_widget(qtbot):
 
 def test_markdown_format_is_document_mode_with_its_source(qtbot):
     handle = _handle(qtbot, TextOptions(content=MD, format="markdown"))
-    assert handle.mode() == "document"
+    assert handle.mode() == "rich"
     assert "first" in handle.plain_text()
     assert handle.source_markdown() == MD
 
@@ -157,7 +157,7 @@ def test_html_format_renders_as_html_not_markdown(qtbot):
     handle = _handle(
         qtbot, TextOptions(content="<b>bold</b> and <i>italic</i>", format="html")
     )
-    assert handle.mode() == "document"
+    assert handle.mode() == "rich"
     assert handle.canvas()._document_blocks is not None, "HTML must land as engine blocks, not a side surface"
     assert "<b>" not in handle.plain_text()
     assert "bold" in handle.plain_text()
@@ -167,7 +167,7 @@ def test_blocks_format_takes_parsed_blocks(qtbot):
     handle = _handle(
         qtbot, TextOptions(content=parse_help_blocks(MD), format="blocks")
     )
-    assert handle.mode() == "document"
+    assert handle.mode() == "rich"
     assert "first" in handle.plain_text()
     # Parsed blocks carry no page, so there is no source markdown to claim.
     assert handle.source_markdown() == ""
@@ -192,7 +192,7 @@ def test_a_document_surface_exchanges_document_formats(qtbot):
     assert "first" in handle.plain_text()
 
     TextFacade.set_content(handle, MD, fmt="markdown")
-    assert handle.mode() == "document"
+    assert handle.mode() == "rich"
     assert "first" in handle.plain_text()
 
 
@@ -237,7 +237,7 @@ def test_rich_plain_content_is_visible_text_not_markup(qtbot):
         TextOptions(content="one\n<two>", format="plain", size=TextSize(12, "px")),
         surface="rich",
     )
-    assert handle.mode() == "document"
+    assert handle.mode() == "rich"
     assert handle.canvas()._document_blocks is not None
     assert "one" in handle.text() and "<two>" in handle.text()
 

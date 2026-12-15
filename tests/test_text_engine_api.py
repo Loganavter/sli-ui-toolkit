@@ -64,12 +64,12 @@ class _FakeDesktopServices:
 
 @pytest.mark.parametrize(
     "kwargs",
-    [{"mode": "plain"}, {"mode": "document"}, {"mode": "code"}],
+    [{"mode": "plain"}, {"mode": "rich"}, {"mode": "code"}],
 )
 def test_right_click_emits_text_context_menu_requested(qapp, kwargs):
     """Falsification: the pre-change Text has no ``textContextMenuRequested``
     signal (AttributeError), and an engine-mode right-click never reaches it."""
-    widget = _show(Text("menu me" if kwargs["mode"] != "document" else _DOC, **kwargs))
+    widget = _show(Text("menu me" if kwargs["mode"] != "rich" else _DOC, **kwargs))
     received: list[QPoint] = []
     widget.textContextMenuRequested.connect(received.append)
     target = widget._engine if widget._engine is not None else widget
@@ -85,7 +85,7 @@ def test_external_link_opens_by_default_and_emits(qapp, monkeypatch):
     """Falsification: pre-change nothing opens http(s) links from the engine."""
     fake = _FakeDesktopServices()
     monkeypatch.setattr(text_module, "QDesktopServices", fake)
-    widget = _show(Text(_DOC, mode="document"))
+    widget = _show(Text(_DOC, mode="rich"))
     links: list[str] = []
     widget.linkActivated.connect(links.append)
     widget._engine.linkActivated.emit("https://example.com/a")
@@ -97,7 +97,7 @@ def test_external_link_opens_by_default_and_emits(qapp, monkeypatch):
 def test_open_external_links_false_emits_but_does_not_open(qapp, monkeypatch):
     fake = _FakeDesktopServices()
     monkeypatch.setattr(text_module, "QDesktopServices", fake)
-    widget = _show(Text(_DOC, mode="document", open_external_links=False))
+    widget = _show(Text(_DOC, mode="rich", open_external_links=False))
     links: list[str] = []
     widget.linkActivated.connect(links.append)
     widget._engine.linkActivated.emit("https://example.com/a")
@@ -108,11 +108,11 @@ def test_open_external_links_false_emits_but_does_not_open(qapp, monkeypatch):
 def test_open_external_links_setter_and_config(qapp, monkeypatch):
     fake = _FakeDesktopServices()
     monkeypatch.setattr(text_module, "QDesktopServices", fake)
-    widget = Text(_DOC, mode="document")
+    widget = Text(_DOC, mode="rich")
     widget.set_open_external_links(False)
     widget._engine.linkActivated.emit("https://a.test")
     assert fake.opened == []
-    config_widget = Text(config=TextConfig(text=_DOC, mode="document", open_external_links=False))
+    config_widget = Text(config=TextConfig(text=_DOC, mode="rich", open_external_links=False))
     config_widget._engine.linkActivated.emit("https://b.test")
     assert fake.opened == []
     assert TextConfig().open_external_links is True
@@ -127,7 +127,7 @@ _LONG = "# Top\n\n" + "\n\n".join(f"Paragraph {i} filler text." for i in range(2
 
 def test_scroll_to_text_returns_y_and_highlights_match(qapp):
     """Falsification: pre-change Text has no ``scroll_to_text``."""
-    widget = _show(Text(_LONG, mode="document", selectable=True), width=360, height=120)
+    widget = _show(Text(_LONG, mode="rich", selectable=True), width=360, height=120)
     y = widget.scroll_to_text("needle")
     assert isinstance(y, int) and not isinstance(y, bool)
     assert y > 0
@@ -138,7 +138,7 @@ def test_scroll_to_text_returns_y_and_highlights_match(qapp):
 
 
 def test_scroll_to_text_absent_or_empty_clears_selection(qapp):
-    widget = _show(Text(_LONG, mode="document", selectable=True), width=360, height=120)
+    widget = _show(Text(_LONG, mode="rich", selectable=True), width=360, height=120)
     widget.scroll_to_text("needle")
     assert widget.scroll_to_text("no such phrase xyz") is None
     assert widget.hasSelectedText() is False
@@ -148,7 +148,7 @@ def test_scroll_to_text_absent_or_empty_clears_selection(qapp):
 
 
 def test_scroll_to_text_requires_document_mode(qapp):
-    with pytest.raises(RuntimeError, match='mode="document"'):
+    with pytest.raises(RuntimeError, match='mode="rich"'):
         Text("plain").scroll_to_text("x")
 
 
@@ -157,7 +157,7 @@ def test_scroll_to_text_requires_document_mode(qapp):
 
 def test_set_blocks_replaces_document_content(qapp):
     """Falsification: pre-change Text has no ``set_blocks``."""
-    widget = _show(Text("", mode="document"))
+    widget = _show(Text("", mode="rich"))
     widget.set_blocks(parse_help_blocks("# Blocks\n\nfrom parsed blocks\n"))
     assert "from parsed blocks" in widget.text()
     widget.set_blocks(())
@@ -165,7 +165,7 @@ def test_set_blocks_replaces_document_content(qapp):
 
 
 def test_set_blocks_matches_set_markdown_pixels(qapp):
-    widget = _show(Text("", mode="document"))
+    widget = _show(Text("", mode="rich"))
     widget.set_blocks(parse_help_blocks(_DOC))
     reference = _show(TextCanvas(""))
     reference.set_document(_DOC)
@@ -187,7 +187,7 @@ def test_resolve_asset_ctor_kwarg_is_used_for_images(qapp):
         calls.append(path)
         return None
 
-    _show(Text(_IMG_DOC, mode="document", resolve_asset=resolver))
+    _show(Text(_IMG_DOC, mode="rich", resolve_asset=resolver))
     assert "figure.png" in calls
 
 
@@ -195,7 +195,7 @@ def test_resolve_asset_setter_relayouts_with_new_resolver(qapp):
     """Falsification: pre-change Text has no ``set_resolve_asset`` setter."""
     first: list[str] = []
     second: list[str] = []
-    widget = _show(Text(_IMG_DOC, mode="document", resolve_asset=lambda p: first.append(p)))
+    widget = _show(Text(_IMG_DOC, mode="rich", resolve_asset=lambda p: first.append(p)))
     first.clear()
     widget.set_resolve_asset(lambda p: second.append(p))
     QApplication.processEvents()
@@ -243,7 +243,7 @@ def test_code_mode_drag_emits_selection_changed(qapp):
 
 
 def test_document_select_all_and_scroll_emit_selection_changed(qapp):
-    widget = _show(Text(_DOC, mode="document", selectable=True))
+    widget = _show(Text(_DOC, mode="rich", selectable=True))
     emitted: list[bool] = []
     widget.selectionChanged.connect(lambda: emitted.append(True))
     widget.select_all_text()
@@ -303,8 +303,8 @@ def test_code_explicit_color_is_painted(qapp):
 def test_document_pixel_size_changes_body_layout(qapp):
     """Falsification: pre-change document mode ignores pixel_size, so the
     layout height is identical to the default."""
-    default = _show(Text(_DOC, mode="document"), width=360, height=200)
-    large = _show(Text(_DOC, mode="document", pixel_size=24), width=360, height=200)
+    default = _show(Text(_DOC, mode="rich"), width=360, height=200)
+    large = _show(Text(_DOC, mode="rich", pixel_size=24), width=360, height=200)
     assert large._engine.minimumHeight() > default._engine.minimumHeight()
 
 
@@ -318,7 +318,7 @@ def test_document_family_override_reaches_layout(qapp):
     keep: list[Text] = []
 
     def height_for(**kwargs) -> int:
-        widget = _show(Text(doc, mode="document", **kwargs), width=360, height=200)
+        widget = _show(Text(doc, mode="rich", **kwargs), width=360, height=200)
         keep.append(widget)
         return widget._engine.minimumHeight()
 
@@ -333,19 +333,19 @@ def test_document_family_override_reaches_layout(qapp):
 # -- content-height re-layout inside a real QScrollArea -----------------------
 
 
-@pytest.mark.parametrize("mode", ["document", "code"])
+@pytest.mark.parametrize("mode", ["rich", "code"])
 def test_content_growth_relayouts_host_in_scroll_area(qapp, mode):
     """Falsification: pre-change the engine's new minimum height never reaches
     the host Text, so the host keeps the viewport height, the engine is clipped
     and the scroll range stays 0."""
     scroll = QScrollArea()
     scroll.setWidgetResizable(True)
-    widget = Text("" if mode == "document" else "short", mode=mode)
+    widget = Text("" if mode == "rich" else "short", mode=mode)
     scroll.setWidget(widget)
     scroll.resize(300, 150)
     scroll.show()
     QApplication.processEvents()
-    if mode == "document":
+    if mode == "rich":
         widget.set_markdown("\n\n".join(f"Paragraph {i} with words." for i in range(60)))
     else:
         widget.setText("\n".join(f"line {i}" for i in range(200)))

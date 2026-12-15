@@ -72,8 +72,8 @@ widgets with `setStyleSheet`.
 ## Typography
 
 Text is painted by the unified `Text` component (`ui/widgets/text/text.py`) — one
-class with three fixed modes: `mode="plain"` (static text), `"document"`
-(markdown) and `"code"` (editable buffer); see
+class with three fixed modes: `mode="plain"` (static text), `"rich"`
+(read-only markdown/HTML document) and `"code"` (editable buffer); see
 [TEXT_UNIFICATION.md](TEXT_UNIFICATION.md) and
 [../user/LABELS_API.md](../user/LABELS_API.md) — plus the process-wide **`UiFont`** resolver
 (`sli_ui_toolkit.managers.ui_font` / `UiFont`). Prefer direct typography

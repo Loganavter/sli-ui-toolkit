@@ -53,7 +53,7 @@ def test_plain_text_ctrl_c_clears_the_selection(qapp, qtbot):
 
 
 def test_document_copy_clears_the_selection(qapp, qtbot):
-    widget = Text("", mode="document")
+    widget = Text("", mode="rich")
     qtbot.addWidget(widget)
     widget.set_markdown(MD)
     canvas = widget.canvas()
@@ -71,7 +71,7 @@ def test_document_copy_clears_the_selection(qapp, qtbot):
 
 
 def test_document_ctrl_c_clears_the_selection(qapp, qtbot):
-    widget = Text("", mode="document")
+    widget = Text("", mode="rich")
     qtbot.addWidget(widget)
     widget.set_markdown(MD)
     canvas = widget.canvas()
@@ -85,7 +85,7 @@ def test_document_ctrl_c_clears_the_selection(qapp, qtbot):
 
 
 def test_document_copy_markdown_clears_the_selection(qapp, qtbot):
-    widget = Text("", mode="document")
+    widget = Text("", mode="rich")
     qtbot.addWidget(widget)
     widget.set_markdown(MD)
     canvas = widget.canvas()
