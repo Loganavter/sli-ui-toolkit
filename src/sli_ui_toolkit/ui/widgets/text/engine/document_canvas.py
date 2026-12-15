@@ -42,6 +42,7 @@ from sli_ui_toolkit.ui.widgets.text.engine.layout.hit_test import (
     hit_test_link,
     hit_test_pixmap,
     hit_test_text_offset,
+    nearest_text_offset,
 )
 from sli_ui_toolkit.ui.widgets.text.engine.layout.paint import paint_layout
 from sli_ui_toolkit.ui.widgets.text.engine.layout.types import (
@@ -282,7 +283,7 @@ class HelpDocumentBodyCore(QWidget):
                 event.accept()
                 return
             sel.dragged = True
-        offset = hit_test_text_offset(self._layout, pos)
+        offset = nearest_text_offset(self._layout, pos)
         if offset is not None and sel.anchor is not None:
             sel.extend(offset)
             self.update()

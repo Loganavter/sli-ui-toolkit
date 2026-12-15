@@ -59,6 +59,67 @@ def hit_test_text_offset(
     return None
 
 
+def nearest_text_offset(layout: LayoutResult, pos: QPointF) -> int | None:
+    """Text offset for a drag extension, clamped to the nearest glyph line.
+
+    The strict hit-test above answers whether a glyph stands under the pointer
+    (hover cursor, click placement). A drag gesture has a different job: once
+    the press is anchored on text, crossing the spacing between two blocks or
+    running past the end of a short line must keep extending to the nearest
+    line boundary instead of freezing the selection mid-gesture. That is what
+    lets a selection span separate heading blocks.
+    """
+    if not layout.text_fragments:
+        return None
+    strict = hit_test_text_offset(layout, pos)
+    if strict is not None:
+        return strict
+
+    # Pick the fragment nearest to the pointer. A fragment whose vertical band
+    # contains the pointer wins (past-the-end drags on that line); otherwise
+    # the vertical gap is split between the blocks above and below it.
+    best_fragment = None
+    best_distance: tuple[float, float] | None = None
+    for frag in layout.text_fragments:
+        top, bottom = frag.rect.top(), frag.rect.bottom()
+        if top <= pos.y() <= bottom:
+            dy = 0.0
+        else:
+            dy = min(abs(pos.y() - top), abs(pos.y() - bottom))
+        if frag.rect.left() <= pos.x() <= frag.rect.right():
+            dx = 0.0
+        else:
+            dx = min(abs(pos.x() - frag.rect.left()), abs(pos.x() - frag.rect.right()))
+        distance = (dy, dx)
+        if best_distance is None or distance < best_distance:
+            best_distance = distance
+            best_fragment = frag
+    assert best_fragment is not None
+
+    # Between blocks the nearest fragment is on one side of the pointer: snap
+    # to that block's edge, never to a character at the pointer's x (which
+    # could collapse the selection back to its anchor).
+    if pos.y() < best_fragment.rect.top():
+        return best_fragment.global_start
+    if pos.y() > best_fragment.rect.bottom():
+        return best_fragment.global_end
+
+    local = pos - best_fragment.rect.topLeft()
+    line = line_for_y(best_fragment.layout, local.y())
+    if line is None or not line.isValid():
+        return best_fragment.global_start
+    try:
+        end_x = float(line.naturalTextWidth())
+    except Exception:
+        end_x = float(best_fragment.rect.width())
+    local_x = max(0.0, min(float(local.x()), max(0.0, end_x)))
+    rel = line.xToCursor(local_x)
+    if isinstance(rel, tuple):
+        rel = rel[0]
+    offset = fragment_layout_to_index(best_fragment, max(0, int(rel)))
+    return max(best_fragment.global_start, min(offset, best_fragment.global_end))
+
+
 def hit_test_link(layout: LayoutResult, pos: QPointF) -> str | None:
     for frag in layout.text_fragments:
         if not frag.rect.contains(pos):

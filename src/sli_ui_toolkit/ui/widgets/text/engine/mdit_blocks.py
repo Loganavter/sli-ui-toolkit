@@ -21,6 +21,7 @@ tags are transparent (text between them keeps its own spans).
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 
 from .html_blocks import _Inline, parse_html_blocks
 from .markdown import (
@@ -36,6 +37,7 @@ from .markdown import (
     ListBlock,
     ParagraphBlock,
     TableBlock,
+    spans_to_plain,
 )
 
 __all__ = ["parse_markdown_blocks"]
@@ -294,8 +296,22 @@ def _inline_spans(children) -> tuple[InlineSpan, ...]:
     return tuple(collector.spans)
 
 
-def _plain_of_inline(children) -> str:
-    return "".join(span.text for span in _inline_spans(children))
+def _truncate_spans(
+    spans: tuple[InlineSpan, ...], limit: int
+) -> tuple[InlineSpan, ...]:
+    """First *limit* plain characters of a span run, spans preserved."""
+    out: list[InlineSpan] = []
+    remaining = max(0, limit)
+    for span in spans:
+        if remaining <= 0:
+            break
+        if len(span.text) <= remaining:
+            out.append(span)
+            remaining -= len(span.text)
+        else:
+            out.append(replace(span, text=span.text[:remaining]))
+            remaining = 0
+    return tuple(out)
 
 
 # -- block conversion ---------------------------------------------------------
@@ -343,14 +359,18 @@ def _convert_blocks(cursor: _Cursor, stop: tuple[str, ...] = ()) -> tuple[HelpBl
             cursor.next()
             inline = cursor.next()
             cursor.next()  # heading_close
-            text = _plain_of_inline(inline.children if inline else ()).strip()
+            spans = _trimmed(_inline_spans(inline.children if inline else ()))
+            text = spans_to_plain(spans)
             anchor = None
             match = _ANCHOR_TAIL_RE.search(text)
             if match:
                 anchor = match.group(1)
-                text = text[:match.start()].rstrip()
+                spans = _trimmed(_truncate_spans(spans, match.start()))
+                text = spans_to_plain(spans)
             if text:
-                blocks.append(HeadingBlock(level=level, text=text, anchor=anchor))
+                blocks.append(
+                    HeadingBlock(level=level, text=text, anchor=anchor, spans=spans)
+                )
         elif t == "fence" or t == "code_block":
             cursor.next()
             language = (tok.info or "").strip()
@@ -397,35 +417,53 @@ def _image_src(inline) -> str | None:
 
 
 def _convert_list(cursor: _Cursor) -> tuple[HelpBlock, ...]:
-    """One list (flattening nested lists into it, as the old parser did)."""
     opener = cursor.next()
     ordered = opener.type == "ordered_list_open"
     items: list[tuple[InlineSpan, ...]] = []
+    nested: list[tuple[HelpBlock, ...]] = []
     while (tok := cursor.peek()) is not None and tok.type not in (
             "bullet_list_close", "ordered_list_close"):
         if tok.type == "list_item_open":
-            cursor.next()
-            item_spans, nested = _convert_list_item(cursor)
-            items.extend(nested)
-            if item_spans:
+            item_token = cursor.next()
+            item_spans, nested_blocks = _convert_list_item(cursor)
+            meta = item_token.meta if isinstance(item_token.meta, dict) else {}
+            checked = meta.get("checked")
+            if checked is not None:
+                marker = "☑ " if checked else "☐ "
+                if item_spans:
+                    item_spans = (InlineSpan(InlineKind.TEXT, marker),) + item_spans
+                else:
+                    item_spans = (InlineSpan(InlineKind.TEXT, marker.rstrip()),)
+            if item_spans or nested_blocks:
                 items.append(item_spans)
-            # list_item_close consumed inside
+                nested.append(nested_blocks)
         elif tok.type in ("bullet_list_open", "ordered_list_open"):
-            nested_block = _convert_list(cursor)[0]
-            assert isinstance(nested_block, ListBlock)
-            items.extend(nested_block.items)  # flatten nested
+            parsed = _convert_list(cursor)
+            if parsed:
+                if nested:
+                    nested[-1] = nested[-1] + parsed
+                else:
+                    items.append((InlineSpan(InlineKind.TEXT, ""),))
+                    nested.append(parsed)
         else:
             cursor.next()
     cursor.next()     # the list close
     if not items:
         return ()
-    return (ListBlock(ordered=ordered, items=tuple(items)),)
+    has_nested = any(blocks for blocks in nested)
+    return (ListBlock(
+        ordered=ordered,
+        items=tuple(items),
+        nested=tuple(nested) if has_nested else (),
+    ),)
 
 
-def _convert_list_item(cursor: _Cursor) -> tuple[tuple[InlineSpan, ...], list[tuple[InlineSpan, ...]]]:
-    """One item: (own spans joined over its paragraphs, nested list items)."""
+def _convert_list_item(
+    cursor: _Cursor,
+) -> tuple[tuple[InlineSpan, ...], tuple[HelpBlock, ...]]:
+    """One item: its own paragraphs joined into spans, plus nested blocks."""
     spans: list[InlineSpan] = []
-    nested: list[tuple[InlineSpan, ...]] = []
+    nested_blocks: list[HelpBlock] = []
     while (tok := cursor.peek()) is not None and tok.type != "list_item_close":
         if tok.type == "paragraph_open":
             cursor.next()
@@ -444,13 +482,14 @@ def _convert_list_item(cursor: _Cursor) -> tuple[tuple[InlineSpan, ...], list[tu
                     spans.append(InlineSpan(InlineKind.TEXT, "\n\n"))
                 spans.extend(part)
         elif tok.type in ("bullet_list_open", "ordered_list_open"):
-            nested_block = _convert_list(cursor)[0]
-            assert isinstance(nested_block, ListBlock)
-            nested.extend(nested_block.items)
+            nested_blocks.extend(_convert_list(cursor))
         else:
-            cursor.next()
+            nested_blocks.extend(
+                _convert_blocks(cursor, stop=("list_item_close",))
+            )
+            break
     cursor.next()     # list_item_close
-    return tuple(spans), nested
+    return tuple(spans), tuple(nested_blocks)
 
 
 def _convert_table(cursor: _Cursor) -> TableBlock:

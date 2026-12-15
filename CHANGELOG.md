@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Fixed:** document drag selection clamps off-glyph pointers to the nearest block boundary, so selecting
+  across separate markdown blocks (for example adjacent `#`/`##` headings in `RichTextView`) no longer freezes
+  or collapses at block gaps or past short lines; the markdown-it adapter also preserves inline heading spans,
+  nested list order/nesting and task-list checkbox state (2026-12-15).
+
 - **Fixed:** regression audit of the widget-count reduction restored lost behaviour without changing the
   public surface (2026-12-15): `DeckTile.set_panel` hides an already-shown closed panel and attaches it
   before the opening stage is measured; `ControlRow` and plain-composite `SimpleOptionsFlyout` rows keep

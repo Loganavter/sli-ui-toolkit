@@ -38,6 +38,7 @@ from sli_ui_toolkit.ui.widgets.text.engine.layout.hit_test import (
     hit_test_link,
     hit_test_pixmap,
     hit_test_text_offset,
+    nearest_text_offset,
 )
 from .canvas_paint import _CanvasPaintApi
 from .editing import Position, _CanvasEditingApi
@@ -543,6 +544,13 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
             self._document_layout, self._doc_layout_pos(event.position().toPoint())
         )
 
+    def _doc_drag_offset_at(self, event) -> int | None:
+        if self._document_layout is None:
+            return None
+        return nearest_text_offset(
+            self._document_layout, self._doc_layout_pos(event.position().toPoint())
+        )
+
     def _document_mouse_press(self, event) -> None:
         """Press/double-click in document mode: one handler for both, the
         unified chain counter resolves double = word, triple = segment."""
@@ -576,7 +584,7 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
                 if not sel.should_drag(event.position().toPoint()):
                     return
                 sel.dragged = True
-            offset = self._doc_offset_at(event)
+            offset = self._doc_drag_offset_at(event)
             if offset is not None:
                 sel.extend(offset)
                 self.update()
