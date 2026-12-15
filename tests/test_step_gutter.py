@@ -32,7 +32,8 @@ from sli_ui_toolkit import FLUENT_DARK, FLUENT_LIGHT
 from sli_ui_toolkit.ui.managers.nav_rows import accepts_keyboard_focus
 from sli_ui_toolkit.ui.managers.navigation_sections import AutoNavigationSection
 from sli_ui_toolkit.ui.managers.theme_manager import ThemeManager
-from sli_ui_toolkit.widgets import SpinBox, Stepper
+from sli_ui_toolkit.ui.widgets.atomic._step_buttons import StepButton
+from sli_ui_toolkit.widgets import DoubleSpinBox, SpinBox, Stepper, TimeLineEdit
 
 FIELD_W = 220
 FIELD_H = 29
@@ -186,7 +187,12 @@ def test_a_step_press_lights_the_field_like_focus_does(qapp, light_theme):
 
     watch = _FocusWatch()
     field.installEventFilter(watch)
-    QTest.mouseClick(field._up_button, Qt.MouseButton.LeftButton)
+    QTest.mouseClick(
+        field,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        field._up_button_rect().center(),
+    )
     QApplication.processEvents()
     field.removeEventFilter(watch)
 
@@ -218,7 +224,12 @@ def test_a_step_press_lights_the_field_like_focus_does(qapp, light_theme):
     assert _pixels_of_colour(field.grab().toImage(), lit) == [], "the light survived the pointer leaving"
 
     # ... and so does disabling the field.
-    QTest.mouseClick(field._down_button, Qt.MouseButton.LeftButton)
+    QTest.mouseClick(
+        field,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        field._down_button_rect().center(),
+    )
     QApplication.processEvents()
     assert field.stepFieldLit() is True
     field.setEnabled(False)
@@ -234,15 +245,11 @@ def test_a_step_press_lights_the_field_like_focus_does(qapp, light_theme):
 def test_the_arrows_are_not_separate_focus_stops(qapp):
     """Neither arrow carries ``TabFocus``, so no row scanner can land on it."""
     field = _field(SpinBox)
-    field.show()  # hidden children report ``isHidden()``, which the filter reads
 
-    for button in (field._up_button, field._down_button):
-        assert button.focusPolicy() == Qt.FocusPolicy.NoFocus
-        assert accepts_keyboard_focus(button) is False
-
-    # The ONLY keyboard stop inside the control is the field itself.
+    # The arrows are painted ink: there is no child widget to be a focus stop.
+    assert field.findChildren(StepButton) == []
     stops = [child for child in field.findChildren(QWidget) if accepts_keyboard_focus(child)]
-    assert stops == [], f"the built-in step arrows are still keyboard stops: {stops}"
+    assert stops == [], f"a step arrow is still a keyboard stop: {stops}"
 
     # ... and the control states that row answer itself.
     assert field.nav_rows() == [[field]]
@@ -282,7 +289,7 @@ def test_right_from_the_field_reaches_the_gutter_as_one_stop(qapp):
     QApplication.processEvents()
     focus = QApplication.focusWidget()
     assert focus is field, "Right left the single stop for a gutter that is not a stop of its own"
-    assert focus is not field._up_button and focus is not field._down_button
+    assert field.findChildren(StepButton) == []
     container.close()
     field.close()
 
@@ -307,8 +314,7 @@ def test_up_and_down_from_the_field_leave_the_whole_control(qapp):
     QApplication.processEvents()
     assert QApplication.focusWidget() is above, "Up did not leave the spin control"
 
-    for arrow in (field._up_button, field._down_button):
-        assert arrow is not QApplication.focusWidget()
+    assert field.findChildren(StepButton) == []
     container.close()
     field.close()
 
@@ -329,8 +335,7 @@ def test_the_deck_style_leaf_scan_sees_one_control(qapp):
         if accepts_keyboard_focus(child) and child.isVisible()
     ]
     assert field in leaves
-    assert field._up_button not in leaves
-    assert field._down_button not in leaves
+    assert field.findChildren(StepButton) == []
     assert leaves.count(field) == 1
     container.close()
     field.close()
@@ -352,3 +357,11 @@ def test_the_stepper_keeps_its_keyboard_and_arrow_extras(qapp):
     assert stepper._up_button_rect().left() == FIELD_W - 44 or stepper._step_gutter_width() == 44
     assert stepper._down_button_rect().left() > stepper._up_button_rect().left()
     stepper.close()
+
+
+@pytest.mark.parametrize("cls", [SpinBox, DoubleSpinBox, TimeLineEdit, Stepper])
+def test_default_host_builds_no_stepbutton_children(qapp, cls):
+    """Every default gutter is painted ink — no host instantiates a StepButton."""
+    field = cls()
+    assert field.findChildren(StepButton) == []
+    field.close()
