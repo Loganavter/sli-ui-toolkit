@@ -262,6 +262,52 @@ def test_painted_flat_tab_is_a_rounded_chip_with_theme_outline(qapp):
 
 
 @pytest.mark.parametrize("theme", _THEMES)
+def test_painted_folder_tab_matches_the_child_button_states(qapp, theme):
+    """The painted path keeps the folder tab's selected outline and checked-hover plate."""
+    from PySide6.QtCore import QPoint
+    from PySide6.QtGui import QImage
+
+    from sli_ui_toolkit.widgets import TopTabBar
+
+    tm = _palette(qapp, theme)
+    bar = TopTabBar(painted_tabs=True)
+    bar.set_items(["General", "Encoder Options"])
+    bar.setCurrentIndex(0)
+    bar.resize(bar.sizeHint())
+    bar.show()
+    for _ in range(4):
+        qapp.processEvents()
+    bar._hover_index = -1
+    bar.update()
+    qapp.processEvents()
+    image = QImage(bar.size(), QImage.Format.Format_ARGB32)
+    image.fill(0)
+    bar.render(image)
+    selected = bar.tabRect(0)
+    resting = bar.tabRect(1)
+    separator = QColor(tm.get_color("separator.color")).name()
+    assert image.pixelColor(QPoint(selected.center().x(), selected.top())).name() == separator, (
+        "a selected folder tab must carry the folder outline, like the child-button path"
+    )
+    assert image.pixelColor(QPoint(resting.center().x(), resting.top())).name() != separator, (
+        "an unselected folder tab must stay outline-free"
+    )
+    plate = image.pixelColor(QPoint(selected.left() + 8, selected.top() + 4)).name()
+    assert plate == QColor(tm.get_color("surface.background")).name()
+    bar._set_hover_index(0)
+    bar.update()
+    qapp.processEvents()
+    hover = QImage(bar.size(), QImage.Format.Format_ARGB32)
+    hover.fill(0)
+    bar.render(hover)
+    checked_hover = QColor(tm.get_color("button.toggle.background.checked.hover")).name()
+    assert hover.pixelColor(QPoint(selected.left() + 8, selected.top() + 4)).name() == checked_hover, (
+        "a hovered selected folder tab must use the checked-hover token"
+    )
+    bar.deleteLater()
+
+
+@pytest.mark.parametrize("theme", _THEMES)
 def test_inactive_hovered_tab_keeps_unchecked_hover(qapp, theme):
     tm = _palette(qapp, theme)
     variant = get_variant("top_tab")

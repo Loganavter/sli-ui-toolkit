@@ -1,5 +1,6 @@
 """TopTabBar — horizontal content-section tab strip."""
 
+# token-family: button — the bar paints the button variant's tab states; the dialog/list_item borrows are baselined.
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -13,7 +14,7 @@ from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.widgets.atomic.minimalist_scrollbar import MinimalistScrollBar
 from sli_ui_toolkit.ui.managers.ui_font import paint_font
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_FONT, AXIS_SCALE, connect_ui_metrics
-from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
+from sli_ui_toolkit.ui.managers.ui_scale import UiScale, scaled_px
 from sli_ui_toolkit.ui.widgets.buttons import DrawContext, Layer
 from sli_ui_toolkit.ui.widgets.buttons.button import Button
 from sli_ui_toolkit.ui.widgets.buttons.layers.background import rounded_rect_path
@@ -265,6 +266,10 @@ class TopTabBar(QWidget):
         #: focus follows the same index the adaptive tab strip uses: arrows
         #: move it WITHOUT activating, only the activation keys select.
         self._focused_index: int = -1
+        #: Keyboard-only ring modality (matches Button's FocusLayer): a mouse click focuses the bar without a ring.
+        self._keyboard_focus: bool = False
+        #: Close glyph under the pointer, so the painted path can show the child Button's hover wash.
+        self._hover_close_index: int = -1
         #: tab index under the cursor (the bar owns hover, adaptive-style:
         #: the close slots derive their background from it)
         self._hover_index: int = -1
@@ -443,6 +448,7 @@ class TopTabBar(QWidget):
         self._current_index = -1
         self._focused_index = -1
         self._hover_index = -1
+        self._hover_close_index = -1
         self._pressed_index = -1
         if self._painted_tabs:
             self._reflow_painted_tabs()
@@ -549,6 +555,9 @@ class TopTabBar(QWidget):
         ``_on_tab_clicked`` — one activation path, not two.
         """
         key = event.key()
+        if key in (Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Home, Qt.Key.Key_End):
+            self._keyboard_focus = True
+            self.update()
         if key == Qt.Key.Key_Left:
             self._move_focus(-1)
         elif key == Qt.Key.Key_Right:
@@ -612,9 +621,19 @@ class TopTabBar(QWidget):
         local = self.mapFromGlobal(global_pos)
         index = self._tab_at(local) if self.rect().contains(local) else -1
         self._set_hover_index(index)
+        close_index = index if index >= 0 and self._close_hit(index, local) else -1
+        if close_index != self._hover_close_index:
+            self._hover_close_index = close_index
+            self.update()
 
     def mouseMoveEvent(self, event) -> None:  # noqa: N802
-        self._set_hover_index(self._tab_at(event.position().toPoint()))
+        pos = event.position().toPoint()
+        index = self._tab_at(pos)
+        self._set_hover_index(index)
+        close_index = index if index >= 0 and self._close_hit(index, pos) else -1
+        if close_index != self._hover_close_index:
+            self._hover_close_index = close_index
+            self.update()
         super().mouseMoveEvent(event)
 
     def close_slot_background_color_for(self, tab_button) -> QColor | None:
@@ -679,6 +698,8 @@ class TopTabBar(QWidget):
         self._hovering = False
         if self._painted_tabs:
             self._set_hover_index(-1)
+            self._hover_close_index = -1
+            self.update()
         self._sync_h_scroll()
         super().leaveEvent(event)
 
@@ -840,7 +861,7 @@ class TopTabBar(QWidget):
             return QRect()
         size = self._scaled_close_size()
         return QRect(
-            rect.right() - TAB_CLOSE_MARGIN - size,
+            rect.left() + rect.width() - TAB_CLOSE_MARGIN - size,
             rect.top() + (rect.height() - size) // 2,
             size,
             size,
@@ -853,8 +874,14 @@ class TopTabBar(QWidget):
         return not slot.isEmpty() and slot.contains(pos)
 
     @staticmethod
-    def _painted_tab_path(rect: QRect, radius: int) -> QPainterPath:
-        """Folder-tab outline: rounded top corners, square bottom (the join edge)."""
+    def _painted_tab_path(
+        rect: QRect | QRectF, radius: int, *, closed: bool = True
+    ) -> QPainterPath:
+        """Folder-tab outline: rounded top corners, square bottom (the join edge).
+
+        Fill paths close the bottom edge so the plate is a solid tab; an outline
+        stays open there (the tab joins the pane, so it has no bottom stroke).
+        """
         path = QPainterPath()
         r = max(0.0, float(radius))
         box = QRectF(rect)
@@ -864,7 +891,8 @@ class TopTabBar(QWidget):
         path.lineTo(box.right() - r, box.top())
         path.arcTo(QRectF(box.right() - 2 * r, box.top(), 2 * r, 2 * r), 90.0, -90.0)
         path.lineTo(box.right(), box.bottom())
-        path.closeSubpath()
+        if closed:
+            path.closeSubpath()
         return path
 
     def _paint_painted_tab(
@@ -873,21 +901,37 @@ class TopTabBar(QWidget):
         selected = index == self._current_index
         hovered = index == self._hover_index
         pressed = index == self._pressed_index
+        active = hovered or pressed
         radius = scaled_px(self._style.tab_radius(self._corner_radius))
         path = None if self._style.flat else self._painted_tab_path(rect, radius)
 
-        # Plates come from the bar's existing state-colour helper so the
-        # painted path stays on the same selected/hover tokens as the
-        # child-button path without re-declaring cross-family token literals.
+        # Plates come from the same state tokens as the child-button path:
+        # a flat host states its selected token; a folder tab keeps the
+        # checked plate (checked-hover while the pointer is over it) and an
+        # inactive tab only lights its hover token while hovered/pressed.
         if selected and self._style.flat:
             plate = tm.try_get_color(self._style.selected_token)
+        elif selected:
+            token = (
+                "button.toggle.background.checked.hover"
+                if hovered
+                else "surface.background"
+            )
+            plate = tm.try_get_color(token)
+            if plate is None:
+                plate = tm.try_get_color("surface.background")
         elif not selected and self._style.resting_token is not None:
             token = self._style.resting_token
-            if hovered and self._style.hover_token is not None:
+            if active and self._style.hover_token is not None:
                 token = self._style.hover_token
             plate = tm.try_get_color(token)
+        elif active:
+            if hovered:
+                plate = self.close_slot_background_color_for(self._tabs[index].button)
+            else:
+                plate = tm.try_get_color("button.toggle.background.hover")
         else:
-            plate = self.close_slot_background_color_for(self._tabs[index].button)
+            plate = None
         if plate is not None and plate.isValid():
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(plate))
@@ -913,17 +957,31 @@ class TopTabBar(QWidget):
                             QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5), radii
                         )
                     else:
-                        outline_path = self._painted_tab_path(rect, radius)
+                        outline_path = self._painted_tab_path(
+                            QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5),
+                            radius,
+                            closed=False,
+                        )
                     painter.drawPath(outline_path)
                     outline_drawn = True
 
-        if not outline_drawn and not self._style.flat and not selected:
+        if (
+            not outline_drawn
+            and not self._style.flat
+            and selected
+            and not self._show_indicator
+        ):
             border = tm.try_get_color("separator.color")
             if border is not None and border.isValid():
-                assert path is not None
                 painter.setPen(QPen(QColor(border), 1.0))
                 painter.setBrush(Qt.BrushStyle.NoBrush)
-                painter.drawPath(path)
+                painter.drawPath(
+                    self._painted_tab_path(
+                        QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5),
+                        radius,
+                        closed=False,
+                    )
+                )
 
         indicator = scaled_px(INDICATOR_H)
         if selected and self._show_indicator and not self._style.flat:
@@ -982,31 +1040,48 @@ class TopTabBar(QWidget):
                     bg = self.close_slot_background_color_for(self._tabs[index].button)
                     if bg is not None and bg.isValid():
                         fill = QColor(bg)
-                        if pressed and self._pressed_close:
+                        if (
+                            self._hover_close_index == index
+                            or (pressed and self._pressed_close)
+                        ):
                             fill = fill.darker(115)
                         painter.setPen(Qt.PenStyle.NoPen)
                         painter.setBrush(fill)
                         painter.drawRoundedRect(slot, 5, 5)
                         painter.setBrush(Qt.BrushStyle.NoBrush)
-                painter.setPen(QPen(QColor(text_color), 1.5))
+                close_ink = tm.try_get_color("dialog.text")
+                if close_ink is None or not close_ink.isValid():
+                    close_ink = text_color
+                painter.setPen(QPen(QColor(close_ink), 1.5))
                 inset = slot.width() * 0.3
+                box = QRectF(slot)
                 painter.drawLine(
-                    QPointF(slot.left() + inset, slot.top() + inset),
-                    QPointF(slot.right() - inset, slot.bottom() - inset),
+                    QPointF(box.left() + inset, box.top() + inset),
+                    QPointF(box.right() - inset, box.bottom() - inset),
                 )
                 painter.drawLine(
-                    QPointF(slot.left() + inset, slot.bottom() - inset),
-                    QPointF(slot.right() - inset, slot.top() + inset),
+                    QPointF(box.left() + inset, box.bottom() - inset),
+                    QPointF(box.right() - inset, box.top() + inset),
                 )
 
-        if self.hasFocus() and index == self._focused_index:
-            ring = QRectF(rect).adjusted(2, 2, -2, -2)
-            ring_path = QPainterPath()
-            ring_path.addRoundedRect(ring, float(radius), float(radius))
-            ring_color = tm.try_get_color("focus.ring") or tm.try_get_color("accent")
-            painter.setPen(QPen(QColor(ring_color), 2.0))
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawPath(ring_path)
+        if self._keyboard_focus and self.hasFocus() and index == self._focused_index:
+            factor = UiScale.get_instance().factor()
+            thickness = max(1.0, 2.0 * factor)
+            inset = thickness * 0.5
+            ring = QRectF(rect).adjusted(inset, inset, -inset, -inset)
+            if ring.width() > 0 and ring.height() > 0:
+                ring_radius = max(0.0, float(radius) - inset)
+                ring_path = QPainterPath()
+                ring_path.addRoundedRect(ring, ring_radius, ring_radius)
+                ring_color = tm.try_get_color("focus.ring")
+                if ring_color is None or not ring_color.isValid():
+                    ring_color = tm.try_get_color("accent")
+                if ring_color is not None and ring_color.isValid():
+                    colour = QColor(ring_color)
+                    colour.setAlpha(220)
+                    painter.setPen(QPen(colour, thickness))
+                    painter.setBrush(Qt.BrushStyle.NoBrush)
+                    painter.drawPath(ring_path)
 
     def paintEvent(self, event) -> None:  # noqa: N802 - Qt API
         if not self._painted_tabs:
@@ -1022,6 +1097,25 @@ class TopTabBar(QWidget):
                 self._paint_painted_tab(painter, index, rect, tm)
         painter.end()
 
+    def focusInEvent(self, event) -> None:  # noqa: N802 - Qt API
+        reason = event.reason()
+        try:
+            from sli_ui_toolkit.ui.managers.navigation_manager import resolve_keyboard_focus
+            self._keyboard_focus = bool(resolve_keyboard_focus(reason))
+        except Exception:
+            self._keyboard_focus = reason not in (
+                Qt.FocusReason.MouseFocusReason,
+                Qt.FocusReason.MenuBarFocusReason,
+                Qt.FocusReason.PopupFocusReason,
+            )
+        self.update()
+        super().focusInEvent(event)
+
+    def focusOutEvent(self, event) -> None:  # noqa: N802 - Qt API
+        self._keyboard_focus = False
+        self.update()
+        super().focusOutEvent(event)
+
     def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt API
         if not self._painted_tabs:
             super().mousePressEvent(event)
@@ -1031,7 +1125,8 @@ class TopTabBar(QWidget):
         self._pressed_index = index
         self._pressed_close = index >= 0 and self._close_hit(index, pos)
         if index >= 0:
-            self.setFocus(Qt.FocusReason.OtherFocusReason)
+            self.setFocus(Qt.FocusReason.MouseFocusReason)
+            self._keyboard_focus = False
             self._set_focused_index(index)
             self.update()
         event.accept()
