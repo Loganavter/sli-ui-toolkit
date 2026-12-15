@@ -655,6 +655,9 @@ class OverlayScrollArea(QScrollArea):
         self.setWidgetResizable(False if widget_resizable is False else True)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        # The overlay bars stay EAGER: they are public attributes and the wheel-over-bar routing
+        # (7b1b97c/1ab4f92) installs an event filter on both at construction. A lazy property would be
+        # materialised by `eventFilter`'s `watched in (...)` check on the first viewport event anyway.
         self.custom_v_scrollbar = MinimalistScrollBar(Qt.Orientation.Vertical, self)
         self.custom_h_scrollbar = MinimalistScrollBar(Qt.Orientation.Horizontal, self)
         # Names the control channel can address: the bars are auto-hiding children with no other handle, and
@@ -662,10 +665,11 @@ class OverlayScrollArea(QScrollArea):
         self.custom_v_scrollbar.setObjectName("overlayVScrollBar")
         self.custom_h_scrollbar.setObjectName("overlayHScrollBar")
         # Edge fades are opt-in: a host enables them (RVE does it for every area in one walk) and states the colour the
-        # content sits on, because the fade has to end in that colour, not in a guess.
+        # content sits on, because the fade has to end in that colour, not in a guess. The ramp itself is LAZY (W4):
+        # a fitting area carries no `_EdgeFade` child at all; one appears on the first real overflow.
         self._edge_fade_enabled = False
         self._edge_fade_colour: QColor | None = None
-        self._edge_fade = None
+        self._edge_fade: _EdgeFade | None = None
         self.verticalScrollBar().valueChanged.connect(self._sync_edge_fade)
         self.verticalScrollBar().rangeChanged.connect(self._sync_edge_fade)
         self._scrollbar_width = max(
@@ -806,19 +810,50 @@ class OverlayScrollArea(QScrollArea):
         return self._reserve_scrollbar_space
 
     def set_edge_fade_enabled(self, enabled: bool) -> None:
-        """Show a gradient at the edge that continues (a cheap overlay, see ``_EdgeFade``)."""
+        """Show a gradient at the edge that continues (a cheap overlay, see ``_EdgeFade``).
+
+        Enabling is LAZY (W4): no widget is built here. The ramp child appears
+        on the first range/value change that reports real hidden content (or
+        on a theme/scale restate of an already-overflowing area). A fitting
+        area therefore carries no extra mapped child at all.
+        """
         enabled = bool(enabled)
         if enabled == self._edge_fade_enabled:
             return
         self._edge_fade_enabled = enabled
         if not enabled:
-            if getattr(self, "_edge_fade", None) is not None:
-                self._edge_fade.hide()
-                self._edge_fade.deleteLater()
-            self._edge_fade = None
+            self._discard_edge_fade()
             return
-        self._edge_fade = _EdgeFade(self)
+        # No eager `_EdgeFade(self)` here — `_sync_edge_fade` builds it when
+        # (and only when) the viewport actually clips content.
         self._sync_edge_fade(force=True)
+
+    def _discard_edge_fade(self) -> None:
+        """Tear down the ramp child; enabling again rebuilds it lazily."""
+        fade = getattr(self, "_edge_fade", None)
+        if fade is not None:
+            fade.hide()
+            fade.deleteLater()
+            self._edge_fade = None
+
+    def _ensure_edge_fade(self) -> _EdgeFade | None:
+        """Create the ramp child only once the enabled area really overflows.
+
+        The gate is the same `_EDGE_FADE_MIN_OVERFLOW` the ramp itself uses, so
+        an area configured at build time (before its content is laid out) does
+        not get a child merely for being enabled. Every update afterwards is
+        idempotent: the existing child is reused, never rebuilt.
+        """
+        if not self._edge_fade_enabled:
+            return None
+        fade = getattr(self, "_edge_fade", None)
+        if fade is None:
+            top_px, bottom_px = self.edge_fade_hidden_amounts()
+            if top_px < _EDGE_FADE_MIN_OVERFLOW and bottom_px < _EDGE_FADE_MIN_OVERFLOW:
+                return None
+            fade = _EdgeFade(self)
+            self._edge_fade = fade
+        return fade
 
     def scrub_report(self) -> dict:
         """The AREA's overlay bars, for the control channel's `state:` verb on the area itself.
@@ -901,7 +936,9 @@ class OverlayScrollArea(QScrollArea):
                 bottom_px >= _EDGE_FADE_MIN_OVERFLOW)
 
     def _sync_edge_fade(self, *args, force: bool = False) -> None:
-        fade = getattr(self, "_edge_fade", None)
+        # Lazily builds the overlay on the first real overflow; a fitting area
+        # keeps returning None without allocating or laying out a child.
+        fade = self._ensure_edge_fade()
         if fade is None:
             return
         viewport = self.viewport()
@@ -1021,6 +1058,10 @@ class OverlayScrollArea(QScrollArea):
             return
         self._corner_radius = radius
         self._apply_viewport_mask()
+        # The ramp is clipped to the same radius; a host that re-states it on a
+        # scale change must not leave the lazy overlay carrying the old radius
+        # until the next scroll event. No-op when no ramp exists yet.
+        self._sync_edge_fade()
 
     def wheelEvent(self, event: QWheelEvent) -> None:  # noqa: N802
         """Glide the vertical scroll position to an accumulated target.
