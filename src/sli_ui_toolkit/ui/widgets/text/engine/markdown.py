@@ -95,6 +95,13 @@ class InlineSpan:
     ``#rrggbb`` / ``#aarrggbb`` by the HTML adapter); ``None`` keeps the
     containing block's ink. It lives in the block model so HTML inline
     colour survives the same adapter path as bold/italic/link.
+
+    The presentation flags cover the HTML/CSS inline subset without
+    changing the markdown parser: ``italic``/``underline``/``strike`` are
+    explicit booleans so a nested ``style="font-style:normal"`` or
+    ``text-decoration:none`` can cancel an ancestor; ``vertical_align`` is
+    ``"sub"``/``"sup"``/``None``; ``highlight`` is a normalized CSS
+    background colour (``<mark>`` defaults to yellow).
     """
 
     kind: InlineKind
@@ -102,6 +109,11 @@ class InlineSpan:
     href: str | None = None
     bold: bool = False
     color: str | None = None
+    italic: bool = False
+    underline: bool = False
+    strike: bool = False
+    vertical_align: str | None = None
+    highlight: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,6 +167,11 @@ class HeadingBlock:
     text: str
     anchor: str | None = None
     sources: tuple[SegmentSource, ...] = ()
+    #: Rich inline runs for HTML headings; empty means render ``text`` plain
+    #: (the markdown source path keeps its source-mapped plain heading).
+    spans: tuple[InlineSpan, ...] = ()
+    #: Optional CSS/HTML horizontal alignment: ``left|center|right|justify``.
+    align: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -173,6 +190,8 @@ class CodeBlock:
 class ParagraphBlock:
     spans: tuple[InlineSpan, ...]
     sources: tuple[SegmentSource, ...] = ()
+    #: Optional CSS/HTML horizontal alignment: ``left|center|right|justify``.
+    align: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -180,6 +199,10 @@ class ListBlock:
     ordered: bool
     items: tuple[tuple[InlineSpan, ...], ...]
     sources: tuple[SegmentSource, ...] = ()
+    #: Nested blocks per item (parallel to ``items``): a nested ``ul``/``ol``,
+    #: ``pre``, table, quote, figure, or extra paragraph inside an HTML
+    #: ``<li>``. Markdown lists flatten nested items as before (empty).
+    nested: tuple[tuple[HelpBlock, ...], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -199,6 +222,9 @@ class FigureBlock:
     width_percent: float | None = None  # 1..100 of content column
     height: int | None = None
     sources: tuple[SegmentSource, ...] = ()  # absolute px
+    #: Rich caption runs from an HTML ``<figcaption>``; empty means
+    #: ``caption`` is parsed as markdown inline (the markdown path).
+    caption_spans: tuple[InlineSpan, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -210,6 +236,11 @@ class TableBlock:
     Properties shape) are the common case; pipe-table parsing may produce
     any column count. ``header`` cells render bold and are separated from
     the body by a divider line.
+
+    ``caption`` is optional rich caption runs rendered above the grid.
+    ``aligns`` and ``colspans`` are parallel to ``(header,) + rows`` when
+    header exists (otherwise ``rows``); a missing/short entry falls back to
+    left alignment and a column span of one. Row spans are not modelled.
     """
 
     rows: tuple[tuple[tuple[InlineSpan, ...], ...], ...] = ()
@@ -217,6 +248,10 @@ class TableBlock:
     #: one source record per cell, in text-index order: header cells first,
     #: then each body row left-to-right (see ``text_index.add_table_cell``).
     sources: tuple[SegmentSource, ...] = ()
+    caption: tuple[InlineSpan, ...] = ()
+    caption_align: str = ""
+    aligns: tuple[tuple[str, ...], ...] = ()
+    colspans: tuple[tuple[int, ...], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -1191,34 +1226,42 @@ def spans_to_plain(spans: tuple[InlineSpan, ...]) -> str:
 def blocks_to_plain_text(blocks: Iterable[HelpBlock]) -> str:
     """Flatten parsed blocks to plain text (page-level copy / search)."""
     parts: list[str] = []
-    for block in blocks:
-        if isinstance(block, HeadingBlock):
-            parts.append(block.text)
-        elif isinstance(block, CodeBlock):
-            parts.append("\n".join(block.lines))
-        elif isinstance(block, ParagraphBlock):
-            parts.append(spans_to_plain(block.spans))
-        elif isinstance(block, ListBlock):
-            for index, item in enumerate(block.items, start=1):
-                prefix = f"{index}. " if block.ordered else "• "
-                parts.append(prefix + spans_to_plain(item))
-        elif isinstance(block, ImageBlock):
-            parts.append(block.alt or block.path)
-        elif isinstance(block, FigureBlock):
-            parts.append(block.caption or block.alt or block.path)
-        elif isinstance(block, TableBlock):
-            all_rows: list[tuple[tuple[InlineSpan, ...], ...]] = []
-            if block.header:
-                all_rows.append(block.header)
-            all_rows.extend(block.rows)
-            for row in all_rows:
-                # One part per cell — matches the text-index segments
-                # ``build_text_index`` emits per cell (see ``add_table_cell``).
-                for cell in row:
-                    parts.append(spans_to_plain(cell))
-        elif isinstance(block, BlockquoteBlock):
-            # Children flatten like top-level blocks (the quote's own text,
-            # no marker) - the text index emits the same segments.
-            parts.append(blocks_to_plain_text(block.children))
-        # HrBlock carries no text and contributes no part.
+
+    def collect(items: Iterable[HelpBlock]) -> None:
+        for block in items:
+            if isinstance(block, HeadingBlock):
+                parts.append(block.text)
+            elif isinstance(block, CodeBlock):
+                parts.append("\n".join(block.lines))
+            elif isinstance(block, ParagraphBlock):
+                parts.append(spans_to_plain(block.spans))
+            elif isinstance(block, ListBlock):
+                for index, item in enumerate(block.items, start=1):
+                    prefix = f"{index}. " if block.ordered else "• "
+                    parts.append(prefix + spans_to_plain(item))
+                    if index - 1 < len(block.nested):
+                        collect(block.nested[index - 1])
+            elif isinstance(block, ImageBlock):
+                parts.append(block.alt or block.path)
+            elif isinstance(block, FigureBlock):
+                parts.append(block.caption or block.alt or block.path)
+            elif isinstance(block, TableBlock):
+                if block.caption:
+                    parts.append(spans_to_plain(block.caption))
+                all_rows: list[tuple[tuple[InlineSpan, ...], ...]] = []
+                if block.header:
+                    all_rows.append(block.header)
+                all_rows.extend(block.rows)
+                for row in all_rows:
+                    # One part per cell — matches the text-index segments
+                    # ``build_text_index`` emits per cell (see ``add_table_cell``).
+                    for cell in row:
+                        parts.append(spans_to_plain(cell))
+            elif isinstance(block, BlockquoteBlock):
+                # Children flatten like top-level blocks (the quote's own text,
+                # no marker) - the text index emits the same segments.
+                collect(block.children)
+            # HrBlock carries no text and contributes no part.
+
+    collect(blocks)
     return "\n\n".join(part for part in parts if part.strip())
