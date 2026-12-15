@@ -37,6 +37,11 @@ class CharStyle:
     bold: bool = False
     #: Optional inline colour (canonical ``#rrggbb`` / ``#aarrggbb`` or CSS name), ``None`` = block ink.
     color: str | None = None
+    italic: bool = False
+    underline: bool = False
+    strike: bool = False
+    vertical_align: str | None = None
+    highlight: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -202,11 +207,30 @@ class _TextIndexBuilder:
         for ch in text:
             self._append_char(ch, style=base_style, role=base_role)
 
-    def _append_spans(self, spans: tuple[InlineSpan, ...]) -> None:
+    @staticmethod
+    def _style_from_span(span: InlineSpan) -> CharStyle:
+        return CharStyle(
+            span.kind,
+            span.href,
+            span.bold,
+            span.color,
+            span.italic,
+            span.underline,
+            span.strike,
+            span.vertical_align,
+            span.highlight,
+        )
+
+    def _append_spans(
+        self,
+        spans: tuple[InlineSpan, ...],
+        *,
+        role: TextRole | None = None,
+    ) -> None:
+        base_role = role or TextRole(TextRoleKind.BODY)
         for span in spans:
-            role = TextRole(TextRoleKind.BODY)
-            style = CharStyle(span.kind, span.href, span.bold, span.color)
-            self._append_plain(span.text, style=style, role=role)
+            style = self._style_from_span(span)
+            self._append_plain(span.text, style=style, role=base_role)
 
     def add_block_separator(self) -> None:
         if not self._chars:
@@ -253,8 +277,11 @@ class _TextIndexBuilder:
         self.add_block_separator()
         start = self._begin_segment(heading_level=block.level)
         role = TextRole(TextRoleKind.HEADING, heading_level=block.level)
-        style = CharStyle(InlineKind.TEXT)
-        self._append_plain(block.text, style=style, role=role)
+        if block.spans:
+            self._append_spans(block.spans, role=role)
+        else:
+            style = CharStyle(InlineKind.TEXT)
+            self._append_plain(block.text, style=style, role=role)
         self._end_segment(
             start,
             block_index=block_index,
@@ -335,13 +362,29 @@ class _TextIndexBuilder:
             source=source,
         )
 
+    def add_table_caption(
+        self,
+        *,
+        spans: tuple[InlineSpan, ...],
+        block_index: int,
+    ) -> None:
+        if not spans:
+            return
+        self.add_block_separator()
+        start = self._begin_segment(caption=True)
+        self._append_spans(spans)
+        self._end_segment(start, block_index=block_index, caption=True)
+
     def add_figure_caption(self, block: FigureBlock, block_index: int) -> None:
         self.add_block_separator()
         caption = block.caption or block.alt or block.path
         if not caption:
             return
         start = self._begin_segment(caption=True)
-        self._append_plain(caption)
+        if block.caption_spans:
+            self._append_spans(block.caption_spans)
+        else:
+            self._append_plain(caption)
         self._end_segment(
             start,
             block_index=block_index,
@@ -373,11 +416,17 @@ def build_text_index(blocks: tuple[HelpBlock, ...]) -> DocumentTextIndex:
                     list_item_index=base + item_index - 1,
                     source=_source_at(block.sources, item_index - 1),
                 )
+                if item_index - 1 < len(block.nested):
+                    nested_base = (base + item_index) * 10000
+                    for child in block.nested[item_index - 1]:
+                        _add(child, block_index, base=nested_base)
         elif isinstance(block, ImageBlock):
             builder.add_image(block, block_index)
         elif isinstance(block, FigureBlock):
             builder.add_figure_caption(block, block_index)
         elif isinstance(block, TableBlock):
+            if block.caption:
+                builder.add_table_caption(spans=block.caption, block_index=block_index)
             all_rows = ([block.header] if block.header else []) + list(block.rows)
             col_count = max((len(row) for row in all_rows), default=0)
             for row_index, row in enumerate(all_rows):
@@ -391,7 +440,7 @@ def build_text_index(blocks: tuple[HelpBlock, ...]) -> DocumentTextIndex:
                     )
         elif isinstance(block, BlockquoteBlock):
             for child_no, child in enumerate(block.children):
-                _add(child, block_index, base=(child_no + 1) * 10000)
+                _add(child, block_index, base=(base + child_no + 1) * 10000)
         # HrBlock carries no text and no segment.
 
     for block_index, block in enumerate(blocks):

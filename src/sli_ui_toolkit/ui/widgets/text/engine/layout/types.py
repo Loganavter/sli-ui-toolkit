@@ -43,11 +43,16 @@ class PixmapFragment:
 
 @dataclass(frozen=True, slots=True)
 class TableGeometry:
-    """Border lines for one ``TableBlock`` — outer rect + row/column dividers."""
+    """Border lines for one ``TableBlock`` — outer rect + row/column dividers.
+
+    ``merged`` holds the outer rectangles of cells spanning multiple columns;
+    internal vertical dividers crossing them are omitted by the painter.
+    """
 
     rect: QRectF
     row_ys: tuple[float, ...]  # horizontal divider y-positions, between rows
     col_xs: tuple[float, ...]  # vertical divider x-positions, between columns
+    merged: tuple[QRectF, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

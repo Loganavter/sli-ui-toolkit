@@ -167,10 +167,29 @@ def _paint_tables(painter: QPainter, layout: LayoutResult, theme: ThemeManager, 
                 QPointF(table.rect.left(), row_y), QPointF(table.rect.right(), row_y)
             )
         for col_x in table.col_xs:
-            painter.drawLine(
-                QPointF(col_x, table.rect.top()),
-                QPointF(col_x, table.rect.bottom()),
+            # A colspan cell hides the divider from its top to its bottom.
+            gaps = sorted(
+                (merged.top(), merged.bottom())
+                for merged in table.merged
+                if merged.left() < col_x < merged.right()
             )
+            if not gaps:
+                painter.drawLine(
+                    QPointF(col_x, table.rect.top()),
+                    QPointF(col_x, table.rect.bottom()),
+                )
+                continue
+            cursor = table.rect.top()
+            for gap_top, gap_bottom in gaps:
+                seg_top = max(cursor, gap_top)
+                seg_bottom = min(gap_bottom, table.rect.bottom())
+                if seg_top > cursor:
+                    painter.drawLine(QPointF(col_x, cursor), QPointF(col_x, seg_top))
+                cursor = max(cursor, seg_bottom)
+            if cursor < table.rect.bottom():
+                painter.drawLine(
+                    QPointF(col_x, cursor), QPointF(col_x, table.rect.bottom())
+                )
     painter.restore()
 
 

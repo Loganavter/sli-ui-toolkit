@@ -548,13 +548,25 @@ class Text(QWidget):
         """Document mode: show an HTML body (rich text with caret + selection).
 
         The markup is adapted into the engine's own blocks (``html_blocks``)
-        and painted like markdown - paragraphs, headings, lists, tables,
-        fenced ``pre``, images and inline bold/italic/code/links/strike/colour
-        survive, with the same blinking caret, drag selection and Ctrl+C the
-        document mode always had. It is a subset adapter, not a browser or a
-        full QLabel rich-text engine: blockquotes/figures/hr, inline
-        underline/sub/sup and CSS besides ``color`` are not mapped. Plain
-        bodies are HTML too (escape the text, newlines as ``<br>``).
+        and painted like markdown with the same blinking caret, drag selection,
+        Ctrl+C and ``resolve_asset`` image path. Supported subset: paragraphs
+        and rich headings (inline spans kept), ``blockquote`` (nested blocks),
+        ``hr``, ``figure``/``figcaption`` and sized ``img`` (width/height/align/
+        CSS float), lists with nested ``ul``/``ol`` and ``<li><p>``, tables
+        with ``caption``/``thead``/``tbody``/``tfoot``/align/``colspan``,
+        fenced ``pre``, and inline ``b``/``strong``, ``i``/``em``, ``u``,
+        ``s``/``strike``/``del``, ``sub``/``sup``, ``mark``, ``code``,
+        ``a[href]``, ``span``, ``font[color]`` with inline CSS declarations
+        and simple ``<style>`` class/element/id rules for color, font-weight,
+        font-style, text-decoration, vertical-align, background-color and
+        text-align.
+
+        It is a subset adapter, not a browser or a full QLabel rich-text
+        engine: ``rowspan`` merging, full CSS/layout (font-size, borders,
+        margins, descendant/attribute/pseudo selectors, linked stylesheets),
+        ``dl``/``dt``/``dd`` semantics, interactive ``details`` and inline
+        images are not modelled. Plain bodies are HTML too (escape the text,
+        newlines as ``<br>``).
         """
         self._engine_for("document").set_rich_html(str(html))
         self._source_markdown = ""

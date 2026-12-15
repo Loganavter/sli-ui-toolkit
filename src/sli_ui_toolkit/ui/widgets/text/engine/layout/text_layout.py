@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import cast
 
-from PySide6.QtCore import QPointF, QRectF
+from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import (
     QColor,
     QFont,
@@ -32,7 +32,17 @@ def styles_from_spans(
     styles: list[CharStyle] = []
     roles: list[TextRole] = []
     for span in spans:
-        style = CharStyle(span.kind, span.href, span.bold, span.color)
+        style = CharStyle(
+            span.kind,
+            span.href,
+            span.bold,
+            span.color,
+            span.italic,
+            span.underline,
+            span.strike,
+            span.vertical_align,
+            span.highlight,
+        )
         role = TextRole(TextRoleKind.BODY)
         for _ch in span.text:
             styles.append(style)
@@ -65,13 +75,16 @@ def build_text_layout(
     code_tint: bool = True,
     color_token: str = "",
     color: QColor | None = None,
+    align: str = "",
 ) -> tuple[QTextLayout, tuple[LinkHitBox, ...]]:
     """Lay out one styled run of text.
 
     ``color`` overrides the base ink for a caller that paints a LIST of rows
     with per-row colour (``ConsoleView``, whose lines carry their own ink);
     such a caller passes no ``color_token`` at all. The document/code paths
-    leave ``color`` None and keep resolving ``color_token``.
+    leave ``color`` None and keep resolving ``color_token``. ``align`` is a
+    normalized CSS/HTML horizontal alignment (``center|right|justify``;
+    empty/``left`` keeps the default left alignment).
     """
     cursor = QTextCharFormat()
     if color is not None and color.isValid():
@@ -84,6 +97,12 @@ def build_text_layout(
     option = QTextOption()
     option.setWrapMode(wrap_mode)
     option.setTabStopDistance(tab_stop_px)
+    if align == "center":
+        option.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+    elif align == "right":
+        option.setAlignment(Qt.AlignmentFlag.AlignRight)
+    elif align == "justify":
+        option.setAlignment(Qt.AlignmentFlag.AlignJustify)
 
     layout = QTextLayout(text, base_font)
     layout.setTextOption(option)
@@ -110,11 +129,13 @@ def build_text_layout(
             fmt.setFontWeight(QFont.Weight.Bold)
         if style.bold or style.kind == InlineKind.BOLD:
             fmt.setFontWeight(QFont.Weight.Bold)
-        if style.kind == InlineKind.ITALIC:
+        if style.kind == InlineKind.ITALIC or style.italic:
             fmt.setFontItalic(True)
-        if style.kind == InlineKind.STRIKE:
+        if style.kind == InlineKind.STRIKE or style.strike:
             fmt.setFontStrikeOut(True)
-        elif style.kind == InlineKind.CODE:
+        if style.underline:
+            fmt.setFontUnderline(True)
+        if style.kind == InlineKind.CODE:
             fmt.setFontFamilies(["monospace"])
             if code_tint:
                 # Per-character tint for inline `` `code` ``. Fence blocks
@@ -132,7 +153,8 @@ def build_text_layout(
                 link_colour = theme.try_get_color("accent")
             if link_colour is not None and link_colour.isValid():
                 fmt.setForeground(link_colour)
-            fmt.setUnderlineStyle(QTextCharFormat.UnderlineStyle.NoUnderline)
+            if not style.underline:
+                fmt.setUnderlineStyle(QTextCharFormat.UnderlineStyle.NoUnderline)
             link_ranges.append((i, j, style.href))
         if style.color:
             # Explicit inline colour wins over the base/link ink; invalid CSS
@@ -140,6 +162,15 @@ def build_text_layout(
             inline_colour = QColor(style.color)
             if inline_colour.isValid():
                 fmt.setForeground(inline_colour)
+        if style.highlight:
+            # ``<mark>`` / CSS background-color; invalid values ignored.
+            highlight = QColor(style.highlight)
+            if highlight.isValid():
+                fmt.setBackground(highlight)
+        if style.vertical_align == "sub":
+            fmt.setVerticalAlignment(QTextCharFormat.VerticalAlignment.AlignSubScript)
+        elif style.vertical_align == "sup":
+            fmt.setVerticalAlignment(QTextCharFormat.VerticalAlignment.AlignSuperScript)
         fr = QTextLayout.FormatRange()
         fr.start = i
         fr.length = j - i

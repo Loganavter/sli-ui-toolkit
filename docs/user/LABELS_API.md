@@ -129,6 +129,22 @@ note = Text(config=TextConfig(text="Pinned", bold=True, selectable=True))
   these instead of setting the clipboard themselves). `set_resolve_asset(fn)` replaces the
   image resolver and re-lays out. Text never scrolls: wrap it in a
   `QScrollArea`; a change in content height re-lays out the host.
+- `set_html(html)` adapts an HTML subset into the same document blocks (one
+  painted engine, not QLabel/QTextDocument): paragraphs and headings with
+  inline spans, `blockquote` (nested blocks), `hr`, `figure`/`figcaption` and
+  sized `img` through the same `resolve_asset` path, lists with nested
+  `ul`/`ol` and `<li><p>`, tables with `caption`/`thead`/`tbody`/`tfoot`/
+  align/`colspan`, fenced `pre`, and inline `b`/`strong`, `i`/`em`, `u`,
+  `s`/`strike`/`del`, `sub`/`sup`, `mark`, `code`, `a[href]`, `span`,
+  `font[color]`; inline CSS declarations and simple `<style>` class/element/id
+  rules map `color`, `font-weight`, `font-style`, `text-decoration`/
+  `text-decoration-line`, `vertical-align`, `background-color` and
+  `text-align` (inline > class > tag default; invalid values ignored).
+  Unsupported: `rowspan` merging (the cell stays in its row), full CSS/layout
+  (font-size, borders, margins, descendant/attribute/pseudo selectors, linked
+  stylesheets), `col`/`colgroup` widths, `dl`/`dt`/`dd` semantics and
+  interactive `details`/`summary` (content stays visible as paragraphs), and
+  inline images (an `img` is always a block).
 - `mode="code"` is the painted code editor: `Text(src, mode="code",
   editable=True)`, `set_editing(bool)`, `is_editing()`,
   `set_line_number_start(n)`.
