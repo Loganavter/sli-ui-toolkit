@@ -16,6 +16,7 @@ from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_FONT, AXIS_SCALE, connect
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from sli_ui_toolkit.ui.widgets.buttons import DrawContext, Layer
 from sli_ui_toolkit.ui.widgets.buttons.button import Button
+from sli_ui_toolkit.ui.widgets.buttons.layers.background import rounded_rect_path
 from sli_ui_toolkit.ui.widgets.composite.adaptive_tab_strip import CloseButtonPolicy
 from sli_ui_toolkit.ui.widgets.composite.top_tab_bar.style import TabStyle
 from sli_ui_toolkit.ui.widgets.composite.top_tab_bar.constants import (
@@ -872,8 +873,8 @@ class TopTabBar(QWidget):
         selected = index == self._current_index
         hovered = index == self._hover_index
         pressed = index == self._pressed_index
-        radius = self._style.tab_radius(self._corner_radius)
-        path = self._painted_tab_path(rect, radius)
+        radius = scaled_px(self._style.tab_radius(self._corner_radius))
+        path = None if self._style.flat else self._painted_tab_path(rect, radius)
 
         # Plates come from the bar's existing state-colour helper so the
         # painted path stays on the same selected/hover tokens as the
@@ -890,12 +891,36 @@ class TopTabBar(QWidget):
         if plate is not None and plate.isValid():
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(plate))
-            painter.drawPath(path)
+            if self._style.flat:
+                # A flat tab is a rounded chip, like its Button ancestor: all four corners carry the radius.
+                painter.drawRoundedRect(QRectF(rect), float(radius), float(radius))
+            else:
+                assert path is not None
+                painter.drawPath(path)
             painter.setBrush(Qt.BrushStyle.NoBrush)
 
-        if not self._style.flat and not selected:
+        outline_drawn = False
+        if self._style.outline_token is not None:
+            outline_theme = self._style.outline_theme
+            if outline_theme is None or tm.get_current_theme() == outline_theme:
+                outline = tm.try_get_color(self._style.outline_token)
+                if outline is not None and outline.isValid():
+                    painter.setPen(QPen(QColor(outline), 1.0))
+                    painter.setBrush(Qt.BrushStyle.NoBrush)
+                    if self._style.flat:
+                        radii = (radius, radius, radius, radius)
+                        outline_path = rounded_rect_path(
+                            QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5), radii
+                        )
+                    else:
+                        outline_path = self._painted_tab_path(rect, radius)
+                    painter.drawPath(outline_path)
+                    outline_drawn = True
+
+        if not outline_drawn and not self._style.flat and not selected:
             border = tm.try_get_color("separator.color")
             if border is not None and border.isValid():
+                assert path is not None
                 painter.setPen(QPen(QColor(border), 1.0))
                 painter.setBrush(Qt.BrushStyle.NoBrush)
                 painter.drawPath(path)

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Fixed:** painted `TopTabBar` keeps flat tabs as rounded four-corner Button chips and supports an optional
+  theme-gated 1 px outline (`TabStyle.outline_token` / `outline_theme`), restoring RVE's light-theme control
+  hairline on the painted tab strips (2026-12-15).
+
 - **Changed:** `TileDeck.resizeEvent` skips the tile placement pass when a grid resize leaves every target box
   unchanged, and the painted `TopTabBar` path gains `TabStyle` resting/hover plate tokens, readable selected-ink
   fallback, vertical inset and width slack plus `tabRect`/`tabSizeHint` geometry accessors for hosts (2026-12-15).
