@@ -1230,7 +1230,7 @@ def blocks_to_plain_text(blocks: Iterable[HelpBlock]) -> str:
     def collect(items: Iterable[HelpBlock]) -> None:
         for block in items:
             if isinstance(block, HeadingBlock):
-                parts.append(block.text)
+                parts.append(spans_to_plain(block.spans) if block.spans else block.text)
             elif isinstance(block, CodeBlock):
                 parts.append("\n".join(block.lines))
             elif isinstance(block, ParagraphBlock):
