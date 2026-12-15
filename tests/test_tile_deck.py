@@ -21,7 +21,8 @@ from sli_ui_toolkit import FLUENT_DARK, FLUENT_LIGHT, ThemeManager
 from sli_ui_toolkit.ui.managers.navigation_manager import resolve_keyboard_focus
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from tests._nav_contract import assert_yields_arrows_when_idle
-from sli_ui_toolkit.ui.widgets.composite.deck import (BODY_PAD, CLOSE_SIZE, FACE_PICTURE_RADIUS, GAP,
+from sli_ui_toolkit.ui.widgets.atomic.minimalist_scrollbar import OverlayScrollArea
+from sli_ui_toolkit.ui.widgets.composite.deck import (BODY_PAD, CLOSE_SIZE, FACE_PICTURE_RADIUS, GAP, HEADER_PAD_X,
                                                       HEADER_PICTURE_RADIUS, MINI_HEIGHT, MINI_RADIUS, MINI_SIZE,
                                                       RAIL_WIDTH, TILE_HEIGHT, TILE_RADIUS, TileDeck)
 from sli_ui_toolkit.ui.widgets.composite.deck.deck import _FORM_BY_STATE
@@ -152,7 +153,7 @@ def test_a_panel_follows_its_tile_while_it_grows(qtbot):
 def test_a_tile_opens_a_close_control_in_its_header(qtbot):
     deck = _deck(qtbot, 3, 900)
     tile = deck.tile("t1")
-    assert tile._close.isVisible() is False, "a closed tile shows no close control"
+    assert tile._close is None, "a closed tile has not built a close control yet"
 
     deck.open("t1")
     qtbot.wait(10)
@@ -1871,3 +1872,80 @@ def test_the_deck_states_each_picture_slots_corner_radius(qtbot):
     deck.tile("t0").set_header_picture(header)
     assert face.radii == [FACE_PICTURE_RADIUS]
     assert header.radii == [HEADER_PICTURE_RADIUS]
+
+
+# -- lazy stage chrome: a closed grid is painters, not hidden stage machines -------------------------
+
+
+def test_closed_tiles_own_no_hidden_chrome(qtbot):
+    """Three freshly built closed tiles carry no scroll-area stack, close button or add control.
+
+    Handing a panel over at build time used to create the overlay scroll area immediately, so every card of a grid
+    owned a viewport, two custom bars and an edge fade behind its face. The panel now stays with its host until the
+    tile opens; nothing about the hidden stack is allocated before then (measured 2026-12-15).
+    """
+    deck = _deck(qtbot, 3, 900)
+    panels: list[QWidget] = []
+    for tile in deck.tiles():
+        panel = QWidget()
+        panels.append(panel)
+        tile.set_panel(panel)
+    qtbot.wait(10)
+
+    assert len(deck.findChildren(OverlayScrollArea)) == 0, "a closed grid has no scroll-area stack"
+    assert not [child for child in deck.findChildren(QWidget)
+                if child.objectName().startswith(("deckClose_", "deckAdd_"))], "no hidden control children"
+    for tile, panel in zip(deck.tiles(), panels):
+        assert tile._scroll is None
+        assert tile._close is None
+        assert tile._add is None
+        assert panel.parent() is None, "the host still owns its panel until the tile opens"
+
+
+def test_first_open_builds_and_settles_chrome_and_close_reopen_retains_state(qtbot):
+    """The first open builds the chrome in the same pass that settles the stage box; close/reopen reuses it."""
+    deck = _deck(qtbot, 3, 900)
+    panel = QWidget()
+    tile = deck.tile("t1")
+    tile.set_panel(panel)
+    # Offscreen Qt can hover whichever card the pointer happens to sit over; start from a known idle pointer so the
+    # rail's add control is built by the explicit hover below, not by a stray Enter from the platform.
+    for other in deck.tiles():
+        other._hover = False
+    assert tile._scroll is None and tile._close is None
+
+    deck.open("t1")
+    qtbot.wait(10)
+
+    scroll, close = tile.scroll_area(), tile._close
+    assert isinstance(scroll, OverlayScrollArea) and scroll.parent() is tile
+    assert len(deck.findChildren(OverlayScrollArea)) == 1, "only the open tile owns a scroller"
+    assert close is not None and close.isVisible()
+    assert panel.parent() is scroll.viewport(), "the panel is attached on first open, with the same identity"
+    assert scroll.geometry().top() >= tile.header_height(), "the scroller sits under the header, not over the face"
+    pad = scaled_px(HEADER_PAD_X)
+    assert close.pos() == QPoint(max(pad, tile.width() - close.width() - pad),
+                                 max(0, (tile.header_height() - close.height()) // 2)), (
+        "the control is placed at the settled stage box before the first paint")
+
+    # A rail card builds its add control only when the rail hover needs it; the control keeps the same signal path.
+    rail = deck.tile("t0")
+    assert rail._add is None
+    QApplication.sendEvent(rail, QEvent(QEvent.Type.Enter))
+    add = rail.add_control()
+    assert add is not None and add.isVisible() and add.parent() is rail
+    assert add.objectName() == "deckAdd_t0"
+
+    deck.close("t1")
+    qtbot.wait(10)
+    assert not close.isVisible() and tile.state() == "grid"
+    assert tile.scroll_area() is scroll and tile.panel() is panel, "close hides the chrome, it does not discard it"
+    assert len(deck.findChildren(OverlayScrollArea)) == 1, "closing does not build a second scroller"
+
+    deck.open("t1")
+    qtbot.wait(10)
+    assert tile._close is close and close.isVisible()
+    assert tile.scroll_area() is scroll and panel.parent() is scroll.viewport()
+    assert len(deck.findChildren(OverlayScrollArea)) == 1, "reopening reuses the one scroller"
+    close.click()
+    assert deck.current() is None, "the lazily built control still closes the stage"

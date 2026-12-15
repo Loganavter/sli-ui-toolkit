@@ -22,7 +22,7 @@ import pytest
 pytest.importorskip("PySide6")
 
 from PySide6.QtCore import QPoint, QRect, QSize, Qt
-from PySide6.QtGui import QColor, QPainter
+from PySide6.QtGui import QColor, QPainter, QPixmap
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QWidget
 
@@ -352,3 +352,75 @@ def test_a_hosted_picture_follows_the_card_while_the_panel_is_placed_once(qtbot)
     assert face.geometry() == slot, "the face picture sits exactly in the settled slot"
     assert rail_face.geometry() == neighbour.face_picture_rect(), (
         "the neighbour's preview is the rail slot it settled in")
+
+
+# -- the deck's own static image path: painted through the SAME rounded slots ------------------------
+
+
+def _solid_pixmap(colour: QColor, dpr: float, logical: int = 200) -> QPixmap:
+    """A source tagged with its device ratio: its LOGICAL size stays `logical` at every DPR."""
+    pixmap = QPixmap(int(round(logical * dpr)), int(round(logical * dpr)))
+    pixmap.setDevicePixelRatio(dpr)
+    pixmap.fill(colour)
+    return pixmap
+
+
+@pytest.mark.parametrize("dpr", [1.0, 1.5, 2.0])
+def test_a_static_face_image_paints_through_the_rounded_slot(qtbot, dpr):
+    """The deck clips the image to the face slot itself - a still image needs no host preview widget."""
+    deck = _deck(qtbot, 1, 900)
+    tile = deck.tile("t0")
+    colour = QColor("#00e676")
+    image = _solid_pixmap(colour, dpr)
+    tile.set_face_image(image)
+    qtbot.wait(10)
+
+    assert tile.face_image() is image
+    assert tile.face_image_source_size() == QSize(200, 200), "the source's LOGICAL size is reported honestly"
+    slot = tile.face_picture_rect()
+    frame = tile.grab().toImage()
+    assert _close_enough(frame.pixelColor(slot.center()), colour), "the image fills the slot at DPR " + str(dpr)
+    for corner in (slot.topLeft(), slot.topRight(), slot.bottomLeft(), slot.bottomRight()):
+        assert not _close_enough(frame.pixelColor(corner), colour), (
+            f"the deck must cut the {corner} corner at its own slot radius (DPR {dpr})")
+
+
+@pytest.mark.parametrize("dpr", [1.0, 1.5, 2.0])
+def test_a_static_header_image_paints_through_the_header_slot(qtbot, dpr):
+    """The stage header uses its own, smaller radius - the image cannot borrow the face's arc."""
+    deck = _deck(qtbot, 1, 900)
+    tile = deck.tile("t0")
+    colour = QColor("#2979ff")
+    image = _solid_pixmap(colour, dpr, 160)
+    tile.set_header_image(image)
+    deck.open("t0")
+    qtbot.wait(20)
+
+    assert tile.header_image_source_size() == QSize(160, 160)
+    slot = tile.header_picture_rect()
+    frame = tile.grab().toImage()
+    assert _close_enough(frame.pixelColor(slot.center()), colour), "the header image fills its slot"
+    for corner in (slot.topLeft(), slot.topRight(), slot.bottomLeft(), slot.bottomRight()):
+        assert not _close_enough(frame.pixelColor(corner), colour), (
+            f"the header slot is rounded too (DPR {dpr})")
+    tile.set_header_image(None)
+    assert tile.header_image() is None
+
+
+def test_the_hosted_widget_preview_path_is_unchanged_by_static_images(qtbot):
+    """A host preview is still a child widget the deck parents and masks; setting an image does not take it over."""
+    deck = _deck(qtbot, 1, 900)
+    tile = deck.tile("t0")
+    preview = _SolidPreview()
+    tile.set_face_picture(preview)
+    tile.set_face_image(_solid_pixmap(QColor("#00e676"), 1.0))
+    qtbot.wait(10)
+
+    slot = tile.face_picture_rect()
+    assert preview.parent() is tile and preview.geometry() == slot
+    assert not preview.mask().isEmpty(), "the hosted preview keeps its own rounded mask"
+    frame = tile.grab().toImage()
+    assert _close_enough(frame.pixelColor(slot.center()), _SolidPreview.COLOUR), (
+        "the host's widget still paints over the static image, as it did before the image API")
+    tile.set_face_image(None)
+    assert tile.face_image() is None and tile.face_picture() is preview
