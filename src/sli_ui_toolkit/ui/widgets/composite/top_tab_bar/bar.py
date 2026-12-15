@@ -726,7 +726,7 @@ class TopTabBar(QWidget):
     # -- painted-tab path (no per-tab child widgets) -----------------------
 
     def _painted_natural_width(self, index: int) -> int:
-        """Natural width of a painted tab: the same hint TopTabButton.sizeHint computes."""
+        """Natural width of a painted tab from live font metrics, scaled style padding and the style's extra slack."""
         if not (0 <= index < len(self._tabs)):
             return self._style.tab_min_width(TAB_MIN_WIDTH)
         fm = QFontMetrics(paint_font(self))
