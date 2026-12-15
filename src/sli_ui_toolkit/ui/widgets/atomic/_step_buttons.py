@@ -46,6 +46,9 @@ gutter geometry, the repeat behaviour, the gutter paint and those three
 contract answers.
 """
 
+# token-family: input — this mixin paints the step gutter of the toolkit's input
+# widgets (SpinBox / DoubleSpinBox / TimeLineEdit / Stepper), so the input
+# family's border token is its own; only the text-colour read is a borrow.
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
