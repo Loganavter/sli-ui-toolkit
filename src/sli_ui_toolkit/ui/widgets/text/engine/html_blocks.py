@@ -15,7 +15,20 @@ Inline colour comes from ``style="color:..."`` (on any inline tag) or
 normalized to a canonical string on ``InlineSpan.color``, which the
 layout applies as a QTextCharFormat foreground. Unknown tags are
 transparent; ``script``/``style``/``head`` content is skipped.
-"""
+
+This is deliberately a subset adapter, not a browser: it maps:
+
+    blocks: p, div/section/... paragraph boundaries, h1..h6, ul/ol/li,
+            table/thead/tbody/tr/td/th, pre/code[class=language-*], img, br
+    inline: b/strong, i/em, code, a[href], s (del is not mapped yet),
+            u/small/sub/sup (transparent - no visual effect),
+            span/font[style="color:..."] and colour names/hex/rgb
+
+It does NOT model: blockquote, figure/figcaption, hr, dl/dt/dd,
+colspan/rowspan, nested lists, CSS properties other than inline ``color``
+(font-size/weight/family, background, text-align, margins, dimensions,
+borders), inline images, tables inside lists, or tag attributes other than
+the listed ones (class only on ``code`` inside ``pre``)."""
 
 from __future__ import annotations
 

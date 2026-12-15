@@ -548,10 +548,13 @@ class Text(QWidget):
         """Document mode: show an HTML body (rich text with caret + selection).
 
         The markup is adapted into the engine's own blocks (``html_blocks``)
-        and painted like markdown - headings, lists, tables and line breaks
+        and painted like markdown - paragraphs, headings, lists, tables,
+        fenced ``pre``, images and inline bold/italic/code/links/strike/colour
         survive, with the same blinking caret, drag selection and Ctrl+C the
-        document mode always had. Plain bodies are HTML too (escape the
-        text, newlines as ``<br>``).
+        document mode always had. It is a subset adapter, not a browser or a
+        full QLabel rich-text engine: blockquotes/figures/hr, inline
+        underline/sub/sup and CSS besides ``color`` are not mapped. Plain
+        bodies are HTML too (escape the text, newlines as ``<br>``).
         """
         self._engine_for("document").set_rich_html(str(html))
         self._source_markdown = ""
