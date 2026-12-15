@@ -30,7 +30,7 @@ def _canvas(view: Text) -> TextCanvasCore:
 
 
 def test_help_document_reflows_and_grows_with_ui_scale(qapp, qtbot):
-    view = Text("", mode="document")
+    view = Text("", mode="rich")
     qtbot.addWidget(view)
     view.resize(640, 480)
     view.show()

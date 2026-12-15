@@ -1,4 +1,4 @@
-"""Painted document renderer tests (``Text(mode="document")`` engine).
+"""Painted document renderer tests (``Text(mode="rich")`` engine).
 
 Repointed from the retired ``HelpDocumentView`` host: the document engine
 (blocks, layout, hit-test, selection, paint) is the same code under
@@ -67,7 +67,7 @@ def test_text_index_matches_code_and_h1_blocks():
 
 
 def test_help_document_view_renders_and_emits_links(qapp, qtbot):
-    view = Text("", mode="document")
+    view = Text("", mode="rich")
     qtbot.addWidget(view)
     view.resize(640, 480)
     received: list[str] = []
@@ -98,7 +98,7 @@ def test_help_document_renders_h1_and_code_fence(qapp, qtbot):
         TextRoleKind,
     )
 
-    view = Text("", mode="document")
+    view = Text("", mode="rich")
     qtbot.addWidget(view)
     view.resize(640, 480)
     view.set_markdown(
@@ -131,7 +131,7 @@ def test_help_document_renders_h1_and_code_fence(qapp, qtbot):
 
 
 def test_help_document_view_side_figure_row(qapp, qtbot):
-    view = Text("", mode="document")
+    view = Text("", mode="rich")
     qtbot.addWidget(view)
     view.resize(640, 400)
     view.set_markdown(
@@ -149,7 +149,7 @@ def test_help_document_view_side_figure_row(qapp, qtbot):
 
 
 def test_help_document_figure_caption_parses_inline_markdown(qapp, qtbot):
-    view = Text("", mode="document")
+    view = Text("", mode="rich")
     qtbot.addWidget(view)
     view.resize(640, 400)
     view.set_markdown(
@@ -168,7 +168,7 @@ def test_help_document_figure_caption_parses_inline_markdown(qapp, qtbot):
 
 
 def test_help_document_figure_center_aligns(qapp, qtbot):
-    view = Text("", mode="document")
+    view = Text("", mode="rich")
     qtbot.addWidget(view)
     view.resize(640, 480)
     view.show()
@@ -190,7 +190,7 @@ def test_help_document_figure_center_aligns(qapp, qtbot):
 
 
 def test_help_document_select_all_text(qapp, qtbot):
-    view = Text("", mode="document")
+    view = Text("", mode="rich")
     qtbot.addWidget(view)
     view.resize(640, 400)
     view.set_markdown("**Bold** and [link](help://x).\n\nSecond paragraph.\n")
@@ -205,7 +205,7 @@ def test_help_document_select_all_text(qapp, qtbot):
 
 
 def test_help_document_cross_block_selection(qapp, qtbot):
-    view = Text("", mode="document")
+    view = Text("", mode="rich")
     qtbot.addWidget(view)
     view.resize(640, 480)
     view.set_markdown(
@@ -224,7 +224,7 @@ def test_help_document_cross_block_selection(qapp, qtbot):
 
 
 def test_help_document_scroll_to_text_highlights_match(qapp, qtbot):
-    view = Text("", mode="document")
+    view = Text("", mode="rich")
     qtbot.addWidget(view)
     view.resize(640, 480)
     view.set_markdown(
@@ -256,7 +256,7 @@ def test_help_document_scroll_to_text_highlights_match(qapp, qtbot):
 def test_help_document_scroll_to_text_matches_normalized_diacritics(qapp, qtbot):
     """The highlight uses the same normalization as the search scorers, so a
     diacritic-free query finds the accented occurrence on the page."""
-    view = Text("", mode="document")
+    view = Text("", mode="rich")
     qtbot.addWidget(view)
     view.resize(640, 480)
     view.set_markdown("Le Café était excellent.\n")
@@ -272,7 +272,7 @@ def test_help_document_scroll_to_text_matches_normalized_diacritics(qapp, qtbot)
 
 
 def test_help_document_canvas_requests_app_context_menu(qapp, qtbot):
-    view = Text("", mode="document")
+    view = Text("", mode="rich")
     qtbot.addWidget(view)
     view.resize(640, 400)
     view.set_markdown("Copy this paragraph text.\n")
@@ -299,7 +299,7 @@ def test_help_document_canvas_requests_app_context_menu(qapp, qtbot):
 def test_help_document_double_click_selects_word(qapp, qtbot):
     from PySide6.QtCore import QPoint, Qt
 
-    view = Text("", mode="document")
+    view = Text("", mode="rich")
     qtbot.addWidget(view)
     view.resize(640, 200)
     view.show()
@@ -321,7 +321,7 @@ def test_help_document_double_click_drag_extends_by_words(qapp, qtbot):
     """After double-click, holding and dragging grows selection word-by-word."""
     from PySide6.QtCore import QPointF
 
-    view = Text("", mode="document")
+    view = Text("", mode="rich")
     qtbot.addWidget(view)
     view.resize(640, 200)
     view.show()
@@ -396,7 +396,7 @@ def test_segment_bounds_in_code_block_resolve_to_line():
 def test_help_document_triple_click_selects_paragraph(qapp, qtbot):
     from PySide6.QtCore import QPoint, Qt
 
-    view = Text("", mode="document")
+    view = Text("", mode="rich")
     qtbot.addWidget(view)
     view.resize(640, 240)
     view.show()
@@ -417,7 +417,7 @@ def test_help_document_triple_click_after_double_click_window(qapp, qtbot):
     """Third click still selects paragraph when armed from double-click."""
     from PySide6.QtCore import QPoint, Qt
 
-    view = Text("", mode="document")
+    view = Text("", mode="rich")
     qtbot.addWidget(view)
     view.resize(640, 240)
     view.show()
@@ -440,7 +440,7 @@ def test_help_document_triple_click_drag_extends_by_paragraphs(qapp, qtbot):
     """After triple-click, holding and dragging grows selection by segment."""
     from PySide6.QtCore import QPointF
 
-    view = Text("", mode="document")
+    view = Text("", mode="rich")
     qtbot.addWidget(view)
     view.resize(640, 320)
     view.show()
@@ -466,7 +466,7 @@ def test_help_document_triple_click_drag_extends_by_paragraphs(qapp, qtbot):
 def test_help_document_single_click_does_not_select_word(qapp, qtbot):
     from PySide6.QtCore import QPoint, Qt
 
-    view = Text("", mode="document")
+    view = Text("", mode="rich")
     qtbot.addWidget(view)
     view.resize(640, 200)
     view.show()
@@ -487,7 +487,7 @@ def test_help_document_selection_includes_code_span(qapp, qtbot):
     from sli_ui_toolkit.theme import ThemeManager
     from sli_ui_toolkit.ui.widgets.text.engine.layout.paint import paint_layout
 
-    view = Text("", mode="document")
+    view = Text("", mode="rich")
     qtbot.addWidget(view)
     view.resize(640, 200)
     view.set_markdown(
@@ -522,7 +522,7 @@ def test_help_document_hit_test_spans_wrapped_lines(qapp, qtbot):
         hit_test_text_offset,
     )
 
-    view = Text("", mode="document")
+    view = Text("", mode="rich")
     qtbot.addWidget(view)
     view.resize(260, 600)
     view.show()
@@ -571,7 +571,7 @@ def test_help_document_hit_test_misses_empty_space(qapp, qtbot):
         hit_test_text_offset,
     )
 
-    view = Text("", mode="document")
+    view = Text("", mode="rich")
     qtbot.addWidget(view)
     view.resize(260, 600)
     view.show()
@@ -591,7 +591,7 @@ def test_help_document_hit_test_misses_empty_space(qapp, qtbot):
 
 
 def test_help_document_select_all_matches_plain_text(qapp, qtbot):
-    view = Text("", mode="document")
+    view = Text("", mode="rich")
     qtbot.addWidget(view)
     view.resize(260, 600)
     view.show()
@@ -609,7 +609,7 @@ def test_help_document_select_all_matches_plain_text(qapp, qtbot):
 
 
 def test_help_document_figure_caption_sits_below_image(qapp, qtbot):
-    view = Text("", mode="document")
+    view = Text("", mode="rich")
     qtbot.addWidget(view)
     view.resize(640, 480)
     view.show()
@@ -706,7 +706,7 @@ def test_code_boxes_painted_once_regardless_of_line_count(qapp):
 
 
 def test_help_document_reflows_when_window_narrows(qapp, qtbot):
-    view = Text("", mode="document")
+    view = Text("", mode="rich")
     qtbot.addWidget(view)
     view.resize(640, 480)
     view.show()
@@ -729,7 +729,7 @@ def test_help_document_reflows_when_window_narrows(qapp, qtbot):
 
 
 def test_help_document_wrapped_paragraphs_do_not_overlap(qapp, qtbot):
-    view = Text("", mode="document")
+    view = Text("", mode="rich")
     qtbot.addWidget(view)
     view.resize(220, 600)
     view.show()
@@ -748,7 +748,7 @@ def test_help_document_wrapped_paragraphs_do_not_overlap(qapp, qtbot):
 
 
 def test_help_document_figure_left_floats_with_text(qapp, qtbot):
-    view = Text("", mode="document")
+    view = Text("", mode="rich")
     qtbot.addWidget(view)
     view.resize(640, 480)
     view.set_markdown(
@@ -774,7 +774,7 @@ def test_help_document_figure_width_percent_scales_to_column(qapp, qtbot, tmp_pa
     image.fill(QColor(20, 40, 60))
     assert image.save(str(img_path))
 
-    view = Text("", mode="document")
+    view = Text("", mode="rich")
     qtbot.addWidget(view)
     view.show()
     view.resize(400, 480)
@@ -808,7 +808,7 @@ def test_help_document_figure_height_px_keeps_aspect(qapp, qtbot, tmp_path):
     image.fill(QColor(20, 40, 60))
     assert image.save(str(img_path))
 
-    view = Text("", mode="document")
+    view = Text("", mode="rich")
     qtbot.addWidget(view)
     view.show()
     view.resize(500, 480)
@@ -842,7 +842,7 @@ def test_help_document_figure_click_emits_image_activated(qapp, qtbot, tmp_path)
     path = tmp_path / "a.png"
     assert img.save(str(path))
 
-    view = Text("", mode="document")
+    view = Text("", mode="rich")
     qtbot.addWidget(view)
     view.resize(640, 400)
     view.show()
@@ -870,7 +870,7 @@ def test_help_document_figure_click_emits_image_activated(qapp, qtbot, tmp_path)
 def test_help_document_renders_pipe_table_with_borders(qapp, qtbot):
     """Authored pipe tables render as the bordered TableBlock grid (the
     Image Properties look), header row separated by a divider."""
-    view = Text("", mode="document")
+    view = Text("", mode="rich")
     qtbot.addWidget(view)
     view.resize(640, 480)
     view.set_markdown(

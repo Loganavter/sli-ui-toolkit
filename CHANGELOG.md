@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- **Changed:** `Text` mode `"document"` is renamed to `"rich"` (2026-12-15). The mode is the read-only rich-document
+  surface — markdown, the HTML subset, or pre-parsed blocks — not markdown-only; the old `"document"` value is now
+  rejected by mode validation. Toolkit call sites, tests, docs and host usages in BlinkTable and RVE are updated.
+
+- **Changed:** read-only rich panes (`Text(mode="rich")`, `RichTextView`) no longer paint a blinking insertion
+  caret or run the caret blink timer after a click (2026-12-15). A click still focuses the pane for selection, copy
+  and links, matching read-only browsers/PDF/text viewers where caret browsing is opt-in; editable code mode keeps
+  its caret. `tests/test_document_caret.py` pins the no-caret pixel contract.
+
+- **Fixed:** repeated equal markdown blocks keep distinct selection offsets (2026-12-15). Layout resolved a block's
+  text segment through `blocks.index(block)`, which compares frozen block dataclasses by value, so later copies of
+  the same `### Fixed`-style heading in the RVE Home changelog were laid out with the first copy's offsets: dragging
+  across list items skipped those headings and also painted matching headings far outside the selection. Blocks now
+  resolve by object identity (`_block_indices[id(block)]`), pinned by
+  `test_repeated_equal_blocks_keep_distinct_selection_offsets`.
+
 - **Fixed:** the markdown-it adapter now handles the remaining CommonMark/GFM conversion gaps (2026-12-15):
   `:::figure` directives inside fenced code stay code; inline HTML in markdown reuses the `html_blocks` inline-style
   subset and `<br>` produces a line break; GFM table `:--`/`:-:`/`--:` alignment reaches `TableBlock.aligns` and

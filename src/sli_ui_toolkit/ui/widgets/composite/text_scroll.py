@@ -1,7 +1,7 @@
 """TextScrollArea — the scrolling host for a painted ``Text`` surface.
 
 ``Text`` is a plain widget and never scrolls (text-unification §1: "scrolling
-composes outside"). A host that wants a scrolling code or document surface
+composes outside"). A host that wants a scrolling code or rich surface
 composes one; this class is that composition, and it is where the retired
 ``TextView``'s HOST half survives: the toolkit scrollbar, the transparent
 viewport pins, the rounded 1 px border over the visible area, and an optional
@@ -47,7 +47,7 @@ class _FrameOverlay(QWidget):
 
 
 class TextScrollArea(QScrollArea):
-    """Scroll host for one painted ``Text`` (code or document mode).
+    """Scroll host for one painted ``Text`` (code or rich mode).
 
     The rounded frame is an overlay glued to the visible viewport area and
     the scrollbar lives inside the widget, as the retired ``TextView`` did,
@@ -56,9 +56,9 @@ class TextScrollArea(QScrollArea):
     """
 
     changed = Signal()
-    #: document mode: a link was clicked (href)
+    #: rich mode: a link was clicked (href)
     linkActivated = Signal(str)
-    #: document mode: an image was clicked (source asset path)
+    #: rich mode: an image was clicked (source asset path)
     imageActivated = Signal(str)
 
     def __init__(
@@ -133,10 +133,10 @@ class TextScrollArea(QScrollArea):
     setText = set_text
 
     def is_document(self) -> bool:
-        return self.text_widget.mode() == "document"
+        return self.text_widget.mode() == "rich"
 
     def set_markdown(self, markdown: str, *, resolve_asset=None) -> None:
-        """Switch the hosted surface to document mode (markdown blocks)."""
+        """Switch the hosted surface to rich mode (markdown blocks)."""
         self.text_widget.set_markdown(markdown, resolve_asset=resolve_asset)
         self.verticalScrollBar().setValue(0)
 

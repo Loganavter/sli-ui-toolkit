@@ -377,6 +377,7 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
         self._chain_selecting = None
         self._editing = False
         self._gutter_cache = None
+        self._caret_blink.stop()
         self._document_blocks = tuple(blocks)
         self._document_index = build_text_index(self._document_blocks)
         self._doc_selection.index = self._document_index
@@ -505,7 +506,8 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
         The canvas is a full-height widget inside its scroll area, so the
         generic ``ensureWidgetVisible`` could only ever show its top edge -
         every focus landing scrolled the document back to its beginning.
-        The caret is the visible part: its rect, in widget coordinates.
+        In document mode the selection offset resolves that rect; in code mode
+        it is the visible caret.
         """
         from PySide6.QtCore import QRect
 
@@ -791,12 +793,9 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
 
     def focusInEvent(self, event) -> None:  # noqa: N802 - Qt API
         self._caret_on = True
-        # A document body is read-only but still carries a caret: it blinks
-        # while the surface owns focus, exactly like an editing canvas.
-        if (
-            getattr(self, "_editing", False)
-            or getattr(self, "_document_layout", None) is not None
-        ):
+        # Only an editable body paints an insertion caret; a read-only document
+        # selects and copies without promising editing (browser/text-viewer rule).
+        if getattr(self, "_editing", False):
             try:
                 self._caret_blink.start()
             except Exception:

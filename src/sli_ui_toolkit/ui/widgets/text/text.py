@@ -1,9 +1,10 @@
 """Unified painted text display widget.
 
 ``Text`` is one ``QWidget`` configured by keyword arguments or a frozen
-``TextConfig``. ``mode="plain"`` is the ``Label`` replacement; ``document``
-hosts the markdown help engine and ``code`` the editable painted buffer.
-Hosts compose scrolling, TOC and the image lightbox *outside* the widget
+``TextConfig``. ``mode="plain"`` is the ``Label`` replacement; ``rich`` hosts
+the read-only block-document engine (markdown, HTML subset or pre-parsed
+blocks) and ``code`` the editable painted buffer. Hosts compose scrolling,
+TOC and the image lightbox *outside* the widget
 (``docs/dev/TEXT_UNIFICATION.md`` §1/§4).
 """
 
@@ -56,7 +57,7 @@ if TYPE_CHECKING:
     from sli_ui_toolkit.ui.widget_descriptor import WidgetDescriptor
 
 _PLAIN = "plain"
-_ENGINE_MODES = ("document", "code")
+_ENGINE_MODES = ("rich", "code")
 _NO_WRAP_EXTENT = 1 << 20
 
 
@@ -120,7 +121,7 @@ class TextConfig:
 def _require_mode(mode: str) -> None:
     if mode == _PLAIN or mode in _ENGINE_MODES:
         return
-    raise ValueError(f'unknown Text mode {mode!r}; expected "plain", "document" or "code"')
+    raise ValueError(f'unknown Text mode {mode!r}; expected "plain", "rich" or "code"')
 
 
 class Text(QWidget):
@@ -223,11 +224,11 @@ class Text(QWidget):
         self._applying_style = False
         self._resolve_asset = resolve_asset
         self._open_external_links = bool(open_external_links)
-        #: markdown the document content was last set from (``set_blocks``
+        #: markdown the rich content was last set from (``set_blocks``
         #: carries no source, so it clears this instead of lying)
-        self._source_markdown: str = text if mode == "document" else ""
+        self._source_markdown: str = text if mode == "rich" else ""
         self._panel_fill = False
-        #: document wheel policy: at the host scroll edge, forward the wheel
+        #: rich wheel policy: at the host scroll edge, forward the wheel
         #: to the next scroller (True) or keep it (False) — see
         #: ``set_wheel_edge_forwarding``
         self._wheel_edge_forwarding = True
@@ -254,7 +255,7 @@ class Text(QWidget):
     ) -> None:
         """Host the painted engine (``TextCanvasCore``) as the single child that
         fills this widget. Scrolling stays with the host."""
-        engine = TextCanvasCore("" if mode == "document" else text)
+        engine = TextCanvasCore("" if mode == "rich" else text)
         engine.setParent(self)
         self._engine = engine
         engine.changed.connect(self.textChanged)
@@ -262,7 +263,7 @@ class Text(QWidget):
         engine.imageActivated.connect(self.imageActivated)
         engine.selectionChanged.connect(self.selectionChanged)
         engine.contentHeightChanged.connect(self._on_engine_content_height)
-        if mode == "document":
+        if mode == "rich":
             engine.set_document(text, resolve_asset=resolve_asset)
             # The wheel-at-edge policy must see the event before the engine's
             # default (ignoring) handler — see ``_wheel_at_host_edge``.
@@ -287,7 +288,7 @@ class Text(QWidget):
 
     def setText(self, text: str) -> None:
         if self._engine is not None:
-            if self._mode == "document":
+            if self._mode == "rich":
                 self._source_markdown = text
                 self._engine.set_document(text, resolve_asset=self._resolve_asset)
             else:
@@ -458,21 +459,21 @@ class Text(QWidget):
         (``set_blocks``/``set_html`` never had a page to slice, so claiming
         markdown would lie; same rule as :meth:`copy_selection_markdown`).
         """
-        if as_source and self._engine is not None and self._mode == "document":
+        if as_source and self._engine is not None and self._mode == "rich":
             source = self._source_markdown
             if source:
                 return self.selected_markdown(source)
         return self.selectedText()
 
     def selected_markdown(self, source_markdown: str) -> str:
-        """Document mode: the source-markdown slice covering the selection.
+        """Rich mode: the source-markdown slice covering the selection.
 
         ``source_markdown`` is the page markdown the blocks were parsed from;
         the mapping goes through the blocks' own source geometry, so a
         multi-block or formatted selection copies that fragment — never the
         page (the old substring fallback did exactly that).
         """
-        return self._engine_for("document").selected_markdown(source_markdown)
+        return self._engine_for("rich").selected_markdown(source_markdown)
 
     def copy_selection(self) -> bool:
         """Copy the selection to the clipboard and clear the highlight.
@@ -481,7 +482,7 @@ class Text(QWidget):
         gesture, so a washed selection does not linger over the text after the
         menu closes. Host-owned copy entries call this instead of touching the
         clipboard themselves, which keeps plain labels, plain ``Text`` and the
-        document/code surfaces identical.
+        rich/code surfaces identical.
         """
         if self._engine is not None:
             return self._engine.copy_selection()
@@ -502,7 +503,7 @@ class Text(QWidget):
         return self.copy_selection()
 
     def copy_selection_markdown(self, source_markdown: str) -> bool:
-        """Document mode: copy the selection's source-markdown slice, then
+        """Rich mode: copy the selection's source-markdown slice, then
         clear the selection (same rule as :meth:`copy_selection`)."""
         text = self.selected_markdown(source_markdown)
         if not text:
@@ -534,22 +535,23 @@ class Text(QWidget):
         self.setSelection(0, len(self._display_text))
 
     def set_rich_font(self, font: QFont) -> None:
-        """Document mode: body font of a rich (``set_html``) surface.
+        """Rich mode: body font of a rich (``set_html``) surface.
 
-        A host that renders a document body needs a way to state its face
+        A host that renders a rich document body needs a way to state its face
         without constructing fonts itself (``TextSize``/``ui_font`` own
         that). Forward only — the engine stores it and relayouts; plain mode
-        has no document body and ignores it.
+        has no rich document body and ignores it.
         """
         if self._engine is not None:
             self._engine.set_rich_font(font)
 
     def set_html(self, html: str) -> None:
-        """Document mode: show an HTML body (rich text with caret + selection).
+        """Rich mode: show a read-only HTML body (selection + copy).
 
         The markup is adapted into the engine's own blocks (``html_blocks``)
-        and painted like markdown with the same blinking caret, drag selection,
-        Ctrl+C and ``resolve_asset`` image path. Supported subset: paragraphs
+        and painted like markdown with the same drag selection, Ctrl+C and
+        ``resolve_asset`` image path; no insertion caret is painted because
+        the document is not editable. Supported subset: paragraphs
         and rich headings (inline spans kept), ``blockquote`` (nested blocks),
         ``hr``, ``figure``/``figcaption`` and sized ``img`` (width/height/align/
         CSS float), lists with nested ``ul``/``ol`` and ``<li><p>``, tables
@@ -568,21 +570,21 @@ class Text(QWidget):
         images are not modelled. Plain bodies are HTML too (escape the text,
         newlines as ``<br>``).
         """
-        self._engine_for("document").set_rich_html(str(html))
+        self._engine_for("rich").set_rich_html(str(html))
         self._source_markdown = ""
         self.updateGeometry()
         self.update()
 
     def set_markdown(self, markdown: str, *, resolve_asset: Any = None) -> None:
-        """Document mode: replace the content with markdown blocks."""
-        engine = self._engine_for("document")
+        """Rich mode: replace the content with markdown blocks."""
+        engine = self._engine_for("rich")
         if resolve_asset is not None:
             self._resolve_asset = resolve_asset
         self._source_markdown = markdown
         engine.set_document(markdown, resolve_asset=self._resolve_asset)
 
     def source_markdown(self) -> str:
-        """Document mode: the markdown the content was last set from.
+        """Rich mode: the markdown the content was last set from.
 
         Empty after ``set_blocks`` — parsed blocks carry no source, and
         returning a stale page would make copy-as-Markdown lie.
@@ -590,19 +592,19 @@ class Text(QWidget):
         return self._source_markdown
 
     def plain_text(self) -> str:
-        """Full flattened text in every mode (document: block text, no markup).
+        """Full flattened text in every mode (rich: block text, no markup).
 
         Same value ``text()`` reports for engine modes; named after the
-        accessor the retired document host exposed to its callers.
+        accessor the retired rich-document host exposed to its callers.
         """
         return self.text()
 
     def anchor_y(self, anchor: str) -> int | None:
-        """Document mode: content y of a heading anchor (``None`` if absent)."""
-        return self._engine_for("document").anchor_y(anchor)
+        """Rich mode: content y of a heading anchor (``None`` if absent)."""
+        return self._engine_for("rich").anchor_y(anchor)
 
     def scroll_to_anchor(self, anchor: str) -> int | None:
-        """Document mode: y a host scroll area should scroll to for ``anchor``.
+        """Rich mode: y a host scroll area should scroll to for ``anchor``.
 
         Same coordinate space and anchor ids as :meth:`anchor_y` (widget
         space, heading ids parsed from the markdown); ``None`` when the
@@ -633,8 +635,8 @@ class Text(QWidget):
         return self._engine
 
     def set_blocks(self, blocks) -> None:
-        """Document mode: replace the content with parsed help blocks."""
-        self._engine_for("document").set_blocks(
+        """Rich mode: replace the content with parsed help blocks."""
+        self._engine_for("rich").set_blocks(
             blocks, resolve_asset=self._resolve_asset
         )
         self._source_markdown = ""
@@ -642,7 +644,7 @@ class Text(QWidget):
     def set_resolve_asset(self, resolver: Any) -> None:
         """Asset resolver for inline images (ctor kwarg and setter agree)."""
         self._resolve_asset = resolver
-        if self._engine is not None and self._mode == "document":
+        if self._engine is not None and self._mode == "rich":
             self._engine.set_asset_resolver(resolver)
 
     def set_asset_resolver(self, resolver: Any) -> None:
@@ -672,20 +674,20 @@ class Text(QWidget):
         return self._panel_fill
 
     def size_hint_from_content(self) -> QSize:
-        """Document mode: painted content size at the current width.
+        """Rich mode: painted content size at the current width.
 
         Height covers the full painted extent (top and bottom padding
         included) — the value a host scroll area needs to size the page
         without waiting for a layout round-trip.
         """
-        engine = self._engine_for("document")
+        engine = self._engine_for("rich")
         width = self.width()
         if width <= 1:
             width = engine.sizeHint().width()
         return QSize(width, engine.minimumHeight())
 
     def set_wheel_edge_forwarding(self, enabled: bool) -> None:
-        """Document mode: who owns the wheel once the host is at its edge.
+        """Rich mode: who owns the wheel once the host is at its edge.
 
         ``enabled`` (default) leaves the edge wheel unswallowed, so the
         host scroll area chains it to the next scroller (nested dialogs,
@@ -695,9 +697,9 @@ class Text(QWidget):
         self._wheel_edge_forwarding = bool(enabled)
 
     def scroll_to_text(self, query: str) -> int | None:
-        """Document mode: highlight the first match of ``query`` and return
+        """Rich mode: highlight the first match of ``query`` and return
         the widget-space y to scroll to (``None`` when absent)."""
-        return self._engine_for("document").scroll_to_text(query)
+        return self._engine_for("rich").scroll_to_text(query)
 
     def _on_engine_link(self, href: str) -> None:
         self.linkActivated.emit(href)
@@ -924,11 +926,11 @@ class Text(QWidget):
         self._update_display_text()
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802 - Qt API
-        """Document mode: apply the wheel-edge policy before the engine's
+        """Rich mode: apply the wheel-edge policy before the engine's
         default (ignoring) handler runs."""
         if (
             obj is self._engine
-            and self._mode == "document"
+            and self._mode == "rich"
             and event.type() == QEvent.Type.Wheel
             and not self._wheel_edge_forwarding
             and self._wheel_at_host_edge(event)
@@ -994,15 +996,15 @@ class Text(QWidget):
         """Engine modes: typography and explicit color reach the painted engine.
 
         Variant ``pixel_size``/``bold`` apply in code mode (its default size is
-        the variant's); document mode takes only explicit ``pixel_size``/
-        ``family`` because its body size is the document design size. Color is
+        the variant's); rich mode takes only explicit ``pixel_size``/
+        ``family`` because its body size is the rich design size. Color is
         explicit-only (``color``/``color_token``): the variant's token would
         otherwise recolor the engine's default foreground.
         """
         engine = self._engine
         if engine is None:
             return
-        if self._mode == "document":
+        if self._mode == "rich":
             engine.set_body_style(
                 pixel_size=self._pixel_size_override, family=self._family_override
             )

@@ -208,7 +208,7 @@ def test_config_is_frozen():
         config.text = "y"  # type: ignore[misc]
 
 
-@pytest.mark.parametrize("mode", ["document", "code"])
+@pytest.mark.parametrize("mode", ["rich", "code"])
 def test_engine_modes_construct_and_report_mode(qapp, mode):
     assert Text("body", mode=mode).mode() == mode
     assert Text(config=TextConfig(text="body", mode=mode)).mode() == mode
@@ -216,7 +216,9 @@ def test_engine_modes_construct_and_report_mode(qapp, mode):
 
 def test_unknown_mode_is_rejected(qapp):
     with pytest.raises(ValueError, match="unknown Text mode"):
-        Text("body", mode="rich")
+        Text("body", mode="markdown")
+    with pytest.raises(ValueError, match='expected "plain", "rich" or "code"'):
+        Text("body", mode="document")
 
 
 def test_text_is_exported_from_widgets_package():
@@ -457,7 +459,7 @@ _DOC = "# Title\n\nSome **bold** words and a [link](help://x).\n"
 
 
 def test_document_mode_pixels_match_the_engine_it_hosts(qapp):
-    """Parity: ``Text(mode="document")`` paints exactly what a bare TextCanvas
+    """Parity: ``Text(mode="rich")`` paints exactly what a bare TextCanvas
     paints for the same markdown at the same size (delegation is transparent).
 
     Falsification: a Text that hosts no engine, or sizes it wrongly, paints
@@ -465,7 +467,7 @@ def test_document_mode_pixels_match_the_engine_it_hosts(qapp):
     """
     from sli_ui_toolkit.ui.widgets.text.engine.canvas import TextCanvasCore as TextCanvas
 
-    widget = Text(_DOC, mode="document")
+    widget = Text(_DOC, mode="rich")
     widget.resize(360, 200)
     widget.show()
     QApplication.processEvents()
@@ -487,7 +489,7 @@ def test_document_mode_pixels_match_the_engine_it_hosts(qapp):
 
 
 def test_document_selection_api(qapp):
-    widget = Text(_DOC, mode="document", selectable=True)
+    widget = Text(_DOC, mode="rich", selectable=True)
     widget.resize(360, 200)
     widget.show()
     QApplication.processEvents()
@@ -501,7 +503,7 @@ def test_document_selection_api(qapp):
 
 
 def test_document_set_markdown_replaces_content(qapp):
-    widget = Text("", mode="document")
+    widget = Text("", mode="rich")
     widget.set_markdown("# Other\n\nbody")
     assert "body" in widget.text()
     widget.setText("# Third\n\nlast")
@@ -509,7 +511,7 @@ def test_document_set_markdown_replaces_content(qapp):
 
 
 def test_document_signals_forward_from_engine(qapp):
-    widget = Text(_DOC, mode="document")
+    widget = Text(_DOC, mode="rich")
     links: list[str] = []
     images: list[str] = []
     widget.linkActivated.connect(links.append)
@@ -543,10 +545,10 @@ def test_engine_fills_the_widget_and_plain_mode_hosts_none(qapp):
 
 
 def test_mode_guards_reject_wrong_mode_calls(qapp):
-    with pytest.raises(RuntimeError, match='mode="document"'):
+    with pytest.raises(RuntimeError, match='mode="rich"'):
         Text("x", mode="code").set_markdown("# y")
     with pytest.raises(RuntimeError, match='mode="code"'):
-        Text(_DOC, mode="document").set_editing(True)
-    with pytest.raises(RuntimeError, match='mode="document"'):
+        Text(_DOC, mode="rich").set_editing(True)
+    with pytest.raises(RuntimeError, match='mode="rich"'):
         Text("plain").anchor_y("title")
-    assert Text(_DOC, mode="document").anchor_y("no-such-anchor") is None
+    assert Text(_DOC, mode="rich").anchor_y("no-such-anchor") is None

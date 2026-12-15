@@ -52,6 +52,6 @@ def test_text_code_mode_hosts_the_core(qapp):
 
 
 def test_text_document_mode_hosts_the_core(qapp):
-    widget = Text("# Title\n\nBody", mode="document")
+    widget = Text("# Title\n\nBody", mode="rich")
     assert type(widget._engine) is text_canvas.TextCanvasCore
     assert widget.canvas() is widget._engine

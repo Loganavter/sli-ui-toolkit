@@ -15,7 +15,7 @@ The shared contract of the text refactor (both lanes implement the same one):
   render raises ``ValueError`` instead of reinterpreting the content silently.
 * **selection/copy** — ``copy()`` writes the visible text to the clipboard and
   ends the selection gesture; ``selected(as_source=True)`` answers the source
-  markdown in document mode. Both delegate to ``Text``, which owns the rule.
+  source markdown in rich mode. Both delegate to ``Text``, which owns the rule.
 * **geometry** — ``fit="hint"`` leaves ``Text``'s own size hint alone;
   ``fit="content"`` pins the height to the content height (the engine's, in
   engine modes) — the one case where a host declares it wants the widget
@@ -48,8 +48,8 @@ Fit = Literal["hint", "content"]
 Surface = Literal["text", "rich"]
 
 _FORMATS = frozenset({"plain", "markdown", "html", "blocks", "code"})
-#: Formats the document engine renders (all three share ``mode="document"``).
-_DOCUMENT_FORMATS = frozenset({"markdown", "html", "blocks"})
+#: Formats the rich block engine renders (all three share ``mode="rich"``).
+_RICH_FORMATS = frozenset({"markdown", "html", "blocks"})
 _FITS = frozenset({"hint", "content"})
 _UNITS = frozenset({"pt", "px"})
 _SURFACES = frozenset({"text", "rich"})
@@ -336,8 +336,8 @@ class TextFacade:
             )
 
         mode = (
-            "document"
-            if fmt in _DOCUMENT_FORMATS or surface == "rich"
+            "rich"
+            if fmt in _RICH_FORMATS or surface == "rich"
             else str(fmt)
         )
         # Only plain / code / markdown can be handed to the constructor: the
@@ -414,7 +414,7 @@ class TextFacade:
             text.set_html(body)
         else:
             TextFacade._write_content(text, content, target)
-        if target in _DOCUMENT_FORMATS:
+        if target in _RICH_FORMATS:
             handle.setProperty(_FORMAT_PROPERTY, target)
         fit = _attached(handle, _ContentFit)
         if isinstance(fit, _ContentFit):
@@ -433,8 +433,8 @@ class TextFacade:
                     'a conversion it performs'
                 )
             return
-        if created in _DOCUMENT_FORMATS:
-            if target not in _DOCUMENT_FORMATS:
+        if created in _RICH_FORMATS:
+            if target not in _RICH_FORMATS:
                 raise ValueError(
                     f'this surface renders a document; format={target!r} would '
                     "reinterpret parsed content as verbatim text"
@@ -489,7 +489,7 @@ class TextFacade:
 
     @staticmethod
     def selected(handle: QWidget, *, as_source: bool = False) -> str:
-        """The selected visible text — or its source markdown in document mode."""
+        """The selected visible text — or its source source markdown in rich mode."""
         return _as_text(handle).selected(as_source=as_source)
 
     @staticmethod

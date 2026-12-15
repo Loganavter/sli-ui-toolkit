@@ -124,9 +124,14 @@ class _LayoutBuilder:
 
     def __post_init__(self) -> None:
         self._segment_map = build_segment_map(self.text_index)
+        # Block dataclasses compare by value: repeated blocks (for example the
+        # same "### Fixed" heading in a changelog) are equal, so tuple.index()
+        # aliased every later copy to the first copy's text segment. Resolve by
+        # object identity so each block owns its own selectable offsets.
+        self._block_indices = {id(block): i for i, block in enumerate(self.blocks)}
 
     def _block_index(self, block: HelpBlock) -> int:
-        return self.blocks.index(block)
+        return self._block_indices[id(block)]
 
     def _segment_for(
         self,

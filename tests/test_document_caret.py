@@ -1,11 +1,9 @@
-"""Document (markdown) mode carries a visible caret, like the rich body does.
+"""Document (markdown) mode is read-only and paints no insertion caret.
 
-The body is read-only, but a click still has to show where it landed: the selection highlight appears only after the drag
-threshold, so a plain click on a character used to look like a dead click (owner decision 2026-11-22). Three statements:
-
-* a click places the caret (``DocumentSelection.caret()``) and starts the blink timer;
-* ``caret_rect`` maps that offset into the layout's own coordinates, inside the fragment that holds it;
-* the caret actually reaches the pixels - the render differs between the two blink phases.
+Industry-standard non-editable text (browser pages, PDF/text viewers) selects
+and copies without a blinking caret: browsers keep caret browsing opt-in, and
+`QLabel`/rich viewers show none. A click still focuses the body and updates the
+document selection state, but there is no caret timer or caret pixel.
 """
 
 from __future__ import annotations
@@ -34,7 +32,7 @@ def _theme(app):
 
 
 def _document(app, markup: str = "Hello caret world."):
-    widget = Text(markup, mode="document")
+    widget = Text(markup, mode="rich")
     widget.resize(600, 200)
     widget.show()
     for _ in range(6):
@@ -56,16 +54,16 @@ def _click(app, widget, engine, at: QPoint) -> None:
         app.processEvents()
 
 
-def test_a_click_in_a_document_places_a_blinking_caret(qapp):
+def test_a_click_in_a_document_places_the_selection_without_a_blinking_caret(qapp):
     app = qapp or QApplication.instance() or QApplication([])
     _theme(app)
     widget, engine = _document(app)
-    assert engine._doc_selection.caret() is None, "a fresh document has no caret"
+    assert engine._doc_selection.caret() is None, "a fresh document has no selection caret"
 
     _click(app, widget, engine, QPoint(14, 12))
-    assert engine.hasFocus(), "the click must focus the body, or the caret is gated off"
+    assert engine.hasFocus(), "the click focuses the read-only body for selection/copy"
     assert engine._doc_selection.caret() is not None
-    assert engine._caret_blink.isActive(), "the caret must blink while the body owns focus"
+    assert not engine._caret_blink.isActive(), "a read-only document must not run the caret blink timer"
 
 
 def test_caret_rect_lands_inside_the_fragment_that_holds_the_offset(qapp):
@@ -76,6 +74,8 @@ def test_caret_rect_lands_inside_the_fragment_that_holds_the_offset(qapp):
     assert layout is not None and layout.text_fragments
     frag = layout.text_fragments[0]
 
+    # Geometry helper still backs the navigation scroll target (the visible
+    # caret itself is edit-mode only).
     for offset in (frag.global_start, (frag.global_start + frag.global_end) // 2, frag.global_end):
         rect = caret_rect(layout, offset)
         assert rect is not None, f"no caret rect for offset {offset}"
@@ -83,7 +83,7 @@ def test_caret_rect_lands_inside_the_fragment_that_holds_the_offset(qapp):
         assert rect.width() > 0 and rect.height() > 0
 
 
-def test_the_caret_reaches_the_pixels(qapp):
+def test_the_document_paints_no_caret_pixels(qapp):
     app = qapp or QApplication.instance() or QApplication([])
     _theme(app)
     widget, engine = _document(app)
@@ -93,4 +93,4 @@ def test_the_caret_reaches_the_pixels(qapp):
     on = engine.grab().toImage()
     engine._caret_on = False
     off = engine.grab().toImage()
-    assert on != off, "the caret phase does not change a single pixel - nothing was painted"
+    assert on == off, "a read-only document must not paint insertion caret pixels"

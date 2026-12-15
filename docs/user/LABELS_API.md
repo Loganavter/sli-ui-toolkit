@@ -8,7 +8,7 @@ keyword arguments (`src/sli_ui_toolkit/ui/widgets/text/text.py:137`) or a frozen
 | `mode` | What it paints |
 |--------|----------------|
 | `"plain"` (default) | Static text. The replacement for the retired public `Label`. |
-| `"document"` | Markdown through the painted engine (TOC / lightbox compose in the host). |
+| `"rich"` | Read-only rich document through the painted engine: markdown, HTML subset, or pre-parsed blocks (TOC / lightbox compose in the host). |
 | `"code"` | Editable painted code buffer. |
 
 Set typography and behavior directly, or start from a registered variant when a
@@ -37,7 +37,7 @@ custom = Text(
 | Option | Description |
 |--------|-------------|
 | `text` | Text content (first positional argument). |
-| `mode` | `"plain"` (default) / `"document"` / `"code"`; fixed at construction. |
+| `mode` | `"plain"` (default) / `"rich"` / `"code"`; fixed at construction. |
 | `variant` | Optional registered preset name (default `"body"`). |
 | `family` | Font family override. |
 | `pixel_size` | Font size in pixels. |
@@ -118,8 +118,8 @@ caption = Text("Secondary status", variant="caption", elide=True)
 note = Text(config=TextConfig(text="Pinned", bold=True, selectable=True))
 ```
 
-- `mode="document"` renders markdown through the painted engine:
-  `Text(md, mode="document", resolve_asset=...)`, `set_markdown(md)`,
+- `mode="rich"` renders a read-only rich document through the painted engine (markdown, HTML via `set_html`, or pre-parsed blocks via `set_blocks`):
+  `Text(md, mode="rich", resolve_asset=...)`, `set_markdown(md)`,
   `set_blocks(blocks)`, `anchor_y(anchor)` (content y, `None` if absent),
   `scroll_to_text(query)` (selects the first match, returns its content y or
   `None`), `selected_markdown(source)` — the *selected* fragment of the page
@@ -171,9 +171,9 @@ note = Text(config=TextConfig(text="Pinned", bold=True, selectable=True))
   `QDesktopServices`; `linkActivated` is emitted either way.
 - Engine typography: code mode honors `pixel_size`, `bold`, `italic`,
   `underline`, `strike_out`, `family` and the variant's `pixel_size`/`bold`;
-  document mode honors `pixel_size` and `family` for body text. `color` /
+  rich mode honors `pixel_size` and `family` for body text. `color` /
   `color_token` set the code-mode base color (syntax colors stay).
-- Document-mode ink: the body reads the label family's `label.text` and a figure
+- Rich-mode ink: the body reads the label family's `label.text` and a figure
   caption `label.text.muted` (it used to borrow `dialog.text` and
   `list_item.text.rating`); a host palette without those keys falls back to
   `WindowText` (`src/sli_ui_toolkit/ui/widgets/text/engine/layout/builder.py:179`,

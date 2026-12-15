@@ -1,6 +1,6 @@
 """MarkdownHelpDialog on the painted document engine (no QTextBrowser).
 
-The dialog renders each help section through ``Text(mode="document")``
+The dialog renders each help section through ``Text(mode="rich")``
 instead of a ``markdown``-to-HTML ``QTextBrowser``:
 headings/anchors resolve in-page, external links open, and the page TOC is
 generated (markdown) for pages with ≥2 ``###`` headings.
@@ -62,7 +62,7 @@ def test_dialog_page_is_painted_text_view(qapp):
 
     page = _page(dialog)
     assert isinstance(page, Text)
-    assert page.mode() == "document"
+    assert page.mode() == "rich"
     assert not isinstance(page, QTextBrowser)
 
     # Heading content renders (plain text carries the heading + body).

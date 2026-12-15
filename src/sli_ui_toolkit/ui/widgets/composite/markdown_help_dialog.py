@@ -120,9 +120,9 @@ def build_toc_markdown(md_text: str, *, title: str) -> str:
     return "\n".join(lines)
 
 class MarkdownHelpPageView(Text):
-    """Painted help page in document mode.
+    """Painted help page in rich mode.
 
-    The page is the unified ``Text(mode="document")`` (painted engine, no
+    The page is the unified ``Text(mode="rich")`` (painted engine, no
     stock text widget). It reports its parsed content height through
     ``sizeHint``/``minimumSizeHint`` so the dialog's outer
     ``SurfaceScrollArea`` scrolls the whole page — ``Text`` never scrolls
@@ -130,7 +130,7 @@ class MarkdownHelpPageView(Text):
     """
 
     def __init__(self) -> None:
-        super().__init__("", mode="document")
+        super().__init__("", mode="rich")
 
     def sizeHint(self) -> QSize:  # noqa: N802
         canvas = self.canvas()

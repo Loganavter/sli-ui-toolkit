@@ -238,7 +238,7 @@ class _PaneRenderingMixin:
 
     def _render_docs(self) -> None:
         """Docs section: the widget family's documentation file rendered
-        in the read-only text view (markdown document mode)."""
+        in the read-only text view (rich mode)."""
         page = self.pages["Docs"]
         self._clear(page)
         docs_ref = (
@@ -250,7 +250,7 @@ class _PaneRenderingMixin:
         from sli_ui_toolkit.ui.widgets.composite.text_scroll import TextScrollArea
 
         self._add_title(page, "Docs")
-        view = TextScrollArea("", mode="document")
+        view = TextScrollArea("", mode="rich")
         path = _resolve_docs_path(docs_ref)
         try:
             view.set_markdown(Path(path).read_text(encoding="utf-8"))
