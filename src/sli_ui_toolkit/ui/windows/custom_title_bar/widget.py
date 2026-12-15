@@ -55,13 +55,8 @@ class _LayoutBalanceSpacer:
 
     __slots__ = ("_item",)
 
-    def __init__(self) -> None:
-        self._item = QSpacerItem(
-            0, 0, QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
-        )
-
-    def item(self) -> QSpacerItem:
-        return self._item
+    def __init__(self, item: QSpacerItem) -> None:
+        self._item = item
 
     def width(self) -> int:
         return self._item.sizeHint().width()
@@ -171,8 +166,13 @@ class CustomTitleBar(
 
         # Legacy QWidget balance spacers replaced by layout items; the shim
         # keeps the width()/setFixedWidth() call shape used by zones.py.
-        self._left_balance = _LayoutBalanceSpacer()  # type: ignore[assignment]
-        self._layout.addSpacerItem(self._left_balance.item())
+        self._left_balance_item = QSpacerItem(
+            0, 0, QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
+        )
+        self._left_balance = _LayoutBalanceSpacer(  # type: ignore[assignment]
+            self._left_balance_item
+        )
+        self._layout.addSpacerItem(self._left_balance_item)
 
         self._layout.addStretch(1)
 
@@ -202,8 +202,13 @@ class CustomTitleBar(
         self._trailing_host = _zone_host(self)
         self._layout.addWidget(self._trailing_host)
 
-        self._balance_spacer = _LayoutBalanceSpacer()  # type: ignore[assignment]
-        self._layout.addSpacerItem(self._balance_spacer.item())
+        self._balance_spacer_item = QSpacerItem(
+            0, 0, QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
+        )
+        self._balance_spacer = _LayoutBalanceSpacer(  # type: ignore[assignment]
+            self._balance_spacer_item
+        )
+        self._layout.addSpacerItem(self._balance_spacer_item)
 
         self._controls = WindowControlsCluster(
             self,

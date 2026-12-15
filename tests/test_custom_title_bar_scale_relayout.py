@@ -65,8 +65,8 @@ def test_balance_pads_are_layout_items_not_qwidgets(qapp):
             if layout.itemAt(i).spacerItem() is not None
         ]
         assert len(spacer_items) >= 2
-        assert bar._left_balance.item() in spacer_items
-        assert bar._balance_spacer.item() in spacer_items
+        assert bar._left_balance_item in spacer_items
+        assert bar._balance_spacer_item in spacer_items
         assert all(isinstance(item, _QSpacerItem) for item in spacer_items)
 
         # The shim keeps the width/setFixedWidth call shape zones.py uses.
