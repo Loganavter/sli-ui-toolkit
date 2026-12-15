@@ -11,12 +11,13 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from collections import OrderedDict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from functools import lru_cache
 from typing import Any, Literal
 
 from pathlib import Path
 
-from PySide6.QtCore import QRect, QRectF, Qt
+from PySide6.QtCore import QPointF, QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QImage, QPainter, QPixmap
 
 from sli_ui_toolkit.theme import ThemeManager
@@ -342,6 +343,11 @@ class ButtonRow:
     #: Resolved through `ui_font(family=...)`, so it takes a family name this host actually has - a typo falls back
     #: silently, which is why a host should pass a face it registered (RVE registers Fira Mono from its own files).
     family: str | None = None
+    #: Optional inline HTML for this row (the same tag/CSS subset as ``Text.set_html``: coloured spans,
+    #: bold/italic/underline/strike/code/links). ``text`` stays the plain fallback and what sizing/elision
+    #: math reads; painting resolves the rich spans through the toolkit HTML adapter. Keyword-only so
+    #: positional ``ButtonRow(text, size, weight, ...)`` callers keep their meaning.
+    html: str | None = field(default=None, kw_only=True)
 
 
 @dataclass
@@ -391,6 +397,109 @@ class _ResolvedRow:
     pen: QColor
     h_align: Qt.AlignmentFlag
     marquee_active: bool
+
+
+@lru_cache(maxsize=256)
+def _inline_html_spans(html: str) -> tuple[Any, ...]:
+    from sli_ui_toolkit.ui.widgets.text.engine.html_blocks import parse_inline_html
+
+    return parse_inline_html(html)
+
+
+def _elide_html_spans(spans: tuple[Any, ...], font: QFont, width: int) -> tuple[Any, ...]:
+    """Truncate rich spans to *width* with a trailing ellipsis (single-line HTML rows)."""
+    from PySide6.QtGui import QFontMetrics
+
+    from sli_ui_toolkit.ui.widgets.text.engine.markdown import InlineKind, InlineSpan
+
+    plain = "".join(span.text for span in spans)
+    fm = QFontMetrics(font)
+    if fm.horizontalAdvance(plain) <= width:
+        return spans
+    ellipsis = "…"
+    budget = max(0, width - fm.horizontalAdvance(ellipsis))
+    lo, hi = 0, len(plain)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if fm.horizontalAdvance(plain[:mid]) <= budget:
+            lo = mid
+        else:
+            hi = mid - 1
+    remaining = lo
+    kept: list[Any] = []
+    for span in spans:
+        if remaining <= 0:
+            break
+        chunk = span.text[:remaining]
+        if chunk:
+            kept.append(replace(span, text=chunk))
+            remaining -= len(chunk)
+    while kept and not kept[-1].text.rstrip():
+        kept.pop()
+    if not kept:
+        return (InlineSpan(InlineKind.TEXT, ellipsis),)
+    last = kept[-1]
+    kept[-1] = replace(last, text=last.text.rstrip() + ellipsis)
+    return tuple(kept)
+
+
+def _paint_inline_html(p: QPainter, resolved: "_ResolvedRow", html: str) -> bool:
+    """Paint a row's ``html`` through the toolkit text layout (rich inline spans)."""
+    from PySide6.QtGui import QTextOption
+
+    from sli_ui_toolkit.ui.widgets.text.engine.layout.text_layout import (
+        build_text_layout,
+        styles_from_spans,
+        text_layout_height,
+    )
+
+    spans = _inline_html_spans(html)
+    if not spans:
+        return False
+    text = "".join(span.text for span in spans)
+    if not text:
+        return False
+    row = resolved.row
+    wrapped = bool(getattr(row, "wrap", False))
+    if bool(getattr(row, "elide", False)) and not wrapped:
+        spans = _elide_html_spans(spans, resolved.font, resolved.rect.width())
+        text = "".join(span.text for span in spans)
+        if not text:
+            return False
+    styles, roles = styles_from_spans(spans)
+    layout, _links = build_text_layout(
+        text,
+        styles,
+        roles,
+        base_font=resolved.font,
+        theme=ThemeManager.get_instance(),
+        width=max(1, resolved.rect.width()),
+        wrap_mode=(
+            QTextOption.WrapMode.WordWrap
+            if wrapped
+            else QTextOption.WrapMode.NoWrap
+        ),
+        code_tint=False,
+        color=QColor(resolved.pen),
+    )
+    if layout.lineCount() <= 0:
+        return False
+    total_h = text_layout_height(layout)
+    top = resolved.rect.y() + max(0.0, (resolved.rect.height() - total_h) / 2.0)
+    first = layout.lineAt(0)
+    natural_w = float(first.naturalTextWidth()) if not wrapped else float(resolved.rect.width())
+    h_align = resolved.h_align & Qt.AlignmentFlag.AlignHorizontal_Mask
+    if h_align & Qt.AlignmentFlag.AlignRight:
+        x = resolved.rect.left() + resolved.rect.width() - natural_w
+    elif h_align & Qt.AlignmentFlag.AlignHCenter:
+        x = resolved.rect.left() + (resolved.rect.width() - natural_w) / 2.0
+    else:
+        x = resolved.rect.left()
+    p.save()
+    p.setClipRect(resolved.rect)
+    layout.draw(p, QPointF(x, top))
+    p.restore()
+    return True
 
 
 @dataclass
@@ -636,6 +745,9 @@ class RowsContent(Content):
         p.setFont(resolved.font)
         p.setPen(resolved.pen)
         row = resolved.row
+        html = getattr(row, "html", None)
+        if html and _paint_inline_html(p, resolved, str(html)):
+            return
         if bool(getattr(row, "wrap", False)):
             # Qt-native word wrap: breaks at word boundaries within the row
             # rect and vertically centers the wrapped block. The row height
