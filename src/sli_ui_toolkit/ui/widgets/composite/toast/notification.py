@@ -75,7 +75,13 @@ class ToastNotification(QWidget):
         # and spacing keep message, action and progress geometry unchanged.
         self.main_layout = QVBoxLayout()
         self.message_label = Text(
-            "", self, word_wrap=True, color_token="toast.text"
+            "",
+            self,
+            word_wrap=True,
+            color_token="toast.text",
+            # Toast messages use the app's body scale (11 pt at 100%); the
+            # toolkit body variant's 12 design px read visibly small here.
+            pixel_size=15,
         )
         self.message_label.setSizePolicy(
             QSizePolicy.Policy.Expanding,

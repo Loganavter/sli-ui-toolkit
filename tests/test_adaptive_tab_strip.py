@@ -844,3 +844,59 @@ def test_host_installed_real_close_button_keeps_the_compatibility_path(qapp):
     assert slot.parentWidget() is bar
     assert isinstance(slot, QWidget)
     assert bar.close_slot_background_color(slot) is not None
+
+
+def test_click_close_glyph_on_inactive_tab_closes_without_activating(qapp):
+    """The first click on the painted × closes its tab; it does not switch first."""
+    strip = _strip(policy=CloseButtonPolicy.ALL)
+    strip.addTab("First")
+    strip.addTab("Second")
+    strip.resize(900, strip.sizeHint().height())
+    strip.show()
+    qapp.processEvents()
+    strip.setCurrentIndex(0)
+
+    bar = strip.tab_bar
+    slot = bar.tabButton(1, RS)
+    center = slot.button.geometry().center()
+    requested: list[int] = []
+    strip.tabCloseRequested.connect(requested.append)
+    QTest.mouseClick(bar, Qt.MouseButton.LeftButton, pos=center)
+    qapp.processEvents()
+
+    assert requested == [1]
+    assert bar.currentIndex() == 0, "closing an inactive tab must not flash/activate it"
+
+
+def test_tab_icons_are_stored_sized_and_painted(qapp):
+    """setTabIcon reserves leading space for the icon and paints it left of text."""
+    from PySide6.QtGui import QIcon, QPixmap, QColor
+
+    strip = _strip(policy=CloseButtonPolicy.ALL)
+    strip.addTab("Plain")
+    strip.addTab("With icon")
+    strip.resize(900, strip.sizeHint().height())
+    strip.show()
+    qapp.processEvents()
+
+    plain_width = strip.tabRect(0).width()
+    pix = QPixmap(16, 16)
+    pix.fill(QColor("#ff0000"))
+    icon = QIcon(pix)
+    strip.setTabIcon(1, icon)
+    qapp.processEvents()
+
+    assert not strip.tabIcon(1).isNull()
+    assert strip.tabIcon(0).isNull()
+    assert strip.tabRect(1).width() > plain_width
+    image = QImage(strip.tab_bar.size(), QImage.Format.Format_ARGB32)
+    image.fill(QColor("#000000"))
+    strip.tab_bar.render(image)
+    found_red = any(
+        image.pixelColor(x, y).red() > 180
+        and image.pixelColor(x, y).green() < 80
+        and image.pixelColor(x, y).blue() < 80
+        for x in range(strip.tabRect(1).left(), min(strip.tabRect(1).right(), image.width()))
+        for y in range(strip.tabRect(1).top(), min(strip.tabRect(1).bottom(), image.height()))
+    )
+    assert found_red, "the tab icon must be painted inside the tab"

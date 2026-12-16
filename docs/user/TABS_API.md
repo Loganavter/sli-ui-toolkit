@@ -92,8 +92,10 @@ where it can be mapped to next/previous tab — the strip must own the gesture
 wherever the pointer is over it (`src/sli_ui_toolkit/ui/widgets/composite/adaptive_tab_strip/tab_bar.py:737-745`: the wheel event is always accepted).
 
 `AdaptiveTabStrip` exposes common `QTabBar`-style methods such as `addTab`,
-`removeTab`, `count`, `setCurrentIndex`, `setTabData`, and `tabData`. The
-underlying widgets are available as `tab_bar` and `add_button`
+`removeTab`, `count`, `setCurrentIndex`, `setTabData`, `setTabIcon`, and their
+getters. A tab icon (a themed `QIcon`) is painted left of the label and adds
+its size + gap to the tab's natural width. The underlying widgets are
+available as `tab_bar` and `add_button`
 (`src/sli_ui_toolkit/ui/widgets/composite/adaptive_tab_strip/widget.py:69,73`).
 
 ### Reordering

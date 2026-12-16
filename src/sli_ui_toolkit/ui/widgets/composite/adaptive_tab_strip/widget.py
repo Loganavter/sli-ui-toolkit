@@ -379,6 +379,12 @@ class AdaptiveTabStrip(QWidget):
     def setTabText(self, index: int, text: str) -> None:  # noqa: N802
         self.tab_bar.setTabText(index, text)
 
+    def tabIcon(self, index: int):  # noqa: N802
+        return self.tab_bar.tabIcon(index)
+
+    def setTabIcon(self, index: int, icon) -> None:  # noqa: N802
+        self.tab_bar.setTabIcon(index, icon)
+
     def tabButton(self, index: int, position):  # noqa: N802
         return self.tab_bar.tabButton(index, position)
 

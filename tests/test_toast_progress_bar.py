@@ -52,6 +52,9 @@ def test_toast_width_does_not_shrink_on_shorter_label():
     host = QWidget()
     host.resize(800, 600)
     toast = ToastNotification(host)
+    assert toast.message_label._pixel_size_override == 15, (
+        "toast text uses the app body scale, not the small 12px body variant"
+    )
     toast.show_message(
         "Saving\n.../long/path/to/result.png...",
         max_width=360,
