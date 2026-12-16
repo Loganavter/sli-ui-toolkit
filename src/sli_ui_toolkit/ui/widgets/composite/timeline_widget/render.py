@@ -499,12 +499,18 @@ def paint_timeline(widget, painter: QPainter, event) -> None:
     width = widget.width()
     logical_width = timeline_viewport.get_logical_width(widget)
     slot_width = timeline_viewport.get_slot_width(widget)
-    content_scroll_y = timeline_viewport.vertical_scroll_value(widget)
-    strip_top = -content_scroll_y
     # ALL rectangles come from the single geometry entry point (CONTENT
     # coordinates): the footer top, the visible window, the inner scrollbar
     # strip, the band and the playhead inputs.
     geo = timeline_viewport.content_geometry(widget)
+    content_scroll_y = timeline_viewport.vertical_scroll_value(widget)
+    # The strip's painted top is the geometry owner's band top, so the
+    # QPainter fallback and the GPU band scroll together.
+    strip_top = (
+        float(geo.band_rect.top())
+        if not geo.band_rect.isEmpty()
+        else -content_scroll_y
+    )
     footer_height_val = timeline_viewport.footer_height(widget)
     footer_top = geo.footer_top
     ruler_top = footer_top + widget.SCROLLBAR_STRIP_HEIGHT + 2
