@@ -605,6 +605,7 @@ class DeckTile(QWidget):
         if self._panel is not None and self._panel is not panel:
             if self._scroll is not None and self._scroll.widget() is self._panel:
                 self._scroll.takeWidget()
+            self._panel.hide()
             self._panel.setParent(None)
         self._panel = panel
         self._panel_attached = False
@@ -786,6 +787,7 @@ class DeckTile(QWidget):
             widget.setToolTip(self._hover_text())
         if self._face_picture is not None:
             self._face_picture.removeEventFilter(self)
+            self._face_picture.hide()
             self._face_picture.setParent(None)
         self._face_picture = widget
         if widget is not None:
@@ -815,6 +817,7 @@ class DeckTile(QWidget):
             widget.setToolTip("")          # the open card paints its name in the band; no hover on its chrome
         if self._header_picture is not None:
             self._header_picture.removeEventFilter(self)
+            self._header_picture.hide()
             self._header_picture.setParent(None)
         self._header_picture = widget
         if widget is not None:
