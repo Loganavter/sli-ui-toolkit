@@ -234,3 +234,23 @@ def test_zero_arg_slot_gets_exactly_one_call_per_batch(qapp):
     metrics.end_appearance()
     qapp.processEvents()
     assert calls == [1]
+
+
+def test_flush_survives_global_q_timer_single_shot_patch(qapp, monkeypatch):
+    """The bus owns its timer instead of calling the shared static helper.
+
+    Patching ``QTimer.singleShot`` globally is a common test shortcut; when
+    the bus used it, a swallowed callback left ``_flush_scheduled`` stuck True
+    and silenced every appearance subscriber for the rest of the process.
+    """
+    from PySide6.QtCore import QTimer
+
+    monkeypatch.setattr(QTimer, "singleShot", staticmethod(lambda *_a, **_k: None))
+    widget = QWidget()
+    calls: list[frozenset[str]] = []
+    connect_ui_metrics(widget, lambda axes: calls.append(axes))
+    metrics = UiMetrics.get_instance()
+    metrics.emit_appearance({"font"})
+    for _ in range(5):
+        qapp.processEvents()
+    assert calls == [frozenset({"font"})]
