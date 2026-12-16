@@ -141,7 +141,7 @@ class TimelineWidget(QWidget):
         self._tooltip_timer.timeout.connect(self._show_hover_tooltip)
         self._v_scrollbar = MinimalistScrollBar(Qt.Orientation.Vertical, self)
         self._v_scrollbar.setVisible(False)
-        self._v_scrollbar.valueChanged.connect(lambda _value: self.update())
+        self._v_scrollbar.valueChanged.connect(self._on_vertical_scroll)
         # The wheel over the floating bar must take the timeline's own wheel
         # path (one singleStep per notch, Ctrl+wheel zooms), like the body.
         self._v_scrollbar.installEventFilter(self)
@@ -347,6 +347,11 @@ class TimelineWidget(QWidget):
     def _on_host_scroll(self, *_args) -> None:
         """Host scrollbar step (delegates to ``interaction.host_scroll``)."""
         timeline_interaction.host_scroll(self, *_args)
+
+    def _on_vertical_scroll(self, _value: int = 0) -> None:
+        """Vertical scroll moves the strip row; the band must follow it."""
+        self.sync_strip_band()
+        self.update()
 
     def _rebuild_row_layout(self):
         timeline_layout.rebuild_row_layout(self)
@@ -702,6 +707,7 @@ class TimelineWidget(QWidget):
                 self._v_scrollbar.setValue(old + direction * self._v_scrollbar.singleStep())
                 if self._v_scrollbar.value() != old:
                     timeline_viewport.update_vertical_scrollbar(self)
+                    self.sync_strip_band()
                     self.update()
                     self.viewportChanged.emit()
                 event.accept()

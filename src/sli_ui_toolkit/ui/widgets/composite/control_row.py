@@ -161,6 +161,7 @@ class ControlRow(QWidget):
         if control is self._control:
             return
         previous = self._control
+        previous.hide()
         previous.setParent(None)
         self._control = control
         control.setParent(self)

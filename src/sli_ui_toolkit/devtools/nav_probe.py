@@ -192,8 +192,9 @@ class NavProbe:
         try:
             from PySide6.QtWidgets import QApplication
 
-            window.activateWindow()
-            QApplication.setActiveWindow(window)
+            if not window.isActiveWindow():
+                window.activateWindow()
+                QApplication.setActiveWindow(window)
         except Exception:
             pass
 

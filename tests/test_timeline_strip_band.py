@@ -268,6 +268,41 @@ def test_enable_and_disable_strip_band_on_timeline(qtbot):
     timeline.disable_strip_band()  # idempotent
 
 
+def test_vertical_scroll_repositions_the_gpu_band(qapp):
+    """A vertical scroll tick moves the band with its strip row.
+
+    Red before the fix: ``_v_scrollbar.valueChanged`` only called ``update()``,
+    so the band kept the rect it got at enable/resize time (widget y=0) while
+    the QPainter strip scrolled up — the thumbnails drifted inside the band.
+    """
+    from sli_ui_toolkit.ui.widgets.composite.timeline_widget.widget import (
+        TimelineWidget,
+    )
+
+    widget = TimelineWidget()
+    widget.resize(800, 240)
+    widget.show()
+    qapp.processEvents()
+    band = widget.enable_strip_band(render=lambda cb, b: None)
+    try:
+        bar = widget._v_scrollbar
+        bar.setRange(0, 400)
+        bar.setVisible(True)
+        assert band.band_rect().top() == 0
+
+        bar.setValue(25)
+        qapp.processEvents()
+        assert band.band_rect() == widget.strip_band_rect()
+        assert band.band_rect().top() == -25, (
+            f"vertical scroll did not sync the band: {band.band_rect()}"
+        )
+        assert band.band_rect().height() == widget.STRIP_HEIGHT
+    finally:
+        widget.disable_strip_band()
+        widget.close()
+        widget.deleteLater()
+
+
 def test_strip_band_rect_keeps_the_footer_clear(qtbot):
     timeline = TimelineWidget()
     qtbot.addWidget(timeline)

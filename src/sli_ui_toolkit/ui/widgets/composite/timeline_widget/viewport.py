@@ -78,13 +78,20 @@ def content_geometry(widget) -> ContentGeometry:
     right = right_inset(widget)
     content_width = max(0, visible_width - right)
     content_rect = QRect(scroll, 0, content_width, footer_top)
+    strip_top = -vertical_scroll_value(widget)
     band = QRect(
         scroll + gutter,
-        -vertical_scroll_value(widget),
+        strip_top,
         max(0, content_width - gutter),
         int(getattr(widget, "STRIP_HEIGHT", 0)),
     )
-    band_rect = band.intersected(QRect(0, 0, width, footer_top))
+    # Clip only to the content window's sides and the footer: pinning the top
+    # at widget y=0 left the band at absolute coordinates while its strip
+    # scrolled up, so GPU tiles drifted down inside the band. The parent clips
+    # the part above its top edge.
+    band_rect = band.intersected(
+        QRect(0, strip_top, width, max(0, footer_top - strip_top))
+    )
     gutter_rect = QRect(scroll, 0, max(0, gutter + 2), footer_top)
     return ContentGeometry(
         scroll=scroll,

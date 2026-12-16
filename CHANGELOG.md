@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Added:** `AdaptiveTabStrip.setTabIcon(index, icon)` / `tabIcon(index)` paint a themed tab icon left of
+  the label and reserve its width (2026-12-16). `tests/test_adaptive_tab_strip.py`.
+- **Fixed:** the first click on a painted inert-tab close glyph now closes it without activating that tab
+  first; the bar owns the pressed state on the glyph (2026-12-16).
+- **Fixed:** toast message text uses the app body scale (`pixel_size=15` design px) instead of the toolkit
+  body variant's 12 px (2026-12-16). `tests/test_toast_progress_bar.py`.
+
 - **Added:** `ButtonRow.html` (keyword-only) renders an inline HTML fragment through the toolkit's existing
   HTML/CSS subset with per-span colour/style while `text` stays the plain fallback and what sizing/elision
   reads; plain rows are unchanged (2026-12-15). Tests: `tests/test_button_row_html.py`.

@@ -8,6 +8,7 @@ from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, QT
 from PySide6.QtGui import (
     QColor,
     QFontMetrics,
+    QIcon,
     QLinearGradient,
     QPainter,
     QPen,
@@ -81,6 +82,8 @@ class _AdaptiveTabBar(QWidget):
     _TEXT_SAFETY = 6
     _CLOSE_GAP = 2
     _CLOSE_RIGHT_MARGIN = 2
+    _TAB_ICON_SIZE = 16
+    _ICON_GAP = 6
     _TEXT_FADE = 26
     _SELECTED_SHADOW_OFFSET = 0.5
     _SELECTED_SHADOW_SPREAD = 1
@@ -158,7 +161,7 @@ class _AdaptiveTabBar(QWidget):
         self._arrow_repeat = QTimer(self)
         self._arrow_repeat.setInterval(self._ARROW_REPEAT_MS)
         self._arrow_repeat.timeout.connect(self._repeat_arrow)
-        # Each entry: {"text": str, "data": Any, "tooltip": str, "buttons": {ButtonPosition: QWidget|None}}
+        # Each entry: {"text": str, "icon": QIcon|None, "data": Any, "tooltip": str, "buttons": {ButtonPosition: QWidget|None}}
         self._tabs: list[dict] = []
         self._rects: list[QRect] = []
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
@@ -236,7 +239,7 @@ class _AdaptiveTabBar(QWidget):
         # A tab inserted under a live gesture shifts every index below it;
         # abort rather than reorder from a stale source index.
         self._cancel_drag()
-        self._tabs.insert(index, {"text": text, "data": None, "tooltip": "", "buttons": {}})
+        self._tabs.insert(index, {"text": text, "icon": None, "data": None, "tooltip": "", "buttons": {}})
         self._rects.insert(index, QRect())
         previous_current = self._current_index
         if self._current_index == -1:
@@ -329,6 +332,22 @@ class _AdaptiveTabBar(QWidget):
 
     def setTabText(self, index: int, text: str) -> None:  # noqa: N802
         self._tabs[index]["text"] = text
+        self._relayout()
+        self.updateGeometry()
+        self.update()
+
+    def tabIcon(self, index: int) -> QIcon:  # noqa: N802
+        if not (0 <= index < len(self._tabs)):
+            return QIcon()
+        icon = self._tabs[index].get("icon")
+        return QIcon(icon) if icon is not None and not icon.isNull() else QIcon()
+
+    def setTabIcon(self, index: int, icon: QIcon | None) -> None:  # noqa: N802
+        if not (0 <= index < len(self._tabs)):
+            return
+        self._tabs[index]["icon"] = (
+            None if icon is None or icon.isNull() else QIcon(icon)
+        )
         self._relayout()
         self.updateGeometry()
         self.update()
@@ -488,10 +507,17 @@ class _AdaptiveTabBar(QWidget):
 
     # -- sizing ----------------------------------------------------------
 
+    def _icon_lead_width(self, index: int) -> int:
+        icon = self._tabs[index].get("icon")
+        if icon is None or icon.isNull():
+            return 0
+        return scaled_px(self._TAB_ICON_SIZE) + scaled_px(self._ICON_GAP)
+
     def standard_tab_width(self, index: int) -> int:
         text_width = QFontMetrics(self.font()).horizontalAdvance(self._tabs[index]["text"])
         natural = (
             text_width
+            + self._icon_lead_width(index)
             + scaled_px(self._SIDE_PADDING) * 2
             + scaled_px(self._HORIZONTAL_INSET)
             + scaled_px(self._TEXT_SAFETY)
@@ -547,6 +573,7 @@ class _AdaptiveTabBar(QWidget):
         return (
             scaled_px(self._SIDE_PADDING) * 2
             + scaled_px(self._HORIZONTAL_INSET)
+            + self._icon_lead_width(index)
             + self._min_text_width()
             + self._close_reserve_width(index)
             + scaled_px(self._CLOSE_GAP)
@@ -947,10 +974,17 @@ class _AdaptiveTabBar(QWidget):
                 return
             index = self.tabAt(pos)
             if index >= 0:
+                if self._close_glyph_contains(index, pos):
+                    # Painted close path: the bar owns both the press and the
+                    # release. Return before setCurrentIndex so closing an
+                    # inactive tab does not flash its page, and before drag
+                    # arming so the press never starts a reorder.
+                    self._pressed_close_index = index
+                    self.update()
+                    event.accept()
+                    return
                 self.setCurrentIndex(index)
                 self._focused_index = index
-                if self._close_glyph_contains(index, pos):
-                    self._pressed_close_index = index
                 # A press on the close slot belongs to the button: the slot is
                 # a real child widget whose ignored press reaches us translated
                 # into the bar, and it must never arm a reorder.
@@ -1314,10 +1348,24 @@ class _AdaptiveTabBar(QWidget):
         has_close = close_slot is not None and close_slot.isVisible()
         if has_close and close_slot is not None:
             text_right = min(text_right, close_slot.geometry().left() - scaled_px(self._CLOSE_GAP))
+        text_left = tab_rect.left() + scaled_px(self._SIDE_PADDING)
+        icon = self._tabs[index].get("icon")
+        if icon is not None and not icon.isNull():
+            icon_px = scaled_px(self._TAB_ICON_SIZE)
+            pixmap = normalized_icon_pixmap(
+                resolve_icon(icon), icon_px, dpr=painter_dpr(painter)
+            )
+            if not pixmap.isNull():
+                painter.drawPixmap(
+                    text_left,
+                    tab_rect.top() + (tab_rect.height() - icon_px) // 2,
+                    pixmap,
+                )
+            text_left += scaled_px(self._TAB_ICON_SIZE) + scaled_px(self._ICON_GAP)
         text_rect = QRect(
-            tab_rect.left() + scaled_px(self._SIDE_PADDING),
+            text_left,
             tab_rect.top(),
-            max(0, text_right - tab_rect.left() - scaled_px(self._SIDE_PADDING) + 1),
+            max(0, text_right - text_left + 1),
             tab_rect.height(),
         )
         if text_rect.width() <= 0:
