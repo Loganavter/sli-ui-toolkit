@@ -126,6 +126,11 @@ class UiMetrics(QObject):
         # Axes seen since the last flush; the zero-timer carries them all.
         self._pending_axes: set[str] = set()
         self._flush_scheduled = False
+        # Owned timer, not ``QTimer.singleShot``: the static helper is a class
+        # attribute tests/hosts sometimes patch globally, and a swallowed
+        # callback left ``_flush_scheduled`` stuck True, silencing every later
+        # appearance subscriber for the rest of the process.
+        self._flush_timer: Optional[QTimer] = None
         # Batch state: while the depth is nonzero, producer notifications
         # accumulate in _batch_axes instead of scheduling a flush; the
         # matching end_appearance() merges them into one emission.
@@ -164,7 +169,7 @@ class UiMetrics(QObject):
         self._pending_axes.update(normalized)
         if self._pending_axes and not self._flush_scheduled:
             self._flush_scheduled = True
-            QTimer.singleShot(0, self._flush)
+            self._schedule_flush()
 
     def begin_appearance(self) -> None:
         """Open an appearance batch: producer emits are held, not flushed."""
@@ -180,7 +185,14 @@ class UiMetrics(QObject):
             self._batch_axes.clear()
             if not self._flush_scheduled:
                 self._flush_scheduled = True
-                QTimer.singleShot(0, self._flush)
+                self._schedule_flush()
+
+    def _schedule_flush(self) -> None:
+        if self._flush_timer is None:
+            self._flush_timer = QTimer(self)
+            self._flush_timer.setSingleShot(True)
+            self._flush_timer.timeout.connect(self._flush)
+        self._flush_timer.start(0)
 
     def _flush(self) -> None:
         self._flush_scheduled = False
