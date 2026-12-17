@@ -1078,6 +1078,97 @@ Text("Long title…", marquee=True, elide=False)
 apply_marquee(any_qlabel)
 ```
 
+## Button extension API
+
+The button extension helpers are exported from `sli_ui_toolkit.widgets` (and
+re-exported from `sli_ui_toolkit.ui.widgets.buttons`); they are the same
+objects as the internal implementation modules, so custom host painters keep
+using one registry and one state enum.
+
+### Row measurement (`RowsContent`)
+
+`RowsContent` is the `Content` implementation behind a `Button`'s multi-row
+`rows=` list. Hosts sizing their own container around a `ButtonRow` list can
+measure it without constructing a `Button`:
+
+```python
+from sli_ui_toolkit.widgets import ButtonRow, RowsContent
+
+rows = [ButtonRow(text="Long wrapping row", wrap=True)]
+content = RowsContent(rows=rows, compact=True)
+needed_height = content.measure_height(width=240)
+```
+
+`measure_height(width)` returns the natural pixel height for every row inside
+`width`: wrapping rows reserve `lines × lineSpacing`, non-wrapping rows one
+line, plus `row_gap` between rows. `compact=True` (or any wrapping row) uses
+stacked natural heights rather than the historic ratio distribution.
+
+### State (`ButtonState`)
+
+`ButtonState` is the enum used by `region_states()` and variant resolvers:
+`HOVERED`, `PRESSED`, `CHECKED`, `DISABLED`, `FOCUSED`. A state set is a
+`frozenset[ButtonState]`.
+
+### Variants (registry + resolver)
+
+Built-in variants (`default`, `surface`, `ghost`) live in the same registry
+hosts extend through the public API:
+
+```python
+from PySide6.QtGui import QColor
+from sli_ui_toolkit.widgets import (
+    ButtonState,
+    CustomPalette,
+    VariantSpec,
+    derive_custom_palette,
+    get_variant,
+    register_variant,
+    resolve_background,
+    resolve_background_layers,
+)
+
+spec = VariantSpec(
+    name="warning",
+    token_prefix="button.warning",
+    resolve_bg=lambda states, tm: QColor("#D93025"),
+)
+register_variant(spec)                     # overrides an existing name if present
+assert get_variant("warning") is spec
+
+states = frozenset({ButtonState.HOVERED})
+color = resolve_background(spec, states, tm)        # one QColor
+layers = resolve_background_layers(spec, states, tm)  # ordered paint layers
+
+palette = derive_custom_palette(QColor("#D93025"), "surface")
+assert isinstance(palette, CustomPalette)
+```
+
+- `VariantSpec(name, token_prefix, resolve_bg=None)` — `resolve_bg` is
+  `(StateSet, ThemeManager) -> QColor`; `None` uses the theme-token resolver
+  for `token_prefix`.
+- `register_variant(spec)` / `get_variant(name)` — registry is process-wide;
+  `get_variant` falls back to `"default"`.
+- `resolve_background(spec, states, tm)` — single final colour;
+  `resolve_background_layers(spec, states, tm)` keeps the composed base +
+  overlay layers (translucent state colours layer over what is underneath).
+- `derive_custom_palette(base, variant_name=None)` — derives a
+  `CustomPalette(normal, hover, pressed, border, disabled)` for an arbitrary
+  seed colour (`default`/unknown → tint without border, `surface` → tint with
+  border, `ghost` → transparent normal with hover/pressed tint).
+
+### Paint helpers
+
+Custom `Layer` implementations and host painters use the same geometry helpers
+as the button layers:
+
+- `outline_width(widget) -> float` — reads the `borderWidth` dynamic property
+  (default `1.0`, clamps below `1.0`; shared by `BackgroundLayer` and
+  `BorderLayer`).
+- `rounded_rect_path(rect: QRectF, radii) -> QPainterPath` — closed
+  per-corner rounded rectangle path in `(top-left, top-right, bottom-right,
+  bottom-left)` order; identical output to `drawRoundedRect` for uniform radii.
+
 ## ButtonConfig API
 
 ```python
@@ -1106,7 +1197,10 @@ button = Button(config=config)
 ## Variants
 
 Predefined color schemes (use `setVariant()` or `variant=` param; registry at
-`src/sli_ui_toolkit/ui/widgets/buttons/variants.py:78`):
+`src/sli_ui_toolkit/ui/widgets/buttons/variants.py`). Hosts add or override
+variants through the public `register_variant(VariantSpec(...))` API exported
+from `sli_ui_toolkit.widgets` — see [Button extension API](#button-extension-api)
+above.
 
 ```python
 # Available variants

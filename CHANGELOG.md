@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+- **Added:** public facade exports for host-consumed internal toolkit APIs
+  (2026-12-17). `sli_ui_toolkit.widgets` now exports the button extension API
+  (`ButtonState`, `VariantSpec`, `CustomPalette`, `register_variant`,
+  `get_variant`, `resolve_background`, `resolve_background_layers`,
+  `derive_custom_palette`, `RowsContent`, `outline_width`,
+  `rounded_rect_path`) and the rich-document block model/parsers
+  (`InlineKind`, `InlineSpan`, `HeadingBlock`, `CodeBlock`, `ParagraphBlock`,
+  `ListBlock`, `ImageBlock`, `FigureBlock`, `TableBlock`, `BlockquoteBlock`,
+  `HrBlock`, `HelpBlock`, `parse_help_blocks`, `parse_markdown_blocks`,
+  `parse_html_blocks`, `collect_heading_anchors`, `blocks_to_plain_text`);
+  `sli_ui_toolkit.managers` exports `UiMetrics`, `AXIS_THEME`, `AXIS_SCALE`,
+  `AXIS_FONT`, `APPEARANCE_AXES`, `accepts_keyboard_focus`,
+  `group_visual_rows`, `is_scroll_pane`, `focus_reason`;
+  `sli_ui_toolkit.icons` exports `set_icon_stroke_width` /
+  `icon_stroke_width`; `sli_ui_toolkit.devtools` exposes the inspector
+  extension API lazily (`InspectorWindow`, `InspectorController`,
+  `WidgetInspection`, `FieldKind`, `InspectField`, `InspectLayer`,
+  `InspectRegion`, `from_getters`, `from_qt_props`, `register_family`,
+  `inspect_widget`, `registered_families`, `InspectSpec`, `SpecField`,
+  `docs_for`). All facades re-export the same objects as the internal
+  implementation modules, internal paths keep working, and importing
+  `sli_ui_toolkit.widgets` does not pull `devtools`. Tests:
+  `tests/test_public_api_exports.py`, `tests/test_public_api.py`,
+  `tests/test_widget_count_census.py`.
+
 - **Added:** `AdaptiveTabStrip.setTabIcon(index, icon)` / `tabIcon(index)` paint a themed tab icon left of
   the label and reserve its width (2026-12-16). `tests/test_adaptive_tab_strip.py`.
 - **Fixed:** the first click on a painted inert-tab close glyph now closes it without activating that tab

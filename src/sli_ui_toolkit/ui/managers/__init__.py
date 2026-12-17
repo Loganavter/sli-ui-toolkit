@@ -16,6 +16,12 @@ from sli_ui_toolkit.ui.managers.flyout_timer_service import (
 from sli_ui_toolkit.ui.managers.layer_stack import LayerStack
 from sli_ui_toolkit.ui.managers.nav_row_builder import NavRowBuilder, as_nav_row
 from sli_ui_toolkit.ui.managers.navigation_descriptor import register_navigation
+from sli_ui_toolkit.ui.managers.nav_rows import (
+    accepts_keyboard_focus,
+    group_visual_rows,
+    is_scroll_pane,
+)
+from sli_ui_toolkit.ui.managers.nav_graph import focus_reason
 from sli_ui_toolkit.ui.managers.navigation_manager import (
     NavigationManager,
     NavigationSection,
@@ -60,9 +66,20 @@ from sli_ui_toolkit.ui.managers.ui_font import (
     ui_font,
 )
 
-from sli_ui_toolkit.ui.managers.ui_metrics import UiMetrics, connect_ui_metrics
+from sli_ui_toolkit.ui.managers.ui_metrics import (
+    APPEARANCE_AXES,
+    AXIS_FONT,
+    AXIS_SCALE,
+    AXIS_THEME,
+    UiMetrics,
+    connect_ui_metrics,
+)
 
 __all__ = [
+    "APPEARANCE_AXES",
+    "AXIS_FONT",
+    "AXIS_SCALE",
+    "AXIS_THEME",
     "AnchoredFlyoutAutoHide",
     "DecisionJournal",
     "CallableShowPolicy",
@@ -104,10 +121,14 @@ __all__ = [
 
     "UiFont",
     "UiMetrics",
+    "accepts_keyboard_focus",
     "apply_text_color",
     "apply_ui_font",
     "connect_ui_metrics",
     "flyout_group_of",
+    "focus_reason",
+    "group_visual_rows",
+    "is_scroll_pane",
     "paint_font",
     "rebase_font",
     "ui_font",

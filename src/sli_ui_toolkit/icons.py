@@ -12,6 +12,10 @@ from sli_ui_toolkit.ui.services.icon_service import (
     get_icon_service,
 )
 from sli_ui_toolkit.ui.managers.icon_manager import get_icon_by_path, get_themed_icon
+from sli_ui_toolkit.ui.services.svg_icon import (
+    icon_stroke_width,
+    set_icon_stroke_width,
+)
 
 _icon_resolver: Callable[[Any], QIcon] | None = None
 _named_icons: dict[str, Any] = {}
@@ -142,6 +146,8 @@ __all__ = [
     "get_icon_service",
     "get_named_icon",
     "get_themed_icon",
+    "icon_stroke_width",
     "lazy_icon",
     "resolve_icon",
+    "set_icon_stroke_width",
 ]

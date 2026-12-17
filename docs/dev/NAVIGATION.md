@@ -416,9 +416,15 @@ activation is Space/Return/Enter only, and arrival is never activation. The ring
 | `CustomerTitleBar` window controls | Left/Right via the title bar | Enter/Space activate | `windows/custom_title_bar/` |
 | `Slider` / `Switch` / `SpinBox` / `ComboBox` / `Timeline` | see §1.1 and their own docs | Enter enters edit mode where one exists | unchanged |
 
-Discovery rule: `nav_rows.accepts_keyboard_focus(widget)` (`ui/managers/nav_rows.py:23`) — enabled, not explicitly hidden, and
+Discovery rule: `nav_rows.accepts_keyboard_focus(widget)` (`ui/managers/nav_rows.py`) — enabled, not explicitly hidden, and
 `focusPolicy() & TabFocus` — is the single predicate used by the row/auto/icon sections, click realign, the
 flyout's leaf filters and its own internal arrow walk. `ClickFocus` and `NoFocus` stay out of the arrow ring.
+These navigation helpers are public through `sli_ui_toolkit.managers` (same objects as
+`ui.managers.nav_rows` / `ui.managers.nav_graph`):
+`accepts_keyboard_focus(widget)`, `is_scroll_pane(widget)` (a scroll pane is a Tab stop, never an arrow
+landing), `group_visual_rows(widgets)` (centre-y row grouping used by flyouts and row sections), and
+`focus_reason()` (central `Qt.FocusReason` policy: mouse vs keyboard; delegates to
+`NavigationManager.current_focus_reason()` and falls back to `OtherFocusReason`).
 
 ## 19. The navigation probe: what it proves, and what it does not (2026-12-08)
 

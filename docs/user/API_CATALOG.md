@@ -40,7 +40,22 @@ See [WINDOW_CHROME_API.md](WINDOW_CHROME_API.md) for title bar zones, menu strip
 
 ### `from sli_ui_toolkit.widgets import ...`
 
-Main public widget catalog — everything below.
+Main public widget catalog — everything below. It also re-exports the
+host-facing button extension API (`VariantSpec`, `ButtonState`, `register_variant`,
+`RowsContent`, `outline_width`, `rounded_rect_path`) and the rich-document block
+model/parsers (`InlineKind`, `InlineSpan`, the block dataclasses,
+`parse_markdown_blocks`, `parse_help_blocks`, `parse_html_blocks`).
+
+### `from sli_ui_toolkit.devtools import ...`
+
+Host-run audit helpers plus the widget-inspector extension API
+(`InspectorWindow`, `InspectorController`, `InspectSpec`, `register_family`,
+`inspect_widget`, ...). Inspector names are lazily imported on first access so
+`sli_ui_toolkit.widgets` never imports this package.
+
+All public facades re-export the same objects as the internal implementation
+modules (no wrappers or copies); internal `sli_ui_toolkit.ui.*` paths stay
+reachable for toolkit internals.
 
 ### `from sli_ui_toolkit.style import ...`
 
@@ -207,8 +222,17 @@ example above.
 **Variants:**
 
 The built-in registered variants are `default`, `surface` and `ghost`
-(`src/sli_ui_toolkit/ui/widgets/buttons/variants.py:79-84`); hosts can add more
-with `register_variant(...)` (`src/sli_ui_toolkit/ui/widgets/buttons/variants.py:86-88`).
+(`src/sli_ui_toolkit/ui/widgets/buttons/variants.py`); hosts can add more
+through the public extension API exported from `sli_ui_toolkit.widgets`
+(also from `sli_ui_toolkit.ui.widgets.buttons`):
+
+| Name | Description |
+|------|-------------|
+| `VariantSpec` / `CustomPalette` | Frozen variant description (`name`, `token_prefix`, optional `resolve_bg`) and derived colour palette. |
+| `register_variant(spec)` / `get_variant(name)` | Register or look up a variant (fallback to `"default"`). |
+| `resolve_background(spec, states, tm)` / `resolve_background_layers(spec, states, tm)` | Resolve the variant background as one colour or ordered paint layers. |
+| `derive_custom_palette(base, variant_name=None)` | Derive a state palette for an arbitrary seed colour under a variant. |
+| `ButtonState` | State enum (`HOVERED`, `PRESSED`, `CHECKED`, `DISABLED`, `FOCUSED`) used in state sets and `region_states`. |
 
 | Variant | Theme prefix | Border | Use case |
 |---------|-------------|--------|----------|
@@ -306,6 +330,7 @@ One painted text widget (`Text`), typography options, and built-in presets:
 | Widget | Description |
 |--------|-------------|
 | `Text` / `TextConfig` | The display widget: `mode="plain"` (static text), `mode="rich"` (read-only rich document: CommonMark+GFM markdown through the markdown-it token adapter — headings, paragraphs, nested blockquotes with left rule, thematic breaks, fenced/indented code, nested lists with task checkboxes and ordered `start`, links/autolinks, strikethrough, GFM tables with alignment, `:::figure` and `{#anchor}`, plus the inline HTML subset — or an HTML subset via `set_html`: paragraphs and rich headings with inline spans, blockquote, hr, figure/figcaption and sized img via `resolve_asset`, lists with nested ul/ol, tables with caption/thead/tbody/tfoot/align/colspan, pre, inline bold/italic/underline/strike/sub/sup/mark/code/links/colour plus inline CSS and simple `<style>` class/element/id rules; rowspan merging, full CSS/layout, dl/dt/dd semantics, interactive details and inline images are not modelled — not a full HTML/CSS/QLabel engine), `mode="code"` (editable buffer). See [LABELS_API.md](LABELS_API.md#text-plain-mode). `canvas()` returns the hosted painted surface in engine modes (`None` in plain mode) for host-owned chrome: line-number map, fold rows, `line_at`, event filters. |
+| Rich block model & parsers | `InlineKind`, `InlineSpan`, `HeadingBlock`, `CodeBlock`, `ParagraphBlock`, `ListBlock`, `ImageBlock`, `FigureBlock`, `TableBlock`, `BlockquoteBlock`, `HrBlock`, `HelpBlock`, `parse_markdown_blocks`, `parse_help_blocks`, `parse_html_blocks`, `collect_heading_anchors`, `blocks_to_plain_text` — all exported from `sli_ui_toolkit.widgets` for hosts that build `Text.set_blocks(...)` content or help search/TOC indexes. See [LABELS_API.md](LABELS_API.md#rich-document-block-model). |
 | `TextScrollArea` | Scroll host for one painted `Text` (the composition `TextView` used to be): toolkit scrollbar, transparent viewport, rounded border overlay, `set_panel_fill(color|None)`, and `canvas()`/`editor()` for the hosted surface. Import: `sli_ui_toolkit.widgets` (also reachable at `sli_ui_toolkit.ui.widgets.composite`). |
 | `LabelVariantSpec` | Preset entry for the variant registry. `register_label_variant` / `get_label_variant` are the names exported from `sli_ui_toolkit` and `sli_ui_toolkit.widgets` (`src/sli_ui_toolkit/__init__.py:31,37,41`); `register_text_variant` / `get_text_variant` live in `sli_ui_toolkit.ui.widgets.text` (`src/sli_ui_toolkit/ui/widgets/text/__init__.py:13,27`). |
 | `DropZoneLabel` | Drag-and-drop zone visuals with file accept logic (internally a `Label`, kept for that subclass). |
@@ -582,7 +607,11 @@ key so a gap is visible): `Button(text_key=..., badge_key=...)` (+ `setTextKey` 
 | `settle_layout(widget, *children, deep=False)` | Synchronous layout settle after a self-derived size change: refreshes children hints and re-runs the layout in the same call (no `processEvents`, no posted re-run). `deep=True` also activates every descendant's layout, parents before children. |
 | `PendingSettle` / `settle_on_paint(widget, pending)` | Coalesced-reflow slot run at the widget's paint boundary: `schedule(widget, fn)` keeps the last of several requests, `settle_on_paint` installs the filter that runs it before the frame paints (0-timer fallback for hidden widgets). |
 | `connect_ui_metrics(widget, slot, *, axes=None)` | Subscribe `slot(axes)` to the `UiMetrics` appearance bus once per coalesced change (idempotent per `(widget, slot, axes)`); returns `[(signal, connection), ...]` for teardown and auto-drops on widget destruction. |
+| `UiMetrics` | Singleton appearance bus (`get_instance().changed(axes)` / `begin_appearance`/`end_appearance`) that folds theme/scale/font changes into one coalesced payload. |
+| `AXIS_THEME` / `AXIS_SCALE` / `AXIS_FONT` / `APPEARANCE_AXES` | Axis names carried by the bus (`"theme"`, `"scale"`, `"font"`) and their full frozenset domain. |
 | `resolve_keyboard_focus(reason, *, _last_input=None)` | Widget-facing focus-ring decision: delegates to `NavigationManager.is_keyboard_focus` and falls back to the static reason rule with no manager; every `focusInEvent` should call it instead of inlining its own tuple. |
+| `accepts_keyboard_focus(widget)` / `is_scroll_pane(widget)` / `group_visual_rows(widgets)` | Shared keyboard-navigation row rules: whether a widget may take an arrow-ring landing, whether it is a scroll pane (tab stop, never an arrow landing), and centre-y visual row grouping. Exported from `sli_ui_toolkit.managers` and `sli_ui_toolkit.ui.managers.nav_rows`. |
+| `focus_reason()` | Central mouse-vs-keyboard `Qt.FocusReason` policy (`MouseFocusReason` vs `OtherFocusReason`); exported from `sli_ui_toolkit.managers` and `sli_ui_toolkit.ui.managers.nav_graph`. |
 | `AnchoredFlyoutAutoHide` | Auto-hide helper for anchored flyouts. |
 
 ---
@@ -617,6 +646,25 @@ key so a gap is visible): `Button(text_key=..., badge_key=...)` (+ `setTextKey` 
 | `get_icon_by_name(name)` / `get_icon_by_path(path)` | Direct icon lookup. |
 | `get_themed_icon(name)` | Get theme-aware icon variant. |
 | `IconService` | Service class for icon loading/caching. |
+| `set_icon_stroke_width(width)` / `icon_stroke_width()` | State the SVG glyph stroke weight once for the whole process (in SVG units; `None` keeps each file's own weight) and read it back. Same functions as `sli_ui_toolkit.ui.services.svg_icon`; setting invalidates icon caches. |
+
+---
+
+## Inspector Devtools (`sli_ui_toolkit.devtools`)
+
+Host-facing extension API for the widget inspector and audit tooling. The
+inspector names resolve lazily on first attribute access, so
+`sli_ui_toolkit.widgets` never imports `devtools`.
+
+| Name | Description |
+|------|-------------|
+| `InspectorWindow` / `InspectorController` | Devtools-style inspector window and its controller (`ui.inspector.view` / `ui.inspector.controller`). |
+| `WidgetInspection` / `InspectField` / `InspectLayer` / `InspectRegion` / `FieldKind` | Uniform inspection result model and render-kind enum (`ui.inspector.contract`). |
+| `InspectSpec` / `SpecField` | Self-description attached to a widget class as `inspect_spec`; `config` may be auto-derived from `__init__` (`ui.inspector.spec`). |
+| `docs_for(widget)` | Effective docs reference for a widget (MRO-inherited, `""` when absent). |
+| `register_family(family, match, extract, *, priority=0)` / `registered_families()` | Register a host widget family (first match wins; `priority > 0` overrides toolkit defaults) and list registered family names. |
+| `inspect_widget(widget, theme_manager=None)` | Inspect any widget through its spec, the family registry, then the generic fallback. |
+| `from_getters(widget, pairs)` / `from_qt_props(widget, *, exclude=())` | Host extractor helpers: state from runtime getters/public attrs and from Qt dynamic properties. |
 
 ---
 
@@ -673,6 +721,8 @@ section above — they are layer/spec primitives, family internals, helpers and
 manager adapters:
 
 - Button layers/specs: `BorderLayer`, `BadgeLayer`, `BehaviorSpec`, `ButtonConfig`, `ButtonFamily`, `ContentLayer`, `DividerLayer`, `LongPressBehavior`, `SingleRegionSplit`, `StrikethroughLayer`, `ToggleBehavior`, `UnderlineLayer`, `ButtonPainter`
+- Button paint/measurement helpers (now also detailed in [BUTTON_API.md](BUTTON_API.md#button-extension-api)): `outline_width`, `rounded_rect_path`, `RowsContent`
+- Rich-document block model and parsers (detailed in [LABELS_API.md](LABELS_API.md#rich-document-block-model)): `InlineKind`, `InlineSpan`, `HeadingBlock`, `CodeBlock`, `ParagraphBlock`, `ListBlock`, `ImageBlock`, `FigureBlock`, `TableBlock`, `BlockquoteBlock`, `HrBlock`, `HelpBlock`, `parse_help_blocks`, `parse_markdown_blocks`, `parse_html_blocks`, `collect_heading_anchors`, `blocks_to_plain_text`
 - ContextMenu internals: `ContextMenuEntry`, `ContextMenuSection`, `ContextMenuSeparator`, `entries_from_callbacks`, `measure_text_width`
 - Inputs: `RadioButtonGroup`, `Stepper`, `OverlayScrollbarConfig`, `MINIMAL_SCROLLBAR_WIDTH`, `overlay_scrollbar_max_inset`
 - Text engine: `TextFacade`, `TextOptions`, `TextSize`, `python_line_spans`, `python_span_colors`
@@ -683,7 +733,7 @@ manager adapters:
 - Tabs/composite: `TabStyle`, `TopTabItem`, `CloseButtonPolicy`, `ListRowSpec`
 - Calendar data: `CalendarDayInfo`, `CalendarMonthInfo`, `CalendarYearInfo`
 - Decks: `DeckTile`, `TileDeck` — `DeckTile` creates close/add/scroll/panel chrome lazily and exposes `set_face_image(pixmap|None)` / `set_header_image(pixmap|None)` for owner-painted static slots (`set_face_picture(QWidget|None)` / `set_header_picture(QWidget|None)` remain for hosted/animated previews). A closed tile's `set_panel` keeps the host widget parentless/hidden until first open (then reparents it into the internal scroll area before measuring); the host owns it and must hide it on handoff, and a window-wide typography/theme walk has to include each panel explicitly, because `window.findChildren` cannot reach a parentless panel
-- Managers: `NavigationSection`, `IconListNavSection`, `GroupShowPolicy`, `bind_flyout`
+- Managers: `NavigationSection`, `IconListNavSection`, `GroupShowPolicy`, `bind_flyout`; appearance bus/axes (`UiMetrics`, `AXIS_THEME`, `AXIS_SCALE`, `AXIS_FONT`, `APPEARANCE_AXES`) and navigation helpers (`accepts_keyboard_focus`, `group_visual_rows`, `is_scroll_pane`, `focus_reason`) are detailed in the Managers section above.
 
 ---
 

@@ -29,15 +29,29 @@ The toolkit intentionally exposes a small number of public entry points.
 - `sli_ui_toolkit`
   Bootstrap/configuration helpers and a few common primitives.
 - `sli_ui_toolkit.widgets`
-  Main public widget catalog.
+  Main public widget catalog, including the host-facing button extension API
+  (`VariantSpec`, `ButtonState`, `register_variant`, `RowsContent`,
+  `outline_width`, `rounded_rect_path`) and the rich-document block model and
+  parsers.
 - `sli_ui_toolkit.theme`
   `ThemeManager`.
 - `sli_ui_toolkit.managers`
-  `FlyoutManager`, `UiFont` / `ui_font(...)`, flyout show policies.
+  `FlyoutManager`, `UiFont` / `ui_font(...)`, flyout show policies, the
+  `UiMetrics` appearance bus and axis constants (`AXIS_THEME`, `AXIS_SCALE`,
+  `AXIS_FONT`, `APPEARANCE_AXES`), and the navigation helpers
+  (`accepts_keyboard_focus`, `group_visual_rows`, `is_scroll_pane`,
+  `focus_reason`).
 - `sli_ui_toolkit.i18n`
   Translation manager and `tr(...)`.
 - `sli_ui_toolkit.icons`
-  Icon resolver configuration.
+  Icon resolver configuration and the process-wide SVG stroke weight knobs
+  (`set_icon_stroke_width`, `icon_stroke_width`).
+- `sli_ui_toolkit.devtools`
+  Host-run audit tools and the inspector extension API (`InspectorWindow`,
+  `InspectorController`, `InspectSpec`/`SpecField`, `register_family`,
+  `inspect_widget`, `from_getters`/`from_qt_props`, `docs_for`). Inspector
+  names are loaded lazily so `sli_ui_toolkit.widgets` never imports this
+  package.
 
 ### Internal imports
 
@@ -83,15 +97,27 @@ This layer should not depend on app code.
 Files:
 
 - `widgets.py`
+- `managers.py`
+- `icons.py`
+- `devtools/__init__.py` (lazy inspector re-exports)
 - `ui/widgets/atomic/__init__.py`
 - `ui/widgets/composite/__init__.py`
 - `ui/widgets/buttons/__init__.py`
+- `ui/widgets/text/__init__.py`
+- `ui/managers/__init__.py`
 - `ui/widgets/comboboxes/__init__.py`
 
 Responsibilities:
 
 - re-export public widgets from their implementation folders;
+- re-export host-consumed internal APIs (button variants/rows/paint helpers,
+  rich-document blocks/parsers, metrics/navigation helpers, icon stroke
+  weight, inspector extension API) as the same objects, not wrappers;
 - keep import ergonomics stable when internals move.
+
+The `devtools` facade must stay lazy: `sli_ui_toolkit.widgets` and the top-level
+package never import `devtools`, and inspector names resolve on first attribute
+access.
 
 ### 3. Low-level widgets
 
