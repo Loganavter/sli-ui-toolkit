@@ -190,3 +190,62 @@ note = Text(config=TextConfig(text="Pinned", bold=True, selectable=True))
 - `register_text_variant` owns the registry (`src/sli_ui_toolkit/ui/widgets/text/variants.py:62`);
   `register_label_variant` delegates to it under the old name
   (`src/sli_ui_toolkit/ui/widgets/atomic/text_labels.py:71`).
+
+## Rich document block model
+
+Hosts that build content for `Text(..., mode="rich").set_blocks(blocks)` or
+index help pages (TOC, search) use the public block model and parsers exported
+from `sli_ui_toolkit.widgets` (also re-exported from
+`sli_ui_toolkit.ui.widgets.text`). These are the same classes and functions
+the internal engine (`ui.widgets.text.engine.markdown`, `html_blocks`,
+`mdit_blocks`) uses:
+
+```python
+from sli_ui_toolkit.widgets import (
+    HeadingBlock,
+    InlineKind,
+    InlineSpan,
+    ParagraphBlock,
+    Text,
+    blocks_to_plain_text,
+    collect_heading_anchors,
+    parse_html_blocks,
+    parse_help_blocks,
+    parse_markdown_blocks,
+)
+
+blocks = parse_markdown_blocks("# Install {#install}\n\nBody text\n")
+assert isinstance(blocks[0], HeadingBlock)
+
+view = Text("", mode="rich")
+view.set_blocks(blocks)
+assert "Install" in view.plain_text()
+assert ("install", "Install") in collect_heading_anchors(blocks)
+plain = blocks_to_plain_text(blocks)
+```
+
+**Block types** (frozen dataclasses; `HelpBlock` is their union):
+`HeadingBlock` (`level`, `text`, optional `anchor`), `ParagraphBlock`,
+`CodeBlock` (`lines`, `language`), `ListBlock` (`ordered`, `items`, nested
+blocks/start), `ImageBlock` (`alt`, `path`), `FigureBlock` (`alt`, `path`,
+`caption`, side/width), `TableBlock` (rows, header, caption, alignments,
+colspans), `BlockquoteBlock` (`children`), and `HrBlock`. Inline runs are
+`InlineSpan(kind: InlineKind, text: str, ...)` where `InlineKind` is `TEXT`,
+`BOLD`, `ITALIC`, `CODE`, `LINK` or `STRIKE`.
+
+**Parsers and helpers:**
+- `parse_markdown_blocks(markdown) -> tuple[HelpBlock, ...]` — the
+  markdown-it CommonMark+GFM adapter used by `mode="rich"` (headings,
+  paragraphs, blockquotes, thematic breaks, code, lists, links, tables,
+  `:::figure`, `{#anchor}`).
+- `parse_help_blocks(markdown) -> tuple[HelpBlock, ...]` — the controlled
+  in-toolkit help markdown parser (anchors/TOC/figure directives).
+- `parse_html_blocks(html) -> tuple[HelpBlock, ...]` — the HTML subset
+  adapter used by `set_html` / `set_blocks` consumers.
+- `collect_heading_anchors(blocks) -> tuple[tuple[str, str], ...]` —
+  `(anchor_id, title)` pairs for headings that expose an anchor.
+- `blocks_to_plain_text(blocks) -> str` — flattened plain text for copy or
+  search.
+
+`Text.set_blocks(blocks)` is the rich-mode entry point for pre-parsed blocks;
+`set_markdown(md)` / `set_html(html)` remain the source-text entry points.

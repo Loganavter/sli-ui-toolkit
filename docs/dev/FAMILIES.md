@@ -40,23 +40,31 @@ SettingsDialog.
 ## Adding a widget family
 
 1. Give the class an `inspect_spec` attribute in its own file:
-   `from sli_ui_toolkit.ui.inspector.spec import InspectSpec, SpecField`
-   then    `inspect_spec = InspectSpec(family=..., state=(SpecField(...), ...),
+   `from sli_ui_toolkit.devtools import InspectSpec, SpecField`
+   then `inspect_spec = InspectSpec(family=..., state=(SpecField(...), ...),
    token_family=(...), regions=..., layers=..., docs=...)`. Config is auto-derived —
    declare `config` only when the constructor leaks internals. Auto-derivation
    walks the MRO for the nearest `__init__` that declares named kwargs, so a
    thin subclass forwarding `*args, **kwargs` still shows its base
-   constructor's parameters (`src/sli_ui_toolkit/ui/inspector/extract.py:111`).
-2. `docs=` points at the family's docs file (repo-relative, e.g.
+   constructor's parameters (`src/sli_ui_toolkit/ui/inspector/extract.py`).
+   (Host code can import the same names from `sli_ui_toolkit.devtools`; the
+   internal `sli_ui_toolkit.ui.inspector.*` paths stay reachable for toolkit
+   internals.)
+2. Host-owned families that cannot carry an `inspect_spec` register through
+   `register_family(family, match, extract, *, priority=0)` (`priority > 0`
+   inserts at the front and overrides toolkit defaults) and can build rows with
+   `from_getters(widget, pairs)` / `from_qt_props(widget)`; `registered_families()`
+   lists the registry order. All are exported from `sli_ui_toolkit.devtools`.
+3. `docs=` points at the family's docs file (repo-relative, e.g.
    `docs/user/BUTTON_API.md`). The inspector renders it in the read-only
    **Docs** section (markdown document view, `src/sli_ui_toolkit/ui/inspector/rendering.py:239`)
    and shows a `docs` row in the Object section (`rendering.py:265`); the Code
    section's top row gets a Docs button that switches to it
    (`src/sli_ui_toolkit/ui/inspector/code/factory.py:174`). Host apps can read
-   the reference back via `sli_ui_toolkit.ui.inspector.spec.docs_for(widget)`
+   the reference back via `sli_ui_toolkit.devtools.docs_for(widget)`
    (`spec.py:183`) (or `WidgetInspection.docs`,
-   `src/sli_ui_toolkit/ui/inspector/contract.py:79`) to build their own help
+   `src/sli_ui_toolkit/ui/inspector/contract.py`) to build their own help
    entries.
-3. Add a row to the table above.
-4. Subclasses inherit via the MRO; widgets without a spec fall back to the
+4. Add a row to the table above.
+5. Subclasses inherit via the MRO; widgets without a spec fall back to the
    duck-typed registry and then the generic QWidget inspection.
