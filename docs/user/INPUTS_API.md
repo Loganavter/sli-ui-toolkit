@@ -48,6 +48,37 @@ commits nothing; a release back on the field is the opening click. Nothing in
 the gesture moves the pointer (`QCursor.setPos` is a no-op on Wayland) or
 depends on the popup moving under it.
 
+### ComboBox height and width contract
+
+`ComboBox` owns its design height: `scaled_px(BASE_HEIGHT)` (33 px at scale
+1.0). A host sizing pass that requests a smaller height — for example
+`setMaximumHeight(...)` / `setMaximumSize(...)` with a smaller row height — is
+clamped to the scaled design height, and `ensure_design_height()` re-asserts
+it after a host constraint pass or scale change. Hosts must never pin the
+combo's maximum height below the scaled design height; a host may still free
+the constraints and grow the field taller.
+
+`fit_width=True` / `setFitWidth(True)` (alias `cap_to_row=True` /
+`setCapToRow(True)`, plus snake_case accessors) opts the field into following
+its row and pane:
+
+- the field is capped to `min(row room, enclosing QAbstractScrollArea viewport
+  room)`, never treating its own previous width as a floor, so a live
+  scrollbar appearing or a re-shown page re-evaluating a wider row shrinks it
+  back instead of ratcheting;
+- it re-evaluates on `Resize`, `Show`, `LayoutRequest`, `Move`,
+  `ParentChange`, and live `UiScale` changes;
+- `minimumSizeHint()` stays horizontally compressible so the row can hand the
+  combo smaller room.
+
+With the mode off (the default), geometry and `sizeHint()` are unchanged.
+
+```python
+combo = ComboBox(row, fit_width=True)
+combo.setCapToRow(False)       # restore the host's min/max width
+combo.ensure_design_height()   # re-assert scaled BASE_HEIGHT
+```
+
 `CustomLineEdit` is a painted single-line editor (rendered by the toolkit
 painter pipeline; no stock text widget — `src/sli_ui_toolkit/ui/widgets/atomic/custom_line_edit.py:93`). Its public surface is the standard
 line-edit API: `text`/`setText`, `textChanged`/`textEdited`/

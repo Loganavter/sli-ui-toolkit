@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **Added:** `ComboBox` owns its scaled design height and gains an opt-in
+  `fit_width` / `cap_to_row` width mode (2026-12-19). Host sizing passes that
+  request a height below `scaled_px(BASE_HEIGHT)` are clamped, and
+  `ensure_design_height()` re-asserts the scaled design height; hosts must not
+  pin the maximum height below it. `fit_width=True` (or `setFitWidth(True)`,
+  `cap_to_row=True` / `setCapToRow(True)`) caps the field to
+  `min(row room, enclosing QAbstractScrollArea viewport room)` on
+  Resize/Show/LayoutRequest/Move/ParentChange and live scale changes; off by
+  default with native geometry unchanged. Docs:
+  `docs/user/INPUTS_API.md`; tests: `tests/test_combo_size_contract.py`.
+
 - **Added:** public facade exports for host-consumed internal toolkit APIs
   (2026-12-17). `sli_ui_toolkit.widgets` now exports the button extension API
   (`ButtonState`, `VariantSpec`, `CustomPalette`, `register_variant`,
