@@ -15,7 +15,12 @@ from PySide6.QtCore import (
     Signal,
 )
 from PySide6.QtGui import QFontMetrics, QMouseEvent
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import (
+    QAbstractScrollArea,
+    QApplication,
+    QBoxLayout,
+    QWidget,
+)
 
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.ui_font import measure_text_width, paint_font
@@ -42,6 +47,21 @@ from sli_ui_toolkit.ui.widgets.helpers.overlay_geometry import field_row_offset
 
 
 class ComboBox(Button):
+    """Custom-painted combo box.
+
+    Height contract: the field owns its scaled ``BASE_HEIGHT``. A host may grow
+    the field taller by freeing and resizing it, but the size setters clamp
+    any request below ``scaled_px(BASE_HEIGHT)`` and ``ensure_design_height()``
+    re-asserts the design height after a host constraint pass. Do not pin the
+    combo's maximum height below its scaled design height.
+
+    Width mode: ``fit_width=True`` / ``setFitWidth(True)`` (alias
+    ``cap_to_row``) caps the field at ``min(row room, enclosing
+    QAbstractScrollArea viewport room)`` and re-evaluates on
+    Resize/Show/LayoutRequest of the row and pane. Off by default, with
+    native geometry untouched.
+    """
+
     inspect_spec: ClassVar[InspectSpec]
     widget_descriptor: ClassVar["WidgetDescriptor"]
 
@@ -69,6 +89,8 @@ class ComboBox(Button):
         *,
         wheel_requires_focus: bool = False,
         typing_mode: str = "jump",
+        fit_width: bool = False,
+        cap_to_row: bool = False,
     ):
         # Validate before any QWidget work: a bad mode must not leave a
         # half-constructed widget on the appearance bus (its live-scale
@@ -154,11 +176,324 @@ class ComboBox(Button):
         # toggle a second time (the signal itself still reaches the host).
         self._press_toggled = False
 
+        self._fit_width_enabled = False
+        self._fit_width_watched: list[QWidget] = []
+        self._fit_width_timer: QTimer | None = None
+        self._fit_width_applying = False
+        self._fit_width_saved_min_width: int | None = None
+        self._fit_width_saved_max_width: int | None = None
+
         self.clicked.connect(self._on_field_clicked)
         connect_ui_metrics(
             self, self.on_scale_changed, axes=frozenset({AXIS_FONT, AXIS_SCALE})
         )
+        if fit_width or cap_to_row:
+            self.setFitWidth(True)
         self._sync_field_tooltip()
+
+    # -------- design-height contract --------
+
+    def _design_height_px(self) -> int:
+        return scaled_px(self.BASE_HEIGHT)
+
+    def ensure_design_height(self) -> None:
+        """Re-assert the combo's scaled design height.
+
+        A host that grew the field taller may call this to return it to
+        ``scaled_px(BASE_HEIGHT)``; after any host maximum-size pass it is a
+        no-op because the setters already clamp values below the design
+        height. Hosts must never pin the maximum height below that value.
+        """
+        height = self._design_height_px()
+        self._design_fixed_size = (0, self.BASE_HEIGHT)
+        self._design_min_height = None
+        self.setFixedHeight(height)
+        if self.height() != height:
+            QWidget.resize(self, self.width(), height)
+        self.updateGeometry()
+
+    def setMinimumHeight(self, height: int) -> None:  # noqa: N802 - QWidget name
+        super().setMinimumHeight(max(int(height), self._design_height_px()))
+
+    def setMaximumHeight(self, height: int) -> None:  # noqa: N802 - QWidget name
+        super().setMaximumHeight(max(int(height), self._design_height_px()))
+
+    def setFixedHeight(self, height: int) -> None:  # noqa: N802 - QWidget name
+        super().setFixedHeight(max(int(height), self._design_height_px()))
+
+    def setMinimumSize(self, *args: Any) -> None:  # noqa: N802 - QWidget name
+        if len(args) == 1 and isinstance(args[0], QSize):
+            width, height = args[0].width(), args[0].height()
+        elif len(args) == 2:
+            width, height = args
+        else:
+            super().setMinimumSize(*args)
+            return
+        super().setMinimumSize(width, max(int(height), self._design_height_px()))
+
+    def setMaximumSize(self, *args: Any) -> None:  # noqa: N802 - QWidget name
+        if len(args) == 1 and isinstance(args[0], QSize):
+            width, height = args[0].width(), args[0].height()
+        elif len(args) == 2:
+            width, height = args
+        else:
+            super().setMaximumSize(*args)
+            return
+        super().setMaximumSize(width, max(int(height), self._design_height_px()))
+
+    def setFixedSize(self, *args: Any) -> None:  # noqa: N802 - QWidget name
+        if len(args) == 1 and isinstance(args[0], QSize):
+            width, height = args[0].width(), args[0].height()
+        elif len(args) == 2:
+            width, height = args
+        else:
+            super().setFixedSize(*args)
+            return
+        super().setFixedSize(width, max(int(height), self._design_height_px()))
+
+    def resize(self, *args: Any) -> None:
+        if len(args) == 1 and isinstance(args[0], QSize):
+            width, height = args[0].width(), args[0].height()
+        elif len(args) == 2:
+            width, height = args
+        else:
+            super().resize(*args)
+            return
+        super().resize(width, max(int(height), self._design_height_px()))
+
+    def setGeometry(self, *args: Any) -> None:  # noqa: N802 - QWidget name
+        if len(args) == 1 and isinstance(args[0], QRect):
+            rect = args[0]
+            super().setGeometry(
+                QRect(
+                    rect.x(),
+                    rect.y(),
+                    rect.width(),
+                    max(rect.height(), self._design_height_px()),
+                )
+            )
+        elif len(args) == 4:
+            super().setGeometry(
+                args[0],
+                args[1],
+                args[2],
+                max(int(args[3]), self._design_height_px()),
+            )
+        else:
+            super().setGeometry(*args)
+
+    # -------- fit-to-row / cap-to-pane width mode --------
+
+    def fitWidth(self) -> bool:
+        """Whether the field follows row/pane room by capping its width."""
+        return bool(getattr(self, "_fit_width_enabled", False))
+
+    def setFitWidth(self, enabled: bool) -> None:  # noqa: N802 - public Qt-style name
+        enabled = bool(enabled)
+        if enabled == self.fitWidth():
+            return
+        self._fit_width_enabled = enabled
+        if enabled:
+            self._fit_width_saved_min_width = self.minimumWidth()
+            self._fit_width_saved_max_width = self.maximumWidth()
+            self._watch_fit_width_ancestors()
+            self.updateGeometry()
+            self._schedule_fit_width()
+            return
+        timer = getattr(self, "_fit_width_timer", None)
+        if timer is not None:
+            timer.stop()
+        self._watch_fit_width_ancestors()
+        saved_min = self._fit_width_saved_min_width
+        saved_max = self._fit_width_saved_max_width
+        self._fit_width_saved_min_width = None
+        self._fit_width_saved_max_width = None
+        if saved_max is not None:
+            QWidget.setMaximumWidth(self, saved_max)
+        if saved_min is not None:
+            QWidget.setMinimumWidth(self, saved_min)
+        self.updateGeometry()
+
+    def set_fit_width(self, enabled: bool) -> None:
+        self.setFitWidth(enabled)
+
+    def fit_width(self) -> bool:
+        return self.fitWidth()
+
+    def capToRow(self) -> bool:
+        return self.fitWidth()
+
+    def setCapToRow(self, enabled: bool) -> None:
+        self.setFitWidth(enabled)
+
+    def cap_to_row(self) -> bool:
+        return self.fitWidth()
+
+    def set_cap_to_row(self, enabled: bool) -> None:
+        self.setFitWidth(enabled)
+
+    def _watch_fit_width_ancestors(self) -> None:
+        old = set(getattr(self, "_fit_width_watched", ()))
+        if not self._fit_width_enabled:
+            targets: set[QWidget] = set()
+        else:
+            targets = set()
+            widget: QWidget | None = self
+            while widget is not None and widget not in targets:
+                targets.add(widget)
+                if isinstance(widget, QAbstractScrollArea):
+                    try:
+                        viewport = widget.viewport()
+                    except (RuntimeError, TypeError):
+                        viewport = None
+                    if viewport is not None:
+                        targets.add(viewport)
+                try:
+                    widget = widget.parentWidget()
+                except (RuntimeError, TypeError):
+                    widget = None
+        for watched in old - targets:
+            try:
+                watched.removeEventFilter(self)
+            except (RuntimeError, TypeError):
+                pass
+        for watched in targets - old:
+            try:
+                watched.installEventFilter(self)
+            except (RuntimeError, TypeError):
+                pass
+        self._fit_width_watched = list(targets)
+
+    def _schedule_fit_width(self) -> None:
+        if not self.fitWidth():
+            return
+        # A cell can be enabled before its row/page is parented into the
+        # scroll area (constructor-time mode), so refresh the watched ancestor
+        # chain on every evaluation instead of trusting the initial one.
+        self._watch_fit_width_ancestors()
+        self._apply_fit_width()
+        timer = getattr(self, "_fit_width_timer", None)
+        if timer is None:
+            timer = QTimer(self)
+            timer.setSingleShot(True)
+            timer.timeout.connect(self._apply_fit_width)
+            self._fit_width_timer = timer
+        if not timer.isActive():
+            timer.start(0)
+
+    def _enclosing_scroll_area(self) -> QAbstractScrollArea | None:
+        widget = self.parentWidget()
+        while widget is not None:
+            if isinstance(widget, QAbstractScrollArea):
+                return widget
+            widget = widget.parentWidget()
+        return None
+
+    def _row_room_width(self) -> int | None:
+        parent = self.parentWidget()
+        if parent is None:
+            return None
+        layout = parent.layout()
+        if layout is None:
+            room = parent.width() - max(0, self.x())
+            return room if room > 0 else None
+        margins = layout.contentsMargins()
+        left = margins.left() if margins is not None else 0
+        right = margins.right() if margins is not None else 0
+        available = parent.width() - left - right
+        if available <= 0:
+            return None
+        horizontal = True
+        if isinstance(layout, QBoxLayout):
+            horizontal = layout.direction() in (
+                QBoxLayout.Direction.LeftToRight,
+                QBoxLayout.Direction.RightToLeft,
+            )
+        if not horizontal:
+            return available
+        reserved = 0
+        item_count = 0
+        for index in range(layout.count()):
+            item = layout.itemAt(index)
+            if item is None:
+                continue
+            widget = item.widget()
+            if widget is self:
+                item_count += 1
+                continue
+            if widget is not None:
+                if not widget.isVisibleTo(parent):
+                    continue
+                reserved += max(0, item.sizeHint().width())
+                item_count += 1
+                continue
+            hint = item.sizeHint()
+            if hint.width() > 0:
+                reserved += hint.width()
+                item_count += 1
+        if item_count > 1:
+            try:
+                reserved += layout.spacing() * (item_count - 1)
+            except (RuntimeError, TypeError):
+                pass
+        room = available - reserved
+        return room if room > 0 else None
+
+    def _pane_room_width(self) -> int | None:
+        scroll = self._enclosing_scroll_area()
+        if scroll is None:
+            return None
+        try:
+            viewport = scroll.viewport()
+        except (RuntimeError, TypeError):
+            viewport = None
+        if viewport is None:
+            return None
+        pane_width = viewport.width()
+        if pane_width <= 0:
+            return None
+        # Anchor on the row, not the combo's own current position: a layout
+        # that centres the field inside a wider row would otherwise feed the
+        # shrink back into the left offset and ratchet the field narrower.
+        parent = self.parentWidget()
+        anchor = parent if parent is not None else self
+        try:
+            left = anchor.mapTo(viewport, QPoint(0, 0)).x()
+        except (RuntimeError, TypeError):
+            left = 0
+        room = pane_width - max(0, left)
+        return room if room > 0 else pane_width
+
+    def _fit_width_cap(self) -> int | None:
+        rooms = [
+            room
+            for room in (self._row_room_width(), self._pane_room_width())
+            if room is not None and room > 0
+        ]
+        return min(rooms) if rooms else None
+
+    def _apply_fit_width(self) -> None:
+        if not self.fitWidth() or self._fit_width_applying:
+            return
+        cap = self._fit_width_cap()
+        if cap is None:
+            return
+        self._fit_width_applying = True
+        try:
+            changed = False
+            if self.minimumWidth() > cap:
+                QWidget.setMinimumWidth(self, 0)
+                changed = True
+            if self.maximumWidth() != cap:
+                QWidget.setMaximumWidth(self, cap)
+                changed = True
+            if self.width() > cap:
+                QWidget.resize(self, cap, self.height())
+                changed = True
+            if changed:
+                self.updateGeometry()
+        finally:
+            self._fit_width_applying = False
 
     def on_scale_changed(self, *_args: object) -> None:
         # ``Button.on_scale_changed`` re-derives from the live ``UiScale`` and
@@ -171,6 +506,8 @@ class ComboBox(Button):
         # of leaving a stale popup behind a resized button.
         self._refresh_open_overlay()
         self._sync_field_tooltip()
+        if self.fitWidth():
+            self._schedule_fit_width()
         self.update()
 
     def _item_height(self) -> int:
@@ -803,6 +1140,11 @@ class ComboBox(Button):
         return QSize(self._content_width_hint(), scaled_px(self.BASE_HEIGHT))
 
     def minimumSizeHint(self) -> QSize:
+        if self.fitWidth():
+            # The fit mode caps the field from above; the layout minimum must
+            # stay compressible so the row can hand the combo a smaller room
+            # instead of expanding the scroll content to the full label width.
+            return QSize(0, scaled_px(self.BASE_HEIGHT))
         return QSize(max(scaled_px(80), self._content_width_hint()), scaled_px(self.BASE_HEIGHT))
 
     def _field_rect(self) -> QRect:
@@ -838,6 +1180,9 @@ class ComboBox(Button):
         )
 
     def resizeEvent(self, event):
+        if event.size().height() < self._design_height_px():
+            QWidget.resize(self, event.size().width(), self._design_height_px())
+            return
         super().resizeEvent(event)
         # A pure geometry change only repaints the elided label; it reaches no
         # state hook, so without this the tooltip would keep a decision made
@@ -1249,6 +1594,16 @@ class ComboBox(Button):
         self.hideDropdown()
 
     def eventFilter(self, watched, event):
+        if self.fitWidth() and event.type() in (
+            QEvent.Type.Resize,
+            QEvent.Type.Show,
+            QEvent.Type.LayoutRequest,
+            QEvent.Type.Move,
+            QEvent.Type.ParentChange,
+        ):
+            if watched is self and event.type() == QEvent.Type.ParentChange:
+                self._watch_fit_width_ancestors()
+            self._schedule_fit_width()
         expanded = getattr(self, "_expanded", False)
         overlay = getattr(self, "_overlay", None)
         if not expanded or overlay is None:
