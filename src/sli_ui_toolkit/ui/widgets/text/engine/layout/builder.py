@@ -148,7 +148,7 @@ class _LayoutBuilder:
         # one; that trailing gap separates blocks, not the content from the host's edge. Leaving
         # it in the height gave every rich host an extra ~half line of empty bottom band (a
         # one-line tooltip reserved 10 px of blank plate below its text against 4 px above it -
-        # owner report, 2026-12-19). The host owns outer padding (`set_doc_inset`).
+        # measured 2026-12-19). The host owns outer padding (`set_doc_inset`).
         height = max(0.0, self.y - BLOCK_SPACING) if self.y > 0.0 else 0.0
         return LayoutResult(
             width=self.width,

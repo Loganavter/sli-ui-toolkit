@@ -1,7 +1,7 @@
 """The tooltip's PLATE sits at one consistent, configurable cursor offset - its shadow margin is not part of the gap.
 
 The bubble's rect carries a transparent shadow margin on every side. Placing the RECT at the offset put the visible plate a
-shadow-width further away, so the gap read as 28 px instead of the stated 20 (owner report 2026-11-22). The default gap
+shadow-width further away, so the gap read as 28 px instead of the stated 20 (measured 2026-11-22). The default gap
 is now one pair for every tooltip (`PathTooltip.DEFAULT_OFFSET_PX` = 12, 20 design px), configurable through
 `set_tooltip_offset()` / `SLI_TOOLTIP_OFFSET`, and flips above/left near the host edge instead of changing the gap
 arbitrarily.

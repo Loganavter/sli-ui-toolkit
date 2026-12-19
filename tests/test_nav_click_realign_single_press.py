@@ -125,7 +125,7 @@ def test_one_press_after_click_navigates(qapp):
 
 
 def test_click_then_idle_arrow_on_a_timeline_seeks_without_litting_the_ring(qapp):
-    """Owner: «сик стрелками ... включается фокус кольцо» (RVE preview timeline, 2026-12-19).
+    """An arrow seek on the RVE preview timeline must not light the focus ring (measured 2026-12-19).
 
     A scrubber that owns its idle arrows (``accepts_idle_arrows() -> True``) keeps pointer focus after a click;
     the first Left/Right is its own seek command, not a navigation reveal, so the click-realign must hand the key

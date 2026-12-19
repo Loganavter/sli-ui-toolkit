@@ -220,7 +220,7 @@ class ClickRealignCoordinator:
         # A control that owns its idle arrows (the preview timeline: Left/Right seek the playhead) is not being
         # re-entered for keyboard navigation by the arrow press: it already holds the pointer focus and the key is
         # its own command. Forcing the ring here lit the keyboard focus ring on the scrubber on every arrow seek
-        # after a click (owner, 2026-12-19: «включается фокус кольцо»).
+        # after a click (measured 2026-12-19: the focus ring lit on every arrow seek).
         if ClickRealignCoordinator.owns_idle_arrows(current):
             return
         if not hasattr(current, "_keyboard_focus"):

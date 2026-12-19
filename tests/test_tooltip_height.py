@@ -2,8 +2,8 @@
 
 The document block layout charges BLOCK_SPACING after the last block as well, so the bubble's
 label (engine.minimumHeight()) carried ~10 px of blank plate below the last line while the top
-only had the 4 px doc inset. Owner report 2026-12-19: "height is reserved half a line of text
-more than it should be". Interior block gaps must stay; only the trailing one is trimmed.
+only had the 4 px doc inset (measured 2026-12-19: the height reserved half a line of text
+more than it should). Interior block gaps must stay; only the trailing one is trimmed.
 """
 
 from __future__ import annotations
