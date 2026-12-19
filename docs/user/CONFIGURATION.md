@@ -205,6 +205,10 @@ black (`get_color`, `src/sli_ui_toolkit/ui/managers/theme_manager.py:261,361`) o
 `None` (`try_get_color`, `src/sli_ui_toolkit/ui/managers/theme_manager.py:262,372-373`).
 Always call `register_palettes` before showing any themed widget.
 
+The internal `Label` subscribes to `theme_changed` for colour-only re-themes and
+disconnects and guards that subscription on Qt destruction, so a destroyed label
+does not receive late theme flips after its C++ object is gone.
+
 `sli_ui_toolkit.palettes` ships `FLUENT_LIGHT` / `FLUENT_DARK` as a ready-to-
 use starting point. Since `register_palettes` layers your dict over them, you
 can pass only the tokens you restyle; see
@@ -258,7 +262,10 @@ install_translator(tab, tab_tr, events=tab_events)
 ```
 
 Every descendant implementing `set_translator(...)` / `retranslate(lang)`
-(current and future) then re-renders on `language_changed`. Widgets carry keys
+(current and future) then re-renders on `language_changed`. Later-added
+subtrees are discovered one loop turn after Qt's `ChildAdded` event by diffing
+the parent's bound direct children; on Windows/PySide6 6.11 this avoids pinning
+a bare `QWidget` wrapper before the Python subclass is bound. Widgets carry keys
 directly — `Button(text_key=..., badge_key=...)`, `ButtonRow(text_key=...)`,
 `Text(text_key=...)`, `ContextMenuAction(text_key=..., tooltip_key=...)` — and
 a lookup miss paints the **key** so a translation gap is visible, never silent
@@ -319,6 +326,30 @@ again on the same `QApplication` is a no-op
 Toggle tooltips on/off at runtime with `set_application_tooltips_enabled(bool)`
 / read the current state with `application_tooltips_enabled()`.
 
+Tooltip placement sits the visible plate at one consistent cursor gap —
+`PathTooltip.DEFAULT_OFFSET_PX = (12, 20)` design px right/below the cursor,
+scaled by `UiScale` — and flips above/left near the host edge instead of
+clamping to an arbitrary gap. Configure the gap at runtime or startup with:
+
+```python
+from sli_ui_toolkit import set_tooltip_offset, tooltip_offset
+
+set_tooltip_offset(12, 20)                 # (x, y) design px, non-negative
+x, y = tooltip_offset()                    # (12, 20)
+```
+
+or set `SLI_TOOLTIP_OFFSET="x,y"` in the environment before the tooltip
+singleton is first created (invalid or negative values fall back to the
+default). The equivalent instance methods are `PathTooltip.get_instance().set_offset(x, y)`
+/ `offset_px()`.
+
+A tooltip appears after the hover delay while the pointer rests, never follows
+the pointer: pointer movement beyond `PathTooltip.MOVE_HIDE_THRESHOLD_PX`
+(3 design px, scaled) hides a shown bubble or cancels a pending show, and
+entering/leaving a widget hides the previous bubble immediately. The next
+stationary hover pays the full show delay again (no instant hand-over between
+neighbouring widgets). The bubble is transparent for mouse events.
+
 **If skipped:** widgets that rely on the toolkit's tooltip styling fall back
 to Qt's default tooltip rendering (unthemed).
 
@@ -335,6 +366,7 @@ to Qt's default tooltip rendering (unthemed).
 | `configure_i18n`, `tr`, `emit_language_changed`, `get_current_language` | `sli_ui_toolkit.i18n` (also re-exported from `sli_ui_toolkit`) |
 | `setup_logging`, `setup_simple_logging`, `get_log_directory` | `sli_ui_toolkit.core.logging` (also re-exported from `sli_ui_toolkit`) |
 | `install_application_tooltips`, `set_application_tooltips_enabled` | `sli_ui_toolkit.ui.widgets.atomic.tooltips` (also re-exported from `sli_ui_toolkit`) |
+| `set_tooltip_offset`, `tooltip_offset` | `sli_ui_toolkit.ui.widgets.atomic.tooltips` (also re-exported from `sli_ui_toolkit` and `sli_ui_toolkit.widgets`) |
 
 Prefer the top-level `sli_ui_toolkit` re-exports listed in
 [API_CATALOG.md](API_CATALOG.md#from-sli_ui_toolkit-import-) for application

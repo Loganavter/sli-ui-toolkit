@@ -2,6 +2,71 @@
 
 ## Unreleased
 
+- **Added:** configurable application-tooltip placement offset and edge flipping (2026-12-19).
+  The visible tooltip plate sits at `PathTooltip.DEFAULT_OFFSET_PX = (12, 20)` design px
+  right/below the cursor (scaled by `UiScale`) and flips above/left when it would leave the
+  host bounds. Configure it with `set_tooltip_offset(x, y)` / `tooltip_offset()` (re-exported
+  from `sli_ui_toolkit` and `sli_ui_toolkit.widgets`), `PathTooltip.set_offset()` /
+  `offset_px()`, or `SLI_TOOLTIP_OFFSET="x,y"` (non-negative integers); tooltip bubbles are
+  transparent for mouse events (`WA_TransparentForMouseEvents`). Docs:
+  `docs/user/CONFIGURATION.md`, `docs/user/API_CATALOG.md`, `docs/dev/DESIGN_LANGUAGE.md`;
+  tests: `tests/test_tooltip_placement.py`.
+
+- **Changed:** tooltip hover lifecycle hides instead of following the cursor (2026-12-19).
+  Instant hand-over between neighbouring widgets is removed: pointer movement beyond
+  `PathTooltip.MOVE_HIDE_THRESHOLD_PX` (3 design px, scaled) hides a shown bubble or cancels
+  a pending show, and Enter/Leave hide immediately; the next stationary hover pays the full
+  show delay. `session_active()` is true only while a bubble is visible, and
+  `defer_hide_tooltip()` is a deprecated alias for `hide_tooltip()`. Docs:
+  `docs/dev/DESIGN_LANGUAGE.md`; tests: `tests/test_tooltip_session.py`.
+
+- **Fixed:** rich-document layout height excludes the trailing block spacing (2026-12-19).
+  `LayoutResult.height` no longer carries the `BLOCK_SPACING` charged after the last block,
+  removing the asymmetric blank bottom band in tooltips and rich `Text` hosts; interior block
+  gaps stay. Docs: `docs/user/LABELS_API.md`; tests: `tests/test_tooltip_height.py`,
+  `tests/test_rich_text_view.py`.
+
+- **Added:** optical minimum physical stroke for SVG icons (2026-12-19). With
+  `set_icon_stroke_width(...)` set, `stroke_width_for_size(rendered_px)` raises the design-unit
+  stroke to `max(stated, min(2.0, 1.3 * 24 / rendered_px))` so the stroke keeps at least
+  `ICON_MIN_PHYSICAL_STROKE_PX = 1.3` physical px on small rasters (100% Windows/DPR 1, zoomed
+  glyphs) while high-DPI renders keep the stated weight; `weighted_svg(..., rendered_px=...)`
+  and `SvgIconEngine.paint` / `pixmap` apply it per rendered size. Docs:
+  `docs/user/API_CATALOG.md`, `docs/dev/DESIGN_LANGUAGE.md`, `docs/dev/DPR_CONTRACT.md`;
+  tests: `tests/test_svg_icon_optical_stroke.py`.
+
+- **Added:** `accepts_idle_arrows()` hook for keyboard navigation (2026-12-19). A widget
+  returning `True` opens `arrow_gate_open()` while idle so trial dispatch reaches its
+  `keyPressEvent` (a focused timeline keeps Left/Right for seeking; Up/Down stay navigation),
+  and `ClickRealignCoordinator.owns_idle_arrows()` hands the first arrow after a click to it
+  without forcing the keyboard focus ring. Docs: `docs/dev/NAVIGATION.md`,
+  `docs/user/CHARTS_API.md`, `docs/user/INPUTS_API.md`; tests:
+  `tests/test_slider_edit_mode.py`, `tests/test_nav_click_realign_single_press.py`.
+
+- **Fixed:** navigation trial dispatch and timeline key ownership (2026-12-19).
+  `ToolbarRowsSection._widget_handles` preserves the active KeyPress modifiers via
+  `NavigationManager.current_key_modifiers()` (timeline Shift+Left/Right steps 10 frames);
+  navigation debug resolves canonical key names and logs modifiers; `TimelineWidget` claims
+  bare Space/Delete/Backspace in `ShortcutOverride` (`consumes_global_key_event(event)`) so
+  host QShortcuts cannot steal them, while modified Space falls through. Docs:
+  `docs/dev/NAVIGATION.md`, `docs/user/CHARTS_API.md`; tests: `tests/test_keyboard.py`.
+
+- **Fixed:** `Label` and `install_translator` lifetime handling on Windows/PySide6 6.11
+  (2026-12-19). Internal `Label` disconnects its `ThemeManager.theme_changed` subscription on
+  Qt destruction and ignores late theme flips after C++ deletion; `install_translator` no
+  longer captures `event.child()` in `ChildAdded` (it records the parent and diffs bound direct
+  children one loop turn later, with a `shiboken6.getAllValidWrappers()` fallback for bound
+  wrapper resolution), avoiding bare-wrapper pinning and keeping late-cover work proportional
+  to added subtrees. Docs: `docs/user/CONFIGURATION.md`, `docs/user/LABELS_API.md`,
+  `docs/dev/ARCHITECTURE.md`; tests: `tests/test_i18n_translator.py`.
+
+- **Changed:** Windows/DirectWrite raster baselines and host-portable raster tests (2026-12-19).
+  Added `tests/fixtures/raster/directwrite/` ratchet budgets for console engine paint (DPR 1/2)
+  and marquee strip phases; raster-parity probing keeps rendered images alive across
+  `bits()` on PySide6 6.11, and console wrap/point-map, gesture, slider-edit, caret and
+  baseline tests assert against shown layout/font metrics and native path spellings. Docs:
+  `docs/dev/DPR_CONTRACT.md`.
+
 - **Added:** `ComboBox` owns its scaled design height and gains an opt-in
   `fit_width` / `cap_to_row` width mode (2026-12-19). Host sizing passes that
   request a height below `scaled_px(BASE_HEIGHT)` are clamped, and

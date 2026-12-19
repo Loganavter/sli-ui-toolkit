@@ -33,6 +33,13 @@ Concretely, for any widget with its own `keyPressEvent` override:
   A widget with its own Left/Right behavior (value-stepping, cursor
   movement) may accept them — but a *value control* must gate that on the
   value-edit contract below instead of eating navigation keys.
+- **Synthetic trial-dispatch preserves modifiers.** `ToolbarRowsSection._widget_handles`
+  builds a `QKeyEvent` from the active KeyPress and takes its modifiers from
+  `NavigationManager.current_key_modifiers()` (the manager records the modifiers of
+  the KeyPress currently in `eventFilter`), so a widget whose keymap depends on
+  modifiers behaves the same as under native delivery — e.g. timeline
+  `Shift+Left`/`Shift+Right` steps 10 frames instead of 1. Trial dispatch also logs
+  canonical key names and modifiers under `SLI_NAV_DEBUG`.
 
 ### 1.1 The value-edit contract (a value changes only after an explicit Enter)
 
@@ -61,6 +68,17 @@ the user enters it, arrows navigate the ring.
   `_FlyoutNavigationSection` keep the arrow for ring navigation. A control
   **without** the `is_editing()` attribute keeps today's behaviour (gate
   open) — nothing else breaks.
+- **Idle-arrow opt-in.** A widget may implement
+  `accepts_idle_arrows() -> True` to open `arrow_gate_open()` while idle.
+  The hook is consulted before the `is_editing()` gate and keeps that gate
+  unchanged for widgets that do not implement it. A focused timeline uses it
+  so Left/Right seek the playhead instead of being treated as ring navigation
+  while idle; its `keyPressEvent` still ignores Up/Down, so row navigation keeps
+  working. `ClickRealignCoordinator.owns_idle_arrows(widget)` answers whether a
+  widget opted in, and click realign skips forcing `_keyboard_focus` on that
+  widget after a click: the first arrow press is the widget's own command, not a
+  keyboard-navigation reveal, so it does not light the keyboard focus ring
+  (`tests/test_nav_click_realign_single_press.py`).
 - `Enter`/`Esc` are non-arrow keys: sections reach them natively, and a
   flyout gives its focused child first refusal for them (its `extra_keys`),
   so `Enter` enters edit mode even when the slider sits inside a flyout.
@@ -415,6 +433,13 @@ activation is Space/Return/Enter only, and arrival is never activation. The ring
 | `DropZoneLabel` | — | Enter/Space emit `activated` | `atomic/drop_zone_label.py` |
 | `CustomerTitleBar` window controls | Left/Right via the title bar | Enter/Space activate | `windows/custom_title_bar/` |
 | `Slider` / `Switch` / `SpinBox` / `ComboBox` / `Timeline` | see §1.1 and their own docs | Enter enters edit mode where one exists | unchanged |
+
+`TimelineWidget` owns bare Space/Delete/Backspace and claims them in
+`ShortcutOverride` via `consumes_global_key_event(event)` so host window-level
+QShortcuts cannot steal them while the timeline is focused (modified Space
+falls through to the host); it opts into idle Left/Right seeking with
+`accepts_idle_arrows() -> True`, and `Shift+Left`/`Shift+Right` step 10 frames
+under both native and trial dispatch.
 
 Discovery rule: `nav_rows.accepts_keyboard_focus(widget)` (`ui/managers/nav_rows.py`) — enabled, not explicitly hidden, and
 `focusPolicy() & TabFocus` — is the single predicate used by the row/auto/icon sections, click realign, the

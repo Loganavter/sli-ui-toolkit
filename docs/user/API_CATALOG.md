@@ -28,7 +28,8 @@ Exports (authoritative list: `src/sli_ui_toolkit/__init__.py:66-124`):
 - `install_translator`, `bind_translator`, `translator_for` (`src/sli_ui_toolkit/__init__.py:11-24`)
 - `get_log_directory`, `get_unique_filepath`, `resource_path` (`src/sli_ui_toolkit/__init__.py:6,25-26`)
 - `setup_logging`, `setup_simple_logging` (`src/sli_ui_toolkit/__init__.py:6-10`)
-- `install_application_tooltips`, `set_application_tooltips_enabled`, `application_tooltips_enabled` (`src/sli_ui_toolkit/__init__.py:34,39,42`)
+- `install_application_tooltips`, `set_application_tooltips_enabled`, `application_tooltips_enabled`,
+  `set_tooltip_offset`, `tooltip_offset` (`src/sli_ui_toolkit/__init__.py:34,39,42,46-47`)
 - `CustomTitleBar`, `TitleBarPresets` (`src/sli_ui_toolkit/__init__.py:52-64`)
 - `WindowChrome`, `WindowChromeConfig`, `WindowControlsConfig` (`src/sli_ui_toolkit/__init__.py:52-64`)
 - `decorate_dialog`, `apply_frameless`, `set_frameless_runtime`, `remove_frameless`, `resolve_csd_band`, `set_window_bg_color` (`src/sli_ui_toolkit/__init__.py:52-64`)
@@ -327,6 +328,10 @@ constructor/builder API, and `defer_trigger` details:
 One painted text widget (`Text`), typography options, and built-in presets:
 **[LABELS_API.md](LABELS_API.md)**.
 
+Rich-document layout reports its content height without the trailing `BLOCK_SPACING`
+after the last block (interior block gaps stay), so a single-line tooltip or rich host
+keeps symmetric top and bottom padding; hosts own outer padding (`set_doc_inset`).
+
 | Widget | Description |
 |--------|-------------|
 | `Text` / `TextConfig` | The display widget: `mode="plain"` (static text), `mode="rich"` (read-only rich document: CommonMark+GFM markdown through the markdown-it token adapter — headings, paragraphs, nested blockquotes with left rule, thematic breaks, fenced/indented code, nested lists with task checkboxes and ordered `start`, links/autolinks, strikethrough, GFM tables with alignment, `:::figure` and `{#anchor}`, plus the inline HTML subset — or an HTML subset via `set_html`: paragraphs and rich headings with inline spans, blockquote, hr, figure/figcaption and sized img via `resolve_asset`, lists with nested ul/ol, tables with caption/thead/tbody/tfoot/align/colspan, pre, inline bold/italic/underline/strike/sub/sup/mark/code/links/colour plus inline CSS and simple `<style>` class/element/id rules; rowspan merging, full CSS/layout, dl/dt/dd semantics, interactive details and inline images are not modelled — not a full HTML/CSS/QLabel engine), `mode="code"` (editable buffer). See [LABELS_API.md](LABELS_API.md#text-plain-mode). `canvas()` returns the hosted painted surface in engine modes (`None` in plain mode) for host-owned chrome: line-number map, fold rows, `line_at`, event filters. |
@@ -482,7 +487,7 @@ full dataclass fields and runtime setters: **[CHARTS_API.md](CHARTS_API.md)**.
 |--------|-------------|
 | `SunburstChartWidget` / `SunburstSegmentData` / `SunburstSegmentItem` | Sunburst/donut chart (`QGraphicsView`-based). |
 | `CalendarWidget` / `CalendarDayButton` / `CalendarViewModel` | Three-level calendar (days/months/years) painted as one hit-tested surface (no child day/month/year widgets); `CalendarDayButton` remains exported as a compatibility leaf. |
-| `TimelineWidget` / `TimelineCallbacks` | Keyframe timeline with thumbnail strip, grouped tracks, zoom/scroll, range selection. Feed via `set_data()` (snapshots or `source: TimelineDataSource`); zoom via `set_zoom`/`set_pps`, frames via `get_visible_thumbnail_frame_indices`; signals `zoomChanged`/`viewportChanged`/`viewportChangedState`/`playPauseRequested` (bare Space; host connects it to its playback toggle); callbacks include `lane_value_color`. Full reference: [CHARTS_API.md](CHARTS_API.md). |
+| `TimelineWidget` / `TimelineCallbacks` | Keyframe timeline with thumbnail strip, grouped tracks, zoom/scroll, range selection. Feed via `set_data()` (snapshots or `source: TimelineDataSource`); zoom via `set_zoom`/`set_pps`, frames via `get_visible_thumbnail_frame_indices`; signals `zoomChanged`/`viewportChanged`/`viewportChangedState`/`playPauseRequested` (bare Space; host connects it to its playback toggle) plus `headMoved`/`deletePressed`; callbacks include `lane_value_color`. Claims bare Space/Delete/Backspace in `ShortcutOverride` (`consumes_global_key_event(event)`) so host QShortcuts cannot steal them (modified Space falls through); accepts idle Left/Right seeking via `accepts_idle_arrows()`; Shift+Left/Right steps 10 frames under trial dispatch. Full reference: [CHARTS_API.md](CHARTS_API.md). |
 | `TimelineDataSource` | Typed `set_data(source=...)` shape (`snapshots`/`fps`/`duration`/`timeline_model`). Import: `sli_ui_toolkit.ui.widgets.composite.timeline_widget.models`. |
 | `StripBand` | Opt-in `QRhiWidget` band over the timeline's strip row — host-rendered tiles (`set_renderer(render, release)`) with toolkit-owned placement (`place`/`band_rect`) and synchronous view (`set_view`/`view`); wired by `TimelineWidget.enable_strip_band()` / `disable_strip_band()` / `sync_strip_band()`. |
 | `TIMELINE_TOKENS` | Every `timeline.*` color/alpha token (incl. `timeline.group.wash.*.alpha`, `timeline.ruler.minor.tick.alpha`). Import: `sli_ui_toolkit.ui.widgets.composite.timeline_widget`. |
@@ -577,7 +582,7 @@ convenience. `sli_ui_toolkit.style` is the canonical public path.
 | `translation_events()` | Return `ToolkitTranslationEvents` with guarded `language_changed(str)` signal. Connect/disconnect are public; direct `.emit(...)` is blocked because it desynchronizes translation state. |
 | `emit_language_changed(lang)` | Official path for global UI language changes; updates current language and emits `language_changed`. |
 | `Translator` | Type alias: `Callable[[str, str], str]` — `(key, language) -> text`, the same convention as `translatable_*`. |
-| `install_translator(root, tr_func, *, events=None, defer_when_hidden=False)` | Bind `tr_func` to `root` and every current **and future** descendant implementing `set_translator(...)`/`retranslate(lang)`; one `language_changed` subscription fans out `retranslate(lang)`, auto-detaches on `destroyed`. `events=` isolates a subtree on a tab-owned bus. |
+| `install_translator(root, tr_func, *, events=None, defer_when_hidden=False)` | Bind `tr_func` to `root` and every current **and future** descendant implementing `set_translator(...)`/`retranslate(lang)`; one `language_changed` subscription fans out `retranslate(lang)`, auto-detaches on `destroyed`. Future subtrees are discovered one loop turn after `ChildAdded` by diffing each watched parent's bound direct children (never capturing the transient bare child wrapper), keeping late-cover work proportional to the added subtree and resolving bound Python subclass wrappers on Windows/PySide6 6.11. `events=` isolates a subtree on a tab-owned bus. |
 | `bind_translator(widget, tr_func, *, events=None, defer_when_hidden=False)` | Bind `tr_func` to a single widget (`set_translator` + `retranslate` on each language change); stored on the widget so `translator_for` resolves it for descendants. |
 | `translator_for(widget) -> Translator` | Nearest translator bound to `widget` or an ancestor (walking `parent()`), else the global `tr`. |
 
@@ -610,8 +615,9 @@ key so a gap is visible): `Button(text_key=..., badge_key=...)` (+ `setTextKey` 
 | `UiMetrics` | Singleton appearance bus (`get_instance().changed(axes)` / `begin_appearance`/`end_appearance`) that folds theme/scale/font changes into one coalesced payload. |
 | `AXIS_THEME` / `AXIS_SCALE` / `AXIS_FONT` / `APPEARANCE_AXES` | Axis names carried by the bus (`"theme"`, `"scale"`, `"font"`) and their full frozenset domain. |
 | `resolve_keyboard_focus(reason, *, _last_input=None)` | Widget-facing focus-ring decision: delegates to `NavigationManager.is_keyboard_focus` and falls back to the static reason rule with no manager; every `focusInEvent` should call it instead of inlining its own tuple. |
-| `accepts_keyboard_focus(widget)` / `is_scroll_pane(widget)` / `group_visual_rows(widgets)` | Shared keyboard-navigation row rules: whether a widget may take an arrow-ring landing, whether it is a scroll pane (tab stop, never an arrow landing), and centre-y visual row grouping. Exported from `sli_ui_toolkit.managers` and `sli_ui_toolkit.ui.managers.nav_rows`. |
+| `accepts_keyboard_focus(widget)` / `is_scroll_pane(widget)` / `group_visual_rows(widgets)` | Shared keyboard-navigation row rules: whether a widget may take an arrow-ring landing, whether it is a scroll pane (tab stop, never an arrow landing), and centre-y visual row grouping. Exported from `sli_ui_toolkit.managers` and `sli_ui_toolkit.ui.managers.nav_rows`. `arrow_gate_open(widget)` also consults an optional widget hook `accepts_idle_arrows() -> True` so a control that owns its idle arrows (a focused timeline) receives trial dispatch; click-realign (`ClickRealignCoordinator.owns_idle_arrows`) leaves that widget's first arrow to it without forcing the keyboard focus ring. |
 | `focus_reason()` | Central mouse-vs-keyboard `Qt.FocusReason` policy (`MouseFocusReason` vs `OtherFocusReason`); exported from `sli_ui_toolkit.managers` and `sli_ui_toolkit.ui.managers.nav_graph`. |
+| Navigation key dispatch | `NavigationManager.current_key_modifiers()` reports the modifiers of the KeyPress currently being dispatched so synthetic trial-dispatch events preserve them (e.g. Shift+Left/Right on the timeline steps 10 frames). The optional duck-typed `accepts_idle_arrows() -> bool` widget hook opens `arrow_gate_open()` while a value control is idle, and click realign (`ClickRealignCoordinator.owns_idle_arrows`) skips forcing the keyboard focus ring on a widget that owns its idle arrows. |
 | `AnchoredFlyoutAutoHide` | Auto-hide helper for anchored flyouts. |
 
 ---
@@ -646,7 +652,7 @@ key so a gap is visible): `Button(text_key=..., badge_key=...)` (+ `setTextKey` 
 | `get_icon_by_name(name)` / `get_icon_by_path(path)` | Direct icon lookup. |
 | `get_themed_icon(name)` | Get theme-aware icon variant. |
 | `IconService` | Service class for icon loading/caching. |
-| `set_icon_stroke_width(width)` / `icon_stroke_width()` | State the SVG glyph stroke weight once for the whole process (in SVG units; `None` keeps each file's own weight) and read it back. Same functions as `sli_ui_toolkit.ui.services.svg_icon`; setting invalidates icon caches. |
+| `set_icon_stroke_width(width)` / `icon_stroke_width()` | State the SVG glyph stroke weight once for the whole process (in SVG units; `None` keeps each file's own weight) and read it back. Same functions as `sli_ui_toolkit.ui.services.svg_icon`; setting invalidates icon caches. While a weight is stated, `stroke_width_for_size(rendered_px)` (`sli_ui_toolkit.ui.services.svg_icon`) raises the design-unit stroke optically for small physical rasters to `max(stated, min(2.0, 1.3 * 24 / rendered_px))` (minimum 1.3 physical px, capped at 2.0 units), while high-DPI renders keep the stated weight; `SvgIconEngine` and `weighted_svg(path, rendered_px=...)` apply this per paint/pixmap size. |
 
 ---
 
@@ -684,6 +690,7 @@ reference:
 | `ThemeManager.get_instance().register_palettes(light_palette=..., dark_palette=...)` / `.set_theme(name, app)` | `sli_ui_toolkit.theme` | Register color tokens and pick the active light/dark theme. |
 | `setup_logging(app_name, debug_enabled=False, debug_env_var=None)` | `sli_ui_toolkit` | Route toolkit log records into the host app's logger/handlers. Convention: [../dev/LOGGING.md](../dev/LOGGING.md). |
 | `install_application_tooltips(app)` | `sli_ui_toolkit` | Install the toolkit's themed hover-tooltip event filter app-wide. |
+| `set_tooltip_offset(x, y)` / `tooltip_offset()` | `sli_ui_toolkit` / `sli_ui_toolkit.widgets` | Configure/read the consistent application-tooltip cursor gap in design px (default `(12, 20)`; env `SLI_TOOLTIP_OFFSET="x,y"`). |
 
 `overlay_resolver` is used by in-window surfaces such as button dropdown menus
 and flyouts. A host overlay object should provide `host`, `attach(widget)`,
@@ -701,7 +708,8 @@ surface uses `flyout.background` / `flyout.border`; rows use
 | `install_application_tooltips(app)` | Install global custom tooltip rendering. |
 | `set_application_tooltips_enabled(bool)` | Enable/disable custom tooltips globally. |
 | `application_tooltips_enabled()` | Query current tooltip state. |
-| `PathTooltip` | Singleton tooltip renderer (internal, used by timeline and other widgets). |
+| `set_tooltip_offset(x, y)` / `tooltip_offset()` | Configure/read the application tooltip's visible-plate cursor gap in design px (`(x, y)` non-negative, scaled by `UiScale`). Default `PathTooltip.DEFAULT_OFFSET_PX = (12, 20)`; `SLI_TOOLTIP_OFFSET="x,y"` sets the initial value; exported from `sli_ui_toolkit` and `sli_ui_toolkit.widgets`. |
+| `PathTooltip` | Singleton tooltip renderer (internal, used by timeline and other widgets). `set_offset(x, y)` / `offset_px()` mirror the global offset; the visible plate flips above/left near the host edge instead of clamping in place. A bubble appears after the hover delay at the resting pointer and never follows the cursor: pointer movement beyond `MOVE_HIDE_THRESHOLD_PX` (3 design px, scaled) hides a shown tooltip or cancels a pending show, and Enter/Leave hide immediately. `session_active()` is true only while a bubble is visible; `defer_hide_tooltip()` is a deprecated alias for `hide_tooltip()`. Bubbles are `WA_TransparentForMouseEvents`. Docs: [CONFIGURATION.md](CONFIGURATION.md#6-tooltips--install_application_tooltips), [../dev/DESIGN_LANGUAGE.md](../dev/DESIGN_LANGUAGE.md). |
 
 ---
 

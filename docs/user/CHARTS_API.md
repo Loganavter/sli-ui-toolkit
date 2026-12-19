@@ -96,6 +96,18 @@ representative frame per visible thumbnail block. Signals:
 `zoomChanged(float)` on zoom commits, `viewportChanged()` /
 `viewportChangedState(object)` on zoom or geometry changes.
 
+**Keyboard ownership.** A focused `TimelineWidget` accepts Up/Down as row
+navigation (they are ignored by its own `keyPressEvent`), handles Left/Right for
+frame seeking (`Shift+Left`/`Shift+Right` steps 10 frames), emits
+`playPauseRequested` on bare `Space`, and emits `deletePressed` on
+Delete/Backspace. Its `accepts_idle_arrows()` hook lets trial dispatch reach
+Left/Right while the timeline is idle, and its `ShortcutOverride` handling —
+exposed as `consumes_global_key_event(event)` — claims bare Space, Delete and
+Backspace before host window-level `QShortcut`s can steal them (modified Space
+falls through to the host). Under click realign the first arrow seek after a
+click stays the timeline's own command and does not light its keyboard focus
+ring (`docs/dev/NAVIGATION.md` §1.1).
+
 `TimelineCallbacks` fields: `should_show_track`, `visible_channels`,
 `is_track_active`, `localize_token`, `localize_value`,
 `lane_value_color` (per-lane value-color override — a `LaneValueColorFn`

@@ -366,6 +366,13 @@ the value captured on entry. Ask for the state with `slider.is_editing()`
 control or to the ring — a control without `is_editing()` keeps the older
 behaviour. See `docs/dev/NAVIGATION.md` §1.1.
 
+A control that owns its arrow keys while idle — the preview timeline's
+Left/Right playhead seek is the reference — opts in with a duck-typed
+`accepts_idle_arrows() -> True`. `arrow_gate_open()` consults that hook before
+the edit-mode gate, and `ClickRealignCoordinator.owns_idle_arrows()` makes click
+realign leave the control's first arrow to it without forcing the keyboard focus
+ring. Up/Down stay navigation keys unless the control itself declines them.
+
 `SpinBox(parent=None, default_value=0, *, alignment=Qt.AlignmentFlag.AlignCenter, wheel_requires_focus=False, underline_color=None, underline_thickness=None, focused_underline_color=None, focused_underline_thickness=None, single_step=1, show_step_buttons=False, step_button_width=None, field_height=32)` (`src/sli_ui_toolkit/ui/widgets/atomic/spinbox.py:19`)
 shares the alignment/underline/`wheel_requires_focus` knobs documented above
 for `CustomLineEdit`, plus range/value control:
