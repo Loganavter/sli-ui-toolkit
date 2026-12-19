@@ -174,7 +174,7 @@ class ClickRealignCoordinator:
         if not callable(accepts):
             return False
         try:
-            return bool(accepts())
+            return accepts() is True
         except Exception:
             return False
 
