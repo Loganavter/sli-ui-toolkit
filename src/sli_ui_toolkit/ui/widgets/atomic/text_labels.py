@@ -4,6 +4,8 @@ from sli_ui_toolkit.ui.inspector.spec import InspectSpec, SpecField  # noqa: E40
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, ClassVar
 
+import shiboken6 as sip
+
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import (
     QColor,
@@ -165,7 +167,14 @@ class Label(QLabel):
             )
         QLabel.setText(self, text)
         self._applying_style = False
-        self.theme_manager.theme_changed.connect(self._on_theme_changed)
+        # The manager outlives every Label; a bound-method connection keeps this
+        # Python wrapper alive after Qt deletes the C++ widget, so a later theme
+        # flip called _on_theme_changed on a dead object and raised
+        # "Internal C++ object (Label) already deleted" inside the Qt event loop
+        # (pytest-qt turns that into a setup/call error for the NEXT test).
+        self._theme_signal = self.theme_manager.theme_changed
+        self._theme_signal.connect(self._on_theme_changed)
+        self.destroyed.connect(self._disconnect_theme)
         # One subscription for both metrics sources. A live UI-scale change
         # does NOT fire ApplicationFontChange (the app font itself never
         # changes — only the UiScale factor does), and a font landing after
@@ -391,6 +400,12 @@ class Label(QLabel):
             hint.setWidth(minimum_width)
         return hint
 
+    def _disconnect_theme(self, *_args: object) -> None:
+        try:
+            self._theme_signal.disconnect(self._on_theme_changed)
+        except (RuntimeError, TypeError):
+            pass
+
     def _on_theme_changed(self) -> None:
         """Theme flip: recolor only — skip font/geometry rebuild.
 
@@ -398,6 +413,9 @@ class Label(QLabel):
         (hundreds of setFont/updateGeometry calls). Font tokens do not change
         with light/dark; colors do.
         """
+        if not sip.isValid(self):
+            self._disconnect_theme()
+            return
         if self._applying_style:
             return
         self._applying_style = True

@@ -24,7 +24,7 @@ _ENGINE = "/models/tensorrt/rtdetr-l_opt-b4_tiling-dev16.engine"
 _SENTENCE = "the quick brown fox jumps over the lazy dog again and again"
 
 #: The characters a break may follow when a row has no space to break at.
-_SOFT = set("-_/\\.,:;")
+_SOFT = set("-/\\.,:;")
 
 
 @pytest.fixture()
@@ -49,7 +49,10 @@ def _rows(qapp, text: str, width: int) -> list[str]:
 
 
 #: A run of non-soft characters plus the soft character that may end a row.
-_SOFT_SEGMENT = re.compile(r"[^-_/\\.,:; ]*[-_/\\.,:;]?")
+# `_` is NOT a break point for Qt's word-wrap engine (nor for readers): the
+# token "b4_tiling-" stays together. Treating it as soft split one 120 px
+# token into two 108 px pieces and hid the Windows width overflow from the skip.
+_SOFT_SEGMENT = re.compile(r"[^-/\\.,:; ]*[-/\\.,:;]?")
 
 
 def _widest_soft_segment(text: str, font) -> float:
@@ -83,9 +86,17 @@ def test_an_engine_path_breaks_on_its_own_separators(qapp, width):
     """The widths where the path does not fit; at 462 it fits on one row, which proves nothing about breaks."""
     probe = ConsoleView()
     probe.resize(width, 420)
+    probe.show()
     try:
+        probe.setPlainText(_ENGINE)
+        for _ in range(3):
+            qapp.processEvents()
+        # Measure against the SHOWN view's resolved font and wrap width: before
+        # show the layout width can differ by the scrollbar reserve, and on
+        # Windows the 120 px "b4_tiling-" segment then slipped past the skip
+        # while the real layout only had 118 px.
         widest = _widest_soft_segment(_ENGINE, probe._font)
-        capacity = probe.width() - 2 * probe._pad
+        capacity = probe._wrap_width if probe._wrap_width is not None else probe._content_width()
     finally:
         probe.deleteLater()
         qapp.processEvents()

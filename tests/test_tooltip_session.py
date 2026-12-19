@@ -1,14 +1,10 @@
-"""A closed tooltip ends the session; the next hover pays the full delay again.
+"""Industrial tooltip lifecycle: rest to show, move to hide, never follow the cursor.
 
-Rule (product owner): instant showing is a hand-over aid only — while one
-tooltip is still up and the cursor travels to a neighbouring target (Qt
-delivers ``Leave(old)`` then ``Enter(new)`` in one mouse-move dispatch).
-A completed close ends the session, so the next tooltip pays the configured
-show delay (``DEFAULT_SHOW_DELAY_MS`` / ``set_show_delay_ms``) again.
-
-Regression: ``hide_tooltip`` used to *extend* the session by
-``SESSION_IDLE_MS`` (1500 ms), so after the first tooltip every later tooltip in
-that window opened instantly, even after the bubble had closed.
+The old session logic made every ToolTip event that Qt fires while the pointer moves inside a control show instantly at
+the new cursor position - the bubble followed the pointer across the control surface. The standard instead:
+a tooltip appears after the hover delay at a consistent offset while the pointer rests; moving the pointer beyond a
+small tolerance hides the bubble (or cancels a pending show); entering/leaving another widget hides it too; the next
+stationary hover pays the delay again. No instant hand-over.
 """
 
 from __future__ import annotations
@@ -18,143 +14,184 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QEvent, QPoint
-from PySide6.QtWidgets import QWidget
+from PySide6.QtGui import QHelpEvent
+from PySide6.QtWidgets import QApplication, QWidget
 
 from sli_ui_toolkit.ui.widgets.atomic.tooltips import (
     PathTooltip,
     _ApplicationTooltipInterceptor,
+    _TooltipInterceptor,
 )
 
 
 def _fresh() -> PathTooltip:
     t = PathTooltip.get_instance()
     t.hide_tooltip()
-    t._session_until_ms = 0.0
     t.set_show_delay_ms(500)
+    t.set_offset(*PathTooltip.DEFAULT_OFFSET_PX)
     return t
 
 
-def test_show_tooltip_is_delayed_without_a_session(qapp, monkeypatch) -> None:
+def test_show_tooltip_is_delayed_without_a_visible_session(qapp) -> None:
     t = _fresh()
-    monkeypatch.setattr(t, "_now_ms", lambda: 1000.0)
-    assert t.session_active() is False
-    t.show_tooltip(QPoint(0, 0), "A")
-    assert t._show_timer.isActive()  # a fresh hover pays the delay
+    t.show_tooltip(QPoint(100, 100), "A")
+    assert t._show_timer.isActive(), "a fresh hover pays the show delay"
+    assert not t._is_tooltip_visible()
     t.hide_tooltip()
 
 
-def test_show_tooltip_is_instant_inside_a_session(qapp, monkeypatch) -> None:
+def test_moving_the_pointer_cancels_a_pending_tooltip(qapp) -> None:
     t = _fresh()
-    monkeypatch.setattr(t, "_now_ms", lambda: 1000.0)
-    t._session_until_ms = 2000.0  # a tooltip is still up
-    assert t.session_active() is True
-    t.show_tooltip(QPoint(0, 0), "B")
-    assert not t._show_timer.isActive()  # no re-delay
-    assert t._pending_delay_ms == 0
-
-
-def test_close_ends_the_session_and_next_tooltip_repays_the_delay(
-    qapp, monkeypatch
-) -> None:
-    """The reported bug: a closed tooltip must not make the next one instant."""
-    t = _fresh()
-    monkeypatch.setattr(t, "_now_ms", lambda: 1000.0)
-
-    t.show_tooltip(QPoint(0, 0), "A")  # default delay -> deferred, not shown
-    assert t._pending_delay_ms == 500
+    t.show_tooltip(QPoint(100, 100), "A")
     assert t._show_timer.isActive()
-
-    t.hide_tooltip()  # the close
-    assert t.session_active() is False
-
-    t.show_tooltip(QPoint(0, 0), "B")  # default delay again
-    assert t._pending_delay_ms == 500  # NOT instant
+    t.note_mouse_move(QPoint(101, 101))          # inside the jitter tolerance: still pending
     assert t._show_timer.isActive()
+    t.note_mouse_move(QPoint(140, 100))          # real movement: cancel, do not show at the stale spot
+    assert not t._show_timer.isActive()
+    assert t._pending_pos is None
     t.hide_tooltip()
 
 
-def test_close_after_a_shown_tooltip_ends_the_session(qapp, monkeypatch) -> None:
-    """Even a close of a *shown* tooltip (session armed) ends the session."""
+def test_a_shown_tooltip_stays_put_and_moving_the_pointer_hides_it(qapp) -> None:
+    app = qapp or QApplication.instance() or QApplication([])
     t = _fresh()
-    monkeypatch.setattr(t, "_now_ms", lambda: 1000.0)
-    t._session_until_ms = 1000.0 + PathTooltip.SESSION_IDLE_MS  # tooltip is up
-    assert t.session_active() is True
+    host = QWidget()
+    host.resize(600, 400)
+    host.show()
+    app.processEvents()
+    try:
+        cursor = host.mapToGlobal(QPoint(100, 100))
+        t.show_tooltip(cursor, "A", delay_ms=0)
+        assert t._is_tooltip_visible()
+        bubble = t._label
+        placed = bubble.geometry()
+        # A repeated request at the same resting spot and text does not move or re-create the bubble.
+        t.show_tooltip(cursor, "A")
+        assert t._is_tooltip_visible()
+        assert bubble.geometry() == placed
+        # Pointer movement within the tolerance keeps it; real movement hides it instead of relocating it.
+        t.note_mouse_move(cursor + QPoint(2, 0))
+        assert t._is_tooltip_visible()
+        t.note_mouse_move(cursor + QPoint(20, 0))
+        assert not t._is_tooltip_visible()
+        # After hiding, a new hover pays the full delay rather than popping instantly.
+        t.show_tooltip(cursor + QPoint(20, 0), "A")
+        assert not t._is_tooltip_visible()
+        assert t._show_timer.isActive()
+        assert t._pending_delay_ms == 500
+    finally:
+        t.hide_tooltip()
+        host.hide()
 
-    t.hide_tooltip()
 
-    assert t.session_active() is False
-    t.show_tooltip(QPoint(0, 0), "B")
-    assert t._pending_delay_ms == 500
-    assert t._show_timer.isActive()
-    t.hide_tooltip()
-
-
-def test_session_expires_after_the_idle_window(qapp, monkeypatch) -> None:
+def test_show_tooltip_at_a_moved_spot_never_relocates_the_visible_bubble(qapp) -> None:
+    app = qapp or QApplication.instance() or QApplication([])
     t = _fresh()
-    monkeypatch.setattr(t, "_now_ms", lambda: 5000.0)
-    t._session_until_ms = 4000.0
-    assert t.session_active() is False
-    t.show_tooltip(QPoint(0, 0), "C")
-    assert t._show_timer.isActive()  # the delay is paid again
-    t.hide_tooltip()
+    host = QWidget()
+    host.resize(600, 400)
+    host.show()
+    app.processEvents()
+    try:
+        first = host.mapToGlobal(QPoint(100, 100))
+        t.show_tooltip(first, "A", delay_ms=0)
+        assert t._is_tooltip_visible()
+        t.show_tooltip(first + QPoint(30, 0), "B")
+        assert not t._is_tooltip_visible(), "the old bubble is hidden, not dragged to the new cursor position"
+        assert t._show_timer.isActive(), "the new spot waits for the normal hover delay"
+        assert t._pending_pos == first + QPoint(30, 0)
+    finally:
+        t.hide_tooltip()
+        host.hide()
 
 
-def test_enter_does_not_swallow_and_is_instant_in_a_session(qapp) -> None:
+def test_tooltip_event_schedules_delay_and_enter_leave_hide_without_handover(qapp) -> None:
+    t = _fresh()
     interceptor = _ApplicationTooltipInterceptor()
     widget = QWidget()
+    widget.resize(200, 40)
     widget.setToolTip("hello")
-    t = PathTooltip.get_instance()
-    t._session_until_ms = t._now_ms() + PathTooltip.SESSION_IDLE_MS
-    # Enter must never be consumed (it only refreshes the bubble).
-    assert interceptor.eventFilter(widget, QEvent(QEvent.Type.Enter)) is False
-    t.hide_tooltip()
-    widget.deleteLater()
+    widget.show()
+    QApplication.processEvents()
+    try:
+        local = QPoint(40, 20)
+        cursor = widget.mapToGlobal(local)
+        event = QHelpEvent(QEvent.Type.ToolTip, local, cursor)
+        assert interceptor.eventFilter(widget, event) is True
+        assert not t._is_tooltip_visible(), "ToolTip event schedules the bubble, it does not pop it instantly"
+        assert t._show_timer.isActive()
+        t.hide_tooltip()
+
+        # Enter/Leave never hand a live tooltip over instantly; they hide the previous bubble.
+        t.show_tooltip(cursor, "A", delay_ms=0)
+        assert t._is_tooltip_visible()
+        assert interceptor.eventFilter(widget, QEvent(QEvent.Type.Enter)) is False
+        assert not t._is_tooltip_visible()
+        t.show_tooltip(cursor, "A", delay_ms=0)
+        assert t._is_tooltip_visible()
+        assert interceptor.eventFilter(widget, QEvent(QEvent.Type.Leave)) is False
+        assert not t._is_tooltip_visible()
+    finally:
+        t.hide_tooltip()
+        widget.hide()
+        widget.deleteLater()
 
 
-def test_handover_leave_then_enter_in_one_dispatch_is_instant(qapp) -> None:
-    """The hand-over survives the fix — with the real Qt event order.
+def test_mouse_move_event_hides_a_shown_tooltip_through_the_interceptor(qapp) -> None:
+    from PySide6.QtCore import QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
 
-    Qt's ``dispatchEnterLeave`` sends ``Leave(old)`` *before* ``Enter(new)`` in
-    the same mouse-move dispatch, so the ``Leave`` only schedules the close; the
-    ``Enter`` in the same dispatch still finds the tooltip up and shows
-    instantly.
-    """
+    app = qapp or QApplication.instance() or QApplication([])
     t = _fresh()
-    t._session_until_ms = t._now_ms() + PathTooltip.SESSION_IDLE_MS  # A is up
+    host = QWidget()
+    host.resize(600, 400)
+    host.show()
+    app.processEvents()
     interceptor = _ApplicationTooltipInterceptor()
-    a = QWidget()
-    a.setToolTip("A")
-    b = QWidget()
-    b.setToolTip("B")
+    try:
+        cursor = host.mapToGlobal(QPoint(100, 100))
+        t.show_tooltip(cursor, "A", delay_ms=0)
+        assert t._is_tooltip_visible()
+        moved = cursor + QPoint(25, 0)
+        event = QMouseEvent(
+            QEvent.Type.MouseMove,
+            QPointF(host.mapFromGlobal(moved)),
+            QPointF(moved),
+            Qt.MouseButton.NoButton,
+            Qt.MouseButton.NoButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
+        assert interceptor.eventFilter(host, event) is False, "MouseMove must never be swallowed"
+        assert not t._is_tooltip_visible(), "moving the cursor hides the tooltip instead of moving it"
+    finally:
+        t.hide_tooltip()
+        host.hide()
 
-    interceptor.eventFilter(a, QEvent(QEvent.Type.Leave))
-    assert t.session_active() is True  # the close is deferred, not completed
 
-    interceptor.eventFilter(b, QEvent(QEvent.Type.Enter))
-    assert not t._show_timer.isActive()  # hand-over is instant
-    assert t._pending_delay_ms == 0
+def test_widget_interceptor_mouse_move_hides_too(qapp) -> None:
+    from PySide6.QtCore import QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
 
-    # With no neighbour to hand over to, the same Leave completes the close.
-    t.hide_tooltip()
-    assert t.session_active() is False
-    a.deleteLater()
-    b.deleteLater()
-
-
-def test_leave_then_show_repays_the_delay_once_the_close_completes(qapp) -> None:
-    """A Leave with no following Enter completes the close on the next tick."""
+    app = qapp or QApplication.instance() or QApplication([])
     t = _fresh()
-    t._session_until_ms = t._now_ms() + PathTooltip.SESSION_IDLE_MS  # tooltip up
-    interceptor = _ApplicationTooltipInterceptor()
-    a = QWidget()
-    a.setToolTip("A")
-
-    interceptor.eventFilter(a, QEvent(QEvent.Type.Leave))
-    qapp.processEvents()  # let the deferred close run
-
-    assert t.session_active() is False
-    t.show_tooltip(QPoint(0, 0), "B")
-    assert t._pending_delay_ms == 500
-    assert t._show_timer.isActive()
-    t.hide_tooltip()
-    a.deleteLater()
+    host = QWidget()
+    host.resize(600, 400)
+    host.show()
+    app.processEvents()
+    interceptor = _TooltipInterceptor()
+    try:
+        cursor = host.mapToGlobal(QPoint(100, 100))
+        t.show_tooltip(cursor, "A", delay_ms=0)
+        moved = cursor + QPoint(25, 0)
+        event = QMouseEvent(
+            QEvent.Type.MouseMove,
+            QPointF(host.mapFromGlobal(moved)),
+            QPointF(moved),
+            Qt.MouseButton.NoButton,
+            Qt.MouseButton.NoButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
+        assert interceptor.eventFilter(host, event) is False
+        assert not t._is_tooltip_visible()
+    finally:
+        t.hide_tooltip()
+        host.hide()

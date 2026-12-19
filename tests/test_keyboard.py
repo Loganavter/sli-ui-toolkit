@@ -327,6 +327,55 @@ def _cycle_first_dialog(qtbot):
     old.close()
 
 
+def test_timeline_claims_shortcut_override_for_own_keys(qtbot):
+    """Space/Delete/Backspace must reach the timeline even when the host owns
+    a window-level QShortcut for them (video editor play / trim).
+
+    Qt resolves shortcuts before keyPressEvent; accepting ShortcutOverride for
+    the keys the widget itself handles keeps the press native (bare Space only
+    - modified Space falls through to the host shortcut).
+    """
+    from PySide6.QtCore import QEvent
+    from PySide6.QtGui import QKeyEvent
+
+    tl = TimelineWidget()
+    qtbot.addWidget(tl)
+    claimed = (
+        (Qt.Key.Key_Space, Qt.KeyboardModifier.NoModifier),
+        (Qt.Key.Key_Delete, Qt.KeyboardModifier.NoModifier),
+        (Qt.Key.Key_Backspace, Qt.KeyboardModifier.NoModifier),
+    )
+    for key, modifiers in claimed:
+        event = QKeyEvent(QEvent.Type.ShortcutOverride, key, modifiers)
+        assert tl.event(event) is True
+        assert event.isAccepted(), (key, modifiers)
+    for key, modifiers in (
+        (Qt.Key.Key_Space, Qt.KeyboardModifier.ShiftModifier),
+        (Qt.Key.Key_A, Qt.KeyboardModifier.NoModifier),
+    ):
+        event = QKeyEvent(QEvent.Type.ShortcutOverride, key, modifiers)
+        tl.event(event)
+        assert not event.isAccepted(), (key, modifiers)
+
+
+def test_trial_dispatch_preserves_shift_modifier(qtbot):
+    """ToolbarRowsSection trial dispatch keeps the focused widget's modifiers
+    (timeline Shift+Left/Right = 10 frames instead of 1)."""
+    from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
+    from sli_ui_toolkit.ui.managers.navigation_sections import ToolbarRowsSection
+
+    tl = _make_timeline(qtbot, total_frames=50)
+    assert tl._current_index == 5
+    manager = NavigationManager.get_instance()
+    previous = manager._active_key_modifiers
+    try:
+        manager._active_key_modifiers = Qt.KeyboardModifier.ShiftModifier
+        assert ToolbarRowsSection._widget_handles(Qt.Key.Key_Right, tl) is True
+        assert tl._current_index == 15
+    finally:
+        manager._active_key_modifiers = previous
+
+
 def test_timeline_full_keymap_on_reopened_dialog(qtbot):
     """Every key behavior holds on a dialog opened after a close cycle.
 

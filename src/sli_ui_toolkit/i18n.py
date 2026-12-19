@@ -729,12 +729,12 @@ def install_translator(
     def _bound_child(child: Any) -> Any:
         """The bound wrapper for *child*.
 
-        ``event.child()`` captured during construction stays the bare
-        ``QWidget`` wrapper forever: its Python subclass is bound to a
-        DIFFERENT wrapper object for the same C++ widget, and wrapper
-        equality does not bridge them (measured 2026-12-13). The C++ pointer
-        is the identity both wrappers share; the bound twin is among the
-        parent's direct children - a short list, not a subtree.
+        A bare ``QWidget`` wrapper captured during construction (e.g. from
+        ``event.child()``) would stay the bare wrapper forever: its Python
+        subclass is bound to a DIFFERENT wrapper object for the same C++
+        widget, and wrapper equality does not bridge them (measured 2026-12-13).
+        The C++ pointer is the identity both wrappers share; the bound twin is
+        among the parent's direct children - a short list, not a subtree.
         """
         if type(child) is not QWidget:
             return child
@@ -748,12 +748,33 @@ def install_translator(
             pointer = shiboken6.getCppPointer(child)  # type: ignore[attr-defined]
         except Exception:
             return child
+        pointer_value = pointer[0] if isinstance(pointer, tuple) else pointer
         for candidate in parent.children():
             try:
-                if shiboken6.getCppPointer(candidate) == pointer:  # type: ignore[attr-defined]
+                candidate_pointer = shiboken6.getCppPointer(candidate)  # type: ignore[attr-defined]
+                candidate_value = candidate_pointer[0] if isinstance(candidate_pointer, tuple) else candidate_pointer
+                # PySide6 6.11 on Windows returns a bare QWidget wrapper for a
+                # child created with a parent even after its Python subclass
+                # exists. Prefer the bound subclass wrapper over the bare one.
+                if candidate_value == pointer_value and type(candidate) is not QWidget:
                     return candidate
             except Exception:
                 continue
+        # Fallback for that PySide6 version: the wrapper map still holds the
+        # bound Python subclass wrapper for the same C++ object.
+        try:
+            for wrapper in shiboken6.getAllValidWrappers():  # type: ignore[attr-defined]
+                if wrapper is child or type(wrapper) is QWidget:
+                    continue
+                try:
+                    wrapper_pointer = shiboken6.getCppPointer(wrapper)  # type: ignore[attr-defined]
+                except Exception:
+                    continue
+                wrapper_value = wrapper_pointer[0] if isinstance(wrapper_pointer, tuple) else wrapper_pointer
+                if wrapper_value == pointer_value:
+                    return wrapper
+        except Exception:
+            pass
         return child
 
     def _fan(lang: str) -> None:
@@ -770,23 +791,44 @@ def install_translator(
             alive.append(obj)
         covered[:] = alive
 
-    def _late_cover(children: Any = None) -> None:
-        """Register + first-retranslate the added subtree once construction settles.
+    # C++ pointers of direct children already scanned per parent. Keyed by the
+    # parent's C++ pointer; pruned against the live child list on every scan so
+    # a pointer reused after deletion is still treated as new.
+    known_direct: dict[int, set[int]] = {}
+
+    def _ptr_key(obj: Any) -> int:
+        try:
+            import shiboken6
+
+            ptr = shiboken6.getCppPointer(obj)  # type: ignore[attr-defined]
+            return int(ptr[0] if isinstance(ptr, tuple) else ptr)
+        except Exception:
+            return id(obj)
+
+    def _late_cover(parents: Any = None) -> None:
+        """Register + first-retranslate subtrees under freshly added children.
 
         ``QEvent.ChildAdded`` fires inside ``QWidget.__init__`` (via
         ``setParent``) while ``shiboken6`` still reports the child as a bare
-        ``QWidget`` wrapper (its Python subclass is not bound yet) and its ctor
-        kwargs/keys are not assigned. Deferring one loop turn fixes the timing,
-        but the wrapper captured in the event stays the bare one, so each child
-        is resolved to its bound twin (``_bound_child``) and only ITS subtree
-        is walked. Walking any larger scope per ChildAdded (overlay popups
-        appear/disappear on every scroll) saturated the GUI thread between
-        frames - measured 2026-12-13: 9 of 10 stack samples taken mid-scroll
-        sat in this walk, at ~28 ms of walk+fan per cover. A child already
-        gone by the deferred turn needs no cover at all. The fan-out after
-        the walk re-translates only the newly covered (the rest already sit
-        on the current language from their own cover); a language change
-        still fans out to all of `covered` through the bus subscription.
+        wrapper (its Python subclass is not bound yet). The event filter must
+        NOT capture ``event.child()``: on Windows (PySide6 6.11) holding that
+        bare wrapper pins it as the wrapper for the C++ object, and every later
+        lookup - ``layout()``, ``currentWidget()``, ``children()`` - returns a
+        bare ``QObject``/``QWidget`` instead of the Python subclass. Instead
+        the filter records only the DIRECT PARENT (``obj``, an object we
+        already own, so no new wrapper is created) and one loop turn later we
+        diff that parent's bound direct children against the ones already
+        scanned. Each new child is resolved to its bound twin
+        (``_bound_child``) and only ITS subtree is walked, keeping the cost of
+        a ChildAdded proportional to the added subtree (walking any larger
+        scope per ChildAdded - overlay popups appear/disappear on every scroll
+        - saturated the GUI thread between frames, measured 2026-12-13: 9 of
+        10 stack samples taken mid-scroll sat in this walk, at ~28 ms of
+        walk+fan per cover). A child already gone by the deferred turn needs no
+        cover at all. The fan-out after the walk re-translates only the newly
+        covered (the rest already sit on the current language from their own
+        cover); a language change still fans out to all of `covered` through
+        the bus subscription.
         """
         if not _object_alive(root):
             return
@@ -794,20 +836,36 @@ def install_translator(
         trace = _i18n_trace_enabled()
         walked = 0
         newly: list[Any] = []
+        touched: list[Any] = []
         t_walk = time.perf_counter()
         try:
-            pending = [c for c in (children or []) if _object_alive(c)]
-            if pending:
+            pending_parents = [p for p in (parents or []) if _object_alive(p)]
+            for parent in pending_parents:
+                try:
+                    direct = list(parent.children())
+                except (RuntimeError, SystemError):
+                    continue
+                current = {_ptr_key(c) for c in direct if _object_alive(c)}
+                parent_key = _ptr_key(parent)
+                known = known_direct.setdefault(parent_key, set())
+                known.intersection_update(current)
+                fresh_children = [
+                    c for c in direct if _object_alive(c) and _ptr_key(c) not in known
+                ]
+                if not fresh_children:
+                    continue
+                known.update(_ptr_key(c) for c in fresh_children)
                 bounds: list[Any] = []
-                for child in pending:
+                for child in fresh_children:
                     bound = _bound_child(child)
                     if any(bound is seen for seen in bounds):
                         continue
                     bounds.append(bound)
+                    touched.append(bound)
                     fresh, visited = _walk(bound)
                     newly.extend(fresh)
                     walked += visited
-            elif not children:
+            if not parents:
                 newly, visited = _walk(root)
                 walked = visited
         except (RuntimeError, SystemError):
@@ -821,9 +879,9 @@ def install_translator(
             # To a file next to the app, not the logging tree: hosts do not
             # configure the toolkit logger into their log file, and a warning
             # lost to stderr is a measurement nobody reads.
-            kinds = ",".join(type(c).__name__ for c in (children or ())[:3])
+            kinds = ",".join(type(c).__name__ for c in touched[:3])
             line = (
-                f"i18n late_cover #{_late_cover_counter[0]} children={len(children or ())} [{kinds}] "
+                f"i18n late_cover #{_late_cover_counter[0]} children={len(touched)} [{kinds}] "
                 f"targets~{walked} walk={walk_ms:.2f}ms "
                 f"fan={(time.perf_counter() - t_fan) * 1000.0:.2f}ms covered={len(covered)}\n"
             )
@@ -863,10 +921,11 @@ def install_translator(
     class _ChildAddedFilter(QObject):
         def eventFilter(self, obj, event):  # noqa: N802 - Qt API
             if event.type() == QEvent.Type.ChildAdded:
-                try:
-                    _schedule_late_cover(event.child())
-                except (RuntimeError, SystemError):
-                    _schedule_late_cover()
+                # Never touch event.child() here: wrapping it before the
+                # Python subclass is bound corrupts the wrapper map on
+                # Windows PySide6 6.11 (see _late_cover). ``obj`` is the
+                # watched parent we already hold.
+                _schedule_late_cover(obj)
             return False
 
     # Keep the filter alive for the lifetime of ``root`` and install it there.

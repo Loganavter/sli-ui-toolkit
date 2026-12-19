@@ -190,6 +190,12 @@ class NavigationManager(QObject):
         # from queueing one reclaim each; reset when the callback runs and
         # when the modal ceiling owner leaves the registry.
         self._modal_reclaim_pending = False
+        # Modifiers of the KeyPress currently being dispatched: trial dispatch
+        # (ToolbarRowsSection._widget_handles) rebuilds a QKeyEvent for the
+        # focused widget and must keep Shift/Ctrl so widgets whose keymap
+        # depends on modifiers (timeline Shift+Left/Right = 10 frames) behave
+        # as they do under native delivery.
+        self._active_key_modifiers = Qt.KeyboardModifier.NoModifier
 
     # ------------------------------------------------------------------
     # Public API
@@ -990,7 +996,26 @@ class NavigationManager(QObject):
                 self._focus_scroll_connected = False
         self._event_filter_installed = False
 
+    def current_key_modifiers(self) -> Qt.KeyboardModifier:
+        """Modifiers of the KeyPress currently being dispatched, if any."""
+        return self._active_key_modifiers
+
     def eventFilter(self, obj, event) -> bool:  # noqa: N802
+        if event.type() == QEvent.Type.KeyPress:
+            previous = self._active_key_modifiers
+            modifiers_fn = getattr(event, "modifiers", None)
+            self._active_key_modifiers = (
+                modifiers_fn()
+                if callable(modifiers_fn)
+                else Qt.KeyboardModifier.NoModifier
+            )
+            try:
+                return self._event_filter_body(obj, event)
+            finally:
+                self._active_key_modifiers = previous
+        return self._event_filter_body(obj, event)
+
+    def _event_filter_body(self, obj, event) -> bool:  # noqa: N802
         if event.type() == QEvent.Type.FocusIn:
             # Track the last widget that received focus via keyboard
             # (OtherFocusReason / TabFocusReason / ActiveWindowFocusReason)
@@ -1231,8 +1256,9 @@ class NavigationManager(QObject):
         if _debug and key in _ARROWS:
             focused = QApplication.focusWidget()
             nav_debug(
-                "[nav] eventFilter key=%s focused=%s sections=%d %s",
+                "[nav] eventFilter key=%s mods=%s focused=%s sections=%d %s",
                 _key_name(key),
+                self.current_key_modifiers(),
                 widget_label(focused),
                 len(self._sections),
                 [(type(s).__name__, type(o).__name__) for o, s in self._sections],

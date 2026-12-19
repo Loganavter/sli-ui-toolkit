@@ -168,6 +168,17 @@ class ClickRealignCoordinator:
         return False
 
     @staticmethod
+    def owns_idle_arrows(widget: QWidget) -> bool:
+        """Whether *widget* opts into handling arrow keys itself while idle (`accepts_idle_arrows() -> True`)."""
+        accepts = getattr(widget, "accepts_idle_arrows", None)
+        if not callable(accepts):
+            return False
+        try:
+            return bool(accepts())
+        except Exception:
+            return False
+
+    @staticmethod
     def nearest_focusable(owner: QWidget, pos) -> QWidget | None:
         """Find the focusable descendant of *owner* closest to *pos*,
         but only if the click is at or below the topmost candidate.
@@ -205,6 +216,12 @@ class ClickRealignCoordinator:
         """
         current = QApplication.focusWidget()
         if current is None or current is not previously_focused:
+            return
+        # A control that owns its idle arrows (the preview timeline: Left/Right seek the playhead) is not being
+        # re-entered for keyboard navigation by the arrow press: it already holds the pointer focus and the key is
+        # its own command. Forcing the ring here lit the keyboard focus ring on the scrubber on every arrow seek
+        # after a click (owner, 2026-12-19: «включается фокус кольцо»).
+        if ClickRealignCoordinator.owns_idle_arrows(current):
             return
         if not hasattr(current, "_keyboard_focus"):
             return

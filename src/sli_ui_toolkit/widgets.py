@@ -184,6 +184,8 @@ from sli_ui_toolkit.ui.widgets.atomic.tooltips import (
     application_tooltips_enabled,
     install_application_tooltips,
     set_application_tooltips_enabled,
+    set_tooltip_offset,
+    tooltip_offset,
 )
 from sli_ui_toolkit.ui.widgets.helpers import (
     NEUTRAL_TOKEN_FALLBACK,
@@ -451,6 +453,8 @@ __all__ = [
     "application_tooltips_enabled",
     "install_application_tooltips",
     "set_application_tooltips_enabled",
+    "set_tooltip_offset",
+    "tooltip_offset",
     "UnderlineConfig",
     "NEUTRAL_TOKEN_FALLBACK",
     "TokenOverrideMixin",

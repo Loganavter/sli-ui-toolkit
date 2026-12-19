@@ -43,6 +43,8 @@ from sli_ui_toolkit.widgets import (
     set_default_defer_click,
     set_default_underline_fade,
     set_ripple_duration_ms,
+    set_tooltip_offset,
+    tooltip_offset,
 )
 from sli_ui_toolkit.style import (
     WidgetStyleTokens,
@@ -77,6 +79,8 @@ __all__ = [
     "application_tooltips_enabled",
     "install_application_tooltips",
     "set_application_tooltips_enabled",
+    "set_tooltip_offset",
+    "tooltip_offset",
     "WidgetStyleTokens",
     "read_widget_style",
     "update_widget_style",
