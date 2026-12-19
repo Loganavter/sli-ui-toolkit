@@ -774,6 +774,16 @@ class OverlayScrollArea(QScrollArea):
             widget.setAutoFillBackground(False)
         self._queue_scrollbar_sync()
 
+    def _event_is_over_bar(self, watched, event, bar) -> bool:
+        """True when the pointer event on *watched* lands on *bar*'s own strip (not the content)."""
+        try:
+            pos = event.position()
+            local = pos.toPoint() if hasattr(pos, "toPoint") else QPoint(int(pos.x()), int(pos.y()))
+            area_pos = watched.mapTo(self, local)
+        except (AttributeError, RuntimeError, TypeError):
+            return False
+        return bar.geometry().contains(area_pos)
+
     def eventFilter(self, watched, event):
         if watched in (self.custom_v_scrollbar, self.custom_h_scrollbar) and event.type() == QEvent.Type.Wheel:
             self.wheelEvent(event)
@@ -789,15 +799,14 @@ class OverlayScrollArea(QScrollArea):
             QEvent.Type.HoverMove,
             QEvent.Type.MouseMove,
         ):
-            # The POINTER over the content is what a person does before reaching for the bar, and until
-            # 2026-12-09 it woke nothing: the bars fade to alpha 0 and stay mapped precisely so their own
-            # `enterEvent` can bring them back, but the content sits on top of the bar's strip, so that
-            # enter never came (owner: "it does not appear on hover"). The area forwards its own pointer
-            # into the same `_poke` the bar uses, which shows the bar and restarts its idle timer.
+            # Show a faded auto-hide bar only when the pointer is on that bar's own edge strip, never on a
+            # plain content move/enter: the content sits on top of the strip, so the bar's own enterEvent
+            # cannot arrive there, but waking on every content move made a hidden bar flash while merely
+            # crossing from the tabs into the content (measured 2026-12-20).
             for _bar in (self.custom_v_scrollbar, self.custom_h_scrollbar):
                 # only the axis that actually overflows: poking an empty one would show a bar over a
                 # strip that cannot move, which is the state `set_available(False)` exists to prevent
-                if _bar.scrub_report().get("available"):
+                if _bar.scrub_report().get("available") and self._event_is_over_bar(watched, event, _bar):
                     _bar._poke()
         return super().eventFilter(watched, event)
 
