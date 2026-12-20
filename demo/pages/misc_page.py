@@ -19,6 +19,8 @@ from sli_ui_toolkit.widgets import (
     Text,
 )
 
+from sli_ui_toolkit.i18n import get_current_language, tr
+
 from demo.components import GalleryPage
 
 
@@ -27,6 +29,8 @@ class MiscPage(GalleryPage):
         super().__init__(
             title="Misc",
             subtitle="Calendar, preview and other standalone widgets.",
+            title_key="page.misc.title",
+            subtitle_key="page.misc.subtitle",
             source_file=__file__,
             parent=parent,
         )
@@ -154,12 +158,12 @@ class MiscPage(GalleryPage):
         cal.month_context_menu.connect(_toggle_month)
         cal.year_context_menu.connect(_toggle_year)
         _refresh_calendar()
-        self.add_card("CalendarWidget", cal, "Click the title to switch days/months/years; right-click toggles disabled state.")
+        self.add_card("CalendarWidget", cal, "Click the title to switch days/months/years; right-click toggles disabled state.", title_key="misc.calendar.title", description_key="misc.calendar.desc")
 
         try:
-            preview = PreviewPanel("File preview", show_actions=True)
+            preview = PreviewPanel(tr("misc.preview.title", get_current_language()), show_actions=True)
             preview.setMinimumHeight(120)
-            self.add_card("PreviewPanel", preview, "Preview panel with edit/save/revert actions.")
+            self.add_card("PreviewPanel", preview, "Preview panel with edit/save/revert actions.", title_key="misc.preview.title", description_key="misc.preview.desc")
         except Exception as e:
             self.add_card("PreviewPanel", Text(f"requires setup: {e}", pixel_size=11, mode="plain"))
 

@@ -14,7 +14,10 @@ from sli_ui_toolkit.widgets import (
     ToastAction,
 )
 
+from sli_ui_toolkit.i18n import get_current_language, tr
+
 from demo.components import GalleryPage
+from demo.typography import BODY, CAPTION
 
 
 class FeedbackPage(GalleryPage):
@@ -22,6 +25,8 @@ class FeedbackPage(GalleryPage):
         super().__init__(
             title="Feedback & Indicators",
             subtitle="Spinners, toasts and slim scrollbars.",
+            title_key="page.feedback.title",
+            subtitle_key="page.feedback.subtitle",
             source_file=__file__,
             parent=parent,
         )
@@ -34,8 +39,9 @@ class FeedbackPage(GalleryPage):
         controls.setContentsMargins(0, 0, 0, 0)
         controls.setSpacing(8)
         controls.addWidget(spinner)
-        start = Button(text="Start", variant="surface")
-        stop = Button(text="Stop", variant="surface")
+        lang = get_current_language()
+        start = Button(text=tr("feedback.start", lang), text_key="feedback.start", variant="surface")
+        stop = Button(text=tr("feedback.stop", lang), text_key="feedback.stop", variant="surface")
         start.clicked.connect(spinner.start)
         stop.clicked.connect(spinner.stop)
         controls.addWidget(start)
@@ -55,17 +61,17 @@ class FeedbackPage(GalleryPage):
         pcl = QHBoxLayout(progress_controls)
         pcl.setContentsMargins(0, 0, 0, 0)
         pcl.setSpacing(8)
-        advance = Button(text="Advance", variant="surface")
+        advance = Button(text="Advance", text_key="feedback.advance", variant="surface")
         advance.clicked.connect(self._advance_progress)
-        success = Button(text="Success", variant="surface")
+        success = Button(text="Success", text_key="feedback.success", variant="surface")
         success.clicked.connect(self._progress_succeeded)
-        error = Button(text="Error", variant="surface")
+        error = Button(text="Error", text_key="feedback.error", variant="surface")
         error.clicked.connect(self._progress_failed)
         for btn in (advance, success, error):
             pcl.addWidget(btn)
         pcl.addStretch()
         pl.addWidget(progress_controls)
-        self.add_card("ProgressBar", progress_holder, "Determinate and indeterminate states plus success/error states.")
+        self.add_card("ProgressBar", progress_holder, "Determinate and indeterminate states plus success/error states.", title_key="feedback.progress.title", description_key="feedback.progress.desc")
 
         scroll_demo_host = QWidget()
         scroll_demo_host.setFixedHeight(160)
@@ -78,16 +84,17 @@ class FeedbackPage(GalleryPage):
         il = QVBoxLayout(inner)
         il.setContentsMargins(12, 12, 18, 12)
         il.setSpacing(12)
-        for title, body in (
-            ("Build output", "The overlay scrollbar is drawn above the viewport and does not reserve a native gutter."),
-            ("Theme aware", "Idle, hover, and drag states resolve through the toolkit theme manager."),
-            ("Dense content", "This demo uses paragraphs instead of repeated rows so the surface reads like scrollable content, not a list widget."),
-            ("Pointer behavior", "Drag the thin thumb or click the track. The native QScrollArea range stays synchronized behind the overlay."),
-            ("Resize behavior", "The thumb height follows the viewport/content ratio after resize and content layout changes."),
-            ("Usage", "Use OverlayScrollArea directly; do not replace its vertical scrollbar manually."),
+        lang = get_current_language()
+        for title_key, body_key in (
+            ("feedback.build.title", "feedback.build.body"),
+            ("feedback.theme.title", "feedback.theme.body"),
+            ("feedback.dense.title", "feedback.dense.body"),
+            ("feedback.pointer.title", "feedback.pointer.body"),
+            ("feedback.resize.title", "feedback.resize.body"),
+            ("feedback.usage.title", "feedback.usage.body"),
         ):
-            il.addWidget(Text(title, pixel_size=12, bold=True, mode="plain"))
-            il.addWidget(Text(body, pixel_size=11, word_wrap=True, mode="plain"))
+            il.addWidget(Text(text=tr(title_key, lang), pixel_size=BODY, bold=True, mode="plain"))
+            il.addWidget(Text(text=tr(body_key, lang), pixel_size=CAPTION, word_wrap=True, mode="plain"))
         il.addStretch()
         scroll_area.setWidget(inner)
         scroll_demo_layout.addWidget(scroll_area)
@@ -95,10 +102,11 @@ class FeedbackPage(GalleryPage):
             "OverlayScrollArea",
             scroll_demo_host,
             "An overlay thumb over a normal QScrollArea: hover works anywhere in the viewport, not only over the bar.",
+            description_key="feedback.scroll.desc",
         )
 
-        tip_btn = Button(text="Hover me", variant="surface")
-        tip_btn.setToolTip("Tooltip via setToolTip() — themed by the toolkit.")
+        tip_btn = Button(text="Hover me", text_key="feedback.hover", variant="surface")
+        tip_btn.setToolTip(tr("feedback.tooltip.label", get_current_language()))
         self.add_card("Tooltips", tip_btn)
 
         toast_holder = QWidget()
@@ -108,11 +116,11 @@ class FeedbackPage(GalleryPage):
         self._toast_manager: ToastManager | None = None
         self._toast_progress_id: int | None = None
         self._toast_progress_value = 0
-        info_btn = Button(text="Show toast", variant="surface")
+        info_btn = Button(text="Show toast", text_key="feedback.show_toast", variant="surface")
         info_btn.clicked.connect(self._show_info_toast)
-        action_btn = Button(text="Toast with action", variant="surface")
+        action_btn = Button(text="Toast with action", text_key="feedback.action_toast", variant="surface")
         action_btn.clicked.connect(self._show_action_toast)
-        progress_btn = Button(text="Progress toast", variant="surface")
+        progress_btn = Button(text="Progress toast", text_key="feedback.progress_toast", variant="surface")
         progress_btn.clicked.connect(self._show_progress_toast)
         tl.addWidget(info_btn)
         tl.addWidget(action_btn)
@@ -122,6 +130,7 @@ class FeedbackPage(GalleryPage):
             "ToastManager",
             toast_holder,
             "Toasts appear in the top-left corner of the window.",
+            description_key="feedback.toast.desc",
         )
 
         self.add_stretch()
@@ -134,11 +143,11 @@ class FeedbackPage(GalleryPage):
 
     def _progress_succeeded(self) -> None:
         self._progress.setState("success")
-        self._progress.setText("Done")
+        self._progress.setText(tr("feedback.done", get_current_language()))
 
     def _progress_failed(self) -> None:
         self._progress.setState("error")
-        self._progress.setText("Failed")
+        self._progress.setText(tr("feedback.failed", get_current_language()))
 
     def _ensure_toast_manager(self) -> ToastManager:
         if self._toast_manager is None:
@@ -146,14 +155,14 @@ class FeedbackPage(GalleryPage):
         return self._toast_manager
 
     def _show_info_toast(self) -> None:
-        self._ensure_toast_manager().show_toast("File saved", duration=2500)
+        self._ensure_toast_manager().show_toast(tr("feedback.saved", get_current_language()), duration=2500)
 
     def _show_action_toast(self) -> None:
         mgr = self._ensure_toast_manager()
         mgr.show_toast(
-            "3 items removed",
+            tr("feedback.removed", get_current_language()),
             duration=5000,
-            actions=[ToastAction("Undo", self._show_info_toast)],
+            actions=[ToastAction(tr("feedback.undo", get_current_language()), self._show_info_toast)],
         )
 
     def _show_progress_toast(self) -> None:
@@ -161,7 +170,7 @@ class FeedbackPage(GalleryPage):
         mgr = self._ensure_toast_manager()
         self._toast_progress_value = 0
         self._toast_progress_id = mgr.show_toast(
-            "Uploading…",
+            tr("feedback.uploading", get_current_language()),
             duration=0,
             progress=0,
         )
@@ -176,7 +185,7 @@ class FeedbackPage(GalleryPage):
             if self._toast_progress_value >= 100:
                 mgr.update_toast(
                     self._toast_progress_id,
-                    "Done",
+                    tr("feedback.done", get_current_language()),
                     success=True,
                     duration=2000,
                     progress=None,
@@ -186,7 +195,7 @@ class FeedbackPage(GalleryPage):
                 return
             mgr.update_toast(
                 self._toast_progress_id,
-                f"Uploading… {self._toast_progress_value}%",
+                f"{tr('feedback.uploading', get_current_language())} {self._toast_progress_value}%",
                 success=False,
                 duration=0,
                 progress=self._toast_progress_value,

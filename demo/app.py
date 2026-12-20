@@ -12,12 +12,38 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from sli_ui_toolkit.i18n import (
+    install_translator,
+    tr,
+    translatable_callback,
+    translatable_tooltip,
+)
 from sli_ui_toolkit.icons import configure_icon_resolver
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.widgets import Button, IconListItem, IconListWidget, Text
 
+from demo.i18n import configure_demo_i18n, set_language
 from demo.icon_resolver import DEMO_NAMED_ICONS, NAV_ICONS, demo_icon_resolver
 from demo.pages import build_pages
+
+# Sidebar labels are keys, not literals: NAV_ICONS is keyed by the English
+# registry title so the glyph lookup keeps working after a language switch.
+NAV_KEYS = {
+    "Home": "nav.home",
+    "Buttons": "nav.buttons",
+    "Basic Inputs": "nav.inputs",
+    "ComboBoxes": "nav.comboboxes",
+    "Labels & Text": "nav.labels",
+    "Lists & Items": "nav.lists",
+    "Composites": "nav.composites",
+    "Tabs & Layout": "nav.tabs",
+    "Flyouts": "nav.flyouts",
+    "Dialogs": "nav.dialogs",
+    "Feedback": "nav.feedback",
+    "Charts": "nav.charts",
+    "Console": "nav.console",
+    "Misc": "nav.misc",
+}
 
 
 class _Header(QWidget):
@@ -56,7 +82,8 @@ class MainWindow(QWidget):
 
     def __init__(self) -> None:
         super().__init__()
-        self.setWindowTitle("SLI UI Toolkit — Gallery")
+        configure_demo_i18n()
+        self.setWindowTitle(tr("app.window.title"))
         self.resize(1100, 760)
 
         # Resolve icon names through the demo resolver even when MainWindow is
@@ -84,10 +111,13 @@ class MainWindow(QWidget):
         self._stack = QStackedWidget()
 
         pages = build_pages()
+        self._nav_keys: list[str] = []
         nav_items: list[IconListItem] = []
-        for title, page in pages:
+        for registry_title, page in pages:
             self._stack.addWidget(page)
-            nav_items.append(IconListItem(title, icon=NAV_ICONS.get(title)))
+            key = NAV_KEYS[registry_title]
+            self._nav_keys.append(key)
+            nav_items.append(IconListItem(tr(key), icon=NAV_ICONS.get(registry_title)))
         self._nav.set_items(nav_items)
         self._nav.currentRowChanged.connect(self._stack.setCurrentIndex)
         if self._nav.count() > 0:
@@ -102,27 +132,63 @@ class MainWindow(QWidget):
 
         self._theme_manager.theme_changed.connect(self._on_theme_changed)
 
+        # Subtree translator: every existing (and future) Text/Button with a
+        # text_key retranslates in place when the global language changes.
+        install_translator(self, lambda key, lang: tr(key, language=lang))
+        # Non-declarative chrome (nav rows, theme/language buttons) is driven
+        # by callbacks tied to this window's lifetime.
+        translatable_callback(self, self._apply_language)
+        self._apply_language("")
+
     def _build_header(self) -> QWidget:
         header = _Header()
         layout = QHBoxLayout(header)
         layout.setContentsMargins(14, 8, 14, 8)
         layout.setSpacing(8)
 
-        layout.addWidget(Text("Gallery", pixel_size=14, bold=True, mode="plain"))
+        layout.addWidget(Text(text="", text_key="app.brand", pixel_size=14, bold=True, mode="plain"))
         layout.addStretch()
 
-        self._theme_button = Button(text=self._theme_label(), variant="surface")
+        self._theme_button = Button(text="", variant="surface")
         self._theme_button.clicked.connect(self._toggle_theme)
+
+        self._lang_caption = Text(text="", text_key="app.language.caption", pixel_size=11, mode="plain")
+        self._lang_en = Button(text="EN", variant="surface")
+        self._lang_ru = Button(text="RU", variant="surface")
+        self._lang_en.clicked.connect(lambda: set_language("en"))
+        self._lang_ru.clicked.connect(lambda: set_language("ru"))
+        translatable_tooltip(self._lang_en, "app.language.en.tooltip")
+        translatable_tooltip(self._lang_ru, "app.language.ru.tooltip")
+
         layout.addWidget(self._theme_button)
+        layout.addSpacing(6)
+        layout.addWidget(self._lang_caption)
+        layout.addWidget(self._lang_en)
+        layout.addWidget(self._lang_ru)
         return header
 
-    def _theme_label(self) -> str:
-        return "Switch to Dark" if self._current_theme == "light" else "Switch to Light"
+    def _theme_label_key(self) -> str:
+        current = self._theme_manager.get_current_theme()
+        return "app.theme.to_dark" if current == "light" else "app.theme.to_light"
+
+    def _apply_language(self, lang: str) -> None:
+        """Retranslate chrome that is not covered by declarative keys."""
+        from sli_ui_toolkit.i18n import get_current_language
+
+        current = lang or get_current_language()
+        self._theme_button.setText(tr(self._theme_label_key(), current))
+        for row, key in enumerate(self._nav_keys):
+            item = self._nav.item(row)
+            if item is not None:
+                item.setText(tr(key, current))
+        self._lang_en.setVariant("default" if current == "en" else "surface")
+        self._lang_ru.setVariant("default" if current == "ru" else "surface")
 
     def _toggle_theme(self) -> None:
         self._current_theme = "dark" if self._current_theme == "light" else "light"
         self._theme_manager.set_theme(self._current_theme, QApplication.instance())
+        self._apply_language("")
 
-    def _on_theme_changed(self) -> None:
-        self._theme_button.setText(self._theme_label())
+    def _on_theme_changed(self, *_args) -> None:
+        self._apply_language("")
         self.update()

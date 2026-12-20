@@ -13,7 +13,10 @@ from sli_ui_toolkit.widgets import (
     entries_from_callbacks,
 )
 
+from sli_ui_toolkit.i18n import get_current_language, tr, translatable_callback
+
 from demo.components import GalleryPage
+from demo.typography import BODY, CAPTION, DESCRIPTION
 
 
 class CompositesPage(GalleryPage):
@@ -21,17 +24,20 @@ class CompositesPage(GalleryPage):
         super().__init__(
             title="Composites",
             subtitle="Composite widgets: group builder, MenuStrip/ContextMenu and shells.",
+            title_key="page.composites.title",
+            subtitle_key="page.composites.subtitle",
             source_file=__file__,
             parent=parent,
         )
 
         try:
             builder = CustomGroupBuilder()
-            builder.add(CheckBox("Option A"))
-            builder.add(CheckBox("Option B"))
-            builder.add(CheckBox("Option C"))
-            group = builder.build(title="Group title")
-            self.add_card("CustomGroupWidget (via builder)", group)
+            lang = get_current_language()
+            builder.add(CheckBox(tr("composites.option_a", lang)))
+            builder.add(CheckBox(tr("composites.option_b", lang)))
+            builder.add(CheckBox(tr("composites.option_c", lang)))
+            group = builder.build(title=tr("composites.group.label", lang))
+            self.add_card("CustomGroupWidget (via builder)", group, title_key="composites.group.title")
         except Exception:
             simple_group = CustomGroupWidget()
             self.add_card("CustomGroupWidget", simple_group)
@@ -42,35 +48,47 @@ class CompositesPage(GalleryPage):
         ml.setSpacing(6)
         strip = MenuStrip()
         strip.add_menu(
-            "File",
-            entries_from_callbacks([("New", "new"), ("Open", "open")]),
+            tr("composites.menu.file", get_current_language()),
+            entries_from_callbacks([
+                (tr("composites.menu.new", get_current_language()), "new"),
+                (tr("composites.menu.open", get_current_language()), "open"),
+            ]),
         )
         strip.add_menu(
-            "Edit",
-            entries_from_callbacks([("Undo", "undo"), ("Redo", "redo")]),
+            tr("composites.menu.edit", get_current_language()),
+            entries_from_callbacks([
+                (tr("composites.menu.undo", get_current_language()), "undo"),
+                (tr("composites.menu.redo", get_current_language()), "redo"),
+            ]),
         )
-        menu_status = Text("No action yet", mode="plain", pixel_size=11)
-        strip.actionTriggered.connect(
-            lambda *args: menu_status.setText(f"Action: {args}")
-        )
+        menu_status = Text(text="No action yet", mode="plain", pixel_size=CAPTION)
+
+        def _menu_status(lang: str) -> None:
+            menu_status.setText(f"{tr('composites.action', lang)} {(getattr(self, '_last_action', None) or ())}")
+
+        def _on_action(*args) -> None:
+            self._last_action = args
+            _menu_status(get_current_language())
+
+        strip.actionTriggered.connect(_on_action)
+        translatable_callback(menu_status, _menu_status)
         ml.addWidget(strip)
         ml.addWidget(menu_status)
         self.add_card(
             "MenuStrip / ContextMenu",
             menu_holder,
             "MenuStrip opens a ContextMenu through the shared entries API.",
-        )
-
-        self.add_card(
-            "StripBand",
-            Text("GPU filmstrip: the host paints tiles in QRhi; the gallery shows a note.", mode="plain", pixel_size=11),
-            "TimelineWidget.enable_strip_band() hands a StripBand to the host.",
+            title_key="composites.menu.title", description_key="composites.menu.desc",
         )
 
         self.add_card(
             "CustomTitleBar / WindowChrome",
-            Text("A frameless window shell is built by the host; the toolkit supplies the title bar and chrome config.", mode="plain", pixel_size=11),
+            Text(
+                text="A frameless window shell is built by the host; the toolkit supplies the title bar and chrome config.",
+                text_key="composites.chrome.body", mode="plain", pixel_size=DESCRIPTION, word_wrap=True,
+            ),
             "Public classes: sli_ui_toolkit.CustomTitleBar / WindowChrome.",
+            description_key="composites.chrome.desc",
         )
 
         self.add_stretch()

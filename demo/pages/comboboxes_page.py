@@ -6,6 +6,8 @@ from PySide6.QtWidgets import QWidget
 
 from sli_ui_toolkit.widgets import ComboBox, ScrollableComboBox, SimpleOptionsFlyout
 
+from sli_ui_toolkit.i18n import get_current_language, tr
+
 from demo.components import GalleryPage
 
 
@@ -14,15 +16,17 @@ class ComboBoxesPage(GalleryPage):
         super().__init__(
             title="ComboBoxes",
             subtitle="Drop-down lists in different styles.",
+            title_key="page.comboboxes.title",
+            subtitle_key="page.comboboxes.subtitle",
             source_file=__file__,
             parent=parent,
         )
 
         c1 = ComboBox()
         c1.addItems(["Alpha", "Beta", "Gamma", "Delta"])
-        self.add_card("ComboBox", c1)
+        self.add_card("ComboBox", c1, title_key="comboboxes.combo")
 
-        self._scrollable_items = [f"Item {i}" for i in range(1, 21)]
+        self._scrollable_items = [f"{tr('comboboxes.item', get_current_language())} {i}" for i in range(1, 21)]
         self._scrollable_combo = ScrollableComboBox()
         self._scrollable_combo.updateState(
             count=len(self._scrollable_items),
@@ -40,6 +44,7 @@ class ComboBoxesPage(GalleryPage):
             "ScrollableComboBox",
             self._scrollable_combo,
             "Wheel over the widget to change the item; click to open the list.",
+            title_key="comboboxes.scroll.title", description_key="comboboxes.scroll.desc",
         )
 
         self.add_stretch()

@@ -16,13 +16,13 @@ pages. Every card carries a *View source* footer that opens the page module.
 | ComboBoxes | ComboBox, ScrollableComboBox, SimpleOptionsFlyout |
 | Labels & Text | `Text` in plain/rich/code modes, TextScrollArea, RichTextView, ImageLabel, DropZoneLabel |
 | Lists & Items | IconListWidget, TextListWidget, EditableListItem |
-| Composites | CustomGroupBuilder, MenuStrip/ContextMenu, window-chrome and StripBand notes |
+| Composites | CustomGroupBuilder, MenuStrip/ContextMenu and window-chrome notes |
 | Tabs & Layout | TopTabHost, TopTabBar, AdaptiveTabStrip, ControlRow, Splitter, SurfacePanel |
 | Flyouts | IconActionFlyout, IndexedToggleFlyout, SimpleOptionsFlyout, BaseFlyout, ListPanel |
 | Dialogs | MarkdownHelpDialog, SidebarDialogShell, MessageDialog, TextInputDialog |
 | Feedback | LoadingSpinner, ProgressBar, OverlayScrollArea, tooltips, ToastManager |
-| Charts | SunburstChartWidget with live segment data, TimelineWidget with synthetic snapshots |
-| Console | LogConsoleWidget, ProcessConsoleWidget |
+| Charts | SunburstChartWidget with interactive segment data and readable labels |
+| Console | LogConsoleWidget, ProcessConsoleWidget running a short bounded Python process |
 | Misc | CalendarWidget, PreviewPanel |
 
 ## Running
@@ -44,8 +44,40 @@ PYTHONPATH=src python -m demo
 
 - **Sidebar navigation** built from the page registry in `demo/pages/__init__.py`.
 - **Theme toggle** in the header switches light/dark and relabels the button.
+- **Language toggle (EN / RU)** in the header switches every existing page in
+  place: titles, cards, descriptions, statuses and navigation all follow the
+  toolkit's translation events. English lives in `demo/translations/en`, Russian
+  in `demo/translations/ru`; no Cyrillic UI strings are hard-coded in Python.
+- **Bounded process console**: the demo starts a short Python process, shows its
+  stdout/stderr and stops it when the window closes — no interactive shell.
 - **Self-documenting cards** with source links and short descriptions.
 - **No external assets**: icons and the sample pixmap are generated in-process.
+
+## Internationalization
+
+`demo/main.py` calls `configure_demo_i18n()`, which points the toolkit at
+`demo/translations`. `MainWindow` installs a subtree translator on itself:
+
+```python
+from sli_ui_toolkit.i18n import install_translator, tr
+
+install_translator(window, lambda key, lang: tr(key, language=lang))
+```
+
+Declarative widgets then use keys instead of literals:
+
+```python
+from sli_ui_toolkit.widgets import Button, Text
+
+Text(text="Switch to Dark", text_key="app.theme.to_dark")
+Button(text="Save", text_key="buttons.menu.save")
+```
+
+Dynamic status labels use `translatable_text` / `translatable_callback` so an
+existing label is updated on a language switch. The header buttons call
+`emit_language_changed("en" | "ru")`; use that API rather than emitting the
+signal directly. Add new keys to **both** JSON packs — a missing key paints the
+key itself, which the gallery tests flag.
 
 ## Structure
 
@@ -55,6 +87,9 @@ demo/
 ├── main.py              # QApplication, icon resolver, theme/palette setup
 ├── app.py               # MainWindow: header, sidebar, stacked pages, theme toggle
 ├── config.py            # Example light/dark palette dictionaries
+├── i18n.py              # EN/RU pack bootstrap + language helpers
+├── translations/        # strings.json packs: en/ and ru/
+├── typography.py        # Explicit demo type scale
 ├── icon_resolver.py     # Glyph-based QIcon resolver (no bundled assets)
 ├── components/
 │   ├── gallery_page.py  # Scrollable page host: header, sections, cards
@@ -90,8 +125,14 @@ demo/
 
    class MyPage(GalleryPage):
        def __init__(self, parent: QWidget | None = None) -> None:
-           super().__init__(title="My Page", subtitle="...", source_file=__file__, parent=parent)
-           self.add_card("A widget", Text("Hello", mode="plain"), "What it shows.")
+           super().__init__(
+               title="My Page", subtitle="...", source_file=__file__, parent=parent,
+               title_key="page.my.title", subtitle_key="page.my.subtitle",
+           )
+           self.add_card(
+               "A widget", Text(text="Hello", text_key="page.my.hello", mode="plain"),
+               "What it shows.", title_key="page.my.card", description_key="page.my.desc",
+           )
            self.add_stretch()
    ```
 

@@ -2,33 +2,49 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QSize
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import QGridLayout, QSizePolicy, QWidget
 
 from sli_ui_toolkit import __version__
+from sli_ui_toolkit.i18n import tr
 from sli_ui_toolkit.widgets import CustomGroupWidget, Text
 
 from demo.components import GalleryPage
+from demo.typography import DESCRIPTION
 
+# (tile heading key, tile description key, sidebar registry title)
 _SECTIONS = [
-    ("Buttons", "Variants, modes, badges, menus and a live playground."),
-    ("Basic Inputs", "Line edits, spinboxes, sliders, checkboxes, switches and radios."),
-    ("ComboBoxes", "Standard and scrollable combo boxes."),
-    ("Labels & Text", "Plain/rich/code text, RichTextView, ImageLabel and drop zone."),
-    ("Lists & Items", "IconListWidget, TextListWidget and EditableListItem."),
-    ("Composites", "CustomGroupBuilder, MenuStrip and reusable shells."),
-    ("Tabs & Layout", "TopTabHost, AdaptiveTabStrip, ControlRow, Splitter, SurfacePanel."),
-    ("Flyouts", "Icon action, indexed, options and text-settings flyouts."),
-    ("Dialogs", "MessageDialog, TextInputDialog, markdown help and sidebar shells."),
-    ("Feedback", "ProgressBar, LoadingSpinner, toasts and overlay scrollbars."),
-    ("Charts", "SunburstChartWidget and TimelineWidget."),
-    ("Console", "LogConsoleWidget and ProcessConsoleWidget."),
-    ("Misc", "CalendarWidget, PreviewPanel and standalone controls."),
+    ("nav.buttons", "home.tile.buttons", "Buttons"),
+    ("nav.inputs", "home.tile.inputs", "Basic Inputs"),
+    ("nav.comboboxes", "home.tile.comboboxes", "ComboBoxes"),
+    ("nav.labels", "home.tile.labels", "Labels & Text"),
+    ("nav.lists", "home.tile.lists", "Lists & Items"),
+    ("nav.composites", "home.tile.composites", "Composites"),
+    ("nav.tabs", "home.tile.tabs", "Tabs & Layout"),
+    ("nav.flyouts", "home.tile.flyouts", "Flyouts"),
+    ("nav.dialogs", "home.tile.dialogs", "Dialogs"),
+    ("nav.feedback", "home.tile.feedback", "Feedback"),
+    ("nav.charts", "home.tile.charts", "Charts"),
+    ("nav.console", "home.tile.console", "Console"),
+    ("nav.misc", "home.tile.misc", "Misc"),
 ]
 
 
 class _SectionTile(CustomGroupWidget):
     """Grid tile that shrinks with its column instead of forcing an extra one."""
+
+    def __init__(self, title: str, title_key: str, parent: QWidget | None = None) -> None:
+        super().__init__(title_text=title, parent=parent)
+        self._title_key = title_key
+
+    def set_translator(self, tr_func, *, defer_when_hidden: bool = False) -> None:
+        self._sli_translator = tr_func
+        self._sli_defer_when_hidden = defer_when_hidden
+
+    def retranslate(self, lang: str) -> None:
+        from sli_ui_toolkit.i18n import get_current_language, translator_for
+
+        self.set_title(translator_for(self)(self._title_key, lang or get_current_language()))
 
     def minimumSizeHint(self) -> QSize:
         hint = super().minimumSizeHint()
@@ -38,31 +54,57 @@ class _SectionTile(CustomGroupWidget):
 class HomePage(GalleryPage):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(
-            title=f"SLI UI Toolkit v{__version__}",
+            title="SLI UI Toolkit",
             subtitle=(
                 "A gallery of reusable PySide6 widgets. "
                 "Choose a section in the sidebar to explore it."
             ),
             source_file=__file__,
             parent=parent,
+            title_key="page.home.title",
+            subtitle_key="page.home.subtitle",
         )
 
         grid_holder = QWidget()
         grid = QGridLayout(grid_holder)
         grid.setHorizontalSpacing(12)
         grid.setVerticalSpacing(10)
+        grid.setContentsMargins(0, 0, 0, 0)
         for column in range(3):
             grid.setColumnStretch(column, 1)
 
-        for idx, (title, desc) in enumerate(_SECTIONS):
-            tile = _SectionTile(title_text=title)
+        from sli_ui_toolkit.i18n import get_current_language
+
+        lang = get_current_language()
+        for idx, (title_key, desc_key, _registry_title) in enumerate(_SECTIONS):
+            tile = _SectionTile(tr(title_key, lang), title_key=title_key)
             tile.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-            body = Text(desc, pixel_size=11, mode="plain")
-            body.setWordWrap(True)
+            body = Text(
+                text=tr(desc_key, lang),
+                text_key=desc_key,
+                pixel_size=DESCRIPTION,
+                mode="plain",
+                word_wrap=True,
+            )
             body.setMinimumWidth(0)
             body.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
             tile.add_widget(body)
-            grid.addWidget(tile, idx // 3, idx % 3)
+            grid.addWidget(tile, idx // 3, idx % 3, Qt.AlignmentFlag.AlignTop)
 
-        self.add_card("Sections", grid_holder, source_file=__file__)
+        self.add_card(
+            "Sections",
+            grid_holder,
+            source_file=__file__,
+            title_key="page.home.sections",
+        )
+        self.add_card(
+            "Version",
+            Text(
+                text=f"SLI UI Toolkit v{__version__}",
+                pixel_size=DESCRIPTION,
+                mode="plain",
+            ),
+            source_file=__file__,
+            title_key="home.version",
+        )
         self.add_stretch()

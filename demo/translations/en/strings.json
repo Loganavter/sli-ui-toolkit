@@ -1,0 +1,662 @@
+{
+  "app": {
+    "window": {
+      "title": "SLI UI Toolkit — Gallery"
+    },
+    "brand": "Gallery",
+    "theme": {
+      "to_dark": "Switch to Dark",
+      "to_light": "Switch to Light"
+    },
+    "language": {
+      "caption": "Language",
+      "en": {
+        "tooltip": "Switch to English"
+      },
+      "ru": {
+        "tooltip": "Switch to Russian"
+      }
+    }
+  },
+  "nav": {
+    "home": "Home",
+    "buttons": "Buttons",
+    "inputs": "Basic Inputs",
+    "comboboxes": "ComboBoxes",
+    "labels": "Labels & Text",
+    "lists": "Lists & Items",
+    "composites": "Composites",
+    "tabs": "Tabs & Layout",
+    "flyouts": "Flyouts",
+    "dialogs": "Dialogs",
+    "feedback": "Feedback",
+    "charts": "Charts",
+    "console": "Console",
+    "misc": "Misc"
+  },
+  "card": {
+    "view_source": "View source"
+  },
+  "page": {
+    "home": {
+      "title": "SLI UI Toolkit",
+      "subtitle": "A gallery of reusable PySide6 widgets. Choose a section in the sidebar to explore it.",
+      "sections": "Sections"
+    },
+    "buttons": {
+      "title": "Buttons",
+      "subtitle": "Composable Button widget: variants, modes, badges, menus and customization."
+    },
+    "inputs": {
+      "title": "Basic Inputs",
+      "subtitle": "Line edits, spinboxes, sliders, checkboxes, switches and radio buttons."
+    },
+    "comboboxes": {
+      "title": "ComboBoxes",
+      "subtitle": "Drop-down lists in different styles."
+    },
+    "labels": {
+      "title": "Labels & Text",
+      "subtitle": "Text in plain/rich/code modes, RichTextView, ImageLabel and drop zone."
+    },
+    "lists": {
+      "title": "Lists & Items",
+      "subtitle": "Lists and individual list items."
+    },
+    "composites": {
+      "title": "Composites",
+      "subtitle": "Composite widgets: group builder, MenuStrip/ContextMenu and shells."
+    },
+    "tabs": {
+      "title": "Tabs & Layout",
+      "subtitle": "TopTabBar/TopTabHost, AdaptiveTabStrip, ControlRow, Splitter and SurfacePanel."
+    },
+    "flyouts": {
+      "title": "Flyouts",
+      "subtitle": "Overlay menus anchored to a widget."
+    },
+    "dialogs": {
+      "title": "Dialogs",
+      "subtitle": "Ready-to-use dialog templates."
+    },
+    "feedback": {
+      "title": "Feedback & Indicators",
+      "subtitle": "Spinners, toasts and slim scrollbars."
+    },
+    "charts": {
+      "title": "Charts",
+      "subtitle": "Sunburst chart with interactive segment data."
+    },
+    "console": {
+      "title": "Console & Logs",
+      "subtitle": "Log and process console widgets."
+    },
+    "misc": {
+      "title": "Misc",
+      "subtitle": "Calendar, preview and other standalone widgets."
+    }
+  },
+  "home": {
+    "version": "Version",
+    "tile": {
+      "buttons": "Variants, modes, badges, menus and a live playground.",
+      "inputs": "Line edits, spinboxes, sliders, checkboxes, switches and radios.",
+      "comboboxes": "Standard and scrollable combo boxes.",
+      "labels": "Plain/rich/code text, RichTextView, ImageLabel and drop zone.",
+      "lists": "IconListWidget, TextListWidget and EditableListItem.",
+      "composites": "CustomGroupBuilder, MenuStrip and reusable shells.",
+      "tabs": "TopTabHost, AdaptiveTabStrip, ControlRow, Splitter, SurfacePanel.",
+      "flyouts": "Icon action, indexed, options and text-settings flyouts.",
+      "dialogs": "MessageDialog, TextInputDialog, markdown help and sidebar shells.",
+      "feedback": "ProgressBar, LoadingSpinner, toasts and overlay scrollbars.",
+      "charts": "SunburstChartWidget with interactive segment data.",
+      "console": "LogConsoleWidget and ProcessConsoleWidget.",
+      "misc": "CalendarWidget, PreviewPanel and standalone controls."
+    }
+  },
+  "buttons": {
+    "playground": {
+      "card": "Interactive Playground",
+      "desc": "Change properties live and watch the button update."
+    },
+    "section": {
+      "variants": "Variants",
+      "modes": "Modes",
+      "badges": "Badges",
+      "layout": "Layout & decoration"
+    },
+    "variants": {
+      "title": "Default / Surface / Ghost",
+      "desc": "Three variant tokens. Use ghost/surface for secondary actions."
+    },
+    "btn": {
+      "default": "Default",
+      "surface": "Surface",
+      "ghost": "Ghost"
+    },
+    "toggle": {
+      "title": "Toggle",
+      "desc": "A two-state toggle button.",
+      "off": "Toggle Off",
+      "on": "Toggle On"
+    },
+    "wheel": {
+      "title": "Wheel counter (app-level recipe)",
+      "desc": "The toolkit no longer ships a built-in scroll counter. This recipe layers WheelCounterCapability and ValueBelowIconLayer on top of the public capability/layer API."
+    },
+    "longpress": {
+      "title": "Long Press",
+      "desc": "Hold the button for 600 ms.",
+      "hold": "Hold me…",
+      "done": "Long-pressed!"
+    },
+    "menu": {
+      "title": "Button menu",
+      "desc": "Click opens a ContextMenu; width follows the longest item.",
+      "actions": "Actions",
+      "save": "Save",
+      "export": "Export PDF",
+      "long": "A very long menu item"
+    },
+    "badge": {
+      "bordered": {
+        "label": "Updates",
+        "title": "Badge: bordered, transparent"
+      },
+      "custom": {
+        "label": "Custom fill",
+        "title": "Badge: custom fill + border + text"
+      }
+    },
+    "footer": {
+      "title": "Footer mode",
+      "desc": "Renders a footer band inside the button.",
+      "label": "Footer"
+    },
+    "custom": {
+      "title": "Custom background + alpha",
+      "desc": "Custom background via background_color; alpha is preserved.",
+      "label": "Custom"
+    },
+    "group": {
+      "title": "ButtonGroup (radio-style)",
+      "compact": "Compact",
+      "cozy": "Cozy",
+      "spacious": "Spacious"
+    },
+    "rows": {
+      "title": "Multi-row text via `rows=`",
+      "desc": "ButtonRow supports rows with different sizes, weights and alignment.",
+      "row1": "Title",
+      "row2": "subtitle"
+    },
+    "html": {
+      "title": "ButtonRow(html=...)",
+      "desc": "Inline markup via html= (the fallback text is kept).",
+      "markup": "Bold + italic via html="
+    },
+    "family": {
+      "title": "ButtonFamily (shared hover)",
+      "desc": "One shared hover effect across a group of buttons via ButtonFamily.",
+      "one": "One",
+      "two": "Two",
+      "three": "Three"
+    },
+    "regions": {
+      "title": "Button regions: add/remove split",
+      "desc": "One Button capsule with two regions, a divider and a shared painter/ripple."
+    }
+  },
+  "playground": {
+    "title": "Live Button Playground",
+    "no_events": "No events yet",
+    "fill": "Fill",
+    "underline": "Underline",
+    "variant": "Variant",
+    "mode": {
+      "label": "Mode",
+      "normal": "normal",
+      "toggle": "toggle",
+      "long_press": "long press",
+      "menu": "menu"
+    },
+    "geometry": "Geometry",
+    "state": "State",
+    "color": "Color",
+    "alpha": "Alpha",
+    "enabled": "Enabled",
+    "checked": "Checked",
+    "footer": "Footer",
+    "custom_bg": "Custom bg",
+    "line": "Line",
+    "preview": "Preview",
+    "menu": "Menu",
+    "option_a": "Option A",
+    "option_b": "Option B",
+    "option_c": "Long Option C",
+    "clicked": "clicked",
+    "toggled": "toggled",
+    "long_pressed": "long pressed",
+    "w": "W",
+    "h": "H",
+    "r": "R",
+    "icon": "Icon",
+    "badge": "Badge"
+  },
+  "inputs": {
+    "section": {
+      "text": "Text & time",
+      "numeric": "Numeric",
+      "booleans": "Booleans"
+    },
+    "placeholder": "Type something…",
+    "left": "Left",
+    "center": "Center",
+    "right": "Right",
+    "time": {
+      "desc": "A time input field."
+    },
+    "combo": {
+      "desc": "Width follows the longest item."
+    },
+    "enabled": "Enabled",
+    "on": "On:",
+    "option_a": "Option A",
+    "option_b": "Option B",
+    "option_c": "Option C",
+    "customlineedit": "CustomLineEdit",
+    "alignment": "CustomLineEdit alignment",
+    "timelineedit": "TimeLineEdit",
+    "spinbox": "SpinBox",
+    "slider": "Slider",
+    "doublespinbox": "DoubleSpinBox",
+    "stepper": "Stepper",
+    "fitted": "ComboBox(fit_width=True)",
+    "checkbox": "CheckBox",
+    "switch": "Switch",
+    "radios": "RadioButton group"
+  },
+  "comboboxes": {
+    "scroll": {
+      "desc": "Wheel over the widget to change the item; click to open the list.",
+      "title": "ScrollableComboBox"
+    },
+    "item": "Item",
+    "combo": "ComboBox"
+  },
+  "labels": {
+    "title_sample": "Title — 18 bold",
+    "header_sample": "Header — 14 bold",
+    "body_sample": "Body — 12",
+    "caption_sample": "Caption — 11",
+    "mono_sample": "Mono — 10",
+    "selectable": {
+      "label": "This text can be selected with the mouse.",
+      "title": "Selectable"
+    },
+    "rich": {
+      "desc": "Markdown rendered by the painted engine.",
+      "title": "Text(mode='rich')"
+    },
+    "code": {
+      "desc": "Editable code in a scroll host; text and caret are painted by the toolkit.",
+      "title": "TextScrollArea + Text(mode='code')"
+    },
+    "view": {
+      "desc": "Read-only rich document with selection and copying.",
+      "title": "RichTextView"
+    },
+    "image": {
+      "desc": "Pixmap is generated in-process; no external assets.",
+      "title": "ImageLabel"
+    },
+    "drop": {
+      "label": "Drop files here",
+      "desc": "Drop target for files or content.",
+      "title": "DropZoneLabel"
+    },
+    "sizes": "Text sizes"
+  },
+  "lists": {
+    "asset_folder": "Asset folder",
+    "selected": "Selected path:",
+    "none": "-",
+    "icon": {
+      "desc": "A list of rows with icons, data payload and a minimal scrollbar.",
+      "title": "IconListWidget"
+    },
+    "first": "first paragraph",
+    "second": "second paragraph",
+    "third": "third paragraph",
+    "text": {
+      "desc": "Painted text rows with selection and a tooltip provider.",
+      "title": "TextListWidget"
+    },
+    "home": "Home",
+    "library": "Library",
+    "settings": "Settings",
+    "about": "About",
+    "dashboard": "Home dashboard",
+    "browser": "Library browser",
+    "form": "Settings form",
+    "page": "About page",
+    "follows": "The page follows currentRowChanged.",
+    "stack": {
+      "desc": "Navigation pattern: IconListWidget drives a QStackedWidget.",
+      "title": "IconListWidget driving QStackedWidget"
+    },
+    "enabled": "Enabled items:",
+    "enable_item": "Enable this item",
+    "delete_item": "Delete row",
+    "draft": "Draft note",
+    "checklist": "Saved checklist",
+    "recipe": "Recipe ideas",
+    "edited": "Edited:",
+    "editable": {
+      "desc": "Text editing, checkbox state and the delete signal are wired up.",
+      "title": "EditableListItem"
+    }
+  },
+  "composites": {
+    "group": {
+      "title": "CustomGroupWidget (via builder)",
+      "label": "Group title",
+      "title_extra": "CustomGroupWidget"
+    },
+    "option_a": "Option A",
+    "option_b": "Option B",
+    "option_c": "Option C",
+    "menu": {
+      "title": "MenuStrip / ContextMenu",
+      "desc": "MenuStrip opens a ContextMenu through the shared entries API.",
+      "file": "File",
+      "edit": "Edit",
+      "new": "New",
+      "open": "Open",
+      "undo": "Undo",
+      "redo": "Redo"
+    },
+    "no_action": "No action yet",
+    "action": "Action:",
+    "chrome": {
+      "title": "CustomTitleBar / WindowChrome",
+      "body": "A frameless window shell is built by the host; the toolkit supplies the title bar and chrome config.",
+      "desc": "Public classes: sli_ui_toolkit.CustomTitleBar / WindowChrome."
+    }
+  },
+  "tabs": {
+    "standard": {
+      "title": "Standard",
+      "body": "A standard page inside TopTabHost."
+    },
+    "advanced": {
+      "title": "Advanced",
+      "body": "A second page with the same content."
+    },
+    "host": {
+      "desc": "Painted tabs plus a page stack; API similar to QTabWidget.",
+      "title": "TopTabHost"
+    },
+    "first": "First",
+    "second": "Second",
+    "third": "Third",
+    "current": "Current tab:",
+    "bar": {
+      "desc": "A tab bar without a stack; the host manages pages itself.",
+      "title": "TopTabBar (standalone)"
+    },
+    "alpha": "Alpha",
+    "beta": "Beta",
+    "gamma": "Gamma",
+    "strip": {
+      "current": "Current:",
+      "closed": "Closed:",
+      "add": "Add requested",
+      "moved": "Moved to",
+      "desc": "Closable, reorderable tabs; close buttons are painted in the strip.",
+      "title": "AdaptiveTabStrip"
+    },
+    "control": {
+      "scale": "Scale",
+      "hint": "Value 0..100",
+      "compact": "Compact",
+      "desc": "Label, hint and units around a control widget.",
+      "title": "ControlRow"
+    },
+    "left": {
+      "title": "Left pane",
+      "body": "Drag the splitter handle."
+    },
+    "right": {
+      "title": "Right pane",
+      "body": "Splitter paints its handle through the toolkit."
+    },
+    "splitter": {
+      "desc": "Two panes with a themed handle.",
+      "title": "Splitter"
+    },
+    "panel": {
+      "desc": "A panel with a surface token and themed corner radius.",
+      "title": "SurfacePanel"
+    }
+  },
+  "flyouts": {
+    "action": {
+      "trigger": "Open icon action flyout",
+      "status": "Click an action in the flyout...",
+      "desc": "A single horizontal flyout for custom icon actions.",
+      "title": "IconActionFlyout"
+    },
+    "add": "Add",
+    "edit": "Edit",
+    "save": "Save",
+    "delete": "Delete",
+    "last_action": "Last action:",
+    "indexed": {
+      "trigger": "Hover indexed flyout",
+      "desc": "Slots 1..N with a switchable active index and badges; opens on hover.",
+      "title": "IndexedToggleFlyout"
+    },
+    "simple": {
+      "desc": "A simple list of text options with the current one highlighted.",
+      "title": "SimpleOptionsFlyout"
+    },
+    "option": {
+      "light": "Light",
+      "dark": "Dark",
+      "system": "Use system setting"
+    },
+    "font": {
+      "trigger": "Open text settings flyout",
+      "status": "Size 100, weight 50, opacity 100",
+      "desc": "Size, weight, opacity, color swatches, background and position — all built with add_row/add_radio_row.",
+      "font_size": "Font size",
+      "bold": "Bold",
+      "opacity": "Opacity",
+      "color": "Color",
+      "background": "Background",
+      "draw_bg": "Draw text background",
+      "position": "Text position",
+      "edges": "At edges",
+      "split": "Near split line",
+      "title": "Font settings flyout (built via BaseFlyout)"
+    },
+    "list": {
+      "trigger": "Click the list button.",
+      "selected": "Selected",
+      "desc": "Assembled from primitives: a generic ListPanel, a host-built row factory and a BaseFlyout shell.",
+      "title": "ListPanel (assembled picker)"
+    },
+    "item": {
+      "delta": "Delta",
+      "epsilon": "Epsilon"
+    }
+  },
+  "dialogs": {
+    "markdown": {
+      "label": "Open Markdown Help",
+      "desc": "Documentation with markdown, sections, a TOC, anchors and links.",
+      "title": "MarkdownHelpDialog"
+    },
+    "shell": {
+      "label": "Open Sidebar Dialog",
+      "desc": "A shell with a sidebar and QStackedWidget for your own forms.",
+      "title": "Sidebar Dialog"
+    },
+    "message": {
+      "label": "Open Message Dialog",
+      "desc": "A ready dialog with a kind and buttons; BaseDialog + DialogActionBar are the base for custom dialogs.",
+      "title": "MessageDialog"
+    },
+    "input": {
+      "label": "Open Text Input Dialog",
+      "desc": "Text input dialog with placeholder and validator support.",
+      "title": "TextInputDialog"
+    },
+    "help": {
+      "title": "Help",
+      "quick_start": "Quick Start",
+      "toc": "On this page",
+      "advanced": "Advanced"
+    },
+    "saved": {
+      "title": "Saved",
+      "text": "The toolkit demo dialog has been saved."
+    },
+    "rename": "Rename",
+    "prompt": "New name:",
+    "untitled": "Untitled",
+    "placeholder": "Enter a name",
+    "general": "General",
+    "notifications": "Enable notifications",
+    "profile": "Profile name",
+    "extra_setting": "Additional setting",
+    "verbose": "Write verbose logs",
+    "optimization": "Optimization flag",
+    "about": {
+      "title": "About",
+      "body": "SidebarDialogShell does not render markdown. It is a layout shell for your pages."
+    },
+    "scroll": {
+      "body": "ScrollableDialogPage holds page content when a form does not fit vertically."
+    },
+    "apply": "Apply",
+    "close": "Close",
+    "balanced": "Balanced",
+    "quality": "Quality",
+    "performance": "Performance"
+  },
+  "feedback": {
+    "start": "Start",
+    "stop": "Stop",
+    "advance": "Advance",
+    "success": "Success",
+    "error": "Error",
+    "progress": {
+      "desc": "Determinate and indeterminate states plus success/error states.",
+      "title": "ProgressBar"
+    },
+    "done": "Done",
+    "failed": "Failed",
+    "build": {
+      "title": "Build output",
+      "body": "The overlay scrollbar is drawn above the viewport and does not reserve a native gutter."
+    },
+    "theme": {
+      "title": "Theme aware",
+      "body": "Idle, hover, and drag states resolve through the toolkit theme manager."
+    },
+    "dense": {
+      "title": "Dense content",
+      "body": "This demo uses paragraphs instead of repeated rows so the surface reads like scrollable content, not a list widget."
+    },
+    "pointer": {
+      "title": "Pointer behavior",
+      "body": "Drag the thin thumb or click the track. The native QScrollArea range stays synchronized behind the overlay."
+    },
+    "resize": {
+      "title": "Resize behavior",
+      "body": "The thumb height follows the viewport/content ratio after resize and content layout changes."
+    },
+    "usage": {
+      "title": "Usage",
+      "body": "Use OverlayScrollArea directly; do not replace its vertical scrollbar manually."
+    },
+    "scroll": {
+      "desc": "An overlay thumb over a normal QScrollArea: hover works anywhere in the viewport, not only over the bar.",
+      "title": "OverlayScrollArea"
+    },
+    "hover": "Hover me",
+    "tooltip": {
+      "label": "Tooltip via setToolTip() — themed by the toolkit.",
+      "title": "Tooltips"
+    },
+    "show_toast": "Show toast",
+    "action_toast": "Toast with action",
+    "progress_toast": "Progress toast",
+    "toast": {
+      "desc": "Toasts appear in the top-left corner of the window.",
+      "title": "ToastManager"
+    },
+    "saved": "File saved",
+    "removed": "3 items removed",
+    "undo": "Undo",
+    "uploading": "Uploading…",
+    "spinner": {
+      "title": "LoadingSpinner"
+    }
+  },
+  "charts": {
+    "card": {
+      "title": "SunburstChartWidget",
+      "desc": "Two-ring sunburst with hover/click signals and normalized radii."
+    },
+    "center": "Toolkit",
+    "center_sub": "components",
+    "all": "All components",
+    "child_segments": "child segments",
+    "segment": {
+      "frontend": "Frontend",
+      "backend": "Backend",
+      "docs": "Docs",
+      "tests": "Tests",
+      "buttons": "Buttons",
+      "inputs": "Inputs",
+      "api": "API",
+      "db": "DB",
+      "guides": "Guides",
+      "unit": "Unit",
+      "e2e": "E2E"
+    }
+  },
+  "console": {
+    "log": {
+      "title": "LogConsoleWidget",
+      "started": "Application started",
+      "memory": "Low memory warning",
+      "failed_resource": "Failed to load resource",
+      "frame": "Render frame in 16ms"
+    },
+    "clear": "Clear",
+    "proc": {
+      "title": "ProcessConsoleWidget",
+      "desc": "Runs a short Python process and shows its stdout/stderr output; it exits on its own.",
+      "line1": "demo: starting bounded process",
+      "line2": "demo: stdout line 2",
+      "line3": "demo: stdout line 3",
+      "err": "demo: sample stderr line",
+      "done": "demo: process finished",
+      "run_again": "Run again"
+    }
+  },
+  "misc": {
+    "calendar": {
+      "desc": "Click the title to switch days/months/years; right-click toggles disabled state.",
+      "title": "CalendarWidget"
+    },
+    "preview": {
+      "title": "File preview",
+      "desc": "Preview panel with edit/save/revert actions."
+    }
+  }
+}

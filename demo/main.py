@@ -15,6 +15,7 @@ from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.widgets import install_application_tooltips
 from sli_ui_toolkit.palettes import FLUENT_LIGHT, FLUENT_DARK
 from demo.app import MainWindow
+from demo.i18n import configure_demo_i18n
 from demo.icon_resolver import DEMO_NAMED_ICONS, demo_icon_resolver
 
 
@@ -61,6 +62,9 @@ def _native_qss(tm: ThemeManager) -> str:
 
 def main():
     app = QApplication(sys.argv)
+
+    # Load the demo EN/RU packs before any widget resolves a text_key.
+    configure_demo_i18n()
 
     # Provide a glyph-based icon resolver so demo widgets get visible icons.
     configure_icon_resolver(demo_icon_resolver, named_icons=DEMO_NAMED_ICONS)
