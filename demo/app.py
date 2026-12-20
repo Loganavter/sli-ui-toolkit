@@ -24,6 +24,7 @@ from sli_ui_toolkit.widgets import Button, IconListItem, IconListWidget, Text
 
 from demo.i18n import configure_demo_i18n, set_language
 from demo.icon_resolver import DEMO_NAMED_ICONS, NAV_ICONS, demo_icon_resolver
+from demo.overlay import DemoOverlayLayer
 from demo.pages import build_pages
 
 # Sidebar labels are keys, not literals: NAV_ICONS is keyed by the English
@@ -85,6 +86,10 @@ class MainWindow(QWidget):
         configure_demo_i18n()
         self.setWindowTitle(tr("app.window.title"))
         self.resize(1100, 760)
+
+        # Host overlay layer for in-window flyouts / ContextMenus; demo/main.py
+        # resolves it through configure_toolkit(overlay_resolver=...).
+        self.overlay_layer = DemoOverlayLayer(self)
 
         # Resolve icon names through the demo resolver even when MainWindow is
         # constructed directly (tests), so nav glyphs follow theme changes.
@@ -188,6 +193,14 @@ class MainWindow(QWidget):
         self._current_theme = "dark" if self._current_theme == "light" else "light"
         self._theme_manager.set_theme(self._current_theme, QApplication.instance())
         self._apply_language("")
+
+    def closeEvent(self, event) -> None:  # noqa: N802
+        for index in range(self._stack.count()):
+            page = self._stack.widget(index)
+            shutdown = getattr(page, "shutdown", None)
+            if callable(shutdown):
+                shutdown()
+        super().closeEvent(event)
 
     def _on_theme_changed(self, *_args) -> None:
         self._apply_language("")

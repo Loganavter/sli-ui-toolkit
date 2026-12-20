@@ -17,10 +17,11 @@ import time
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QEvent, QTimer
+from PySide6.QtCore import QEvent, QPoint, QRect, Qt, QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
+from sli_ui_toolkit.config import configure_toolkit
 from sli_ui_toolkit.i18n import emit_language_changed, tr
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.widgets import (
@@ -321,6 +322,8 @@ def test_timeline_is_not_part_of_the_demo(window):
 
 
 def test_console_runs_bounded_process_without_shell(window, qapp):
+    window._nav.setCurrentRow(EXPECTED_TITLES.index("Console"))
+    qapp.processEvents()
     page = _page(window, "Console")
     proc = page._proc
     program = os.path.basename(proc.process.program())
@@ -342,14 +345,73 @@ def test_console_process_does_not_leak_after_close(qapp):
     window = MainWindow()
     window.show()
     qapp.processEvents()
+    window._nav.setCurrentRow(EXPECTED_TITLES.index("Console"))
+    qapp.processEvents()
     proc = _page(window, "Console")._proc
-    proc.start_process(sys.executable, ["-u", "-c", "print('again')"])
-    assert proc.is_running() or proc.process.state() != proc.process.ProcessState.NotRunning
+    proc.start_process(sys.executable, ["-u", "-c", "import time; time.sleep(30)"])
+    assert proc.is_running()
     window.close()
     qapp.processEvents()
+    deadline = time.monotonic() + 2.0
+    while proc.is_running() and time.monotonic() < deadline:
+        QTest.qWait(20)
+        qapp.processEvents()
     assert not proc.is_running(), "process leaked after the window closed"
     window.deleteLater()
     qapp.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def test_menu_strip_dropdown_uses_the_host_overlay_layer(window, qapp):
+    """The MenuStrip dropdown must float in the window overlay, not clip to the strip."""
+    configure_toolkit(
+        overlay_resolver=lambda widget: getattr(widget.window(), "overlay_layer", None)
+    )
+    window.resize(1100, 760)
+    qapp.processEvents()
+    window._nav.setCurrentRow(EXPECTED_TITLES.index("Composites"))
+    qapp.processEvents()
+    page = _page(window, "Composites")
+    strip = page.findChild(MenuStrip)
+    assert strip is not None
+    strip_rect = QRect(strip.mapTo(window, QPoint(0, 0)), strip.size())
+    trigger = strip._trigger_region_rect(0)
+    QTest.mouseClick(
+        strip, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, trigger.center()
+    )
+    qapp.processEvents()
+    menu = strip.current_menu()
+    assert menu is not None and menu.isVisible()
+    assert menu.parentWidget() is window, "the dropdown must live in the window overlay"
+    assert menu.height() > strip.height()
+    menu_rect = QRect(menu.mapTo(window, QPoint(0, 0)), menu.size())
+    assert menu_rect.top() >= strip_rect.bottom(), "the dropdown must open below the strip"
+    assert window.rect().contains(menu_rect), "the dropdown must stay inside the window"
+    rows = [menu.row_for_action(f"action.{i}") for i in range(2)]
+    assert all(row is not None and row.isVisible() for row in rows)
+    menu.hide()
+    qapp.processEvents()
+
+
+def test_list_panel_popup_shows_its_rows(window, qapp):
+    """The ListPanel flyout must materialize host rows, not an empty box."""
+    configure_toolkit(
+        overlay_resolver=lambda widget: getattr(widget.window(), "overlay_layer", None)
+    )
+    window.resize(1100, 760)
+    qapp.processEvents()
+    window._nav.setCurrentRow(EXPECTED_TITLES.index("Flyouts"))
+    qapp.processEvents()
+    page = _page(window, "Flyouts")
+    page._open_list_panel()
+    qapp.processEvents()
+    popup = page._list_popup
+    assert popup is not None and popup.isVisible()
+    rows = popup.panel._item_widgets()
+    assert len(rows) >= 5, f"expected 5 list rows, got {len(rows)}"
+    labels = [row.name_label.text() for row in rows]
+    assert labels[:5] == ["Alpha", "Beta", "Gamma", "Delta", "Epsilon"]
+    popup.hide()
+    qapp.processEvents()
 
 
 def test_window_closes_without_leaked_top_levels_or_timers(qapp):

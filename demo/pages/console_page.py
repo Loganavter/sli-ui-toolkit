@@ -78,8 +78,14 @@ class ConsolePage(GalleryPage):
             description_key="console.proc.desc",
         )
 
-        self._start_process()
+        self._started = False
         self.add_stretch()
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        if not self._started:
+            self._started = True
+            self._start_process()
 
     def _start_process(self) -> None:
         """Start a short Python process — never an interactive shell."""
@@ -87,6 +93,12 @@ class ConsolePage(GalleryPage):
 
     def _stop_process(self) -> None:
         self._proc.stop_process(force=True)
+        process = self._proc.process
+        if process.state() != process.ProcessState.NotRunning:
+            process.waitForFinished(1000)
+
+    def shutdown(self) -> None:
+        self._stop_process()
 
     def hideEvent(self, event) -> None:  # noqa: N802
         # Closing the window must not leave the bounded demo process running.

@@ -32,6 +32,8 @@ class _DemoRow(Button):
     """Minimal host-built ListPanel row (the assembly-pattern example)."""
 
     itemSelected = Signal(int)
+    itemSelectionToggled = Signal(int)
+    itemRightClicked = Signal(int)
 
     def __init__(self, spec: ListRowSpec):
         super().__init__(text="", size=(0, spec.item_height), parent=None)
@@ -42,9 +44,14 @@ class _DemoRow(Button):
         self.is_selected = False
         layout = QVBoxLayout(self)
         layout.setContentsMargins(8, 0, 8, 0)
+        layout.setAlignment(Qt.AlignmentFlag.AlignVCenter)
         self.name_label = Text(text=spec.text, mode="plain", pixel_size=CAPTION)
         layout.addWidget(self.name_label)
         self.clicked.connect(lambda: self.itemSelected.emit(self.index))
+
+    def contextMenuEvent(self, event) -> None:  # noqa: N802
+        self.itemRightClicked.emit(self.index)
+        event.accept()
 
     def set_selected(self, selected: bool) -> None:
         self.is_selected = bool(selected)
