@@ -18,6 +18,8 @@ from PySide6.QtCore import QPoint
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QWidget
 
+from sli_ui_toolkit.config import ContextMenuSurface, get_context_menu_surface
+
 if TYPE_CHECKING:
     from sli_ui_toolkit.ui.widgets.composite.context_menu.models import (
         ContextMenuEntry,
@@ -119,11 +121,20 @@ def get_label_menu_builder() -> LabelMenuBuilder:
     return _builder
 
 
-def open_label_context_menu(label: QWidget, global_pos: QPoint) -> None:
+def open_label_context_menu(
+    label: QWidget,
+    global_pos: QPoint,
+    *,
+    builder: LabelMenuBuilder | None = None,
+    surface: ContextMenuSurface | None = None,
+) -> None:
     """Pop the toolkit context menu for ``label`` at ``global_pos``.
 
-    Fail-open: any failure to build or show the menu is logged and
-    swallowed so a stray right-click can never crash the host.
+    The surface follows the process-wide ``context_menu_surface`` setting
+    (in-window by default, with the host overlay/window parent so the menu is
+    never clipped to a scroll-area child). Fail-open: any failure to build or
+    show the menu is logged and swallowed so a stray right-click can never
+    crash the host.
     """
     try:
         # Imported here to avoid the text_labels <-> base_flyout cycle.
@@ -131,12 +142,15 @@ def open_label_context_menu(label: QWidget, global_pos: QPoint) -> None:
             ContextMenu,
         )
 
-        entries, on_triggered = get_label_menu_builder()(label)
+        entry_builder = builder or get_label_menu_builder()
+        entries, on_triggered = entry_builder(label)
+        resolved_surface: ContextMenuSurface = surface or get_context_menu_surface()
+        parent = label if resolved_surface == "popup" else (label.window() or label)
         menu = ContextMenu(
-            label,
+            parent,
             entries=entries,
             on_triggered=on_triggered,
-            surface="popup",
+            surface=resolved_surface,
         )
         menu.popup_at(global_pos)
     except Exception:  # noqa: BLE001 - fail-open by contract

@@ -816,6 +816,10 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
         self._caret_on = not self._caret_on
         self.update()
 
+    def leaveEvent(self, event) -> None:  # noqa: N802 - Qt API
+        self.unsetCursor()
+        super().leaveEvent(event)
+
     def update(self, *args, **kwargs) -> None:  # noqa: N802  # debug probe for repaint storm
         # Call-time env gate, logger only — no file IO on hot path
         if _textview_debug_enabled():

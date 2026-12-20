@@ -142,6 +142,7 @@ class RichTextView(ContextMenuMixin, SurfacePanel):
         # the height; the pane owns the scroll host and the plate. The
         # attribute keeps the name hosts read when this pane was a `QLabel`.
         self.label = Text(mode="rich")
+        self.label.set_context_menu_builder(lambda _label: _build_rich_menu(self))
         self.label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         engine = self.label.canvas()
         assert engine is not None  # mode="rich" always hosts the engine
