@@ -4,9 +4,9 @@ Sunburst/donut charts, a three-level calendar, and a keyframe timeline.
 
 | Widget | Description |
 |--------|-------------|
-| `SunburstChartWidget` | Sunburst/donut chart (`QGraphicsView`-based). Feed `SunburstSegmentData` list. Signals: `segment_clicked`, `segment_hover_*`. Center text color follows `dialog.text` or `set_center_text_color(...)`. |
-| `SunburstSegmentData` | Dataclass: start_angle, end_angle (radians), inner/outer radius, color, node_id. |
-| `SunburstSegmentItem` | Individual chart segment (`QGraphicsPathItem`). |
+| `SunburstChartWidget` | Sunburst/donut chart (`QGraphicsView`-based). Feed `SunburstSegmentData` list. Signals: `segment_clicked`, `segment_hover_*`. Center text and segment labels are retained across repaints, theme/scale changes and `set_segments()`. Center ink follows `dialog.text` live until `set_center_text_color(...)` pins it. |
+| `SunburstSegmentData` | Dataclass: start_angle, end_angle (radians), inner/outer radius (normalized 0–1), color, label, font_size, node_id, value_text, tooltip, is_clickable, is_disabled. |
+| `SunburstSegmentItem` | Individual chart segment (`QGraphicsPathItem`). Honours `is_clickable`, `is_disabled`, `tooltip` and `value_text`; hover signals carry the full data object. |
 | `CalendarWidget` | Three-level calendar (days/months/years) painted as one hit-tested surface (no child day/month/year widgets). Feed `CalendarViewModel` via `update_view()`. |
 | `CalendarDayButton` | Compatibility leaf day button with `date_clicked`/`date_context_menu` signals; no longer instantiated internally by `CalendarWidget`. |
 | `CalendarDayInfo` / `CalendarMonthInfo` / `CalendarYearInfo` | Per-cell data for calendar. |
@@ -20,7 +20,28 @@ Sunburst/donut charts, a three-level calendar, and a keyframe timeline.
 `SunburstChartWidget(parent=None)` takes no constructor config; appearance
 is set through runtime setters and `set_segments(...)` — its signature is
 `set_segments(segments, *, center_text="", center_sub_text="", center_font_scale=1.0)`
-(`src/sli_ui_toolkit/ui/widgets/composite/sunburst_chart/chart_widget.py:103`).
+(`src/sli_ui_toolkit/ui/widgets/composite/sunburst_chart/chart_widget.py`).
+
+Segments are validated: a non-positive sweep, a negative radius, an inner
+radius at or beyond the outer radius, or non-finite angles are skipped. A
+full-circle sweep paints a continuous ring with no gap seam; the gap stroke
+otherwise resolves from `set_gap_color(...)` or the scene background and
+follows the theme when unset. Repeated `set_segments()`, `clear()` and
+`fit_to_view()` on an empty/zero-size scene are safe. Labels are drawn by the
+widget (no host workaround), elided to the available arc/radial space and
+recoloured for contrast; the center sub-text also draws when the main text is
+empty, and `center_font_scale` is clamped to a legible range.
+
+Segment semantics: `tooltip` and `value_text` populate the graphics item's
+tooltip (newline-separated); the `segment_hover_enter/move(object, QPointF)`
+signals carry the full `SunburstSegmentData` plus a **scene** position, so
+hosts can build richer tooltips without changing the signal signatures.
+`is_clickable=False` suppresses `segment_clicked(str, int)` but still allows
+hover feedback; `is_disabled=True` suppresses clicks and hover entirely, muted
+the segment's fill and ink, and keeps the arrow cursor. The pointing-hand
+cursor is used only for interactive (clickable, enabled) segments and is
+restored on leave. `segment_clicked`'s `int` is the mouse button code (`1`
+left, `3` right).
 
 ```python
 from PySide6.QtGui import QColor
@@ -60,7 +81,21 @@ the ink the `Text` role, the cell hover default `surface.list`, and the chip on
 a day that carries data `calendar.background.data` (the calendar family owns
 that state; the palette ships no `calendar.*` plate or ink because the neutral
 tokens already carry those values)
-(`src/sli_ui_toolkit/ui/widgets/composite/calendar_widget/widget.py:27-33,150`).
+(`src/sli_ui_toolkit/ui/widgets/composite/calendar_widget/widget.py`).
+
+`update_view(vm)` normalizes malformed state instead of crashing: an unknown
+`view_mode` degrades to the day grid, an invalid current date falls back to the
+first of the month (then today), day cells with an invalid date stay empty, and
+roving focus that no longer exists in the bound view moves back onto a live
+cell. Disabled/unavailable/padding cells do not hover, activate or open a
+context menu. Hover is a wash blended over a day's semantic plate (data,
+weekend, selection), so a plated day still responds without losing its state
+colour. `set_weekday_labels()` overrides the weekday row; month names in
+`build_default_view_model()`'s navigation title resolve from
+`common.calendar.month.*` (the same i18n family as
+`common.calendar.weekday.*`), with English defaults when a host ships no
+catalog. `sizeHint()`/`minimumSizeHint()` scale with `UiScale`; painting uses
+the rounded/AA and DPR contracts, and no per-cell child widgets are created.
 
 ```python
 calendar = CalendarWidget(accent_color="#3A7AFE", weekend_bg="#2A2A2A")

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from PySide6.QtCore import QDate, QPoint, QRect, QRectF, Qt, Signal
+from PySide6.QtCore import QDate, QPoint, QRect, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPainterPath, QPen, QWheelEvent
 from PySide6.QtWidgets import QApplication, QWidget
 
@@ -15,7 +15,7 @@ from sli_ui_toolkit.ui.managers.ui_metrics import (
     AXIS_SCALE,
     connect_ui_metrics,
 )
-from sli_ui_toolkit.ui.managers.ui_scale import UiScale
+from sli_ui_toolkit.ui.managers.ui_scale import UiScale, scaled_px
 from sli_ui_toolkit.ui.widgets.composite.calendar_widget.models import (
     CalendarViewModel,
 )
@@ -172,6 +172,10 @@ class CalendarWidget(QWidget):
         ]
 
         self._last_vm: CalendarViewModel | None = None
+        #: Normalized view mode. An unknown ``view_mode`` in a host model
+        #: degrades to the day grid instead of falling through to the year
+        #: branch of every painter and key handler.
+        self._view_mode = "days"
         #: Date the keyboard walked into while the host was still showing the
         #: old month. Consumed by ``update_view`` after the new grid is bound,
         #: so focus follows the view switch instead of being lost with the
@@ -234,8 +238,9 @@ class CalendarWidget(QWidget):
 
         palette = {**defaults, **self._color_overrides}
         self._accent = palette["accent"]
-        # `hover` is only the default behind the public `hover_color=` override: no day-view painter reads it yet,
-        # so it stands on the neutral list plate rather than another family's dialog button step.
+        # The hover step is the neutral list plate: day and period cells do
+        # read it, but as a wash blended over their own semantic plate rather
+        # than as an opaque replacement for it.
         self._hover = palette["hover"]
         self._text = palette["text"]
         self._bg = palette["bg"]
@@ -328,7 +333,7 @@ class CalendarWidget(QWidget):
         body = QRect(m, body_top, max(0, w - 2 * m), max(0, h - body_top - m))
 
         vm = self._last_vm
-        mode = vm.view_mode if vm is not None else "days"
+        mode = self._view_mode
         weekdays: list[QRect] = []
         cells: list[_Cell] = []
 
@@ -356,7 +361,10 @@ class CalendarWidget(QWidget):
                     row_h,
                 )
                 day_info = vm.days[i] if vm is not None and i < len(vm.days) else None
-                cells.append(_Cell("day", i, rect, date=getattr(day_info, "date", None), info=day_info))
+                day_date = getattr(day_info, "date", None)
+                if day_date is not None and not day_date.isValid():
+                    day_date = None
+                cells.append(_Cell("day", i, rect, date=day_date, info=day_info))
         elif mode == "months":
             month_infos: dict[int, object] = {}
             if vm is not None:
@@ -425,10 +433,38 @@ class CalendarWidget(QWidget):
         return None
 
     def _cell_of_date(self, date: QDate) -> _Cell | None:
+        if date is None or not date.isValid():
+            return None
         for cell in self._layout().cells:
-            if cell.kind == "day" and cell.date == date and cell.info is not None:
+            if (
+                cell.kind == "day"
+                and cell.date is not None
+                and cell.date == date
+                and cell.info is not None
+            ):
                 return cell
         return None
+
+    @staticmethod
+    def _cell_interactive(cell: _Cell) -> bool:
+        """Disabled, unavailable and padding cells cannot hover or activate."""
+        info = cell.info
+        if info is None or not bool(getattr(info, "is_available", False)):
+            return False
+        if bool(getattr(info, "is_disabled", False)):
+            return False
+        if cell.kind == "day":
+            return bool(getattr(info, "is_in_current_month", False)) and cell.date is not None
+        return cell.kind in ("month", "year")
+
+    def _hover_plate_color(self, plate: str | None) -> str:
+        """Blend the hover step over an existing plate (or the bare surface).
+
+        A day that already wears a data/weekend/selection plate must still show
+        a hover response; a plain overlay of opaque `_hover` would replace the
+        semantic plate, so the two are mixed at the paint boundary.
+        """
+        return _mix_colors(QColor(plate or self._bg), QColor(self._hover), 0.42).name()
 
     # -- painting ----------------------------------------------------------
 
@@ -442,7 +478,7 @@ class CalendarWidget(QWidget):
             layout = self._layout()
             self._paint_header(painter, layout)
             vm = self._last_vm
-            mode = vm.view_mode if vm is not None else "days"
+            mode = self._view_mode
             if mode == "days":
                 self._paint_weekdays(painter, layout.weekdays)
             for cell in layout.cells:
@@ -544,8 +580,9 @@ class CalendarWidget(QWidget):
             return
 
         plate = self._plate_for(info)
-        if self._hover_cell == self._cell_key(cell) and plate is None:
-            plate = self._hover
+        hovered = self._hover_cell == self._cell_key(cell) and self._cell_interactive(cell)
+        if hovered:
+            plate = self._hover_plate_color(plate)
         if plate is not None:
             self._paint_plate(painter, rect, plate, radius)
 
@@ -593,8 +630,8 @@ class CalendarWidget(QWidget):
         radius = max(3.0, self._spacing_unit())
         if info is not None and bool(getattr(info, "is_disabled", False)):
             self._paint_plate(painter, rect, self._disabled_bg, radius)
-        elif self._hover_cell == self._cell_key(cell):
-            self._paint_plate(painter, rect, self._hover, radius)
+        elif self._hover_cell == self._cell_key(cell) and self._cell_interactive(cell):
+            self._paint_plate(painter, rect, self._hover_plate_color(None), radius)
 
         if info is None:
             return
@@ -653,7 +690,9 @@ class CalendarWidget(QWidget):
         color = QColor(token if token is not None else self._accent)
         color.setAlpha(220)
         path = QPainterPath()
-        radius = max(3.0, self._spacing_unit()) * factor
+        # `_spacing_unit` already resolves through UiScale via `ui_font`;
+        # multiplying by the factor again wraps a larger arc than the plate.
+        radius = max(3.0, self._spacing_unit())
         path.addRoundedRect(ring, radius, radius)
         pen = QPen(color)
         pen.setWidthF(thickness)
@@ -683,15 +722,15 @@ class CalendarWidget(QWidget):
         focus = ""
         vm = self._last_vm
         if vm is not None:
-            if vm.view_mode == "days" and self._focused_date is not None:
+            if self._view_mode == "days" and self._focused_date is not None:
                 focus = f"Focused day: {self._focused_date.toString('MMMM d, yyyy')}. "
-            elif vm.view_mode == "months":
+            elif self._view_mode == "months":
                 for month_info in vm.months:
                     if int(getattr(month_info, "month", 0) or 0) == self._focused_month_index + 1:
                         name = getattr(month_info, "name", "") or str(self._focused_month_index + 1)
                         focus = f"Focused month: {name}. "
                         break
-            elif vm.view_mode == "years" and 0 <= self._focused_year_index < len(vm.years):
+            elif self._view_mode == "years" and 0 <= self._focused_year_index < len(vm.years):
                 year_info = vm.years[self._focused_year_index]
                 name = getattr(year_info, "name", "") or str(getattr(year_info, "year", ""))
                 focus = f"Focused year: {name}. "
@@ -699,7 +738,11 @@ class CalendarWidget(QWidget):
 
     def mouseMoveEvent(self, event) -> None:  # noqa: N802
         cell = self._hit_test(_event_pos(event))
-        key = self._cell_key(cell) if cell is not None and cell.kind not in ("prev", "next", "title") else None
+        key = (
+            self._cell_key(cell)
+            if cell is not None and cell.kind not in ("prev", "next", "title") and self._cell_interactive(cell)
+            else None
+        )
         if key != self._hover_cell:
             self._hover_cell = key
             self.update()
@@ -757,6 +800,8 @@ class CalendarWidget(QWidget):
         self._update_accessible_description()
 
     def _emit_context(self, cell: _Cell) -> None:
+        if cell.kind not in ("prev", "next", "title") and not self._cell_interactive(cell):
+            return
         if cell.kind == "day":
             if (
                 cell.info is not None
@@ -777,6 +822,8 @@ class CalendarWidget(QWidget):
                 self.year_context_menu.emit(int(cell.year))
 
     def _activate(self, cell: _Cell) -> None:
+        if cell.kind not in ("prev", "next", "title") and not self._cell_interactive(cell):
+            return
         if cell.kind == "prev":
             if self._can_go_previous:
                 self.navigate_previous.emit()
@@ -801,7 +848,7 @@ class CalendarWidget(QWidget):
                 self.year_selected.emit(int(cell.year))
 
     def _activate_focused(self) -> None:
-        mode = self._last_vm.view_mode if self._last_vm is not None else "days"
+        mode = self._view_mode
         if mode == "days":
             if self._focused_date is not None:
                 cell = self._cell_of_date(self._focused_date)
@@ -901,7 +948,7 @@ class CalendarWidget(QWidget):
             self._activate_focused()
             event.accept()
             return
-        mode = self._last_vm.view_mode if self._last_vm is not None else "days"
+        mode = self._view_mode
         if mode == "days":
             handled = self._handle_day_key(key)
         elif mode == "months":
@@ -931,26 +978,55 @@ class CalendarWidget(QWidget):
     # -- public API ---------------------------------------------------------
 
     def update_view(self, vm: CalendarViewModel) -> None:
-        previous_mode = self._last_vm.view_mode if self._last_vm is not None else None
+        """Bind a view model, normalizing malformed input instead of crashing.
+
+        Unknown ``view_mode`` degrades to the day grid; an invalid current date
+        falls back to the first of the month (then today); day cells with an
+        invalid date stay empty; and roving focus that no longer exists in the
+        bound view is moved back onto a live cell.
+        """
+        previous_mode = self._view_mode
+        self._view_mode = vm.view_mode if vm.view_mode in ("days", "months", "years") else "days"
         self._last_vm = vm
-        self._can_go_previous = vm.can_go_previous
-        self._can_go_next = vm.can_go_next
+        self._can_go_previous = bool(vm.can_go_previous)
+        self._can_go_next = bool(vm.can_go_next)
         self._current_year = vm.current_year
 
-        if vm.view_mode == "days" and self._focused_date is None:
-            self._focused_date = vm.get_current_date()
-        if vm.view_mode == "months" and previous_mode != "months":
-            self._focused_month_index = max(0, min(11, vm.current_month - 1))
+        current = vm.get_current_date()
+        if not current.isValid():
+            current = QDate(vm.current_year, vm.current_month, 1)
+        if not current.isValid():
+            current = QDate.currentDate()
+
+        if self._view_mode == "days":
+            if self._focused_date is None or self._cell_of_date(self._focused_date) is None:
+                self._focused_date = current
+            try:
+                self._focused_month_index = max(0, min(11, int(vm.current_month) - 1))
+            except (TypeError, ValueError):
+                self._focused_month_index = 0
+        if self._view_mode == "months" and previous_mode != "months":
+            try:
+                self._focused_month_index = max(0, min(11, int(vm.current_month) - 1))
+            except (TypeError, ValueError):
+                self._focused_month_index = 0
+        if self._view_mode == "years":
+            year_count = len(vm.years)
+            self._focused_year_index = (
+                max(0, min(year_count - 1, self._focused_year_index)) if year_count else 0
+            )
 
         # A cross-month key press changed the view: move roving focus onto the
         # same date in the new grid, but only if the calendar still owns focus
         # (never steal it from the host on a data-only refresh).
         pending = self._pending_focus_date
-        if pending is not None and vm.view_mode == "days":
+        if pending is not None and self._view_mode == "days":
             focused = QApplication.focusWidget()
             if focused is self or self.isAncestorOf(focused):
                 if self._cell_of_date(pending) is not None:
                     self._focused_date = pending
+                    self._pending_focus_date = None
+                else:
                     self._pending_focus_date = None
         self._update_accessible_description()
         self.update()
@@ -972,3 +1048,11 @@ class CalendarWidget(QWidget):
         # Geometry is derived from the current rect at paint time; a resize is
         # one invalidation, with no child relayout and no re-entrancy guard.
         self.update()
+
+    def sizeHint(self) -> QSize:  # noqa: N802 - Qt API
+        """A legible day grid (7 columns × 6 rows) at the live UiScale."""
+        return QSize(scaled_px(336), scaled_px(288))
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt API
+        """Keep header and weekday row readable at the smallest usable size."""
+        return QSize(scaled_px(224), scaled_px(192))
