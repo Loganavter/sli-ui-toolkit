@@ -110,6 +110,7 @@ def test_overlay_area_bar_autohides_and_reshows(qtbot):
     content.setMinimumHeight(600)
     area.setWidget(content)
     area.resize(300, 200)
+    area.move(500, 500)   # keep the offscreen (0, 0) cursor off the area; hover is tested separately
     area.show()
     qtbot.waitExposed(area)
     bar = area.custom_v_scrollbar
@@ -135,35 +136,86 @@ def test_a_faded_bar_comes_back_on_hover(qtbot):
     bar.setHoverActive(True)          # what enterEvent does on the strip
     assert bar._anim_alpha == 1.0, "hovering the gutter must bring the faded bar back"
 
-def _send_mouse_move(area: OverlayScrollArea, area_point: QPoint) -> None:
-    pos = area.viewport().mapFrom(area, area_point)
-    event = QMouseEvent(
-        QEvent.Type.MouseMove,
-        QPointF(pos),
-        pos,
-        Qt.MouseButton.NoButton,
-        Qt.MouseButton.NoButton,
-        Qt.KeyboardModifier.NoModifier,
-    )
-    area.eventFilter(area.viewport(), event)
+def test_hovering_anywhere_over_the_scroll_area_wakes_and_holds_the_bar(qtbot):
+    """Browser overlay rule: the pointer anywhere in the scrollable zone shows the bar and keeps it while there.
 
+    Driven through the application-wide `HoverCoordinator` (the same path a real mouse move takes), over a
+    nested child widget rather than the viewport itself - the case where per-viewport event filters fail on
+    one platform and work on another.
+    """
+    from sli_ui_toolkit.ui.widgets.helpers.hover_coordinator import hover_coordinator
 
-def test_content_hover_does_not_wake_the_bar_but_its_own_strip_does(qtbot):
-    """A hidden auto-hide bar must not flash when the pointer enters the content; only its edge strip wakes it."""
-    area = OverlayScrollArea()
+    area = OverlayScrollArea(scrollbar_auto_hide=0.15)
     qtbot.addWidget(area)
     content = QWidget()
     content.setMinimumHeight(600)
     area.setWidget(content)
+    child = QWidget(content)
+    child.setGeometry(20, 20, 120, 60)
     area.resize(300, 200)
     area.show()
     qtbot.waitExposed(area)
     bar = area.custom_v_scrollbar
     assert bar._available
     assert not bar.isVisible(), "auto-hide bars start hidden"
-    _send_mouse_move(area, QPoint(150, 100))
-    assert not bar.isVisible(), "moving into the content / over it must not show the hidden bar"
-    assert bar._anim_alpha == 0.0 or not bar.isVisible()
-    _send_mouse_move(area, bar.geometry().center())
-    assert bar.isVisible(), "hovering the bar's own strip brings it back"
+
+    hover_coordinator().reconcile(child.mapToGlobal(child.rect().center()))
+    assert bar.isVisible(), "hovering a child inside the scrollable area must show the bar"
     assert bar._anim_alpha == 1.0
+    assert bar._wake_hold is True
+    assert bar._anim_thickness == float(bar._idle_thickness), \
+        "the content hover shows the bar without thickening the thumb as if the pointer were on it"
+
+    # Stationary pointer inside the area keeps it visible past the idle timeout.
+    qtbot.wait(350)
+    assert bar._anim_alpha == 1.0, "the bar faded while the pointer was still over the scrollable area"
+
+    hover_coordinator().reconcile(QPoint(2000, 2000))
+    assert bar._wake_hold is False
+    qtbot.waitUntil(lambda: bar._anim_alpha == 0.0, timeout=2000)
+
+
+def test_hover_does_not_show_a_bar_for_an_axis_that_fits(qtbot):
+    from sli_ui_toolkit.ui.widgets.helpers.hover_coordinator import hover_coordinator
+
+    area = OverlayScrollArea(scrollbar_auto_hide=0.15)
+    qtbot.addWidget(area)
+    content = QWidget()
+    content.setFixedSize(200, 100)
+    area.setWidget(content)
+    area.resize(300, 200)
+    area.show()
+    qtbot.waitExposed(area)
+    assert not area.custom_v_scrollbar._available
+    assert not area.custom_h_scrollbar._available
+
+    hover_coordinator().reconcile(content.mapToGlobal(content.rect().center()))
+    assert not area.custom_v_scrollbar.isVisible()
+    assert not area.custom_h_scrollbar.isVisible()
+    assert area.custom_v_scrollbar._wake_hold is False
+    assert area.custom_h_scrollbar._wake_hold is False
+
+
+def test_a_real_mouse_move_over_a_child_wakes_the_area_bar_through_the_app_filter(qtbot):
+    """The production path: QTest delivers a MouseMove to a child widget, the app-level HoverCoordinator
+    sees it and wakes the area's bar - independent of which widget owns the event on this OS."""
+    from PySide6.QtTest import QTest
+
+    area = OverlayScrollArea(scrollbar_auto_hide=0.15)
+    qtbot.addWidget(area)
+    content = QWidget()
+    content.setMinimumHeight(600)
+    area.setWidget(content)
+    child = QWidget(content)
+    child.setGeometry(20, 20, 120, 60)
+    area.resize(300, 200)
+    area.move(500, 500)          # keep the offscreen (0, 0) cursor off the area
+    area.show()
+    qtbot.waitExposed(area)
+    bar = area.custom_v_scrollbar
+    assert bar._available and not bar.isVisible()
+
+    QTest.mouseMove(child, child.rect().center())
+    qtbot.wait(50)
+    assert bar.isVisible() and bar._anim_alpha == 1.0
+    assert bar._wake_hold is True

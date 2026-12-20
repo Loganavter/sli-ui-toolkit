@@ -126,6 +126,9 @@ class MinimalistScrollBar(QScrollBar):
         #: report 2026-11-22).
         self._available = False
         self._activity_seen = False
+        #: Held True while the pointer is anywhere over the owning scroll area: a browser-style overlay
+        #: bar stays shown for the whole hover, not only for `auto_hide_seconds` after the last mouse move.
+        self._wake_hold = False
         self._idle_timer = QTimer(self)
         self._idle_timer.setSingleShot(True)
         self._idle_timer.timeout.connect(self._on_idle_timeout)
@@ -330,7 +333,7 @@ class MinimalistScrollBar(QScrollBar):
         self._activity_seen = False
         if not self.isVisible():
             return
-        if self._is_dragging or self._hovered:
+        if self._is_dragging or self._hovered or self._wake_hold:
             self._restart_idle_timer()
             return
         # FADE OUT, do not unmap. A hidden widget cannot be hovered, and the gutter is exactly where a reader reaches
@@ -389,12 +392,29 @@ class MinimalistScrollBar(QScrollBar):
             self._idle_timer.stop()
             self.update()
             return
-        if self._auto_hide_seconds is None or self._activity_seen:
+        if self._auto_hide_seconds is None or self._activity_seen or self._wake_hold:
             self._anim_alpha = 1.0
             if not self.isVisible():
                 super().setVisible(True)
             self._restart_idle_timer()
             self.update()
+
+    def set_wake_hold(self, held: bool) -> None:
+        """Keep the bar shown while the pointer hovers anywhere over its scroll area (browser overlay rule).
+
+        Unlike `setHoverActive` this does not change the thumb thickness: the pointer is over the
+        content, not on the thumb; it only prevents the idle timer from fading the bar while the
+        pointer stays inside the area, and pokes a hidden bar on entry.
+        """
+        held = bool(held)
+        if held == self._wake_hold:
+            return
+        self._wake_hold = held
+        if held:
+            if self._available and not self._suppressed:
+                self._poke()
+        else:
+            self._restart_idle_timer()
 
     def _poke(self) -> None:
         self._activity_seen = True
@@ -745,6 +765,12 @@ class OverlayScrollArea(QScrollArea):
         self._sync_h_steps_from_native()
         self._apply_viewport_mask()
         self.viewport().installEventFilter(self)
+        # Browser-style overlay rule: the bar is shown while the pointer is anywhere over this area.
+        # `HoverCoordinator` is the application-wide event filter that already reconciles custom
+        # hover state from global pointer positions, so this does not depend on which child widget
+        # receives the mouse/hover event on a given OS.
+        register_hover_widget(self)
+        self._pointer_over_area = False
 
     def _on_custom_v_changed(self, value: int) -> None:
         if self._syncing_scroll:
@@ -774,16 +800,6 @@ class OverlayScrollArea(QScrollArea):
             widget.setAutoFillBackground(False)
         self._queue_scrollbar_sync()
 
-    def _event_is_over_bar(self, watched, event, bar) -> bool:
-        """True when the pointer event on *watched* lands on *bar*'s own strip (not the content)."""
-        try:
-            pos = event.position()
-            local = pos.toPoint() if hasattr(pos, "toPoint") else QPoint(int(pos.x()), int(pos.y()))
-            area_pos = watched.mapTo(self, local)
-        except (AttributeError, RuntimeError, TypeError):
-            return False
-        return bar.geometry().contains(area_pos)
-
     def eventFilter(self, watched, event):
         if watched in (self.custom_v_scrollbar, self.custom_h_scrollbar) and event.type() == QEvent.Type.Wheel:
             self.wheelEvent(event)
@@ -794,21 +810,26 @@ class OverlayScrollArea(QScrollArea):
             QEvent.Type.LayoutRequest,
         ):
             self._queue_scrollbar_sync()
-        if watched in (self.viewport(), self.widget()) and event.type() in (
-            QEvent.Type.Enter,
-            QEvent.Type.HoverMove,
-            QEvent.Type.MouseMove,
-        ):
-            # Show a faded auto-hide bar only when the pointer is on that bar's own edge strip, never on a
-            # plain content move/enter: the content sits on top of the strip, so the bar's own enterEvent
-            # cannot arrive there, but waking on every content move made a hidden bar flash while merely
-            # crossing from the tabs into the content (measured 2026-12-20).
-            for _bar in (self.custom_v_scrollbar, self.custom_h_scrollbar):
-                # only the axis that actually overflows: poking an empty one would show a bar over a
-                # strip that cannot move, which is the state `set_available(False)` exists to prevent
-                if _bar.scrub_report().get("available") and self._event_is_over_bar(watched, event, _bar):
-                    _bar._poke()
         return super().eventFilter(watched, event)
+
+    def setHoverActive(self, active: bool) -> None:
+        """`HoverCoordinator` callback: the pointer is anywhere over this scroll area.
+
+        Browser overlay scrollbars appear when the pointer enters the scrollable zone and stay while
+        it remains there, independent of which child widget owns the event. The coordinator maps the
+        global pointer position against the application's widget tree on every platform, so this
+        works for nested content widgets as well as the empty viewport.
+        """
+        active = bool(active)
+        if active == getattr(self, "_pointer_over_area", False):
+            return
+        self._pointer_over_area = active
+        for bar in (self.custom_v_scrollbar, self.custom_h_scrollbar):
+            bar.set_wake_hold(bool(active and bar.scrub_report().get("available")))
+
+    def hideEvent(self, event):
+        self.setHoverActive(False)
+        super().hideEvent(event)
 
     def set_reserve_scrollbar_space(self, reserve: bool) -> None:
         self._reserve_scrollbar_space = bool(reserve)
@@ -1293,6 +1314,10 @@ class OverlayScrollArea(QScrollArea):
         # widget itself only appears once the user actually scrolls/hovers it.
         self.custom_v_scrollbar.set_available(v_show)
         self.custom_h_scrollbar.set_available(h_show)
+        # Keep the browser-style hover hold in step with availability: a bar that starts overflowing
+        # while the pointer is already inside the area wakes without waiting for the next mouse move.
+        self.custom_v_scrollbar.set_wake_hold(bool(getattr(self, "_pointer_over_area", False) and v_show))
+        self.custom_h_scrollbar.set_wake_hold(bool(getattr(self, "_pointer_over_area", False) and h_show))
         # The reserved strip is a CONSTANT, not a courtesy: reserving it only while the axis overflowed
         # made every width depend on the scroll position. Measured 2026-12-09 on the process page: the
         # General tab's content ended 16 px further out with a stage card closed than with it open,

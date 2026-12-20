@@ -242,6 +242,12 @@ class HoverCoordinator(QObject):
 
     @staticmethod
     def _global_pos_from_event(event: QEvent) -> QPoint | None:
+        position = getattr(event, "globalPosition", None)
+        if callable(position):
+            try:
+                return position().toPoint()
+            except (RuntimeError, TypeError):
+                pass
         if isinstance(event, QMouseEvent):
             return event.globalPosition().toPoint()
         return QCursor.pos()
