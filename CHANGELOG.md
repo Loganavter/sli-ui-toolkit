@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased
+## 2026.12.20
+
+- **Changed:** overlay scrollbars now show and hold while the pointer is anywhere over the scrollable area (PR #212, 2026-12-20).
+  `OverlayScrollArea` and `MinimalistScrollBar` register with the application-wide `HoverCoordinator`, whose
+  `setHoverActive` callback maps the global cursor against the widget tree instead of relying on which child owns the
+  hover event, so auto-hide bars stay visible over nested child widgets as well as the empty viewport on Linux, Windows
+  and macOS. Tests: `tests/test_minimalist_scrollbar_anim.py`, `tests/test_hover_coordinator.py`.
 
 - **Added:** configurable application-tooltip placement offset and edge flipping (2026-12-19).
   The visible tooltip plate sits at `PathTooltip.DEFAULT_OFFSET_PX = (12, 20)` design px
