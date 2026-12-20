@@ -144,3 +144,32 @@ def test_window_closes_without_leaked_top_levels_or_timers(qapp):
             return False  # C++ object deleted with the window
 
     assert not [timer for timer in timers if still_active(timer)]
+
+def test_demo_main_entry_point_builds_the_window(monkeypatch, qapp):
+    """`python -m demo` runs demo.main.main(): toolkit setup, MainWindow, then app.exec()."""
+    import demo.main as demo_main
+    from PySide6.QtWidgets import QApplication
+
+    created = []
+    original_window = demo_main.MainWindow
+
+    class _SpyWindow(original_window):
+        def __init__(self):
+            super().__init__()
+            created.append(self)
+
+    monkeypatch.setattr(demo_main, "MainWindow", _SpyWindow)
+    monkeypatch.setattr(demo_main, "QApplication", lambda argv: qapp)
+    monkeypatch.setattr(QApplication, "exec", lambda self: 0)
+    with pytest.raises(SystemExit) as exc:
+        demo_main.main()
+    assert exc.value.code == 0
+    assert len(created) == 1
+    window = created[0]
+    try:
+        assert window._stack.count() == len(EXPECTED_TITLES)
+    finally:
+        window.close()
+        window.deleteLater()
+        qapp.processEvents()
+        qapp.sendPostedEvents(None, QEvent.Type.DeferredDelete)
