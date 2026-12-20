@@ -78,8 +78,8 @@ excluded because of a core-dump regression (6.12.1 is covered by CI).
 
 ### Platform support
 
-- **Linux** — CI-covered: `ubuntu-latest`, Python 3.10–3.13, offscreen Qt, full test suite, mypy, build and twine checks.
-- **Windows 10/11** — used and manually tested on Windows hosts (raster/DirectWrite baselines and Windows-specific regressions were measured on Windows 11 with PySide6 6.8/6.11); not covered by the GitHub Actions matrix.
+- **Linux** — CI-covered (`ubuntu-latest`, Python 3.10–3.13, offscreen Qt) and verified live on Linux desktops.
+- **Windows 10/11** — CI-covered (`windows-latest`) and verified live on Windows hosts; Windows-specific raster/DirectWrite baselines were measured on Windows 11 with PySide6 6.8/6.11.
 - **macOS** — no CI job and no current test evidence. Pure PySide6 widgets are expected to work, but treat macOS as untested/community-supported and report platform-specific issues.
 
 ## Versioning
