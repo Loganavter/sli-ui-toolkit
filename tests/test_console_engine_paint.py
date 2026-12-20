@@ -231,7 +231,10 @@ def test_layout_cache_is_bounded(qtbot):
 
 def test_point_maps_through_the_layout(qtbot):
     view = ConsoleView()
-    view.resize(300, 160)
+    # Wide enough that each model line is ONE visual row on DirectWrite as well
+    # as FreeType: at 300 px the wider Windows font wraps some "line-N ..."
+    # strings, and then visual row 12 legitimately belongs to model line 11.
+    view.resize(600, 160)
     qtbot.addWidget(view)
     view.append_console_lines([ConsoleLine(f"line-{index} abcdefghijklmnop") for index in range(20)])
     view._ensure_layout()

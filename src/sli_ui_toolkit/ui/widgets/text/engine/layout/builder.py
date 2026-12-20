@@ -144,9 +144,15 @@ class _LayoutBuilder:
         return self._segment_map.get(key)
 
     def finish(self) -> LayoutResult:
+        # `_advance` / `_finish_block` charge BLOCK_SPACING after every block, including the last
+        # one; that trailing gap separates blocks, not the content from the host's edge. Leaving
+        # it in the height gave every rich host an extra ~half line of empty bottom band (a
+        # one-line tooltip reserved 10 px of blank plate below its text against 4 px above it -
+        # measured 2026-12-19). The host owns outer padding (`set_doc_inset`).
+        height = max(0.0, self.y - BLOCK_SPACING) if self.y > 0.0 else 0.0
         return LayoutResult(
             width=self.width,
-            height=self.y,
+            height=height,
             text_fragments=tuple(self.text_fragments or []),
             pixmaps=tuple(self.pixmaps or []),
             anchors=dict(self.anchors or {}),

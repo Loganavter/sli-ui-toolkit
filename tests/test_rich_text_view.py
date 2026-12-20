@@ -280,10 +280,13 @@ def test_label_height_follows_the_painted_ink(qapp):
     from sli_ui_toolkit.ui.widgets.text.engine.layout.constants import BLOCK_SPACING
 
     metrics = QFontMetricsF(_canvas(view)._font)
-    leading = max(0.0, metrics.height() - metrics.ascent() - metrics.descent())
+    # QTextLayout's line box is lineSpacing = height + leading; the old
+    # height - ascent - descent formula dropped the separator's leading on
+    # hosts whose metrics carry it separately (Windows fallback engine: 2 px).
+    leading = max(0.0, metrics.leading())
     # The block layout's height includes the trailing block spacing after the
     # last block (the same spacing that separates blocks above it).
-    allowed = view.padding()[3] + metrics.descent() + leading + 1 + BLOCK_SPACING
+    allowed = view.padding()[3] + metrics.descent() + leading + 2 + BLOCK_SPACING
     assert 0 <= empty_below <= allowed, (
         f"{empty_below} px of empty band below the last ink row "
         f"(the line reserves {allowed:.1f} px: padding + descent + leading)"

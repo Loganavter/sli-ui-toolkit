@@ -24,6 +24,14 @@ _STROKE = re.compile(r'stroke-width="[0-9.]+"')
 #: the same number.
 ICON_STROKE_WIDTH: float | None = None
 
+#: Smallest physical stroke (device pixels) the SVG renderer should draw. The toolkit was designed/tested on Wayland
+#: at 125-200% scaling, where a 16-20 logical px glyph rasterizes at 20-40 physical px and a 1.0-unit stroke stays
+#: visible. At Windows 100% (DPR 1) the same glyph is 16-20 physical px, so 1.0 unit becomes 0.67-0.83 px and Qt's
+#: SVG antialiasing fades it to pale grey. Keep the host's stated weight on high-DPI, but raise it optically only
+#: when the physical raster is too small (never past the shipped Feather 2.0).
+ICON_MIN_PHYSICAL_STROKE_PX = 1.3
+_ICON_VIEWBOX_UNITS = 24.0
+
 
 def icon_stroke_width() -> float | None:
     """The weight in force. A re-exported CONSTANT would be a snapshot of the import, not this value."""
@@ -39,8 +47,30 @@ def set_icon_stroke_width(width: float | None) -> None:
     icon_service.invalidate_all()
 
 
-def weighted_svg(path: str) -> QByteArray:
-    """The file's bytes with every `stroke-width` set to :data:`ICON_STROKE_WIDTH` (or `None` when unreadable)."""
+def stroke_width_for_size(rendered_px: float | None) -> float | None:
+    """Design-unit stroke for an icon rasterized at *rendered_px* physical pixels; `None` keeps the file's own."""
+    base = ICON_STROKE_WIDTH
+    if base is None:
+        return None
+    try:
+        px = float(rendered_px) if rendered_px is not None else 0.0
+    except (TypeError, ValueError):
+        px = 0.0
+    if px <= 0.0:
+        return float(base)
+    optical = ICON_MIN_PHYSICAL_STROKE_PX * _ICON_VIEWBOX_UNITS / px
+    return max(float(base), min(2.0, optical))
+
+
+def _rewrite_stroke(data: bytes, stroke: float | None) -> QByteArray:
+    if stroke is None:
+        return QByteArray(data)
+    text = _STROKE.sub(f'stroke-width="{stroke:.3f}"', data.decode("utf-8", "replace"))
+    return QByteArray(text.encode("utf-8"))
+
+
+def weighted_svg(path: str, *, rendered_px: float | None = None) -> QByteArray:
+    """The file's bytes with every `stroke-width` set to :func:`stroke_width_for_size` (or `None` when unreadable)."""
     try:
         with open(path, "rb") as handle:
             data = handle.read()
@@ -48,10 +78,7 @@ def weighted_svg(path: str) -> QByteArray:
         return QByteArray()
     if not data:
         return QByteArray()
-    if ICON_STROKE_WIDTH is None:
-        return QByteArray(data)
-    text = _STROKE.sub(f'stroke-width="{ICON_STROKE_WIDTH:g}"', data.decode("utf-8", "replace"))
-    return QByteArray(text.encode("utf-8"))
+    return _rewrite_stroke(data, stroke_width_for_size(rendered_px))
 
 
 class SvgIconEngine(QIconEngine):
@@ -59,20 +86,20 @@ class SvgIconEngine(QIconEngine):
 
     def __init__(self, data: QByteArray) -> None:
         super().__init__()
-        self._data = data
+        self._data = bytes(data)
 
     def clone(self) -> "SvgIconEngine":  # noqa: D401 - Qt's name for it
-        return SvgIconEngine(self._data)
+        return SvgIconEngine(QByteArray(self._data))
 
-    def _renderer(self):
+    def _renderer(self, rendered_px: float | None = None):
         from PySide6.QtSvg import QSvgRenderer
 
-        return QSvgRenderer(self._data)
+        return QSvgRenderer(_rewrite_stroke(self._data, stroke_width_for_size(rendered_px)))
 
     def pixmap(self, size: QSize, mode, state) -> QPixmap:  # noqa: N802 - Qt API
         pixmap = QPixmap(size)
         pixmap.fill(Qt.GlobalColor.transparent)
-        renderer = self._renderer()
+        renderer = self._renderer(min(size.width(), size.height()))
         if not renderer.isValid():
             return pixmap
         painter = QPainter(pixmap)
@@ -83,7 +110,10 @@ class SvgIconEngine(QIconEngine):
         return pixmap
 
     def paint(self, painter: QPainter, rect, mode, state) -> None:  # noqa: N802 - Qt API
-        renderer = self._renderer()
+        device = painter.device()
+        ratio = float(device.devicePixelRatioF()) if device is not None else 1.0
+        rendered_px = min(rect.width(), rect.height()) * ratio if hasattr(rect, "width") else None
+        renderer = self._renderer(rendered_px)
         if renderer.isValid():
             renderer.render(painter, QRectF(rect))
 

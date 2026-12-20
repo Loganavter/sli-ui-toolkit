@@ -58,6 +58,13 @@ it after a host constraint pass or scale change. Hosts must never pin the
 combo's maximum height below the scaled design height; a host may still free
 the constraints and grow the field taller.
 
+The width hint is content-driven: the longest item plus the left text padding
+and the `ARROW_AREA` (24 design px) reserved for the chevron, plus the overlay
+scrollbar inset when the list will scroll (the popup takes the field width and
+its rows lose that inset on the right), with no fixed pixel floor, so a short
+list gets a short field and neither the chevron nor the scrollbar overlaps the
+last glyph.
+
 `fit_width=True` / `setFitWidth(True)` (alias `cap_to_row=True` /
 `setCapToRow(True)`, plus snake_case accessors) opts the field into following
 its row and pane:
@@ -365,6 +372,13 @@ the value captured on entry. Ask for the state with `slider.is_editing()`
 (`bool`); navigation sections use it to decide whether arrows belong to the
 control or to the ring — a control without `is_editing()` keeps the older
 behaviour. See `docs/dev/NAVIGATION.md` §1.1.
+
+A control that owns its arrow keys while idle — the preview timeline's
+Left/Right playhead seek is the reference — opts in with a duck-typed
+`accepts_idle_arrows() -> True`. `arrow_gate_open()` consults that hook before
+the edit-mode gate, and `ClickRealignCoordinator.owns_idle_arrows()` makes click
+realign leave the control's first arrow to it without forcing the keyboard focus
+ring. Up/Down stay navigation keys unless the control itself declines them.
 
 `SpinBox(parent=None, default_value=0, *, alignment=Qt.AlignmentFlag.AlignCenter, wheel_requires_focus=False, underline_color=None, underline_thickness=None, focused_underline_color=None, focused_underline_thickness=None, single_step=1, show_step_buttons=False, step_button_width=None, field_height=32)` (`src/sli_ui_toolkit/ui/widgets/atomic/spinbox.py:19`)
 shares the alignment/underline/`wheel_requires_focus` knobs documented above

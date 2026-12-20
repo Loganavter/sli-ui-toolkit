@@ -76,7 +76,12 @@ def glyph_coverage_reason(*texts: str, font: QFont | None = None) -> str | None:
     reference = _render(samples[0], probe_font)
     reference_bits = bytes(reference.bits())
     for text in samples[1:]:
-        if bytes(_render(text, probe_font).bits()) == reference_bits:
+        # Bind the rendered image to a local before reading its bits: on
+        # PySide6 6.11 / Windows a temporary QImage is destroyed before the
+        # memoryview from bits() is copied, so the comparison reads freed
+        # memory and reports coverage that does not exist.
+        candidate = _render(text, probe_font)
+        if bytes(candidate.bits()) == reference_bits:
             return (
                 f"this host's resolved font paints {samples[0]!r} and {text!r} "
                 f"identically (no per-glyph coverage); a font with coverage for "

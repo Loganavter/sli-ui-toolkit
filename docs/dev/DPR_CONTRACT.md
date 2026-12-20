@@ -50,6 +50,37 @@ painter.end()
 | `dpr-assumed-1` | a device-ratio parameter with a numeric default (`dpr: float = 1.0`) or a module-level `DPR = 1.0`, in a unit that never reads `devicePixelRatio(F)` | the call site silently rasterizes at 1× on a HiDPI screen: soft text, aliased edges, no error | take the ratio from the paint device, or require it — `dpr: float | None = None` resolved from the device at the use site |
 | `icon-app-ratio` | `normalized_icon_pixmap(...)` without `dpr=`, or `QIcon.pixmap(<one size arg>)` | the icon is rasterized at the **application** ratio, which under fractional scaling is not the window's (measured KDE/Wayland 125 %: app 2.0, window 1.25) — a 22 px icon becomes 44×44 @2.0 and the painter squeezes it into 27.5 device px (0.625 resample), so thin strokes look ragged while the same icons are crisp at 100 % | `normalized_icon_pixmap(icon, px, dpr=painter_dpr(painter))` in a paint path, `dpr=widget_dpr(widget)` elsewhere; `QIcon.pixmap(size, ratio)` when you must go direct |
 
+### SVG icon stroke on small rasters
+
+When a host states a process-wide SVG stroke weight (`set_icon_stroke_width`),
+`ui/services/svg_icon.py` rewrites the stroke per rendered physical size:
+`stroke_width_for_size(rendered_px)` returns
+`max(stated, min(2.0, ICON_MIN_PHYSICAL_STROKE_PX * 24 / rendered_px))` with
+`ICON_MIN_PHYSICAL_STROKE_PX = 1.3`, and returns `None` when no weight is stated
+(each file's own stroke is kept). At DPR 1 a 16–20 px glyph becomes 16–20
+physical px, where a 1.0-unit stroke rasterizes to 0.67–0.83 px and fades under
+SVG antialiasing; the optical floor keeps at least 1.3 physical px on small
+rasters, capped at 2.0 design units. High-DPI renders and large glyphs keep the
+stated weight. `SvgIconEngine.paint` multiplies the logical rect size by the
+painter device ratio before choosing the stroke; `SvgIconEngine.pixmap` uses the
+requested physical pixmap size, and `weighted_svg(path, rendered_px=...)`
+exposes the same choice. `tests/test_svg_icon_optical_stroke.py` covers both
+regimes.
+
+### Rasteriser reference baselines
+
+`tests/fixtures/raster/<profile>/` holds per-rasteriser ratchet budgets
+(`profile` is `directwrite` on Windows, `freetype` elsewhere) used by
+`tests/_raster_parity.py`. The DirectWrite fixtures record diff budgets for
+console engine paint at DPR 1/2 (`console_engine_paint_dpr1.json`,
+`console_engine_paint_dpr2.json`) and marquee strip phases 0/7
+(`marquee_strip_exact_phase0.json`, `marquee_strip_exact_phase7.json`),
+captured with `--capture-raster` and tagged `"captured_by": "directwrite"`;
+tests assert the measurement stays at or below the captured value.
+`glyph_coverage_reason` binds each rendered image to a local before copying
+`bits()`, because on Windows/PySide6 6.11 a temporary `QImage` can be destroyed
+before the memoryview is copied.
+
 Two shapes are deliberately **not** detector rules:
 
 - **a test hand-rolling a size comparison** (`assert image.width() == btn.width()`,

@@ -169,7 +169,12 @@ def test_a_drag_past_the_threshold_selects_and_does_not_follow_the_link(qapp):
     point = _link_point(engine)
     fired: list[str] = []
     engine.linkActivated.connect(fired.append)
-    far = point + QPointF(float(QApplication.startDragDistance()) + 30, 0)
+    # A same-link press+release is a click (even with jitter); to pin the drag
+    # rule the release must leave the link. Its width depends on the host font
+    # (the offscreen fallback draws every glyph ~12 px wide), so drag to the
+    # empty left margin instead of a fixed +30 px that can stay inside it.
+    far = QPointF(float(PAD), point.y())
+    assert far.x() < point.x() - float(QApplication.startDragDistance())
 
     _send(engine, QMouseEvent.Type.MouseButtonPress, point, qapp)
     _send(engine, QMouseEvent.Type.MouseMove, far, qapp)

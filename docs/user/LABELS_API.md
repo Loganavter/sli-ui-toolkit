@@ -89,6 +89,10 @@ is the same class object as `TextVariantSpec`
 
 See also [API_CATALOG.md](API_CATALOG.md) for the full widget index.
 
+The internal `Label` subscribes to `ThemeManager.theme_changed` for colour-only re-themes and
+disconnects and guards that subscription on Qt destruction, so a destroyed label does not
+receive late theme flips after its C++ object is gone.
+
 ## `Label` is internal
 
 `Label` and `LabelConfig` are **not** part of the public surface
@@ -179,6 +183,11 @@ note = Text(config=TextConfig(text="Pinned", bold=True, selectable=True))
   `WindowText` (`src/sli_ui_toolkit/ui/widgets/text/engine/layout/builder.py:179`,
   `src/sli_ui_toolkit/ui/widgets/text/engine/layout/builder.py:535`,
   `src/sli_ui_toolkit/ui/widgets/text/text.py:1070`).
+- Rich-mode height: the layout excludes the `BLOCK_SPACING` charged after the
+  last block (`LayoutResult.height` = content bottom minus that trailing gap,
+  floored at zero), so text does not reserve an asymmetric blank bottom band;
+  interior gaps between blocks remain. Hosts own outer padding (`set_doc_inset`).
+  `tests/test_tooltip_height.py`, `tests/test_rich_text_view.py`.
 - Plain mode hover: I-beam only over glyphs, Arrow over empty space (for
   `selectable=True`).
 - `selectable=True` adds mouse drag, double-click word selection, `Ctrl+A`,

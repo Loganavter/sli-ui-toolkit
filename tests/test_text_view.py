@@ -493,17 +493,22 @@ def test_caret_hidden_while_selection_active(qapp):
     painter.end()
     adv = canvas._metrics.horizontalAdvance
     caret_x = canvas._text_x() + adv("alpha beta")
-    # a caret bar spans the FULL line height (top and bottom rows included);
-    # glyph strokes stay within the text band — sample the top/bottom rows
+    # a caret bar is 2 px wide and spans the FULL line height (top and bottom
+    # rows included). Probe one pixel inside the bar (x + 1): a host without a
+    # font directory paints the following SPACE as a hollow fallback box whose
+    # 1-px border sits on caret_x in the top rows, while its interior at
+    # caret_x + 1 stays clear on rows 9..10 (and the desired glyph column is
+    # still covered by the 2-px caret bar).
+    probe_x = caret_x + 1
     top = sum(
         1
-        for y in range(8, 11)
-        if img.pixelColor(caret_x, y).lightness() < 120
+        for y in range(9, 11)
+        if img.pixelColor(probe_x, y).lightness() < 120
     )
     bottom = sum(
         1
         for y in range(8 + canvas._line_height - 4, 8 + canvas._line_height)
-        if img.pixelColor(caret_x, y).lightness() < 120
+        if img.pixelColor(probe_x, y).lightness() < 120
     )
     assert top + bottom == 0, f"caret painted during selection (top={top}, bottom={bottom})"
     view.exit_edit_mode()

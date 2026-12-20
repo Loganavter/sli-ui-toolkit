@@ -41,6 +41,16 @@ _KEY_NAMES: dict[int, str] = {int(v): k.split(".")[-1] for k, v in Qt.Key.__memb
 
 
 def _key_name(key: int) -> str:
+    # ``__members__`` includes aliases (``Key_Any`` shares 32 with
+    # ``Key_Space`` and used to overwrite it in ``_KEY_NAMES``, making every
+    # Space trace read ``Key_Any``). Resolving through the enum returns the
+    # canonical member name; unknown ints fall back to the hex spelling.
+    try:
+        name = Qt.Key(key).name
+    except (TypeError, ValueError):
+        name = ""
+    if name and not name.isdigit():
+        return name
     return _KEY_NAMES.get(key, f"0x{key:X}")
 
 

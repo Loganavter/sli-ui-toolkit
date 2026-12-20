@@ -45,7 +45,8 @@ The toolkit intentionally exposes a small number of public entry points.
   Translation manager and `tr(...)`.
 - `sli_ui_toolkit.icons`
   Icon resolver configuration and the process-wide SVG stroke weight knobs
-  (`set_icon_stroke_width`, `icon_stroke_width`).
+  (`set_icon_stroke_width`, `icon_stroke_width`; rendering applies the optical
+  physical minimum in `ui/services/svg_icon.py`, `stroke_width_for_size` / `weighted_svg`).
 - `sli_ui_toolkit.devtools`
   Host-run audit tools and the inspector extension API (`InspectorWindow`,
   `InspectorController`, `InspectSpec`/`SpecField`, `register_family`,
@@ -91,6 +92,20 @@ Responsibilities:
 - low-level shared utilities.
 
 This layer should not depend on app code.
+
+Implementation notes:
+
+- `ui/services/svg_icon.py` (`SvgIconEngine`, `weighted_svg(path, rendered_px=...)`,
+  `stroke_width_for_size(rendered_px)`) applies the host's stated process-wide
+  SVG stroke weight per rendered physical size, with the optical minimum from
+  [DPR_CONTRACT.md](DPR_CONTRACT.md#svg-icon-stroke-on-small-rasters) (`ICON_MIN_PHYSICAL_STROKE_PX = 1.3`).
+- `i18n.py::install_translator` watches `ChildAdded` by recording the parent
+  object and diffing its bound direct children one loop turn later (it never
+  captures `event.child()`), resolving bound Python subclass wrappers with a
+  `shiboken6.getAllValidWrappers()` fallback on Windows/PySide6 6.11 and keeping
+  late-cover cost proportional to the added subtree. `ThemeManager` subscriptions
+  from the internal `Label` disconnect on Qt `destroyed` and ignore late
+  callbacks after C++ deletion.
 
 ### 2. Public aggregation
 

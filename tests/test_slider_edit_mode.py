@@ -285,6 +285,47 @@ def test_control_without_the_edit_contract_still_receives_arrows(qapp, qtbot):
     assert QApplication.focusWidget() is plain, "the section must not steal the key"
 
 
+def test_widget_opting_into_idle_arrows_gets_trial_dispatch_while_idle(qapp):
+    """A focused timeline owns Left/Right while idle (RVE scrubber).
+
+    ``accepts_idle_arrows() -> True`` opens the gate for a value control that
+    is not editing; its keyPressEvent still ignores Up/Down idle so the row
+    walk keeps working.
+    """
+    from sli_ui_toolkit.ui.managers.navigation_sections import (
+        ToolbarRowsSection,
+        arrow_gate_open,
+    )
+
+    class _IdleTimeline(Slider):
+        def __init__(self):
+            super().__init__(Qt.Orientation.Horizontal)
+            self.hits: list[int] = []
+
+        def accepts_idle_arrows(self) -> bool:
+            return True
+
+        def keyPressEvent(self, event):
+            if event.key() == Qt.Key.Key_Right and not self.is_editing():
+                self.hits.append(event.key())
+                event.accept()
+                return
+            if event.key() == Qt.Key.Key_Up and not self.is_editing():
+                event.ignore()
+                return
+            super().keyPressEvent(event)
+
+    widget = _IdleTimeline()
+    try:
+        assert arrow_gate_open(widget) is True
+        assert ToolbarRowsSection._widget_handles(Qt.Key.Key_Right, widget) is True
+        assert widget.hits == [Qt.Key.Key_Right]
+        assert ToolbarRowsSection._widget_handles(Qt.Key.Key_Up, widget) is False
+        assert widget.is_editing() is False
+    finally:
+        widget.deleteLater()
+
+
 # ---------------------------------------------------------------------------
 # flyout path: the unconditional first-refusal is gated on edit mode
 # ---------------------------------------------------------------------------

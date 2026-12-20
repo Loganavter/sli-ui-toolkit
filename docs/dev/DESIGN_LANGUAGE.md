@@ -80,6 +80,11 @@ class with three fixed modes: `mode="plain"` (static text), `"rich"`
 options for local UI needs and register variants only when a preset is shared
 across multiple surfaces.
 
+Rich-document layout reports its content height without the trailing
+`BLOCK_SPACING` charged after the last block (interior block gaps stay), so
+hosts and tooltips reserve symmetric outer padding instead of an asymmetric
+blank bottom band; the host owns outer padding (`set_doc_inset`).
+
 ### Single source of truth (`UiFont`)
 
 ```python
@@ -143,7 +148,7 @@ including `sizeHint`s and fixed sizes — and re-flows live via
 | `SpinBox` | Fixed 32 px height (`field_height` overrides; the host's stock row is 29), width based on numeric range + gutter | `setFixedHeight(scaled_px(field_height))` (`spinbox.py:82`); opt-in ▲/▼ gutter: one `STEP_BUTTON_WIDTH` (20 px) right-hand column, stacked, `STEP_ARROW_SIZE = 10` (`spinbox.py:41-42`) |
 | `TimeLineEdit` | Fixed 32 px `HH:mm` input + two right-side 22 px step buttons | `sizeHint()` 32 px (`time_line_edit.py:51`), `StepButtonsMixin.STEP_BUTTON_WIDTH = 22` / `STEP_LAYOUT = "horizontal"` (`_step_buttons.py:100,106`) |
 | `CustomLineEdit` | Fixed 32 px height | `HEIGHT = 32` (`custom_line_edit.py:115`), `setFixedHeight(scaled_px(self.HEIGHT))` (`:201`) |
-| `ComboBox` | 33 px fixed height, `ComboBox.RADIUS` corner radius (6 design px, scaled by `UiScale`; the dropdown card takes the same radius via `field_corner_radius()`), 24 px arrow area (no code constant — see DONE.md) | `ComboBox.BASE_HEIGHT` / `ComboBox.RADIUS` (`combo_box.py:51-52`) |
+| `ComboBox` | 33 px fixed height, `ComboBox.RADIUS` corner radius (6 design px, scaled by `UiScale`; the dropdown card takes the same radius via `field_corner_radius()`), width hint = longest item + left padding + 24 px arrow area + overlay scrollbar inset when the list scrolls (no fixed pixel floor; the label stops before the arrow area) | `ComboBox.BASE_HEIGHT` / `ComboBox.RADIUS` / `ComboBox.ARROW_AREA` (`combo_box.py:51-52,80-84`) |
 | `ScrollableComboBox` | 33 px fixed height | `size=(0, 33)` (`scrollable_combobox.py:86`) |
 | `Button` (icon) | 36×36 px default, 22×22 px icon | `Button` ctor `size=(36, 36)` / `icon_size=22` (`button.py:331-332`, `specs.py:49-50`) |
 | `Button` (icon, dropdown menu trigger) | Same 36×36 default — there is no separate "flyout anchor" size | `button.py:331` (old `button.py:435`/`:454` cites were stale) |
@@ -177,6 +182,15 @@ including `sizeHint`s and fixed sizes — and re-flows live via
   36×36 px container (`button.py:331-332`; the icon is ≈61 % of the container
   width). When changing button size with
   `size=(w, h)`, also pass `icon_size=` to keep the ratio consistent.
+- **Icon stroke weight.** A host may state one process-wide SVG stroke weight
+  with `set_icon_stroke_width(...)` (SVG design units; `None` keeps each
+  file's own). Rendering applies an optical minimum of
+  `ICON_MIN_PHYSICAL_STROKE_PX = 1.3` physical px through
+  `stroke_width_for_size(rendered_px)`: the stroke is raised to
+  `max(stated, min(2.0, 1.3 * 24 / rendered_px))` only when the rasterized
+  glyph is small (100 % Windows/DPR 1 or zoomed-down glyphs), never past the
+  shipped 2.0 Feather weight, while high-DPI renders keep the stated weight.
+  `tests/test_svg_icon_optical_stroke.py` pins both regimes.
 
 ### Extension Points
 
@@ -259,6 +273,26 @@ defaults and is a copy-paste-ready harness for app palettes.
 - **Active/pressed** — accent fill or accent outline.
 - **Focus** — accent border (1 px) on inputs.
 - **Disabled** — reduced opacity (0.3–0.5), no hover response.
+
+### Tooltips
+
+Application tooltips are custom-painted bubbles (`PathTooltip`) with a
+transparent shadow margin (`SHADOW_RADIUS = 8`) and
+`WA_TransparentForMouseEvents`, so the bubble floats over controls without
+taking hover or clicks. The visible plate — not the shadow rect — sits at one
+consistent cursor gap, `DEFAULT_OFFSET_PX = (12, 20)` design px scaled by
+`UiScale`, configurable with `set_tooltip_offset(x, y)` / `tooltip_offset()`,
+`PathTooltip.set_offset(x, y)`, or the `SLI_TOOLTIP_OFFSET="x,y"` environment
+variable. Near the host edge the plate flips above/left (keeping the configured
+gap) instead of clamping to an arbitrary offset.
+
+A bubble appears after the show delay at the resting pointer and never follows
+the cursor: pointer movement beyond `MOVE_HIDE_THRESHOLD_PX = 3` design px
+(scaled) hides a shown bubble or cancels a pending show, Enter/Leave hide
+immediately, and the next stationary hover pays the full show delay again.
+There is no instant hand-over between neighbouring widgets; `session_active()`
+is true only while a bubble is visible and `defer_hide_tooltip()` is a
+deprecated alias for `hide_tooltip()`.
 
 ## Flyout & Overlay Pattern
 

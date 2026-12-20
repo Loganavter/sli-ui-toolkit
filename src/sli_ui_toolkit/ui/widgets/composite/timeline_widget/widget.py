@@ -13,6 +13,7 @@ from PySide6.QtWidgets import QScrollBar, QSizePolicy, QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers import SettleGate
+from sli_ui_toolkit.ui.managers.navigation_debug import _key_name as _nav_key_name, nav_debug
 from sli_ui_toolkit.ui.managers.ui_scale import UiScale, scaled_px
 from sli_ui_toolkit.ui.widgets.atomic.minimalist_scrollbar import MinimalistScrollBar
 
@@ -730,9 +731,72 @@ class TimelineWidget(QWidget):
         """Flush accumulated Ctrl+wheel ticks (core in ``interaction``)."""
         timeline_interaction.flush_wheel_zoom(self)
 
+    def consumes_global_key_event(self, event) -> bool:
+        """True when the timeline handles ``event`` itself.
+
+        Host apps route unmodified Space / WASD / QE to their canvas shortcut
+        handler before widget delivery; a focused timeline owns bare Space
+        (play/pause) and Delete/Backspace (trim) and must not let that route
+        steal them.
+        """
+        key = event.key()
+        try:
+            mods = event.modifiers()
+        except Exception:
+            mods = Qt.KeyboardModifier.NoModifier
+        if key in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
+            return True
+        return key == Qt.Key.Key_Space and mods == Qt.KeyboardModifier.NoModifier
+
+    def event(self, event):
+        # Claim the keys this widget's own keyPressEvent handles before Qt's
+        # shortcut map sees them. A host-level QShortcut for Space/Delete/
+        # Backspace (video editor play / trim) otherwise consumes the press in
+        # the ShortcutOverride phase and the timeline never receives it; its
+        # own signals (playPauseRequested / deletePressed) and the host relay
+        # stay the single path while the timeline has focus.
+        if event.type() == QEvent.Type.ShortcutOverride:
+            key = event.key()
+            mods = event.modifiers()
+            claimed = key in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace) or (
+                key == Qt.Key.Key_Space
+                and mods == Qt.KeyboardModifier.NoModifier
+            )
+            if claimed:
+                nav_debug(
+                    "[nav-timeline] ShortcutOverride key=%s mods=%s -> accept (claim from QShortcut)",
+                    _nav_key_name(key),
+                    mods,
+                )
+                event.accept()
+                return True
+            if key in (Qt.Key.Key_Space, Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
+                nav_debug(
+                    "[nav-timeline] ShortcutOverride key=%s mods=%s -> decline",
+                    _nav_key_name(key),
+                    mods,
+                )
+        return super().event(event)
+
     def keyPressEvent(self, event):
         key = event.key()
         mods = event.modifiers()
+
+        if key in (
+            Qt.Key.Key_Left,
+            Qt.Key.Key_Right,
+            Qt.Key.Key_Delete,
+            Qt.Key.Key_Backspace,
+            Qt.Key.Key_Space,
+        ):
+            nav_debug(
+                "[nav-timeline] KeyPress key=%s mods=%s frame=%s/%s has_selection=%s",
+                _nav_key_name(key),
+                mods,
+                self._current_index,
+                self._total_frames,
+                self._has_selection,
+            )
 
         if key in (Qt.Key.Key_Up, Qt.Key.Key_Down):
             # Up/Down are reserved for routing between controls (row/panel
@@ -744,12 +808,18 @@ class TimelineWidget(QWidget):
             return
 
         if key in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
+            nav_debug("[nav-timeline] -> deletePressed emitted (key=%s)", _nav_key_name(key))
             self.deletePressed.emit()
             event.accept()
             return
 
         if key in (Qt.Key.Key_Left, Qt.Key.Key_Right):
             if self._total_frames <= 0:
+                nav_debug(
+                    "[nav-timeline] %s ignored: total_frames=%s",
+                    _nav_key_name(key),
+                    self._total_frames,
+                )
                 event.ignore()
                 return
             step = (
@@ -758,8 +828,18 @@ class TimelineWidget(QWidget):
                 else timeline_interaction.KEY_STEP_FRAMES
             )
             direction = -1 if key == Qt.Key.Key_Left else 1
-            target = self._current_index + direction * step
+            before = self._current_index
+            target = before + direction * step
             self.set_current_frame(target)
+            nav_debug(
+                "[nav-timeline] -> frame %s -> %s (key=%s mods=%s step=%s total=%s)",
+                before,
+                self._current_index,
+                _nav_key_name(key),
+                mods,
+                step,
+                self._total_frames,
+            )
             self.headMoved.emit(self._current_index)
             event.accept()
             return
@@ -801,8 +881,10 @@ class TimelineWidget(QWidget):
             # wires it to toggle_playback); any modifier falls through to
             # the base class so host shortcuts keep working.
             if mods != Qt.KeyboardModifier.NoModifier:
+                nav_debug("[nav-timeline] Space mods=%s -> native fallthrough", mods)
                 super().keyPressEvent(event)
                 return
+            nav_debug("[nav-timeline] -> playPauseRequested emitted")
             self.playPauseRequested.emit()
             event.accept()
             return

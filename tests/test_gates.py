@@ -434,8 +434,12 @@ def test_a_baseline_written_with_backslashes_still_matches(tmp_path: Path) -> No
     source = tmp_path / "app.py"
     _write_bad_file(source, count=1)
     baseline = tmp_path / "baseline.json"
+    # On Windows str(Path) already uses backslashes, so the old `!= str(source)`
+    # assertion failed before the test could check anything. The contract is
+    # that the baseline uses the native backslash spelling; on POSIX the
+    # replace() below produces that spelling instead.
     windows_spelling = str(source).replace("/", "\\")
-    assert windows_spelling != str(source), "the fixture must actually change the spelling"
+    assert "\\" in windows_spelling, "the fixture must use the native backslash spelling"
     baseline.write_text(
         json.dumps({"version": 1, "counts": {"raw-chrome-px": {windows_spelling: 2}}}),
         encoding="utf-8",

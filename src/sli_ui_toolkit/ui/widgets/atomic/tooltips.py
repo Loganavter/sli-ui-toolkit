@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import html
+import os
+import re
 import time
 
 import shiboken6
@@ -29,6 +31,8 @@ class _TooltipBubble(QWidget):
         super().__init__(parent)
         self.setWindowFlags(Qt.WindowType.Widget)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        # The bubble floats over the host: it must never steal hover/click events from the control under it.
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(
             self.SHADOW_RADIUS,
@@ -122,6 +126,23 @@ def _point_in(watched, event):
     return raw.toPoint() if hasattr(raw, "toPoint") else raw
 
 
+def _event_global_pos(event):
+    """The cursor's global position from a mouse/hover event, or None for events without one."""
+    fn = getattr(event, "globalPosition", None)
+    if callable(fn):
+        try:
+            return fn().toPoint()
+        except Exception:
+            pass
+    fn = getattr(event, "globalPos", None)
+    if callable(fn):
+        try:
+            return fn()
+        except Exception:
+            pass
+    return None
+
+
 def _per_point_tooltip(watched, point):
     """A widget that states facts PER POINT answers for itself (`tooltip_at(point)`).
 
@@ -168,10 +189,15 @@ def _resolve_tooltip_text(watched, event) -> str:
 class _TooltipInterceptor(QObject):
     def eventFilter(self, watched, event):
         # App-level filters can see non-QObject watched (e.g. QRhi); never
-        # forward those to QObject.eventFilter — PySide rejects the call.
+        # forward those to QObject.eventFilter - PySide rejects the call.
         if not isinstance(watched, QObject):
             return False
         t = event.type()
+        if t in (QEvent.Type.MouseMove, QEvent.Type.HoverMove):
+            pos = _event_global_pos(event)
+            if pos is not None:
+                PathTooltip.get_instance().note_mouse_move(pos)
+            return False
         if t == QEvent.Type.ToolTip:
             if not _should_handle_tooltip_widget(watched):
                 return False
@@ -186,22 +212,13 @@ class _TooltipInterceptor(QObject):
                 return True
             return False
         if t == QEvent.Type.Enter:
-            # Cursor moved onto a NEW tooltip target while a session is live:
-            # show instantly instead of re-paying the whole hover delay (Qt
-            # re-delays the next widget's ToolTip event).
-            if _should_handle_tooltip_widget(watched):
-                text = watched.toolTip() if hasattr(watched, "toolTip") else ""
-                if text and PathTooltip.get_instance().session_active():
-                    PathTooltip.get_instance().show_tooltip(
-                        QCursor.pos(), text, delay_ms=0
-                    )
+            # Cursor came from outside this widget: never hand a live tooltip over instantly (it would follow the
+            # pointer); hide the previous bubble and let the next stationary hover raise a fresh one.
+            PathTooltip.get_instance().hide_tooltip()
             return False
         if t == QEvent.Type.Leave:
-            # Qt sends Leave(old) then Enter(new) synchronously while handling
-            # one mouse move, so only SCHEDULE the close: a neighbour's Enter
-            # in the same dispatch still finds the tooltip up and hands over
-            # instantly. With no Enter the close completes on the next tick.
-            PathTooltip.get_instance().defer_hide_tooltip()
+            # Moving off the control hides the tooltip immediately; there is no instant hand-over to a neighbour.
+            PathTooltip.get_instance().hide_tooltip()
             return False
         if t in (
             QEvent.Type.Hide,
@@ -217,6 +234,14 @@ class _ApplicationTooltipInterceptor(QObject):
         if not isinstance(watched, QObject):
             return False
         t = event.type()
+        if t in (QEvent.Type.MouseMove, QEvent.Type.HoverMove):
+            # Real pointer motion over any widget (QWindow events included): a tooltip never follows the cursor.
+            # Moving beyond the small tolerance hides the bubble / cancels a pending show; Qt's next ToolTip event
+            # after the cursor rests schedules a fresh hover delay.
+            pos = _event_global_pos(event)
+            if pos is not None:
+                PathTooltip.get_instance().note_mouse_move(pos)
+            return False
         if t == QEvent.Type.ToolTip:
             if not _should_handle_tooltip_widget(watched):
                 return False
@@ -231,25 +256,12 @@ class _ApplicationTooltipInterceptor(QObject):
                 return True
             return False
         if t == QEvent.Type.Enter:
-            if _should_handle_tooltip_widget(watched):
-                # The hand-over while a session is live: the fact under the cursor, not only the widget's own line.
-                per_point = None
-                try:
-                    per_point = _per_point_tooltip(watched, watched.mapFromGlobal(QCursor.pos()))
-                except Exception:
-                    per_point = None
-                text = per_point if per_point is not None else (
-                    watched.toolTip() if hasattr(watched, "toolTip") else "")
-                if text and PathTooltip.get_instance().session_active():
-                    PathTooltip.get_instance().show_tooltip(
-                        QCursor.pos(), text, delay_ms=0
-                    )
+            # Entering another widget is pointer movement too: hide the old bubble; the new target pays its own
+            # hover delay via its ToolTip event instead of inheriting an instant hand-over.
+            PathTooltip.get_instance().hide_tooltip()
             return False
         if t == QEvent.Type.Leave:
-            # Same as the per-widget filter: Qt delivers Leave(old) before
-            # Enter(new) in one dispatch, so defer the close to keep the
-            # hand-over instant.
-            PathTooltip.get_instance().defer_hide_tooltip()
+            PathTooltip.get_instance().hide_tooltip()
             return False
         if t in (
             QEvent.Type.Hide,
@@ -303,14 +315,15 @@ def application_tooltips_enabled() -> bool:
 class PathTooltip(QObject):
     _instance = None
     DEFAULT_SHOW_DELAY_MS = 500
-    #: A tooltip "session": once a tooltip is SHOWN, the next target's tooltip
-    #: appears INSTANTLY while the cursor travels between targets (the naive
-    #: per-widget wake-up made a 2px move to a neighbour pay the whole delay
-    #: again). The session is only a hand-over aid: a COMPLETED close ends it,
-    #: so the next hover after a close pays the full show delay again — the
-    #: uniform behaviour the product owner asked for. ``SESSION_IDLE_MS`` is
-    #: the upper bound on how long a shown-but-not-yet-closed tooltip keeps the
-    #: session armed; the close itself ends it immediately.
+    #: Industrial tooltip placement: the visible plate sits a consistent gap right/below the cursor (or flips
+    #: above/left at the host edge). Design px, scaled by UiScale. Configurable through `set_offset()` / the
+    #: `SLI_TOOLTIP_OFFSET="x,y"` environment variable so hosts and tests share one number.
+    DEFAULT_OFFSET_PX = (12, 20)
+    OFFSET_ENV = "SLI_TOOLTIP_OFFSET"
+    #: Pointer movement larger than this (design px) hides a shown/pending tooltip: a tooltip never follows the cursor.
+    MOVE_HIDE_THRESHOLD_PX = 3
+    #: Deprecated hand-over window kept for API compatibility. Instant hand-over is gone: moving the pointer hides
+    #: the bubble, and the next stationary hover pays the normal show delay again.
     SESSION_IDLE_MS = 1500
 
     @classmethod
@@ -327,36 +340,75 @@ class PathTooltip(QObject):
         self._host: QWidget | None = None
         self._enabled = True
         self._show_delay_ms = self.DEFAULT_SHOW_DELAY_MS
+        self._offset_x, self._offset_y = self._initial_offset()
         self._pending_pos: QPoint | None = None
         self._pending_text: str = ""
         self._pending_delay_ms = 0
+        self._shown_cursor_pos: QPoint | None = None
+        self._shown_text: str = ""
         self._show_timer = QTimer(self)
         self._show_timer.setSingleShot(True)
         self._show_timer.timeout.connect(self._show_pending_tooltip)
-        #: Monotonic ms until which a shown tooltip keeps the "session" alive.
+        #: Legacy field (kept so old callers can read it); session hand-over is no longer auto-instant.
         self._session_until_ms = 0.0
-        #: Deferred close for the hand-over: ``defer_hide_tooltip`` only
-        #: schedules ``hide_tooltip`` for the next event-loop tick so a
-        #: same-dispatch ``Enter`` on a neighbour can still show instantly.
+        #: Legacy timer kept for the deprecated `defer_hide_tooltip` method.
         self._hide_timer = QTimer(self)
         self._hide_timer.setSingleShot(True)
         self._hide_timer.timeout.connect(self._complete_deferred_hide)
         self.theme_manager = ThemeManager.get_instance()
         self.theme_manager.theme_changed.connect(self._apply_style)
 
+    @classmethod
+    def _initial_offset(cls) -> tuple[int, int]:
+        raw = os.environ.get(cls.OFFSET_ENV, "").strip()
+        if raw:
+            parts = [part for part in re.split(r"[,\s]+", raw) if part]
+            if len(parts) == 2:
+                try:
+                    x, y = int(parts[0]), int(parts[1])
+                    if x >= 0 and y >= 0:
+                        return x, y
+                except ValueError:
+                    pass
+        return cls.DEFAULT_OFFSET_PX
+
+    def set_offset(self, x: int, y: int) -> None:
+        """Set the consistent cursor gap in DESIGN px (scaled by UiScale at placement time)."""
+        self._offset_x = max(0, int(x))
+        self._offset_y = max(0, int(y))
+
+    def offset_px(self) -> tuple[int, int]:
+        """The configured cursor gap in DESIGN px."""
+        return int(self._offset_x), int(self._offset_y)
+
     @staticmethod
     def _now_ms() -> float:
         return time.monotonic() * 1000.0
 
-    def session_active(self) -> bool:
-        """True while a shown tooltip may still hand over to a neighbour.
+    def _is_tooltip_visible(self) -> bool:
+        return self._is_alive(self._label) and bool(self._label.isVisible())
 
-        A caller may use this to show the next tooltip INSTANTLY (``delay_ms=0``)
-        instead of re-paying the whole wake-up delay. The session starts when a
-        tooltip is shown and ends when that tooltip's close completes — a
-        closed tooltip does not keep the session alive.
-        """
-        return self._now_ms() < self._session_until_ms
+    def session_active(self) -> bool:
+        """True while a tooltip bubble is currently visible (no instant hand-over: moving hides it)."""
+        return self._is_tooltip_visible()
+
+    def _cursor_moved(self, from_pos: QPoint, to_pos: QPoint) -> bool:
+        threshold = max(1, int(scaled_px(self.MOVE_HIDE_THRESHOLD_PX)))
+        dx = int(to_pos.x()) - int(from_pos.x())
+        dy = int(to_pos.y()) - int(from_pos.y())
+        return abs(dx) > threshold or abs(dy) > threshold
+
+    def note_mouse_move(self, global_pos) -> None:
+        """Industrial tooltip rule: the bubble stays where it appeared while the cursor rests and disappears when
+        the pointer moves. Movement beyond the small tolerance hides a shown tooltip and cancels a pending show;
+        Qt's next ToolTip event after the cursor rests schedules a fresh hover delay at the new position."""
+        pos = QPoint(global_pos)
+        if self._is_tooltip_visible() and self._shown_cursor_pos is not None:
+            if self._cursor_moved(self._shown_cursor_pos, pos):
+                self.hide_tooltip()
+        elif self._show_timer.isActive() and self._pending_pos is not None:
+            if self._cursor_moved(self._pending_pos, pos):
+                self.hide_tooltip()
 
     def _is_alive(self, widget: QWidget | None) -> bool:
         if widget is None:
@@ -439,7 +491,8 @@ class PathTooltip(QObject):
 
         # The bubble's rect carries a SHADOW_RADIUS margin on every side, so placing the RECT at the offset put the
         # VISIBLE plate a shadow-width further out: the cursor gap read as 28 px instead of the stated 20 (the margin is
-        # transparent, only the plate is seen). Place the plate, not the rect.
+        # transparent, only the plate is seen). Place the plate, not the rect: the visible plate sits at a consistent
+        # configured gap right/below the cursor and flips above/left when it would leave the host.
         inset = int(getattr(label, "SHADOW_RADIUS", 0) or 0)
         bounds = host.rect().adjusted(8, 8, -8, -8)
         # The text column may not take more than the host gives it: the design cap alone would
@@ -447,16 +500,29 @@ class PathTooltip(QObject):
         # bubble (its right edge then leaves the window).
         available = bounds.width() - 2 * inset if bounds.width() > 0 else None
         label.set_text(text, available)
-
-        local_pos = host.mapFromGlobal(pos) + QPoint(0, 20) - QPoint(inset, inset)
+        cursor_local = host.mapFromGlobal(pos)
+        gap_x = int(scaled_px(self._offset_x))
+        gap_y = int(scaled_px(self._offset_y))
 
         def _placed_rect() -> QRect:
-            placed = QRect(local_pos, label.size())
+            plate_w = max(1, int(label.width()) - 2 * inset)
+            plate_h = max(1, int(label.height()) - 2 * inset)
+            x = cursor_local.x() + gap_x
+            y = cursor_local.y() + gap_y
             if bounds.width() > 0 and bounds.height() > 0:
-                x = max(bounds.left(), min(placed.x(), bounds.right() - placed.width() + 1))
-                y = max(bounds.top(), min(placed.y(), bounds.bottom() - placed.height() + 1))
-                placed.moveTo(x, y)
-            return placed
+                right = bounds.left() + bounds.width() - 1
+                bottom = bounds.top() + bounds.height() - 1
+                if x + plate_w - 1 > right:
+                    flipped_x = cursor_local.x() - gap_x - plate_w
+                    x = flipped_x if flipped_x >= bounds.left() else max(bounds.left(), min(x, right - plate_w + 1))
+                else:
+                    x = max(bounds.left(), x)
+                if y + plate_h - 1 > bottom:
+                    flipped_y = cursor_local.y() - gap_y - plate_h
+                    y = flipped_y if flipped_y >= bounds.top() else max(bounds.top(), min(y, bottom - plate_h + 1))
+                else:
+                    y = max(bounds.top(), y)
+            return QRect(x - inset, y - inset, int(label.width()), int(label.height()))
 
         # Provisional show at the pinned width: the document engine only lays out at its true
         # width once visible there, and `sync_height` then reads its real height. Both geometry
@@ -466,10 +532,9 @@ class PathTooltip(QObject):
         label.sync_height()
         label.setGeometry(_placed_rect())
         label.raise_()
-        # A show supersedes any close still pending from a Leave: cancel it so
-        # the hand-over bubble is not hidden under us.
         self._hide_timer.stop()
-        # Arm/extend the session: the cursor is now "in" tooltip territory.
+        self._shown_cursor_pos = QPoint(pos)
+        self._shown_text = str(text)
         self._session_until_ms = self._now_ms() + self.SESSION_IDLE_MS
 
     def _show_pending_tooltip(self) -> None:
@@ -488,16 +553,25 @@ class PathTooltip(QObject):
         if not text:
             return
 
+        pos = QPoint(pos)
+        body = str(text)
         delay = self._show_delay_ms if delay_ms is None else max(0, int(delay_ms))
-        # A live session (hand-over from a tooltip that is still up) shows the
-        # next tooltip INSTANTLY — no re-creation gap. A completed close has
-        # ended the session, so a fresh hover pays ``_show_delay_ms`` again.
-        if delay_ms is None and self.session_active():
-            delay = 0
-        # A new show supersedes a close still pending from a Leave.
+        # A visible tooltip is NEVER relocated to follow the pointer: a repeated request at the same resting spot
+        # for the same text keeps the bubble as it is; a request from a moved spot (or new text) hides the old
+        # bubble first and schedules the new one after the hover delay. A pending show restarts only when the spot
+        # or the text really changed, so repeated ToolTip events at one spot do not keep pushing the timer back.
+        if self._is_tooltip_visible():
+            same_spot = self._shown_cursor_pos is not None and not self._cursor_moved(self._shown_cursor_pos, pos)
+            if same_spot and body == self._shown_text:
+                return
+            self.hide_tooltip()
+        elif self._show_timer.isActive() and self._pending_pos is not None:
+            if self._pending_pos == pos and self._pending_text == body:
+                return
+            self.hide_tooltip()
         self._hide_timer.stop()
-        self._pending_pos = QPoint(pos)
-        self._pending_text = str(text)
+        self._pending_pos = pos
+        self._pending_text = body
         self._pending_delay_ms = delay
 
         if delay <= 0:
@@ -522,23 +596,13 @@ class PathTooltip(QObject):
             self._label.hide()
         else:
             self._label = None
-        # A completed close ENDS the session: the next tooltip pays the full
-        # show delay again (the product owner's rule). The hand-over is not
-        # lost — `defer_hide_tooltip` keeps the session alive until the
-        # same-dispatch Enter on the neighbour target has been handled.
+        self._shown_cursor_pos = None
+        self._shown_text = ""
         self._session_until_ms = 0.0
 
     def defer_hide_tooltip(self) -> None:
-        """Schedule ``hide_tooltip()`` for the end of the current tick.
-
-        Qt's ``QApplicationPrivate::dispatchEnterLeave`` sends ``Leave(old)``
-        and then ``Enter(new)`` synchronously while handling a single mouse
-        move. Deferring the close by one tick keeps the session (and the
-        bubble) alive across that dispatch, so the neighbour's ``Enter`` still
-        hands over instantly; when no ``Enter`` follows, the close completes on
-        the next tick and the session ends.
-        """
-        self._hide_timer.start(0)
+        """Deprecated alias for `hide_tooltip()`: there is no instant hand-over to preserve across Leave/Enter."""
+        self.hide_tooltip()
 
     def _complete_deferred_hide(self) -> None:
         self.hide_tooltip()
@@ -560,10 +624,12 @@ class PathTooltip(QObject):
     def eventFilter(self, watched, event):
         if watched is self._host:
             t = event.type()
-            if t == QEvent.Type.Leave:
-                # The cursor left the host window; defer like a widget Leave so
-                # a same-dispatch Enter on the destination still hands over.
-                self.defer_hide_tooltip()
+            if t in (QEvent.Type.MouseMove, QEvent.Type.HoverMove):
+                pos = _event_global_pos(event)
+                if pos is not None:
+                    self.note_mouse_move(pos)
+            elif t == QEvent.Type.Leave:
+                self.hide_tooltip()
             elif t in (
                 QEvent.Type.Resize,
                 QEvent.Type.Move,
@@ -573,3 +639,13 @@ class PathTooltip(QObject):
             ):
                 self.hide_tooltip()
         return super().eventFilter(watched, event)
+
+
+def set_tooltip_offset(x: int, y: int) -> None:
+    """Configure the consistent cursor gap (design px) for every application tooltip."""
+    PathTooltip.get_instance().set_offset(x, y)
+
+
+def tooltip_offset() -> tuple[int, int]:
+    """The configured cursor gap in design px (see `PathTooltip.DEFAULT_OFFSET_PX`)."""
+    return PathTooltip.get_instance().offset_px()

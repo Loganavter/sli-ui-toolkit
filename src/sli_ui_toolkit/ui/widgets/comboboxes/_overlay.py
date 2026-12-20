@@ -51,19 +51,24 @@ def apply_elided_tooltip(widget: QWidget, text: str, available_width: int) -> No
 
     Explicit wins: a tooltip this helper did not write (the host's own, e.g.
     ``combo.setToolTip(...)``) is left untouched in both directions. Never
-    raises — a zero/negative width simply clears the automatic tooltip.
+    raises — a zero/negative width means the field is narrower than its own
+    chrome (or not laid out yet), so any non-empty text is certainly elided and
+    the full value is the tooltip.
     """
     written = getattr(widget, _AUTO_TOOLTIP_ATTR, "")
     current = widget.toolTip()
     if current and current != written:
         return
     desired = ""
-    if text and available_width > 0:
-        _shown, elided = elide_to_width(
-            text, paint_font(widget), available_width, Qt.TextElideMode.ElideRight
-        )
-        if elided:
+    if text:
+        if available_width <= 0:
             desired = text
+        else:
+            _shown, elided = elide_to_width(
+                text, paint_font(widget), available_width, Qt.TextElideMode.ElideRight
+            )
+            if elided:
+                desired = text
     if current != desired:
         widget.setToolTip(desired)
     setattr(widget, _AUTO_TOOLTIP_ATTR, desired)

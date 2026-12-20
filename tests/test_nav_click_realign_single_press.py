@@ -124,6 +124,71 @@ def test_one_press_after_click_navigates(qapp):
         host.deleteLater()
 
 
+def test_click_then_idle_arrow_on_a_timeline_seeks_without_litting_the_ring(qapp):
+    """An arrow seek on the RVE preview timeline must not light the focus ring (measured 2026-12-19).
+
+    A scrubber that owns its idle arrows (``accepts_idle_arrows() -> True``) keeps pointer focus after a click;
+    the first Left/Right is its own seek command, not a navigation reveal, so the click-realign must hand the key
+    to it without forcing ``_keyboard_focus`` on.
+    """
+    from PySide6.QtTest import QTest
+    from sli_ui_toolkit.ui.managers.navigation_sections import ToolbarRowsSection
+    from sli_ui_toolkit.widgets import Slider
+
+    class _Timeline(Slider):
+        def __init__(self):
+            super().__init__(Qt.Orientation.Horizontal)
+            self.hits: list[int] = []
+
+        def accepts_idle_arrows(self) -> bool:
+            return True
+
+        def keyPressEvent(self, event):
+            if event.key() in (Qt.Key.Key_Left, Qt.Key.Key_Right) and not self.is_editing():
+                self.hits.append(event.key())
+                event.accept()
+                return
+            super().keyPressEvent(event)
+
+    host = QWidget()
+    host.resize(520, 180)
+    row = QWidget(host)
+    row.setGeometry(0, 0, 520, 160)
+    button = Button(text="b", size=(80, 30))
+    button.setParent(row)
+    button.setGeometry(40, 10, 80, 30)
+    timeline = _Timeline()
+    timeline.setParent(row)
+    timeline.setGeometry(40, 80, 400, 24)
+    host.show()
+    QApplication.setActiveWindow(host)
+    qapp.processEvents()
+
+    nav_manager = NavigationManager.get_instance()
+    nav_manager.register(host, ToolbarRowsSection(lambda: [row], tag="idle-arrow-realgin"))
+    try:
+        QTest.mouseClick(
+            timeline,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            timeline.rect().center(),
+        )
+        qapp.processEvents()
+        assert QApplication.focusWidget() is timeline
+        assert getattr(timeline, "_keyboard_focus", False) is False
+
+        QTest.keyClick(timeline, Qt.Key.Key_Right)
+        qapp.processEvents()
+        assert timeline.hits == [Qt.Key.Key_Right], "the click-realign stole the timeline's own Right seek"
+        assert QApplication.focusWidget() is timeline
+        assert getattr(timeline, "_keyboard_focus", False) is False, (
+            "the first arrow seek after a click lit the keyboard focus ring on the scrubber"
+        )
+    finally:
+        nav_manager.unregister(host)
+        host.deleteLater()
+
+
 def test_one_press_after_click_into_non_item_area(qapp):
     """Click in dead space, one press -> focus lands on a real item.
 

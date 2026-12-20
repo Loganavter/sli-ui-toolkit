@@ -72,7 +72,7 @@ from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QWidget
 
 from sli_ui_toolkit.ui.managers.nav_rows import accepts_keyboard_focus, group_visual_rows, is_scroll_pane
-from sli_ui_toolkit.ui.managers.navigation_debug import nav_debug, nav_debug_enabled
+from sli_ui_toolkit.ui.managers.navigation_debug import _key_name, nav_debug, nav_debug_enabled
 from sli_ui_toolkit.ui.managers.navigation_manager import NavigationSection, widget_label
 
 if TYPE_CHECKING:
@@ -137,7 +137,20 @@ def arrow_gate_open(widget) -> bool:
     the section keeps the arrow for ring navigation (Up/Down rows, Left/Right
     inside a row). A control without the attribute keeps today's behaviour
     (gate open), so nothing else breaks.
+
+    A widget may also opt in while idle with ``accepts_idle_arrows() -> True``
+    (a focused timeline: Left/Right seek the playhead instead of stepping a
+    slider value, while Up/Down are still ignored in its ``keyPressEvent`` and
+    so remain navigation keys). The hook is consulted first; a widget that
+    does not implement it keeps the value-edit gate unchanged.
     """
+    accepts_idle = getattr(widget, "accepts_idle_arrows", None)
+    if callable(accepts_idle):
+        try:
+            if accepts_idle():
+                return True
+        except Exception:
+            pass
     if getattr(widget, "is_editing", None) is None:
         return True
     return value_control_is_editing(widget)
@@ -577,7 +590,7 @@ class ToolbarRowsSection:
         if nav_debug_enabled():
             nav_debug(
                 "[nav-%s] nested key=%s widget=%s slot_idx=%d/%d section=%s",
-                self._tag, key, widget_label(widget), slot, len(walk), type(sub).__name__,
+                self._tag, _key_name(key), widget_label(widget), slot, len(walk), type(sub).__name__,
             )
         if sub.navigate(key, widget):
             return True
@@ -632,9 +645,15 @@ class ToolbarRowsSection:
     @staticmethod
     def _widget_handles(key: int, widget: QWidget) -> bool:
         # Value-edit gate: a control that implements ``is_editing()`` only gets
-        # arrows while editing (see ``arrow_gate_open`` / NAVIGATION.md §1.1) —
+        # arrows while editing (see ``arrow_gate_open`` / NAVIGATION.md §1.1) -
         # otherwise a focused Slider would eat the navigation keys.
         if not arrow_gate_open(widget):
+            if nav_debug_enabled():
+                nav_debug(
+                    "[nav-rows] trial-dispatch skipped key=%s widget=%s (arrow gate closed)",
+                    _key_name(key),
+                    widget_label(widget),
+                )
             return False
         # A READ-ONLY DOCUMENT is not a vertical arrow sink (app, 2026-12-04): the log console is a read-only
         # QTextEdit, its keyPressEvent accepts Down to move the caret, and the pane could not be left by arrows at all
@@ -643,10 +662,38 @@ class ToolbarRowsSection:
         if key in (Qt.Key.Key_Up, Qt.Key.Key_Down):
             is_read_only = getattr(widget, "isReadOnly", None)
             if callable(is_read_only) and is_read_only():
+                if nav_debug_enabled():
+                    nav_debug(
+                        "[nav-rows] trial-dispatch skipped key=%s widget=%s (read-only document)",
+                        _key_name(key),
+                        widget_label(widget),
+                    )
                 return False
-        event = QKeyEvent(QEvent.Type.KeyPress, key, Qt.KeyboardModifier.NoModifier)
+        modifiers = Qt.KeyboardModifier.NoModifier
+        try:
+            from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
+
+            modifiers = NavigationManager.get_instance().current_key_modifiers()
+        except Exception:
+            pass
+        if nav_debug_enabled():
+            nav_debug(
+                "[nav-rows] trial-dispatch key=%s mods=%s widget=%s",
+                _key_name(key),
+                modifiers,
+                widget_label(widget),
+            )
+        event = QKeyEvent(QEvent.Type.KeyPress, key, modifiers)
         widget.keyPressEvent(event)
-        return event.isAccepted()
+        accepted = event.isAccepted()
+        if nav_debug_enabled():
+            nav_debug(
+                "[nav-rows] trial-dispatch result key=%s widget=%s accepted=%s",
+                _key_name(key),
+                widget_label(widget),
+                accepted,
+            )
+        return accepted
 
     @staticmethod
     def _caret_at_boundary(key: int, widget: QWidget) -> bool:
@@ -753,7 +800,7 @@ class ToolbarRowsSection:
             col = items.index(widget) if widget in items else -1
             nav_debug(
                 "[nav-%s] navigate key=%s widget=%s row_idx=%d/%d col_idx=%d/%d",
-                self._tag, key, widget_label(widget), idx, len(walk), col, len(items),
+                self._tag, _key_name(key), widget_label(widget), idx, len(walk), col, len(items),
             )
         if key in (Qt.Key.Key_Down, Qt.Key.Key_Up):
             # Give the focused widget itself first refusal — a spinner-like
@@ -1253,7 +1300,7 @@ class AutoNavigationSection:
             col = items.index(widget) if widget in items else -1
             nav_debug(
                 "[nav-%s] navigate key=%s widget=%s row_idx=%d/%d col_idx=%d/%d",
-                self._tag, key, widget_label(widget), row_index, len(rows), col, len(items),
+                self._tag, _key_name(key), widget_label(widget), row_index, len(rows), col, len(items),
             )
         if key in (Qt.Key.Key_Down, Qt.Key.Key_Up):
             # Give the focused widget itself first refusal — a spinner-like
