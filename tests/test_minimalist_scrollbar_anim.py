@@ -11,7 +11,7 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QPoint, QPointF, Qt
+from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import QWidget
 
@@ -134,3 +134,36 @@ def test_a_faded_bar_comes_back_on_hover(qtbot):
     assert bar.isVisible()
     bar.setHoverActive(True)          # what enterEvent does on the strip
     assert bar._anim_alpha == 1.0, "hovering the gutter must bring the faded bar back"
+
+def _send_mouse_move(area: OverlayScrollArea, area_point: QPoint) -> None:
+    pos = area.viewport().mapFrom(area, area_point)
+    event = QMouseEvent(
+        QEvent.Type.MouseMove,
+        QPointF(pos),
+        pos,
+        Qt.MouseButton.NoButton,
+        Qt.MouseButton.NoButton,
+        Qt.KeyboardModifier.NoModifier,
+    )
+    area.eventFilter(area.viewport(), event)
+
+
+def test_content_hover_does_not_wake_the_bar_but_its_own_strip_does(qtbot):
+    """A hidden auto-hide bar must not flash when the pointer enters the content; only its edge strip wakes it."""
+    area = OverlayScrollArea()
+    qtbot.addWidget(area)
+    content = QWidget()
+    content.setMinimumHeight(600)
+    area.setWidget(content)
+    area.resize(300, 200)
+    area.show()
+    qtbot.waitExposed(area)
+    bar = area.custom_v_scrollbar
+    assert bar._available
+    assert not bar.isVisible(), "auto-hide bars start hidden"
+    _send_mouse_move(area, QPoint(150, 100))
+    assert not bar.isVisible(), "moving into the content / over it must not show the hidden bar"
+    assert bar._anim_alpha == 0.0 or not bar.isVisible()
+    _send_mouse_move(area, bar.geometry().center())
+    assert bar.isVisible(), "hovering the bar's own strip brings it back"
+    assert bar._anim_alpha == 1.0
