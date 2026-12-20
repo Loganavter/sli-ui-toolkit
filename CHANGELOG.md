@@ -2,6 +2,27 @@
 
 ## 2026.12.20
 
+- **Changed:** one active text selection and consistent context menus across toolkit text surfaces (2026-12-20).
+  Selecting in a plain/rich/code `Text`, `TextScrollArea`, `RichTextView` or `ConsoleView` now clears the previous
+  surface's highlight through a shared selection coordinator; every non-empty selectable surface opens the shared
+  toolkit context menu (`Text.set_context_menu_builder` supports host entries, `RichTextView` keeps its Copy / Select
+  all / Copy all menu). `ContextMenuMixin` and the label/text menu helper now follow
+  `configure_toolkit(context_menu_surface=...)` (in-window by default, parented to the window/overlay so a scroll-area
+  child cannot clip it); hover cursors are reset on leave/hide. Popup mode is documented as experimental — it is not
+  verified across window managers and can corrupt compositing, especially with QGraphics widgets/effects. Docs:
+  `docs/user/CONTEXT_MENU_API.md`, `docs/user/FLYOUT_SYSTEM.md`, `docs/user/CONFIGURATION.md`,
+  `docs/user/API_CATALOG.md`; tests: `tests/test_text_selection_context_menu.py`, `tests/test_console_view.py`.
+
+- **Added:** rounded-corner, anti-aliasing and crisp-hairline contract (PR #219, 2026-12-20).
+  Canonical helpers in `ui/widgets/helpers/paint_contract.py` (scaled radii, AA rounded clip, crisp device-pixel
+  hairlines, mask helper), fixes across widgets/windows, `docs/dev/ROUNDED_AA_CONTRACT.md`, and
+  `tests/test_rounded_aa_contract.py`.
+
+- **Changed:** the gallery demo was revived and expanded on the current public API (PR #218, 2026-12-20).
+  `python -m demo` now builds all 14 pages with EN/RU translations, a real bounded Python process in
+  `ProcessConsoleWidget`, responsive cards/typography, a host overlay layer for in-window menus, working ListPanel
+  rows and TimelineWidget/StripBand removed from the demo; pinned by `tests/test_demo_gallery.py`.
+
 - **Changed:** overlay scrollbars now show and hold while the pointer is anywhere over the scrollable area (PR #212, 2026-12-20).
   `OverlayScrollArea` and `MinimalistScrollBar` register with the application-wide `HoverCoordinator`, whose
   `setHoverActive` callback maps the global cursor against the widget tree instead of relying on which child owns the

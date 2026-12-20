@@ -58,6 +58,10 @@ from sli_ui_toolkit.ui.widgets.helpers.context_menu import (
     ContextMenuMixin,
     TriggeredCallback,
 )
+from sli_ui_toolkit.ui.widgets.helpers.selection_coordinator import (
+    claim_selection,
+    release_selection,
+)
 
 if TYPE_CHECKING:
     from sli_ui_toolkit.ui.widgets.composite.context_menu.models import (
@@ -616,6 +620,18 @@ class ConsoleView(ContextMenuMixin, QWidget):
         last = len(self._lines) - 1
         self._sel_anchor = (0, 0)
         self._sel_cursor = (last, len(self._lines[last].text))
+        self._sync_selection_claim()
+        self.update()
+
+    def _sync_selection_claim(self) -> None:
+        if self.has_selection():
+            claim_selection(self)
+        else:
+            release_selection(self)
+
+    def clear_selection(self) -> None:
+        """Clear the console selection (public counterpart of ``_clear_selection``)."""
+        self._clear_selection()
         self.update()
 
     def selected_text(self) -> str:
@@ -781,6 +797,7 @@ class ConsoleView(ContextMenuMixin, QWidget):
         self._drag_anchor_bounds = (lo, hi)
         self._selection.anchor, self._selection.focus = lo, hi
         self._sel_anchor, self._sel_cursor = lo, hi
+        self._sync_selection_claim()
         self.update()
 
     def _extend_drag(self, point: tuple[int, int]) -> None:
@@ -808,6 +825,7 @@ class ConsoleView(ContextMenuMixin, QWidget):
         hi = max(origin[1], target[1])
         self._selection.anchor, self._selection.focus = lo, hi
         self._sel_anchor, self._sel_cursor = lo, hi
+        self._sync_selection_claim()
 
     def _line_text(self, index: int) -> str:
         if 0 <= index < len(self._lines):
@@ -826,6 +844,7 @@ class ConsoleView(ContextMenuMixin, QWidget):
             point = self._point_at(position.x(), position.y())
             if point is not None:
                 self._extend_drag(point)
+                self._sync_selection_claim()
                 self.update()
             super().mouseMoveEvent(event)
             return
@@ -843,6 +862,10 @@ class ConsoleView(ContextMenuMixin, QWidget):
                  else Qt.CursorShape.ArrowCursor)
         if self.cursor().shape() != shape:
             self.setCursor(shape)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        self.unsetCursor()
+        super().leaveEvent(event)
 
     def _over_body(self, y: float) -> bool:
         self._ensure_layout()
@@ -1394,6 +1417,7 @@ class ConsoleView(ContextMenuMixin, QWidget):
     def _clear_selection(self) -> None:
         self._sel_anchor = None
         self._sel_cursor = None
+        release_selection(self)
 
     # -- helpers ------------------------------------------------------------
 

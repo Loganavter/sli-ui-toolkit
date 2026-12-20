@@ -24,6 +24,8 @@ from typing import TYPE_CHECKING, Callable, Literal, cast
 from PySide6.QtGui import QContextMenuEvent
 from PySide6.QtWidgets import QWidget
 
+from sli_ui_toolkit.config import get_context_menu_surface
+
 if TYPE_CHECKING:
     from sli_ui_toolkit.ui.widgets.composite.context_menu.models import (
         ContextMenuEntry,
@@ -58,8 +60,14 @@ class ContextMenuMixin:
         raise NotImplementedError
 
     def context_menu_surface(self) -> Literal["popup", "in_window"]:
-        """Menu surface: ``popup`` (default) is the cursor-positioned right-click menu."""
-        return "popup"
+        """Menu surface; follows ``configure_toolkit(context_menu_surface=...)``.
+
+        The process default is ``"in_window"``: the menu is parented to the
+        host window/overlay so it is not clipped by a scroll-area child and
+        does not open a translucent ``Qt.Popup`` top-level. Override this
+        method (or configure the global default) to opt into ``"popup"``.
+        """
+        return get_context_menu_surface()
 
     def contextMenuEvent(self, event: QContextMenuEvent) -> None:  # noqa: N802
         try:
@@ -81,11 +89,17 @@ class ContextMenuMixin:
             )
 
             self._hide_owned_context_menu()
+            surface = self.context_menu_surface()
+            widget = cast(QWidget, self)
+            # An in-window menu must not be parented to a child inside a
+            # scroll area (the parent clips children); the window is the
+            # safe anchor when no overlay layer resolves.
+            parent = widget if surface == "popup" else (widget.window() or widget)
             menu = ContextMenu(
-                cast(QWidget, self),
+                parent,
                 entries=entries,
                 on_triggered=on_triggered,
-                surface=self.context_menu_surface(),
+                surface=surface,
             )
             self.__dict__["_owned_context_menu"] = menu
             menu.popup_at(event.globalPos())
@@ -96,12 +110,14 @@ class ContextMenuMixin:
         event.accept()
 
     def _hide_owned_context_menu(self) -> None:
-        """Dismiss the menu this mixin opened last (popup menus delete on hide)."""
+        """Dismiss the menu this mixin opened last."""
         menu = self.__dict__.pop("_owned_context_menu", None)
         if menu is None:
             return
         try:
             menu.hide()
+            if not getattr(menu, "is_popup_surface", lambda: False)():
+                menu.deleteLater()
         except RuntimeError:
             # Already destroyed with its parent; nothing to dismiss.
             pass

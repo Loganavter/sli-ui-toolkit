@@ -42,6 +42,10 @@ from sli_ui_toolkit.ui.widgets.helpers.marquee_text import (
     ensure_marquee_driver,
     text_overflows,
 )
+from sli_ui_toolkit.ui.widgets.helpers.selection_coordinator import (
+    claim_selection,
+    release_selection,
+)
 from sli_ui_toolkit.ui.widgets.text.elide import elide_to_width
 from sli_ui_toolkit.ui.widgets.text.engine.canvas import TextCanvasCore
 from sli_ui_toolkit.ui.widgets.text.engine.selection import TextSelection
@@ -228,12 +232,14 @@ class Text(QWidget):
         #: carries no source, so it clears this instead of lying)
         self._source_markdown: str = text if mode == "rich" else ""
         self._panel_fill = False
+        self._context_menu_builder = None
         #: rich wheel policy: at the host scroll edge, forward the wheel
         #: to the next scroller (True) or keep it (False) — see
         #: ``set_wheel_edge_forwarding``
         self._wheel_edge_forwarding = True
 
         self.theme_manager.theme_changed.connect(self._on_theme_changed)
+        self.selectionChanged.connect(self._on_selection_changed)
         # One subscription: both font and scale must re-resolve the text
         # style (``_apply_style`` reads ``ui_font()`` per call).
         connect_ui_metrics(
@@ -911,9 +917,17 @@ class Text(QWidget):
 
     def contextMenuEvent(self, event: QContextMenuEvent) -> None:  # noqa: N802
         self.textContextMenuRequested.emit(event.globalPos())
-        if self._selectable and self._display_text:
-            # Menu helper is annotated QLabel but only uses the selection API Text mirrors.
-            open_label_context_menu(self, event.globalPos())  # type: ignore[arg-type]
+        # Engine modes (rich/code) carry their own selection even though the
+        # plain-text `selectable` flag is false for them, so every non-empty
+        # text surface with selectable/editable content gets the same menu.
+        if (self._selectable or self._engine is not None) and self.text():
+            if self._context_menu_builder is not None:
+                open_label_context_menu(
+                    self, event.globalPos(), builder=self._context_menu_builder
+                )
+            else:
+                # Menu helper is annotated QLabel but only uses the selection API Text mirrors.
+                open_label_context_menu(self, event.globalPos())  # type: ignore[arg-type]
             event.accept()
             return
         super().contextMenuEvent(event)
@@ -956,10 +970,31 @@ class Text(QWidget):
             return False
         return bar.value() <= bar.minimum() if delta > 0 else bar.value() >= bar.maximum()
 
+    def set_context_menu_builder(self, builder) -> None:
+        """Install a host entry builder for this surface's right-click menu.
+
+        ``builder`` is called with this widget and returns
+        ``(entries, on_triggered)``; ``None`` restores the default label menu.
+        """
+        self._context_menu_builder = builder
+
+    def _on_selection_changed(self) -> None:
+        if self.hasSelectedText():
+            claim_selection(self)
+        else:
+            release_selection(self)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802 - Qt API
+        self._hover_ibeam = None
+        self.unsetCursor()
+        super().leaveEvent(event)
+
     def hideEvent(self, event) -> None:  # noqa: N802
         driver = getattr(self, "_marquee_driver", None)
         if driver is not None:
             driver.set_active(False)
+        self._hover_ibeam = None
+        self.unsetCursor()
         super().hideEvent(event)
 
     def changeEvent(self, event: QEvent) -> None:

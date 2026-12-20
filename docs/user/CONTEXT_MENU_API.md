@@ -71,6 +71,24 @@ emitted at open time, once per process, by `warn_popup_mode_with_qrhi_widgets`
 cases: BlinkTable `inv-2026-10-06-ql-rhi-menu-first`, REAL-Video-Enhancer
 commit `f471d71f` (its only `Qt.Popup` removed).
 
+**Popup mode is experimental — not verified across window managers.** A
+`popup` menu is a translucent `Qt.Popup` top-level with its own native surface
+and a `RoundedClipEffect` (`QGraphicsEffect`) child. On some compositors and
+window managers it can corrupt the whole window's rendering, not just the
+menu: observed on GNOME/XWayland when a rich-text context menu was opened from
+a `SurfacePanel`/`RichTextView` inside a scroll area — a full-height black band
+and a duplicate of the window content appeared, and the I-beam cursor stayed
+over the window titlebar close button until the pointer moved again. The same
+class of compositing corruption has been recorded with `QRhiWidget` and
+Windows DWM alpha, and is a particular risk around `QGraphicsView`/
+`QGraphicsEffect` widgets. Prefer `in_window` (the default) with an
+`overlay_resolver`; keep `popup` only when a host deliberately needs a native
+cursor-positioned top-level and has verified it on every target platform/WM.
+`ContextMenuMixin` and the text context-menu helper follow
+`configure_toolkit(context_menu_surface=...)` (default `in_window`) and
+parent the in-window menu to the window/overlay so a scroll-area child cannot
+clip it.
+
 ## MenuStrip — title-bar menu triggers
 
 `MenuStrip` is the row of File/Help-style triggers a title bar hosts. Triggers

@@ -223,7 +223,10 @@ def test_right_click_opens_themed_menu_with_three_items(qtbot):
     menu = _open_context_menu(qtbot, view)
     try:
         assert menu.isVisible()
-        assert menu.is_popup_surface()
+        # Right-click menus follow the process-wide surface setting; the
+        # default is in-window (safe with overlay hosts and translucent
+        # widgets), popup is opt-in.
+        assert not menu.is_popup_surface()
         assert [row._spec.text for row in menu._rows] == [
             "Copy",
             "Select all",

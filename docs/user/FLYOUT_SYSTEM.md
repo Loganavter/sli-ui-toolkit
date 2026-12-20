@@ -308,8 +308,18 @@ popup surface via ``ContextMenu(..., surface="popup")`` (or
 
 | Surface | Rendering | Typical use |
 | --- | --- | --- |
-| `in_window` (default) | Overlay child on the host window | Button-anchored `show_aligned` / `popup_context_menu_for_anchor` |
-| `popup` | Frameless `Qt.Popup` top-level (`src/sli_ui_toolkit/ui/popup_surface.py:23`) | Right-click `popup_at` |
+| `in_window` (default) | Overlay child on the host window | Button-anchored `show_aligned` / `popup_context_menu_for_anchor`; text and right-click menus |
+| `popup` (experimental) | Frameless `Qt.Popup` top-level (`src/sli_ui_toolkit/ui/popup_surface.py:23`) | Opt-in cursor-positioned right-click menus only after testing on the target WM |
+
+Popup mode is not verified across window managers/compositors and can corrupt
+compositing beyond the menu itself (observed on GNOME/XWayland: full-height
+black band, duplicated window content and a stuck I-beam cursor when a rich
+text pane opened a translucent `Qt.Popup`; `QRhiWidget` and Windows DWM have
+their own recorded failures, and `QGraphicsView`/`QGraphicsEffect` hosts are a
+particular risk). Keep the default `in_window` surface, which needs a host
+overlay layer (`configure_toolkit(overlay_resolver=...)`) or falls back to a
+window-parented child menu; opt into `popup` only deliberately. See
+[CONTEXT_MENU_API.md](CONTEXT_MENU_API.md#contextmenu-api) for the full caveat.
 
 Popup menus pass `attach_overlay=False` to `BaseFlyout`
 (`src/sli_ui_toolkit/ui/widgets/composite/context_menu/menu.py:140`), so they
