@@ -405,3 +405,41 @@ def test_demo_main_entry_point_builds_the_window(monkeypatch, qapp):
         window.deleteLater()
         qapp.processEvents()
         qapp.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+@pytest.mark.parametrize("size", SIZES)
+def test_theme_language_and_tab_switches_keep_window_size(window, qapp, size):
+    """The user owns the window geometry: switching tabs, theme or language must not resize it."""
+    window.resize(*size)
+    qapp.processEvents()
+    expected = window.size()
+
+    for index in range(window._stack.count()):
+        window._nav.setCurrentRow(index)
+        qapp.processEvents()
+        assert window.size() == expected, (
+            f"{size}: tab {EXPECTED_TITLES[index]!r} changed window size to {window.size()}"
+        )
+
+    window._nav.setCurrentRow(0)
+    qapp.processEvents()
+    window._theme_button.click()
+    qapp.processEvents()
+    assert window.size() == expected, f"{size}: theme toggle changed window size to {window.size()}"
+    window._theme_button.click()
+    qapp.processEvents()
+    assert window.size() == expected
+
+    window._lang_ru.click()
+    qapp.processEvents()
+    assert window.size() == expected, f"{size}: EN->RU changed window size to {window.size()}"
+    for index in range(window._stack.count()):
+        window._nav.setCurrentRow(index)
+        qapp.processEvents()
+        assert window.size() == expected, (
+            f"{size}: RU tab {EXPECTED_TITLES[index]!r} changed window size to {window.size()}"
+        )
+        _assert_no_horizontal_overflow(_page(window, EXPECTED_TITLES[index]), f"RU {EXPECTED_TITLES[index]} at {size}")
+
+    window._lang_en.click()
+    qapp.processEvents()
+    assert window.size() == expected, f"{size}: RU->EN changed window size to {window.size()}"

@@ -146,13 +146,13 @@ class MainWindow(QWidget):
         layout.setContentsMargins(14, 8, 14, 8)
         layout.setSpacing(8)
 
-        layout.addWidget(Text(text="", text_key="app.brand", pixel_size=14, bold=True, mode="plain"))
+        layout.addWidget(Text(text="", text_key="app.brand", pixel_size=14, bold=True, mode="plain", color_token="dialog.text"))
         layout.addStretch()
 
         self._theme_button = Button(text="", variant="surface")
         self._theme_button.clicked.connect(self._toggle_theme)
 
-        self._lang_caption = Text(text="", text_key="app.language.caption", pixel_size=11, mode="plain")
+        self._lang_caption = Text(text="", text_key="app.language.caption", pixel_size=11, mode="plain", color_token="dialog.text")
         self._lang_en = Button(text="EN", variant="surface")
         self._lang_ru = Button(text="RU", variant="surface")
         self._lang_en.clicked.connect(lambda: set_language("en"))
