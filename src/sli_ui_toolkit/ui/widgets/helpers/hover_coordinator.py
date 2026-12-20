@@ -242,6 +242,11 @@ class HoverCoordinator(QObject):
 
     @staticmethod
     def _global_pos_from_event(event: QEvent) -> QPoint | None:
+        # Only a real mouse event carries a trustworthy global position: Qt
+        # stamps it from the pointer that produced the press/move. HoverEnter
+        # reaches this app-wide filter with a placeholder position (measured
+        # (-1, -1)), so reconciling against it clears hover the cursor holds.
+        # Keep non-mouse events on the cursor position.
         if isinstance(event, QMouseEvent):
             return event.globalPosition().toPoint()
         return QCursor.pos()
