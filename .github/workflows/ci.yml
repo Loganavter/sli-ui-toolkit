@@ -56,6 +56,44 @@ jobs:
       - name: Validate artifacts
         run: python -m twine check dist/*
 
+  test-windows:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12"]
+
+    env:
+      QT_QPA_PLATFORM: offscreen
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+
+      - name: Install package
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]" build twine
+
+      - name: Run mypy
+        run: mypy src/sli_ui_toolkit
+
+      - name: Run tests
+        # Same rerun budget as the Linux matrix: one retry for timer-sensitive
+        # tests on a loaded runner; a real failure still fails twice.
+        run: pytest --reruns 1 --reruns-delay 2
+
+      - name: Build sdist and wheel
+        run: python -m build
+
+      - name: Validate artifacts
+        run: python -m twine check dist/*
+
   comments:
     runs-on: ubuntu-latest
 
