@@ -179,7 +179,7 @@ class SunburstChartWidget(QWidget):
         self._view.setBackgroundBrush(QBrush(self._bg_color))
 
         gap = self._resolved_gap_color()
-        tint = self._theme_color("list_item.background.hover", self._bg_color)
+        tint = self._theme_color("surface.list", self._bg_color)
         disabled_bg = self._theme_color("surface.background", self._bg_color)
         for seg in self._segments:
             if not is_valid_segment(seg):
