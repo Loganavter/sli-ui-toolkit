@@ -3,6 +3,7 @@ from sli_ui_toolkit.ui.widgets.composite.calendar_widget.models import (
     CalendarMonthInfo,
     CalendarViewModel,
     CalendarYearInfo,
+    localized_month_name,
 )
 from sli_ui_toolkit.ui.widgets.composite.calendar_widget.day_button import (
     CalendarDayButton,
@@ -18,4 +19,5 @@ __all__ = [
     "CalendarViewModel",
     "CalendarWidget",
     "CalendarYearInfo",
+    "localized_month_name",
 ]

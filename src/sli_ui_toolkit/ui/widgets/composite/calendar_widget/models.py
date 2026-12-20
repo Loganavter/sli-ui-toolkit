@@ -4,6 +4,9 @@ from dataclasses import dataclass, field
 
 from PySide6.QtCore import QDate
 
+from sli_ui_toolkit.i18n import tr
+
+
 @dataclass
 class CalendarDayInfo:
     date: QDate
@@ -12,6 +15,7 @@ class CalendarDayInfo:
     is_disabled: bool = False
     is_selected: bool = False
     is_in_current_month: bool = True
+
 
 @dataclass
 class CalendarMonthInfo:
@@ -22,6 +26,7 @@ class CalendarMonthInfo:
     is_available: bool = False
     is_disabled: bool = False
 
+
 @dataclass
 class CalendarYearInfo:
     year: int
@@ -29,6 +34,7 @@ class CalendarYearInfo:
     message_count: str = ""
     is_available: bool = False
     is_disabled: bool = False
+
 
 @dataclass
 class CalendarViewModel:
@@ -50,10 +56,27 @@ class CalendarViewModel:
         return QDate(self.current_year, self.current_month, self.current_day)
 
 
-_MONTH_NAMES = [
+_MONTH_KEYS = (
+    "january", "february", "march", "april", "may", "june",
+    "july", "august", "september", "october", "november", "december",
+)
+_MONTH_DEFAULTS = (
     "January", "February", "March", "April", "May", "June",
     "July", "August", "September", "October", "November", "December",
-]
+)
+
+
+def localized_month_name(month: int) -> str:
+    """Month name for *month* (1-12) from ``common.calendar.month.*``.
+
+    The weekday labels already resolve from ``common.calendar.weekday.*``;
+    month names use the matching family so a host catalog localizes the whole
+    calendar consistently. An out-of-range number returns an empty string.
+    """
+    if not 1 <= month <= 12:
+        return ""
+    index = month - 1
+    return tr(f"common.calendar.month.{_MONTH_KEYS[index]}", default=_MONTH_DEFAULTS[index])
 
 
 def build_default_view_model(year: int, month: int, day: int = 1) -> "CalendarViewModel":
@@ -61,7 +84,7 @@ def build_default_view_model(year: int, month: int, day: int = 1) -> "CalendarVi
 
     All days in the current month are available; padding days from neighbouring
     months are present but flagged ``is_in_current_month=False`` so the widget
-    hides them.
+    hides them. The navigation title uses the localized month name.
     """
     first = QDate(year, month, 1)
     # QDate.dayOfWeek: Monday=1 … Sunday=7 → leading blanks before day 1.
@@ -83,7 +106,7 @@ def build_default_view_model(year: int, month: int, day: int = 1) -> "CalendarVi
             )
         )
 
-    title = f"{_MONTH_NAMES[month - 1]} {year}"
+    title = f"{localized_month_name(month)} {year}"
     return CalendarViewModel(
         current_year=year,
         current_month=month,
