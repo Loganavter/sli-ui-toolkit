@@ -200,6 +200,10 @@ toolkit internals, or only when no public export exists yet.
 - [Changelog](CHANGELOG.md)
 - [Docs index](docs/README.md)
 
+## Development
+
+sli-ui-toolkit is developed with **AI assistance through the SLI framework**: work is tracked on a task board, implemented in isolated branches, and verified by local gates and CI before merge. The framework owns the knowledge plane, review protocol and evidence records around this repository.
+
 ## Development Notes
 
 - Keep host-app behaviour outside the toolkit. Pass behaviour through callbacks,
