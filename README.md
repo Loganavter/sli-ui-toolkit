@@ -5,20 +5,63 @@
 
 Reusable PySide6 widgets and UI infrastructure for compact desktop tools.
 
-SLI stands for **Shared Lightweight Interface**. Host-specific icons,
-translations, resources, and business logic stay outside the library.
+SLI stands for **Shared Lightweight Interface**. Host-specific icons, translations,
+resources and business logic stay outside the library; the toolkit owns the painted
+controls, theming, layout vocabulary and desktop interaction rules shared by its hosts.
 
 ## What Is Included
 
-- custom-painted compact controls: buttons, inputs, switches, sliders, labels;
-- a unified `Button` system with icons, text, toggle, scroll, menu, long-press,
-  ripple, and multi-region split layouts;
-- reusable composite widgets: flyouts, dialog shells, markdown help, timelines,
-  toasts, lists, charts;
-- theme-aware painting through `ThemeManager` tokens;
-- app-injected hooks for icons, i18n, overlay placement, and timing.
+The toolkit is deliberately **custom-painted** rather than QSS-skinned stock Qt widgets:
+
+- **Unified `Button` system** — one composable `Button` with icons, text, toggle,
+  long-press, auto-repeat, ripple, badges, menus and multi-region layouts
+  (`ButtonRegion`, `ButtonFamily`, `ButtonGroup`, `ButtonRow`, `ButtonSpec`, splits,
+  dividers, `VariantSpec`/`register_variant`, `OverlayPainterLayer`, custom layers).
+- **Inputs and atomic controls** — `CustomLineEdit`, `ComboBox`, `ScrollableComboBox`,
+  `CheckBox`, `RadioButton`, `Switch`, `Slider`, `SpinBox`, `DoubleSpinBox`, `Stepper`,
+  `TimeLineEdit`, `ProgressBar`, `LoadingSpinner`, `SurfacePanel`, `SurfaceScrollArea`,
+  `OverlayScrollArea`, `MinimalistScrollBar`, `ImageLabel`, `DropZoneLabel`.
+- **Text and rich documents** — `Text` (`mode="plain"`, `mode="rich"`, `mode="code"`),
+  `TextScrollArea`, `RichTextView`, the rich block model and markdown/HTML/help parsers,
+  painted `ConsoleView`/`LogConsoleWidget`/`ProcessConsoleWidget`, and
+  `MarkdownHelpDialog`.
+- **Composite widgets** — `TopTabBar`/`TopTabHost`, `AdaptiveTabStrip`, `ControlRow`,
+  flyouts (`BaseFlyout`, `SimpleOptionsFlyout`, `IconActionFlyout`,
+  `IndexedToggleFlyout`), `ListPanel`, `SidebarDialogShell`, `ScrollableDialogPage`,
+  `Splitter`, `IconListWidget`, `TextListWidget`, `CalendarWidget`,
+  `SunburstChartWidget`, `TimelineWidget`, `StripBand`, `ToastManager`,
+  `ContextMenu`/`MenuStrip`, `CustomTitleBar`/`WindowChrome`.
+- **Overlays and helpers** — `TopLevelInWindowOverlay`, `DragDropOverlay`,
+  `MarqueeState`, in-window popup/parent binding, virtual-list row pooling and
+  geometry/paint helpers.
+- **Devtools** — widget inspector extension API (`sli_ui_toolkit.devtools`) and host
+  gates (`python -m sli_ui_toolkit.gates`) for checking a host tree's UI conventions.
+
+The full, authoritative list lives in [docs/user/API_CATALOG.md](docs/user/API_CATALOG.md).
+
+## Design Rules
+
+- **Tokens, not stylesheets.** Colours and state values come from `ThemeManager`
+  palettes and widget tokens (`checkbox.*`, `switch.*`, `menu.*`, `input.*`,
+  `surface.*`, …). Light and dark themes are both first-class; avoid hard-coded colours
+  in custom painters.
+- **Scale and DPI are part of the contract.** `UiScale`/`UiFont` and the toolkit's DPR
+  helpers resolve design pixels for the current interface factor and paint device; see
+  [docs/dev/DPR_CONTRACT.md](docs/dev/DPR_CONTRACT.md).
+- **Hosts own their product.** Icons, translations, resources, flyout placement and
+  timing are injected through hooks rather than baked into widgets.
+- **Painted controls own their state.** Hover, focus, pressed, disabled, checked and
+  keyboard modality are painted and hit-tested by the control, not delegated to QSS or
+  child widgets. See [docs/user/WHY_NOT_QML.md](docs/user/WHY_NOT_QML.md) and
+  [docs/dev/DESIGN_LANGUAGE.md](docs/dev/DESIGN_LANGUAGE.md).
 
 ## Install
+
+For use as a dependency (current release `2026.12.20`):
+
+```bash
+python -m pip install sli-ui-toolkit==2026.12.20
+```
 
 For development from this repository:
 
@@ -29,11 +72,18 @@ python -m pip install -U pip
 python -m pip install -e ".[dev]"
 ```
 
-For use as a dependency:
+Compatibility for the current release: Python `>=3.10`,
+`PySide6-Essentials>=6.6,!=6.12.0,<6.13`, `markdown>=3.4`. The toolkit imports only
+`QtCore`/`QtGui`/`QtWidgets`, so the Essentials wheel is sufficient; PySide6 6.12.0 is
+excluded because of a core-dump regression (6.12.1 is covered by CI).
 
-```bash
-python -m pip install sli-ui-toolkit
-```
+## Versioning
+
+sli-ui-toolkit uses **CalVer** `YYYY.MM.DD` (PEP 440). The version names the release
+date, not a SemVer compatibility promise: releases routinely include API and behaviour
+changes. Pin an exact version in host projects (`sli-ui-toolkit==2026.12.20`), read the
+GitHub release notes for upgrade steps, and use [CHANGELOG.md](CHANGELOG.md) for the
+complete itemised history.
 
 ## Run The Demo
 
@@ -43,10 +93,8 @@ From the repository root:
 python -m demo
 ```
 
-The demo opens a PyQt window with widget pages for buttons, inputs, lists,
-dialogs, flyouts, charts, feedback, and miscellaneous primitives.
-
-If you run on a headless machine, set Qt's platform first:
+The demo opens a window with pages for buttons, inputs, lists, dialogs, flyouts,
+charts, feedback and miscellaneous primitives. On a headless machine:
 
 ```bash
 QT_QPA_PLATFORM=offscreen python -m demo
@@ -58,8 +106,9 @@ QT_QPA_PLATFORM=offscreen python -m demo
 pytest tests/
 ```
 
-The test suite uses `pytest-qt` and defaults to offscreen Qt through
-`tests/conftest.py`.
+The suite uses `pytest-qt` and defaults to offscreen Qt through `tests/conftest.py`.
+The CI matrix runs Python 3.10–3.13 with `mypy src/sli_ui_toolkit`, the full test
+suite, `python -m build` and `twine check`.
 
 ## Basic Use
 
@@ -69,7 +118,7 @@ Most application code should import from `sli_ui_toolkit.widgets`.
 from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
-from sli_ui_toolkit.widgets import Button, ComboBox
+from sli_ui_toolkit.widgets import Button, ComboBox, Text
 
 app = QApplication([])
 
@@ -79,10 +128,12 @@ theme.set_theme("light", app)
 window = QWidget()
 layout = QVBoxLayout(window)
 
+heading = Text("Render settings", mode="plain")
 save = Button("save", text="Save", variant="surface")
 mode = ComboBox()
 mode.addItems(["Fast", "Balanced", "Quality"])
 
+layout.addWidget(heading)
 layout.addWidget(save)
 layout.addWidget(mode)
 window.show()
@@ -92,46 +143,36 @@ app.exec()
 
 ## App Configuration Hooks
 
-Hosts can inject app-specific behavior at startup:
+Hosts can inject app-specific behaviour at startup:
 
-- `configure_icon_resolver(...)`
-  Supplies icon lookup for app icon enums, names, or resources.
-- `configure_toolkit(...)`
-  Supplies overlay placement and timing defaults for flyouts and popups.
-- `ThemeManager.get_instance().register_palettes(...)` / `.set_theme(...)`
-  Registers color tokens and picks the active light/dark theme.
-- `configure_i18n(...)`
-  Supplies translation roots and language handling.
-- `setup_logging(...)`
-  Routes toolkit log records into the host app's own logger/handlers.
-- `install_application_tooltips(app)`
-  Installs the toolkit's themed hover-tooltip behavior app-wide.
+- `configure_icon_resolver(...)` — supplies icon lookup for app icon enums, names or resources.
+- `configure_toolkit(...)` — supplies overlay placement, flyout timing and drag/drop defaults.
+- `ThemeManager.get_instance().register_palettes(...)` / `.set_theme(...)` — registers colour tokens and picks the active light/dark theme.
+- `configure_i18n(...)` — supplies translation roots and language handling.
+- `setup_logging(...)` / `setup_simple_logging(...)` — routes toolkit log records into the host logger/handlers.
+- `install_application_tooltips(app)` — installs the themed hover-tooltip behaviour app-wide; offset and edge flipping are configurable with `set_tooltip_offset(x, y)` or `SLI_TOOLTIP_OFFSET="x,y"`.
+- `apply_frameless(...)` / `decorate_dialog(...)` / `WindowChrome` — optional custom title bar and frameless window chrome.
 
-Minimal apps can use bundled toolkit icons, the built-in palette, and English
-strings, and skip all of these hooks. Larger host apps should configure them
-once during startup — see
-**[Configuration Guide](docs/user/CONFIGURATION.md)** for the full startup
-sequence, every parameter, and what happens if a hook is skipped.
+Minimal apps can use bundled toolkit icons, the built-in palette and English strings,
+and skip all of these hooks. Larger hosts should configure them once during startup —
+see [docs/user/CONFIGURATION.md](docs/user/CONFIGURATION.md) for the full startup
+sequence, every parameter and what happens if a hook is skipped.
 
 ## Public Import Layers
 
-- `sli_ui_toolkit`
-  Bootstrap/configuration helpers and common primitives.
-- `sli_ui_toolkit.widgets`
-  Main public widget catalog. Prefer this for application UI.
-- `sli_ui_toolkit.theme`
-  `ThemeManager`.
-- `sli_ui_toolkit.icons`
-  Icon resolver configuration.
-- `sli_ui_toolkit.i18n`
-  Translation manager and helpers.
-- `sli_ui_toolkit.managers`
-  Flyout and timer helpers.
-- `sli_ui_toolkit.services`
-  Utility services such as prewarm helpers.
+- `sli_ui_toolkit` — bootstrap/configuration helpers, common primitives and window chrome.
+- `sli_ui_toolkit.widgets` — main public widget catalog; prefer this for application UI.
+- `sli_ui_toolkit.theme` — `ThemeManager` and `refresh_theme_subtree`.
+- `sli_ui_toolkit.style` — `WidgetStyleTokens`, `read_widget_style`, `update_widget_style`.
+- `sli_ui_toolkit.icons` — icon resolver configuration.
+- `sli_ui_toolkit.i18n` — translation manager and helpers.
+- `sli_ui_toolkit.managers` — navigation, flyout and timer helpers.
+- `sli_ui_toolkit.services` — prewarm helpers (`prewarm_widget_window`, `prewarm_widget_window_once`).
+- `sli_ui_toolkit.devtools` — inspector/audit helpers (lazily imported).
+- `sli_ui_toolkit.gates` — host-tree UI convention gates.
 
-Everything under `sli_ui_toolkit.ui...` is implementation detail first. Use it
-inside toolkit internals, or only when no public export exists yet.
+Everything under `sli_ui_toolkit.ui...` is implementation detail first. Use it inside
+toolkit internals, or only when no public export exists yet.
 
 ## Documentation
 
@@ -139,27 +180,40 @@ inside toolkit internals, or only when no public export exists yet.
 - [Configuration guide](docs/user/CONFIGURATION.md)
 - [Full public API](docs/user/API_CATALOG.md)
 - [Button API](docs/user/BUTTON_API.md)
+- [Inputs & atomic controls](docs/user/INPUTS_API.md)
+- [Labels & rich text](docs/user/LABELS_API.md)
+- [Tabs](docs/user/TABS_API.md)
+- [Dialogs & navigation](docs/user/DIALOGS_API.md)
+- [Console, logging & notifications](docs/user/FEEDBACK_API.md)
+- [Data visualization](docs/user/CHARTS_API.md)
+- [Overlays](docs/user/OVERLAYS_API.md)
+- [Window chrome](docs/user/WINDOW_CHROME_API.md)
 - [Developer docs](docs/dev/README.md)
 - [Architecture](docs/dev/ARCHITECTURE.md)
 - [Design language](docs/dev/DESIGN_LANGUAGE.md)
+- [DPR contract](docs/dev/DPR_CONTRACT.md)
+- [Changelog](CHANGELOG.md)
 - [Docs index](docs/README.md)
 
 ## Development Notes
 
-- Keep host-app behavior outside the toolkit. Pass behavior through callbacks,
-  signals, configuration hooks, or plain data objects.
-- Resolve colors and sizes through `ThemeManager`, widget properties, or
-  documented tokens.
-- Update docs when changing public widget behavior or public API.
-- Run `pytest tests/` before tagging a release.
+- Keep host-app behaviour outside the toolkit. Pass behaviour through callbacks,
+  signals, configuration hooks or plain data objects.
+- Resolve colours and sizes through `ThemeManager`, widget properties or documented
+  tokens.
+- Update docs when changing public widget behaviour or public API.
+- Run `pytest tests/`, `mypy src/sli_ui_toolkit`, `python -m build` and
+  `python -m twine check dist/*` before tagging a release.
+- Releases use the CalVer tag `vYYYY.MM.DD`; publish through
+  `.github/workflows/publish.yml` after the GitHub release is published.
 
 ## Caveats
 
-- `ComboBox` is custom-painted; it is not a full `QComboBox` drop-in
-  replacement.
-- The toolkit is designed around custom-painted controls, not QSS-skinned stock
-  widgets.
-- Light and dark themes are both first-class. Avoid hard-coded colors in custom
+- `ComboBox` is custom-painted; it is not a full `QComboBox` drop-in replacement.
+- The toolkit is designed around custom-painted controls, not QSS-skinned stock widgets.
+- The rich `Text` engine covers the documented markdown/HTML subset, not full CSS/layout
+  or a full `QLabel` rich-text engine; see [docs/user/LABELS_API.md](docs/user/LABELS_API.md).
+- Light and dark themes are both first-class. Avoid hard-coded colours in custom
   widgets; use theme tokens.
 
 ## License
