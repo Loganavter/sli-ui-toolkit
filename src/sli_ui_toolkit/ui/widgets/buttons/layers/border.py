@@ -36,6 +36,11 @@ from PySide6.QtGui import QColor, QPainter, QPen
 
 from sli_ui_toolkit.theme import ThemeManager
 
+from sli_ui_toolkit.ui.widgets.helpers.paint_contract import (
+    crisp_stroke_rect,
+    ensure_antialiasing,
+)
+
 from ..context import DrawContext
 from ..specs import CornerRadii
 from ._base import Layer, outline_width
@@ -76,16 +81,15 @@ class BorderLayer(Layer):
             except Exception:
                 return
         width = outline_width(ctx.widget)
-        inset = width / 2.0
         p = ctx.painter
         if not isinstance(p, QPainter):
             return
         p.save()
         try:
-            p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            ensure_antialiasing(p)
             p.setPen(QPen(border, width))
             p.setBrush(Qt.BrushStyle.NoBrush)
-            rect = QRectF(ctx.rect).adjusted(inset, inset, -inset, -inset)
+            rect = crisp_stroke_rect(QRectF(ctx.rect), width)
             radii = _outer_corner_radii(ctx)
             if ctx.is_footer:
                 p.drawPath(_footer_path_radii(rect, radii))

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from sli_ui_toolkit.theme import ThemeManager
+from sli_ui_toolkit.ui.widgets.helpers.paint_contract import set_rounded_clip
 
 from ..context import DrawContext
 from ._base import Layer
@@ -18,6 +19,6 @@ class ContentLayer(Layer):
             return
         p = ctx.painter
         p.save()
-        p.setClipPath(ctx.effective_path)
+        set_rounded_clip(p, ctx.effective_path)
         ctx.effective_content.draw(ctx, tm)
         p.restore()

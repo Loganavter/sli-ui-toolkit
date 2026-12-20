@@ -14,6 +14,7 @@ from sli_ui_toolkit.ui.managers.ui_metrics import (
 )
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from sli_ui_toolkit.ui.widgets.atomic.focus_ring import paint_focus_ring
+from sli_ui_toolkit.ui.widgets.helpers.paint_contract import scaled_radius
 from sli_ui_toolkit.ui.widgets.atomic.text_labels import Label
 
 #: Design-px floor for a drop area — scaled at USE time (and re-derived on the
@@ -114,22 +115,23 @@ class DropZoneLabel(Label):
             border_color = QColor(border_normal)
             fill = QColor(0, 0, 0, 0)
 
+        radius = scaled_radius(10.0)
         rect = QRectF(self.rect()).adjusted(1.0, 1.0, -1.0, -1.0)
         painter.setBrush(fill)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.drawRoundedRect(rect, 10.0, 10.0)
+        painter.drawRoundedRect(rect, radius, radius)
 
         pen = QPen(border_color, 2.0)
         pen.setStyle(Qt.PenStyle.DashLine)
         painter.setPen(pen)
         painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawRoundedRect(rect, 10.0, 10.0)
+        painter.drawRoundedRect(rect, radius, radius)
         painter.end()
 
         super().paintEvent(event)
         if self._keyboard_focus and self.hasFocus():
             ring_painter = QPainter(self)
-            paint_focus_ring(self, ring_painter, self._theme_manager, corner_radius=10.0)
+            paint_focus_ring(self, ring_painter, self._theme_manager, corner_radius=radius)
             ring_painter.end()
 
     def focusInEvent(self, event):  # noqa: N802

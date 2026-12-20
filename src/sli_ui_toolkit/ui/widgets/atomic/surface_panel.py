@@ -18,6 +18,8 @@ from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
+from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_SCALE, connect_ui_metrics
+from sli_ui_toolkit.ui.widgets.helpers.paint_contract import scaled_radius
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +53,12 @@ class SurfacePanel(QWidget):
             self._theme_manager.theme_changed.connect(self.update)
         except Exception:  # pragma: no cover - defensive, the manager is a QObject
             pass
+        connect_ui_metrics(
+            self, self._on_scale_changed, axes=frozenset({AXIS_SCALE})
+        )
+
+    def _on_scale_changed(self, *_args: object) -> None:
+        self.update()
 
     # -- configuration --------------------------------------------------
 
@@ -104,24 +112,25 @@ class SurfacePanel(QWidget):
         if not painter.isActive():
             return
         try:
+            radius = scaled_radius(self._radius)
             # A square fill covers whole pixels; antialiasing it would leave a translucent 1 px rim (measured: corner
             # alpha 63 instead of 255). A rounded fill needs it.
-            painter.setRenderHint(QPainter.RenderHint.Antialiasing, bool(self._radius))
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, bool(radius))
             # Half-pixel inset for the 1 px stroke: on the widget edge it is otherwise clipped to half its width.
             rect = (QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
-                    if self._radius or border is not None else QRectF(self.rect()))
+                    if radius or border is not None else QRectF(self.rect()))
             if fill is not None:
                 painter.setPen(Qt.PenStyle.NoPen)
                 painter.setBrush(fill)
-                if self._radius:
-                    painter.drawRoundedRect(rect, self._radius, self._radius)
+                if radius:
+                    painter.drawRoundedRect(rect, radius, radius)
                 else:
                     painter.drawRect(rect)
             if border is not None:
                 painter.setPen(QPen(border, 1))
                 painter.setBrush(Qt.BrushStyle.NoBrush)
-                if self._radius:
-                    painter.drawRoundedRect(rect, self._radius, self._radius)
+                if radius:
+                    painter.drawRoundedRect(rect, radius, radius)
                 else:
                     painter.drawRect(rect)
         finally:

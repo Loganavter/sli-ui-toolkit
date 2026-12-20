@@ -94,7 +94,8 @@ class _RowBackgroundLayer(Layer):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QBrush(tm.get_color(key)))
-        p.drawRoundedRect(rect, 5, 5)
+        radius = scaled_px(5)
+        p.drawRoundedRect(rect, radius, radius)
 
 
 class _CurrentIndicatorLayer(Layer):

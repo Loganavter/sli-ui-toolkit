@@ -105,7 +105,11 @@ def _paint_code_boxes(
     background = theme.try_get_color("help.code.background")
     if background is None or not background.isValid():
         background = QColor(0, 0, 0, 13)
+    from sli_ui_toolkit.ui.managers.ui_scale import scaled_px as _scaled_px
+    from sli_ui_toolkit.ui.widgets.helpers.paint_contract import ensure_antialiasing
+
     painter.save()
+    ensure_antialiasing(painter)
     painter.setPen(Qt.PenStyle.NoPen)
     painter.setBrush(background)
     # Every line of a code block shares the same ``code_box`` fragment, so
@@ -120,8 +124,9 @@ def _paint_code_boxes(
             continue
         key = (box.x(), box.y(), box.width(), box.height())
         box_language.setdefault(key, frag.code_language)
+    code_radius = 0 if CODE_RADIUS <= 0 else _scaled_px(CODE_RADIUS)
     for key in box_language:
-        painter.drawRoundedRect(QRectF(*key), CODE_RADIUS, CODE_RADIUS)
+        painter.drawRoundedRect(QRectF(*key), code_radius, code_radius)
     label_color = QColor(theme.get_color("dialog.text"))
     label_color.setAlpha(150)
     painter.setPen(label_color)

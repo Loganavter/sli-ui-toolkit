@@ -23,6 +23,7 @@ from sli_ui_toolkit.ui.widgets.buttons.layers import FocusLayer
 from sli_ui_toolkit.ui.widgets.buttons.layers._base import Layer
 from sli_ui_toolkit.ui.widgets.buttons.state import ButtonState
 from sli_ui_toolkit.ui.widgets.helpers import resolve_token
+from sli_ui_toolkit.ui.widgets.helpers.paint_contract import crisp_stroke_rect
 
 if TYPE_CHECKING:
     from sli_ui_toolkit.ui.widget_descriptor import WidgetDescriptor
@@ -74,7 +75,7 @@ class _CheckIndicatorLayer(Layer):
         # antialiases into two grey rows - the stock `QCheckBox::indicator` border is crisp white. Half a pen width
         # inwards puts the line on whole pixels.
         stroke = float(widget.OUTLINE_WIDTH)
-        stroke_rect = indicator_rect.adjusted(stroke / 2, stroke / 2, -stroke / 2, -stroke / 2)
+        stroke_rect = crisp_stroke_rect(indicator_rect, stroke)
 
         if is_filled:
             border_color = (

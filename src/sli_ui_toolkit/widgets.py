@@ -196,10 +196,15 @@ from sli_ui_toolkit.ui.widgets.helpers import (
     WheelScrollPolicyMixin,
     apply_editable_text_behavior,
     calculate_centered_overlay_geometry,
+    crisp_stroke_rect,
     draw_bottom_underline,
     draw_rounded_shadow,
+    ensure_antialiasing,
     field_row_offset,
     resolve_token,
+    scaled_corner_radii,
+    scaled_radius,
+    set_rounded_clip,
 )
 from sli_ui_toolkit.ui.widgets.helpers.icon_pixmap import normalized_icon_pixmap
 from sli_ui_toolkit.ui.widgets.helpers.paint_device import painter_dpr, widget_dpr
@@ -468,6 +473,11 @@ __all__ = [
     "painter_dpr",
     "widget_dpr",
     "draw_rounded_shadow",
+    "crisp_stroke_rect",
+    "ensure_antialiasing",
+    "scaled_corner_radii",
+    "scaled_radius",
+    "set_rounded_clip",
     "resolve_token",
     "DragDropOverlay",
     "DEFAULT_MARQUEE_ACCENT",

@@ -449,7 +449,8 @@ class ToastNotification(QWidget):
         rect = self.rect().adjusted(0, 0, -1, -1)
         painter.setBrush(QBrush(self.theme_manager.get_color("surface.background")))
         painter.setPen(QPen(self.theme_manager.get_color("toast.border"), 1))
-        painter.drawRoundedRect(rect, 8, 8)
+        radius = scaled_px(8)
+        painter.drawRoundedRect(rect, radius, radius)
         painter.end()
         super().paintEvent(event)
 

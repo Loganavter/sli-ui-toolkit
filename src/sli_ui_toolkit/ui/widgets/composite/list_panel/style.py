@@ -20,6 +20,8 @@ from __future__ import annotations
 from PySide6.QtCore import QEvent, QObject, Qt
 from PySide6.QtGui import QColor, QPainter, QPen
 
+from sli_ui_toolkit.ui.widgets.helpers.paint_contract import scaled_radius
+
 #: Panel corner radius, matching ``OverlayScrollArea``'s content mask.
 PANEL_RADIUS = 8
 
@@ -54,13 +56,14 @@ class _PanelSurfaceFilter(QObject):
         painter = QPainter(panel)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         rect = panel.rect().adjusted(0, 0, -1, -1)
+        radius = scaled_radius(PANEL_RADIUS)
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(bg)
-        painter.drawRoundedRect(rect, PANEL_RADIUS, PANEL_RADIUS)
+        painter.drawRoundedRect(rect, radius, radius)
         if border.isValid():
             painter.setPen(QPen(border, 1))
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawRoundedRect(rect, PANEL_RADIUS, PANEL_RADIUS)
+            painter.drawRoundedRect(rect, radius, radius)
         painter.end()
 
 

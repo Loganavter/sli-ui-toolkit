@@ -17,6 +17,7 @@ from PySide6.QtWidgets import QWidget
 
 from sli_ui_toolkit.ui.in_window_surface import paint_shadowed_surface
 from sli_ui_toolkit.ui.widgets.buttons.layers.background import rounded_rect_path
+from sli_ui_toolkit.ui.widgets.helpers.paint_contract import crisp_stroke_rect
 
 
 class _FlyoutStyleApi:
@@ -38,6 +39,7 @@ class _FlyoutStyleApi:
     theme_manager: Any
     _gpu_fill: Any
     _fade: Any
+    content_radius_px: Callable[[], int]
     _background_brush: QBrush | None
     _border_color_override: QColor | None
     _shadow_color: QColor | None
@@ -110,16 +112,17 @@ class _FlyoutStyleApi:
             return
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        radius = self.content_radius_px()
         paint_shadowed_surface(
             painter,
             self.container.geometry(),
             shadow_radius=self.SHADOW_RADIUS,
-            corner_radius=self.CONTENT_RADIUS,
+            corner_radius=radius,
             shadow_color=self._shadow_color,
         )
         rect = QRectF(self.container.geometry())
-        stroke_rect = rect.adjusted(0.5, 0.5, -0.5, -0.5)
-        r = self.CONTENT_RADIUS
+        stroke_rect = crisp_stroke_rect(rect, 1.0)
+        r = radius
         path = rounded_rect_path(stroke_rect, (r, r, r, r))
         background = self._background_brush or QBrush(
             self.theme_manager.get_color("surface.background")

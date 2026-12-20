@@ -13,6 +13,7 @@ from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.ui_font import ui_font
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
+from sli_ui_toolkit.ui.widgets.helpers.paint_contract import scaled_radius
 from ..helpers import draw_rounded_shadow
 
 class _TooltipBubble(QWidget):
@@ -102,16 +103,17 @@ class _TooltipBubble(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         geo = self.label.geometry()
+        radius = scaled_radius(self.CONTENT_RADIUS)
         draw_rounded_shadow(
             painter,
             geo,
             steps=self.SHADOW_RADIUS,
-            radius=self.CONTENT_RADIUS,
+            radius=radius,
         )
         tm = ThemeManager.get_instance()
         painter.setBrush(tm.get_color("surface.background"))
         painter.setPen(QPen(tm.get_color("tooltip.border"), 1))
-        painter.drawRoundedRect(geo, self.CONTENT_RADIUS, self.CONTENT_RADIUS)
+        painter.drawRoundedRect(geo, radius, radius)
         painter.end()
 
 def _is_tab_bar_like(watched) -> bool:

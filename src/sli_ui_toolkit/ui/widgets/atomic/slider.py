@@ -17,6 +17,10 @@ from sli_ui_toolkit.ui.widgets.helpers import (
     register_hover_widget,
     resolve_token,
 )
+from sli_ui_toolkit.ui.widgets.helpers.paint_contract import (
+    crisp_stroke_rect,
+    set_rounded_clip,
+)
 
 if TYPE_CHECKING:
     from sli_ui_toolkit.ui.widget_descriptor import WidgetDescriptor
@@ -473,7 +477,7 @@ class Slider(WheelScrollPolicyMixin, TokenOverrideMixin, QSlider):
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
 
         groove = self._groove_rect()
-        rectf = groove.adjusted(0.5, 0.5, -0.5, -0.5)
+        rectf = crisp_stroke_rect(groove, 1.0)
         corner = (rectf.height() if self._is_horizontal() else rectf.width()) / 2.0
 
         tm = self.theme_manager
@@ -495,7 +499,7 @@ class Slider(WheelScrollPolicyMixin, TokenOverrideMixin, QSlider):
             painter.save()
             clip_path = QPainterPath()
             clip_path.addRoundedRect(rectf, corner, corner)
-            painter.setClipPath(clip_path)
+            set_rounded_clip(painter, clip_path)
             self._track_painter(painter, rectf)
             painter.restore()
         else:

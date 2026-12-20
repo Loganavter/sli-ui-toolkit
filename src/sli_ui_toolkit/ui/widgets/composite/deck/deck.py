@@ -2051,12 +2051,15 @@ class DeckTile(QWidget):
         path = QPainterPath()
         path.addRoundedRect(QRectF(slot), float(radius), float(radius))
         p.save()
-        p.setClipPath(path)
+        from sli_ui_toolkit.ui.widgets.helpers.paint_contract import set_rounded_clip
+
+        set_rounded_clip(p, path)
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
         p.drawPixmap(QRectF(slot), image, source)
         p.restore()
 
     def _paint_face(self, p: QPainter, rect: QRect, accent: QColor, form: _PaintForm) -> None:
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         slot, name_rect, detail_rect = self._face_parts(rect, form.mini)
         # The PLATE follows the HOSTED picture, not the face's resting slot: while the morphing card's picture
         # travels into the stage header's slot, a plate left on the face slot showed as a dark ghost around and
@@ -2141,6 +2144,7 @@ class DeckTile(QWidget):
 
     def _paint_header(self, p: QPainter, rect: QRect, accent: QColor, form: _PaintForm) -> None:
         height = self.header_height()
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         p.save()
         try:
             # The header's content fades in on the same blend as the face it replaces; the tinted band itself is

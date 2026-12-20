@@ -957,7 +957,9 @@ class ConsoleView(ContextMenuMixin, QWidget):
         clear = QColor(colour)
         clear.setAlpha(0)
         painter.save()
-        painter.setClipPath(clip)
+        from sli_ui_toolkit.ui.widgets.helpers.paint_contract import set_rounded_clip
+
+        set_rounded_clip(painter, clip)
         width = float(self.width())
         if top:
             gradient = QLinearGradient(0, 0, 0, height)

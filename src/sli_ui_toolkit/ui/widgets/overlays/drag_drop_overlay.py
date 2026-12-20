@@ -181,9 +181,12 @@ class DragDropOverlay(TopLevelInWindowOverlay):
         painter.setPen(pen)
         painter.setBrush(fill)
 
+        from sli_ui_toolkit.ui.widgets.helpers.paint_contract import scaled_radius
+
+        radius = float(scaled_radius(10.0))
         for rect, text in zip(rects, self._texts):
             path = QPainterPath()
-            path.addRoundedRect(rect, 10.0, 10.0)
+            path.addRoundedRect(rect, radius, radius)
             painter.drawPath(path)
             painter.setPen(text_color)
             painter.drawText(

@@ -8,3 +8,5 @@
 - [Flyout system](user/FLYOUT_SYSTEM.md)
 - [Architecture](dev/ARCHITECTURE.md)
 - [Design language](dev/DESIGN_LANGUAGE.md)
+- [Rounded paint and AA contract](dev/ROUNDED_AA_CONTRACT.md)
+- [DPR contract](dev/DPR_CONTRACT.md)

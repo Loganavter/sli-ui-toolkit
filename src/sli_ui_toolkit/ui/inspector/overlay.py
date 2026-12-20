@@ -94,12 +94,18 @@ class InspectorOverlay(QWidget):
         box = __import__("PySide6.QtCore", fromlist=["QRect"]).QRect(
             x, y, label_width, label_height
         )
+        from sli_ui_toolkit.ui.widgets.helpers.paint_contract import scaled_radius
+
+        radius = scaled_radius(5)
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(QColor(24, 24, 24, 230))
-        painter.drawRoundedRect(box, 5, 5)
+        painter.drawRoundedRect(box, radius, radius)
         painter.setPen(QColor("#ffffff"))
         painter.drawText(
             box.adjusted(padding_x, padding_y, -padding_x, -padding_y),
             Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
             self._label,
         )
+        painter.restore()
