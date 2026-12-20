@@ -72,7 +72,17 @@ class SunburstChartWidget(QWidget):
         self._view.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self._view.setMinimumSize(0, 0)
         self._view.setMouseTracking(True)
+        # Honour alpha in set_background_color(): let the host surface show
+        # through the viewport instead of blending with the stock palette.
+        self._view.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self._view.viewport().setAutoFillBackground(False)
         layout.addWidget(self._view)
+
+        # Deferred fit lives on a child timer so deleting the chart cancels it
+        # with the widget instead of firing a bound method on a dead wrapper.
+        self._fit_timer = QTimer(self)
+        self._fit_timer.setSingleShot(True)
+        self._fit_timer.timeout.connect(self.fit_to_view)
 
         self._signals = SegmentSignals()
         self._signals.clicked.connect(self.segment_clicked.emit)
@@ -206,10 +216,13 @@ class SunburstChartWidget(QWidget):
                 inner_radius_scene,
             )
         self.fit_to_view()
-        QTimer.singleShot(0, self.fit_to_view)
+        self._fit_timer.start(0)
 
     def fit_to_view(self) -> None:
-        viewport = self._view.viewport()
+        try:
+            viewport = self._view.viewport()
+        except RuntimeError:
+            return
         if viewport.width() <= 0 or viewport.height() <= 0 or not self._scene.items():
             return
         bounds = self._scene.itemsBoundingRect()

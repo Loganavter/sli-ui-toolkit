@@ -30,7 +30,9 @@ follows the theme when unset. Repeated `set_segments()`, `clear()` and
 `fit_to_view()` on an empty/zero-size scene are safe. Labels are drawn by the
 widget (no host workaround), elided to the available arc/radial space and
 recoloured for contrast; the center sub-text also draws when the main text is
-empty, and `center_font_scale` is clamped to a legible range.
+empty, and `center_font_scale` is clamped to a legible range. A translucent
+`set_background_color(QColor(..., alpha))` is honoured: the viewport is
+translucent and the fill composites over the host/parent surface.
 
 Segment semantics: `tooltip` and `value_text` populate the graphics item's
 tooltip (newline-separated); the `segment_hover_enter/move(object, QPointF)`

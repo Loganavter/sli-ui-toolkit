@@ -152,6 +152,7 @@ class ChartsPage(GalleryPage):
             status.setText(status_text(lang))
 
         def handle_click(segment_id: str, button: int) -> None:
+            state["hover"] = None
             if button == 3:
                 state["focus"] = None
                 state["selected"] = None
@@ -175,7 +176,10 @@ class ChartsPage(GalleryPage):
             )
         )
         chart.segment_hover_leave.connect(
-            lambda: (state.__setitem__("hover", None), render())
+            lambda: (
+                state.__setitem__("hover", None),
+                status.setText(status_text(get_current_language())),
+            )
         )
         chart.segment_clicked.connect(handle_click)
         chart_layout.addWidget(chart)

@@ -2,6 +2,14 @@
 
 ## 2026.12.20
 
+- **Fixed:** `SunburstSegmentItem` hover handlers guard a deleted C++ object when the chart rebuilds its scene during
+  a hover/click (previously `hoverLeaveEvent` raised `libshiboken: Internal C++ object already deleted` after a
+  segment click or `set_segments`; PR #223, 2026-12-20). A deleted item's teardown no longer re-emits `hover_leave`
+  (which could recurse when a host re-renders on leave), and the demo's hover-leave handler now only refreshes its
+  status line. The deferred `fit_to_view()` timer is now a child timer so destroying the chart cancels it, and
+  interaction/paint/theme/rebuild edge cases are covered by an expanded `tests/test_sunburst_chart.py` (27 tests).
+  `set_background_color()` now honours alpha by keeping the viewport translucent (compositing over the parent).
+
 - **Changed:** one active text selection and consistent context menus across toolkit text surfaces (PR #220, 2026-12-20).
   Selecting in a plain/rich/code `Text`, `TextScrollArea`, `RichTextView` or `ConsoleView` now clears the previous
   surface's highlight through a shared selection coordinator; every non-empty selectable surface opens the shared
