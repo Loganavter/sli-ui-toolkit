@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 
+import shiboken6
 from PySide6.QtCore import QObject, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QFontMetricsF, QPainterPath, QPen
 from PySide6.QtWidgets import QGraphicsPathItem, QGraphicsTextItem
@@ -210,40 +211,68 @@ class SunburstSegmentItem(QGraphicsPathItem):
 
     # -- hover and activation ----------------------------------------------
 
+    def _alive(self) -> bool:
+        try:
+            return bool(shiboken6.isValid(self))  # type: ignore[attr-defined]  # stubs gap
+        except Exception:
+            return False
+
     def hoverEnterEvent(self, event) -> None:  # noqa: N802 - Qt API
-        if self._segment_data.is_disabled:
+        if self._segment_data.is_disabled or not self._alive():
             return
         self._hovered = True
-        self.setBrush(QBrush(self._hover_color))
-        self.setCursor(
-            Qt.CursorShape.PointingHandCursor
-            if self._interactive
-            else Qt.CursorShape.ArrowCursor
-        )
-        self.signals.hover_enter.emit(self._segment_data, QPointF(event.scenePos()))
-        super().hoverEnterEvent(event)
+        try:
+            self.setBrush(QBrush(self._hover_color))
+            self.setCursor(
+                Qt.CursorShape.PointingHandCursor
+                if self._interactive
+                else Qt.CursorShape.ArrowCursor
+            )
+            super().hoverEnterEvent(event)
+        except RuntimeError:
+            return
+        try:
+            self.signals.hover_enter.emit(self._segment_data, QPointF(event.scenePos()))
+        except RuntimeError:
+            pass
 
     def hoverMoveEvent(self, event) -> None:  # noqa: N802 - Qt API
-        if self._segment_data.is_disabled:
+        if self._segment_data.is_disabled or not self._alive():
             return
-        self.signals.hover_move.emit(self._segment_data, QPointF(event.scenePos()))
-        super().hoverMoveEvent(event)
+        try:
+            super().hoverMoveEvent(event)
+        except RuntimeError:
+            return
+        try:
+            self.signals.hover_move.emit(self._segment_data, QPointF(event.scenePos()))
+        except RuntimeError:
+            pass
 
     def hoverLeaveEvent(self, event) -> None:  # noqa: N802 - Qt API
         if not self._hovered:
             return
         self._hovered = False
-        self.setBrush(QBrush(self.base_color))
-        self.setCursor(Qt.CursorShape.ArrowCursor)
-        self.signals.hover_leave.emit()
-        super().hoverLeaveEvent(event)
+        if self._alive():
+            try:
+                self.setBrush(QBrush(self.base_color))
+                self.setCursor(Qt.CursorShape.ArrowCursor)
+                super().hoverLeaveEvent(event)
+            except RuntimeError:
+                pass
+        try:
+            self.signals.hover_leave.emit()
+        except RuntimeError:
+            pass
 
     def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt API
         if not self._interactive:
             event.ignore()
             return
-        if event.button() == Qt.MouseButton.LeftButton:
-            self.signals.clicked.emit(self._segment_data.node_id, 1)
-        elif event.button() == Qt.MouseButton.RightButton:
-            self.signals.clicked.emit(self._segment_data.node_id, 3)
         event.accept()
+        try:
+            if event.button() == Qt.MouseButton.LeftButton:
+                self.signals.clicked.emit(self._segment_data.node_id, 1)
+            elif event.button() == Qt.MouseButton.RightButton:
+                self.signals.clicked.emit(self._segment_data.node_id, 3)
+        except RuntimeError:
+            pass
