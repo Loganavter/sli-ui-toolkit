@@ -9,6 +9,7 @@ from sli_ui_toolkit.widgets import (
     Text,
     LoadingSpinner,
     OverlayScrollArea,
+    ProgressBar,
     ToastManager,
     ToastAction,
 )
@@ -42,6 +43,30 @@ class FeedbackPage(GalleryPage):
         controls.addStretch()
         self.add_card("LoadingSpinner", controls_holder)
 
+        progress_holder = QWidget()
+        pl = QVBoxLayout(progress_holder)
+        pl.setContentsMargins(0, 0, 0, 0)
+        pl.setSpacing(8)
+        self._progress = ProgressBar(value=35, text="35%")
+        indeterminate = ProgressBar(indeterminate=True)
+        pl.addWidget(self._progress)
+        pl.addWidget(indeterminate)
+        progress_controls = QWidget()
+        pcl = QHBoxLayout(progress_controls)
+        pcl.setContentsMargins(0, 0, 0, 0)
+        pcl.setSpacing(8)
+        advance = Button(text="Advance", variant="surface")
+        advance.clicked.connect(self._advance_progress)
+        success = Button(text="Success", variant="surface")
+        success.clicked.connect(self._progress_succeeded)
+        error = Button(text="Error", variant="surface")
+        error.clicked.connect(self._progress_failed)
+        for btn in (advance, success, error):
+            pcl.addWidget(btn)
+        pcl.addStretch()
+        pl.addWidget(progress_controls)
+        self.add_card("ProgressBar", progress_holder, "Определённое/неопределённое состояние и state=success/error.")
+
         scroll_demo_host = QWidget()
         scroll_demo_host.setFixedHeight(160)
         scroll_demo_layout = QVBoxLayout(scroll_demo_host)
@@ -66,7 +91,11 @@ class FeedbackPage(GalleryPage):
         il.addStretch()
         scroll_area.setWidget(inner)
         scroll_demo_layout.addWidget(scroll_area)
-        self.add_card("OverlayScrollArea", scroll_demo_host, "Встроенный overlay thumb поверх обычного QScrollArea.")
+        self.add_card(
+            "OverlayScrollArea",
+            scroll_demo_host,
+            "Overlay thumb поверх обычного QScrollArea: наведение работает в любой точке viewport'а, не только над полосой.",
+        )
 
         tip_btn = Button(text="Hover me", variant="surface")
         tip_btn.setToolTip("Tooltip via setToolTip() — стилизуется toolkit'ом.")
@@ -96,6 +125,20 @@ class FeedbackPage(GalleryPage):
         )
 
         self.add_stretch()
+
+    def _advance_progress(self) -> None:
+        value = min(self._progress.maximum(), self._progress.value() + 10)
+        self._progress.setValue(value)
+        self._progress.setText(f"{value}%")
+        self._progress.setState("normal")
+
+    def _progress_succeeded(self) -> None:
+        self._progress.setState("success")
+        self._progress.setText("Done")
+
+    def _progress_failed(self) -> None:
+        self._progress.setState("error")
+        self._progress.setText("Failed")
 
     def _ensure_toast_manager(self) -> ToastManager:
         if self._toast_manager is None:

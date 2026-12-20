@@ -14,8 +14,10 @@ from sli_ui_toolkit.widgets import (
     Text,
     MarkdownHelpDialog,
     MarkdownHelpSection,
+    MessageDialog,
     ScrollableDialogPage,
     SidebarDialogShell,
+    TextInputDialog,
 )
 
 from demo.components import GalleryPage
@@ -37,6 +39,18 @@ class DialogsPage(GalleryPage):
         shell_btn = Button(text="Open Sidebar Dialog", variant="surface")
         shell_btn.clicked.connect(self._open_sidebar_dialog)
         self.add_card("SidebarDialogShell", shell_btn, "Каркас: sidebar + QStackedWidget для собственных форм.")
+
+        message_btn = Button(text="Open Message Dialog", variant="surface")
+        message_btn.clicked.connect(self._open_message_dialog)
+        self.add_card(
+            "MessageDialog",
+            message_btn,
+            "Готовый диалог с kind/кнопками; BaseDialog + DialogActionBar — база для своих диалогов.",
+        )
+
+        input_btn = Button(text="Open Text Input Dialog", variant="surface")
+        input_btn.clicked.connect(self._open_text_input_dialog)
+        self.add_card("TextInputDialog", input_btn, "Диалог ввода текста с placeholder и validator.")
 
         self.add_stretch()
 
@@ -75,6 +89,26 @@ class DialogsPage(GalleryPage):
         )
         dlg = MarkdownHelpDialog(title="Help", toc_title="On this page", sections=sections, parent=self)
         dlg.exec()
+
+    def _open_message_dialog(self) -> None:
+        dialog = MessageDialog(
+            self,
+            title="Saved",
+            text="The toolkit demo dialog has been saved.",
+            kind="information",
+        )
+        dialog.exec()
+
+    def _open_text_input_dialog(self) -> None:
+        dialog = TextInputDialog(
+            self,
+            title="Rename",
+            prompt="New name:",
+            text="Untitled",
+            placeholder="Enter a name",
+        )
+        if dialog.exec() == TextInputDialog.DialogCode.Accepted:
+            self._last_input = dialog.get_text()
 
     def _open_sidebar_dialog(self) -> None:
         dialog = QDialog(self)

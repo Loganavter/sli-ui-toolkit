@@ -8,12 +8,15 @@ from PySide6.QtWidgets import QHBoxLayout, QWidget
 
 from sli_ui_toolkit.widgets import (
     CheckBox,
+    ComboBox,
     CustomLineEdit,
+    DoubleSpinBox,
     Text,
     RadioButton,
     RadioButtonGroup,
     Slider,
     SpinBox,
+    Stepper,
     Switch,
     TimeLineEdit,
 )
@@ -92,6 +95,17 @@ class InputsPage(GalleryPage):
         sl.setRange(0, 100)
         sl.setValue(40)
         self.add_card("Slider", sl)
+
+        dbl = DoubleSpinBox(default_value=3.5, decimals=2, single_step=0.25)
+        dbl.setRange(0.0, 10.0)
+        self.add_card("DoubleSpinBox", dbl)
+
+        stepper = Stepper(default_value=4, step=2)
+        self.add_card("Stepper", stepper)
+
+        fitted = ComboBox(fit_width=True)
+        fitted.addItems(["Short", "A much longer option that sizes the combo", "Mid"])
+        self.add_card("ComboBox(fit_width=True)", fitted, "Ширина подстраивается под самый длинный пункт.")
 
         self.add_section("Booleans")
         self.add_card("CheckBox", CheckBox("Enabled"))

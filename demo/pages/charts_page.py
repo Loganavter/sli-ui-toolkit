@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import math
+from types import SimpleNamespace
 
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.widgets import (
-    Text,
     SunburstChartWidget,
     SunburstSegmentData,
+    Text,
+    TimelineWidget,
 )
 
 from demo.components import GalleryPage
@@ -158,13 +160,14 @@ class ChartsPage(GalleryPage):
             "Двухкольцевой sunburst с hover/click-сигналами и нормализованными радиусами.",
         )
 
+        timeline = TimelineWidget()
+        timeline.setMinimumHeight(180)
+        snapshots = [SimpleNamespace(timestamp=i / 10.0) for i in range(60)]
+        timeline.set_data(snapshots, fps=10, duration=5.9)
         self.add_card(
             "TimelineWidget",
-            Text(
-                "TimelineWidget требует подготовленных snapshot-данных "
-                "и стор, см. composite/timeline_widget/ — не показан в gallery.",
-                pixel_size=11,
-            ),
+            timeline,
+            "Синтетические snapshot-данные (60 кадров, 10 fps); zoom/selection/playhead работают.",
         )
 
         self.add_stretch()

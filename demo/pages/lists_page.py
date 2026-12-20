@@ -5,7 +5,13 @@ from __future__ import annotations
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import QHBoxLayout, QStackedWidget, QVBoxLayout, QWidget
 
-from sli_ui_toolkit.widgets import EditableListItem, IconListItem, IconListWidget, Text
+from sli_ui_toolkit.widgets import (
+    EditableListItem,
+    IconListItem,
+    IconListWidget,
+    Text,
+    TextListWidget,
+)
 
 from demo.components import GalleryPage
 
@@ -45,6 +51,15 @@ class ListsPage(GalleryPage):
             "IconListWidget",
             list_host,
             "Обычный список строк с иконками, data payload и MinimalistScrollBar.",
+        )
+
+        text_list = TextListWidget(row_height=26)
+        text_list.setItems(["first paragraph", "second paragraph", "third paragraph"])
+        text_list.setFixedSize(260, 100)
+        self.add_card(
+            "TextListWidget",
+            text_list,
+            "Пainted-список текстовых строк с selection и tooltip-провайдером.",
         )
 
         nav_host = QWidget()

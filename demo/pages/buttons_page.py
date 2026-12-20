@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QHBoxLayout, QWidget
 from sli_ui_toolkit.ui.widgets.buttons.capabilities import ButtonCapability
 from sli_ui_toolkit.widgets import (
     Button,
+    ButtonFamily,
     ButtonGroup,
     ButtonRow,
     InstancesCounterButton,
@@ -229,6 +230,33 @@ class ButtonsPage(GalleryPage):
             "Multi-row text via `rows=`",
             rows_btn,
             "ButtonRow позволяет задавать строки с разным размером/жирностью/выравниванием.",
+        )
+
+        html_btn = Button(
+            rows=[ButtonRow(text="Title", html="<b>Bold</b> + <i>italic</i> via html=")],
+            size=(200, 44),
+            variant="surface",
+        )
+        self.add_card(
+            "ButtonRow(html=...)",
+            html_btn,
+            "Inline-разметка в строке кнопки через html= (fallback text сохраняется).",
+        )
+
+        self._family = ButtonFamily()
+        family = self._family
+        family.setSharedHover(True)
+        family_buttons = [
+            Button(text="One", variant="surface", size=(72, 36)),
+            Button(text="Two", variant="surface", size=(72, 36)),
+            Button(text="Three", variant="surface", size=(72, 36)),
+        ]
+        for member in family_buttons:
+            family.addButton(member)
+        self.add_card(
+            "ButtonFamily (shared hover)",
+            _row(*family_buttons),
+            "Общий hover-эффект для группы кнопок через публичный ButtonFamily.",
         )
 
         counter = InstancesCounterButton()

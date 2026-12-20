@@ -301,9 +301,6 @@ class FlyoutsPage(GalleryPage):
             self._list_status.setText(f"Выбран '{names[index]}'")
 
     def _show_simple(self, anchor: Button) -> None:
-        self.add_stretch()
-
-    def _show_simple(self, anchor: Button) -> None:
         if self._simple_flyout is None:
             self._simple_flyout = SimpleOptionsFlyout(parent_widget=self.window())
             self._simple_flyout.item_chosen.connect(self._on_simple_option_chosen)
