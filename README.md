@@ -29,11 +29,17 @@ python -m pip install -U pip
 python -m pip install -e ".[dev]"
 ```
 
-For use as a dependency:
+For use as a dependency (current release `2026.12.20`):
 
 ```bash
-python -m pip install sli-ui-toolkit
+python -m pip install sli-ui-toolkit==2026.12.20
 ```
+
+## Versioning
+
+sli-ui-toolkit uses **CalVer** `YYYY.MM.DD` (PEP 440). The version names the release date, not a SemVer compatibility promise: releases routinely include API and behaviour changes. Pin an exact version in host projects (`sli-ui-toolkit==2026.12.20`), read the GitHub release notes for upgrade steps, and use [CHANGELOG.md](CHANGELOG.md) for the complete itemised history.
+
+Compatibility for the current release: Python `>=3.10`, `PySide6-Essentials>=6.6,!=6.12.0,<6.13`, `markdown>=3.4`.
 
 ## Run The Demo
 
@@ -142,6 +148,7 @@ inside toolkit internals, or only when no public export exists yet.
 - [Developer docs](docs/dev/README.md)
 - [Architecture](docs/dev/ARCHITECTURE.md)
 - [Design language](docs/dev/DESIGN_LANGUAGE.md)
+- [Changelog](CHANGELOG.md)
 - [Docs index](docs/README.md)
 
 ## Development Notes
@@ -151,7 +158,7 @@ inside toolkit internals, or only when no public export exists yet.
 - Resolve colors and sizes through `ThemeManager`, widget properties, or
   documented tokens.
 - Update docs when changing public widget behavior or public API.
-- Run `pytest tests/` before tagging a release.
+- Run `pytest tests/`, `python -m build` and `python -m twine check dist/*` before tagging a release.
 
 ## Caveats
 
