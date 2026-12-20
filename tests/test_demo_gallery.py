@@ -321,6 +321,26 @@ def test_timeline_is_not_part_of_the_demo(window):
         assert "StripBand" not in text, f"{path} still references StripBand"
 
 
+def test_charts_page_uses_widget_owned_segment_labels(window, qapp):
+    from PySide6.QtWidgets import QGraphicsTextItem
+
+    from demo.pages.charts_page import _build_sunburst_segments
+
+    page = _page(window, "Charts")
+    window._nav.setCurrentRow(EXPECTED_TITLES.index("Charts"))
+    qapp.processEvents()
+    assert not hasattr(page, "_segment_label_items"), (
+        "the demo must not add a second set of segment labels"
+    )
+    chart = page._chart
+    segments = _build_sunburst_segments("en")
+    text_items = [item for item in chart.scene.items() if isinstance(item, QGraphicsTextItem)]
+    # One label per segment (owned by its segment item) plus two center items.
+    child_labels = [item for item in text_items if item.parentItem() is not None]
+    assert len(child_labels) == len(segments)
+    assert len(text_items) == len(segments) + 2
+
+
 def test_console_runs_bounded_process_without_shell(window, qapp):
     window._nav.setCurrentRow(EXPECTED_TITLES.index("Console"))
     qapp.processEvents()
