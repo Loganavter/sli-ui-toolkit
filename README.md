@@ -1,7 +1,6 @@
 # SLI UI Toolkit
 
-[![CI](https://github.com/Loganavter/sli-ui-toolkit/actions/workflows/ci.yml/badge.svg)](https://github.com/Loganavter/sli-ui-toolkit/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![CI](https://img.shields.io/github/actions/workflow/status/Loganavter/sli-ui-toolkit/ci.yml?branch=main&label=CI&style=flat-square)](https://github.com/Loganavter/sli-ui-toolkit/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE) [![Python 3.10–3.13](https://img.shields.io/badge/python-3.10--3.13-3776ab?style=flat-square&logo=python&logoColor=white)](https://github.com/Loganavter/sli-ui-toolkit/blob/main/pyproject.toml) [![PySide6 6.6–6.12](https://img.shields.io/badge/PySide6-6.6--6.12-41cd52?style=flat-square&logo=qt&logoColor=white)](https://github.com/Loganavter/sli-ui-toolkit/blob/main/pyproject.toml)
 
 Reusable PySide6 widgets and UI infrastructure for compact desktop tools.
 
