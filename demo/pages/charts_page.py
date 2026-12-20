@@ -6,14 +6,10 @@ import math
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QGraphicsTextItem, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QSizePolicy, QVBoxLayout, QWidget
 
 from sli_ui_toolkit.i18n import get_current_language, tr, translatable_callback
 from sli_ui_toolkit.theme import ThemeManager
-from sli_ui_toolkit.ui.managers.ui_font import ui_font
-from sli_ui_toolkit.ui.widgets.composite.sunburst_chart.segment_item import (
-    SunburstSegmentItem,
-)
 from sli_ui_toolkit.widgets import SunburstChartWidget, SunburstSegmentData, Text
 
 from demo.components import GalleryPage
@@ -41,46 +37,6 @@ OUTER_CHILDREN = {
         ("charts.segment.e2e", 0.35, "#ce93d8"),
     ],
 }
-
-
-def _contrast_text_color(color: str) -> QColor:
-    qcolor = QColor(color)
-    luminance = 0.2126 * qcolor.red() + 0.7152 * qcolor.green() + 0.0722 * qcolor.blue()
-    return QColor("#111111") if luminance > 170 else QColor("#ffffff")
-
-
-def _segment_labels(
-    chart: SunburstChartWidget,
-    segments: list[SunburstSegmentData],
-) -> list[QGraphicsTextItem]:
-    """Keep readable segment labels alive next to the chart.
-
-    The toolkit creates a QGraphicsTextItem as a local inside its segment
-    item; on this PySide6 build the wrapper is collected at function exit and
-    the label disappears. Holding the Python references here restores the
-    intended labels without changing the toolkit.
-    """
-    labels: list[QGraphicsTextItem] = []
-    for seg in segments:
-        if not seg.label or seg.font_size <= 0:
-            continue
-        item = QGraphicsTextItem(seg.label)
-        item.setFont(ui_font(point_size=seg.font_size))
-        item.setDefaultTextColor(_contrast_text_color(seg.color))
-        item.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
-        item.setAcceptHoverEvents(False)
-        bounds = item.boundingRect()
-        mid = (seg.start_angle + seg.end_angle) / 2.0
-        radius = (seg.inner_radius + seg.outer_radius) / 2.0 * SunburstSegmentItem.SCENE_SCALE
-        item.setPos(radius * math.cos(mid) - bounds.width() / 2.0,
-                    -radius * math.sin(mid) - bounds.height() / 2.0)
-        rotation = math.degrees(mid)
-        if 90 < rotation < 270:
-            rotation -= 180
-        item.setRotation(-rotation)
-        chart.scene.addItem(item)
-        labels.append(item)
-    return labels
 
 
 def _build_sunburst_segments(lang: str, focus: str | None = None) -> list[SunburstSegmentData]:
@@ -193,7 +149,6 @@ class ChartsPage(GalleryPage):
                 center_sub_text=tr(selected or "charts.center_sub", lang),
                 center_font_scale=CHART_CENTER_SCALE,
             )
-            self._segment_label_items = _segment_labels(chart, segments)
             status.setText(status_text(lang))
 
         def handle_click(segment_id: str, button: int) -> None:

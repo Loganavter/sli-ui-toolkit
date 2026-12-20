@@ -2,7 +2,7 @@
 
 ## 2026.12.20
 
-- **Changed:** one active text selection and consistent context menus across toolkit text surfaces (2026-12-20).
+- **Changed:** one active text selection and consistent context menus across toolkit text surfaces (PR #220, 2026-12-20).
   Selecting in a plain/rich/code `Text`, `TextScrollArea`, `RichTextView` or `ConsoleView` now clears the previous
   surface's highlight through a shared selection coordinator; every non-empty selectable surface opens the shared
   toolkit context menu (`Text.set_context_menu_builder` supports host entries, `RichTextView` keeps its Copy / Select
@@ -12,6 +12,15 @@
   verified across window managers and can corrupt compositing, especially with QGraphics widgets/effects. Docs:
   `docs/user/CONTEXT_MENU_API.md`, `docs/user/FLYOUT_SYSTEM.md`, `docs/user/CONFIGURATION.md`,
   `docs/user/API_CATALOG.md`; tests: `tests/test_text_selection_context_menu.py`, `tests/test_console_view.py`.
+
+- **Changed:** `SunburstChartWidget` and `CalendarWidget` completed and refactored (PR #221, 2026-12-20).
+  Sunburst retains segment/center label wrappers across repaints and theme changes, honours
+  `is_clickable`/`is_disabled`/`tooltip`/`value_text`, emits scene-coordinate hover signals, follows live theme changes
+  and validates degenerate segments/empty scenes. Calendar localizes month titles, normalizes malformed view models,
+  sparse days and out-of-view focus, paints hover over plated days with disabled/unavailable gating, adds size hints
+  and fixes the focus-ring radius. The demo no longer adds its own segment labels. Docs:
+  `docs/user/CHARTS_API.md`; tests: `tests/test_sunburst_chart.py`, `tests/test_calendar_widget.py`,
+  `tests/test_demo_gallery.py`.
 
 - **Added:** rounded-corner, anti-aliasing and crisp-hairline contract (PR #219, 2026-12-20).
   Canonical helpers in `ui/widgets/helpers/paint_contract.py` (scaled radii, AA rounded clip, crisp device-pixel
