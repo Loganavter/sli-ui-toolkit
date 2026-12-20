@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.ui_font import measure_text_width, paint_font
+from sli_ui_toolkit.ui.widgets.atomic.minimalist_scrollbar import overlay_scrollbar_max_inset
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_FONT, AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from sli_ui_toolkit.ui.widgets.buttons import Button
@@ -67,6 +68,10 @@ class ComboBox(Button):
 
     currentIndexChanged = Signal(int)
     currentTextChanged = Signal(str)
+    #: Emitted whenever the item list (texts or membership) changes. Hosts that size the field
+    #: from `sizeHint()` (RVE's `cap_combo_to_row`) listen so a list filled after construction
+    #: re-caps immediately instead of waiting for a layout pass.
+    itemsChanged = Signal()
 
     BASE_HEIGHT = 33
     RADIUS = 6
@@ -78,6 +83,10 @@ class ComboBox(Button):
     FIELD_BORDER_WIDTH = 1.0
     ITEM_VERTICAL_PADDING = 12
     TEXT_HORIZONTAL_PADDING = 12
+    #: Right-hand chevron area, DESIGN px. The field's width hint is the longest item + left
+    #: padding + this area (no fixed pixel floor), and the painted label stops at the area's left
+    #: edge so the chevron never overlaps the last glyph.
+    ARROW_AREA = 24
 
     # Keyboard typeahead window (typing_mode="jump"): keys typed within this
     # interval extend the query; a longer pause starts a new one.
@@ -564,7 +573,8 @@ class ComboBox(Button):
         apply_elided_tooltip(
             self,
             self._field_display_text(),
-            self.field_row_rect().width() - 2 * scaled_px(self.TEXT_HORIZONTAL_PADDING),
+            max(0, self.field_row_rect().width() - scaled_px(self.TEXT_HORIZONTAL_PADDING)
+                - scaled_px(self.ARROW_AREA)),
         )
 
     @property
@@ -697,6 +707,7 @@ class ComboBox(Button):
         self._refresh_open_overlay()
         self._sync_field_tooltip()
         self.updateGeometry()
+        self.itemsChanged.emit()
         self.update()
 
     def addItems(self, texts: list[str] | tuple[str, ...]):
@@ -716,6 +727,7 @@ class ComboBox(Button):
         self._refresh_open_overlay()
         self._sync_field_tooltip()
         self.updateGeometry()
+        self.itemsChanged.emit()
         self.update()
 
     def removeItem(self, index: int):
@@ -747,6 +759,7 @@ class ComboBox(Button):
         self._invalidate_visible_cache()
         self._sync_field_tooltip()
         self.updateGeometry()
+        self.itemsChanged.emit()
         self.update()
 
     def currentIndex(self) -> int:
@@ -1068,6 +1081,7 @@ class ComboBox(Button):
         # adds empty items and fills them from its retranslate() (the Designer's own pattern) otherwise keeps the width
         # of the empty field - measured 100 px where the stock combo was 145, eliding "sudo_scene_detect".
         self.updateGeometry()
+        self.itemsChanged.emit()
         self.update()
 
     def setItemData(self, index: int, data: Any):
@@ -1117,14 +1131,20 @@ class ComboBox(Button):
     def _content_width_hint(self) -> int:
         """Widest item, measured exactly as ``_ComboFieldContentLayer`` paints it.
 
-        Same font (``paint_font``: design size × UiScale), same horizontal
-        padding on both sides, and a width that survives Qt's own elider. A raw
-        ``horizontalAdvance`` is what bit the host (2026-11-22): the hint landed
-        on ``text + 2·padding``, the painted text rect is ``width - 2·padding``,
-        and ``QFontMetrics.elidedText`` still elides at a limit equal to the
-        advance — "sudo_scene_detect" (advance 106, hint 130, measured at scale
-        1.0) painted as "sudo_scene_dete…". ``measure_text_width`` carries the
+        Same font (``paint_font``: design size × UiScale), the same left padding and right
+        arrow area the paint layer uses, and a width that survives Qt's own elider. A raw
+        ``horizontalAdvance`` is what bit the host (2026-11-22): the hint landed on
+        ``text + padding``, the painted text rect was narrower, and ``QFontMetrics.elidedText``
+        still elides at a limit equal to the advance — "sudo_scene_detect" (advance 106, hint 130,
+        measured at scale 1.0) painted as "sudo_scene_dete…". ``measure_text_width`` carries the
         glyph-fudge that makes an exactly-fitting string stay unelided.
+
+        There is no fixed pixel floor: a short list ("mkv", "mp4") gets a short field and the
+        longest item decides the width, like the toolkit's text buttons. The arrow area is part
+        of the content width, so a long item never runs under the chevron. When the dropdown
+        will show its overlay scrollbar, the field reserves the scrollbar inset too: the card
+        takes the field's width and the rows lose that inset on the right, so without it the
+        longest row would elide by exactly the scrollbar's width.
         """
         fm = QFontMetrics(paint_font(self))
         text_width = 0
@@ -1134,7 +1154,9 @@ class ComboBox(Button):
             text_width = max(
                 text_width, measure_text_width(fm, "M" * self._minimum_contents_length)
             )
-        return max(scaled_px(100), text_width + 2 * scaled_px(self.TEXT_HORIZONTAL_PADDING))
+        scrollbar_inset = overlay_scrollbar_max_inset() if len(self._items) > self._max_visible_items else 0
+        return (text_width + scaled_px(self.TEXT_HORIZONTAL_PADDING)
+                + scaled_px(self.ARROW_AREA) + scrollbar_inset)
 
     def sizeHint(self) -> QSize:
         return QSize(self._content_width_hint(), scaled_px(self.BASE_HEIGHT))
@@ -1145,7 +1167,7 @@ class ComboBox(Button):
             # stay compressible so the row can hand the combo a smaller room
             # instead of expanding the scroll content to the full label width.
             return QSize(0, scaled_px(self.BASE_HEIGHT))
-        return QSize(max(scaled_px(80), self._content_width_hint()), scaled_px(self.BASE_HEIGHT))
+        return QSize(self._content_width_hint(), scaled_px(self.BASE_HEIGHT))
 
     def _field_rect(self) -> QRect:
         """Deprecated alias of the public ``field_rect()`` (kept for hosts)."""

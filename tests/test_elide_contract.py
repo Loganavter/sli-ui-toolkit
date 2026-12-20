@@ -169,9 +169,9 @@ def test_field_layer_takes_string_from_one_call(qtbot, monkeypatch):
     assert len(calls) == 1
     args = calls[0][0]
     assert args[0] == LONG
-    assert args[2] == combo.field_row_rect().width() - 2 * scaled_px(
+    assert args[2] == combo.field_row_rect().width() - scaled_px(
         combo.TEXT_HORIZONTAL_PADDING
-    )
+    ) - scaled_px(combo.ARROW_AREA)
     assert args[3] == Qt.TextElideMode.ElideRight
 
 
@@ -205,7 +205,8 @@ def test_field_tooltip_and_paint_share_the_same_answer(qtbot, monkeypatch, facto
     with _scale(factor):
         _host, combo = _make_combo(qtbot, 160)
         text = combo._field_display_text()
-        width = combo.field_row_rect().width() - 2 * scaled_px(combo.TEXT_HORIZONTAL_PADDING)
+        width = (combo.field_row_rect().width() - scaled_px(combo.TEXT_HORIZONTAL_PADDING)
+                 - scaled_px(combo.ARROW_AREA))
         shown, elided = elide_mod.elide_to_width(
             text, paint_font(combo), width, Qt.TextElideMode.ElideRight
         )

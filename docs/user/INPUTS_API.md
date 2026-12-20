@@ -58,6 +58,13 @@ it after a host constraint pass or scale change. Hosts must never pin the
 combo's maximum height below the scaled design height; a host may still free
 the constraints and grow the field taller.
 
+The width hint is content-driven: the longest item plus the left text padding
+and the `ARROW_AREA` (24 design px) reserved for the chevron, plus the overlay
+scrollbar inset when the list will scroll (the popup takes the field width and
+its rows lose that inset on the right), with no fixed pixel floor, so a short
+list gets a short field and neither the chevron nor the scrollbar overlaps the
+last glyph.
+
 `fit_width=True` / `setFitWidth(True)` (alias `cap_to_row=True` /
 `setCapToRow(True)`, plus snake_case accessors) opts the field into following
 its row and pane:
