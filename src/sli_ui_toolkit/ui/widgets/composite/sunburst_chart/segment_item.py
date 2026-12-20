@@ -269,7 +269,7 @@ class SunburstSegmentItem(QGraphicsPathItem):
             pass
 
     def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt API
-        if not self._interactive:
+        if not self._interactive or not self._alive():
             event.ignore()
             return
         event.accept()

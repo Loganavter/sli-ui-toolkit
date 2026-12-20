@@ -74,6 +74,12 @@ class SunburstChartWidget(QWidget):
         self._view.setMouseTracking(True)
         layout.addWidget(self._view)
 
+        # Deferred fit lives on a child timer so deleting the chart cancels it
+        # with the widget instead of firing a bound method on a dead wrapper.
+        self._fit_timer = QTimer(self)
+        self._fit_timer.setSingleShot(True)
+        self._fit_timer.timeout.connect(self.fit_to_view)
+
         self._signals = SegmentSignals()
         self._signals.clicked.connect(self.segment_clicked.emit)
         self._signals.hover_enter.connect(self.segment_hover_enter.emit)
@@ -206,10 +212,13 @@ class SunburstChartWidget(QWidget):
                 inner_radius_scene,
             )
         self.fit_to_view()
-        QTimer.singleShot(0, self.fit_to_view)
+        self._fit_timer.start(0)
 
     def fit_to_view(self) -> None:
-        viewport = self._view.viewport()
+        try:
+            viewport = self._view.viewport()
+        except RuntimeError:
+            return
         if viewport.width() <= 0 or viewport.height() <= 0 or not self._scene.items():
             return
         bounds = self._scene.itemsBoundingRect()

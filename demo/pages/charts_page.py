@@ -152,6 +152,7 @@ class ChartsPage(GalleryPage):
             status.setText(status_text(lang))
 
         def handle_click(segment_id: str, button: int) -> None:
+            state["hover"] = None
             if button == 3:
                 state["focus"] = None
                 state["selected"] = None
