@@ -94,10 +94,11 @@ class _ComboFieldContentLayer(Layer):
         # consumers).
         row = widget.field_row_rect()
         pad_x = scaled_px(widget.TEXT_HORIZONTAL_PADDING)
+        arrow_area = scaled_px(widget.ARROW_AREA)
         text_rect = QRect(
             row.x() + pad_x,
             row.y(),
-            row.width() - 2 * pad_x,
+            max(0, row.width() - pad_x - arrow_area),
             row.height(),
         )
         display_text = current_text
@@ -128,7 +129,7 @@ class _ComboFieldContentLayer(Layer):
             # The value is the user's now (an editable command the combo used to build); the arrow goes pale with it.
             chevron_colour.setAlpha(90 if chevron_colour.lightness() > 128 else 110)
         p.setPen(QPen(chevron_colour, 1.5))
-        center_x = field.x() + field.width() - pad_x
+        center_x = field.x() + field.width() - arrow_area // 2
         center_y = field.center().y()
         p.drawPolyline(QPolygon([
             QPoint(center_x - 4, center_y - 1),
