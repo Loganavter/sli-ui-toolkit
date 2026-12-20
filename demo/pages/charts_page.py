@@ -175,7 +175,10 @@ class ChartsPage(GalleryPage):
             )
         )
         chart.segment_hover_leave.connect(
-            lambda: (state.__setitem__("hover", None), render())
+            lambda: (
+                state.__setitem__("hover", None),
+                status.setText(status_text(get_current_language())),
+            )
         )
         chart.segment_clicked.connect(handle_click)
         chart_layout.addWidget(chart)

@@ -252,13 +252,17 @@ class SunburstSegmentItem(QGraphicsPathItem):
         if not self._hovered:
             return
         self._hovered = False
-        if self._alive():
-            try:
-                self.setBrush(QBrush(self.base_color))
-                self.setCursor(Qt.CursorShape.ArrowCursor)
-                super().hoverLeaveEvent(event)
-            except RuntimeError:
-                pass
+        # A deleted item is being torn down by a scene rebuild. Do not emit
+        # hover_leave from that teardown: hosts commonly re-render on leave,
+        # which would rebuild the scene again and recurse forever.
+        if not self._alive():
+            return
+        try:
+            self.setBrush(QBrush(self.base_color))
+            self.setCursor(Qt.CursorShape.ArrowCursor)
+            super().hoverLeaveEvent(event)
+        except RuntimeError:
+            return
         try:
             self.signals.hover_leave.emit()
         except RuntimeError:

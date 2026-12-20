@@ -163,7 +163,7 @@ def test_disabled_and_non_clickable_segments_are_inert(qapp):
     assert len(entered) == 2 and len(moved) == 1, "disabled segments emit no hover"
 
 
-def test_hover_leave_on_deleted_segment_does_not_raise(qapp):
+def test_hover_leave_on_deleted_segment_does_not_raise_or_reemit(qapp):
     chart = SunburstChartWidget()
     left = []
     chart.segment_hover_leave.connect(lambda: left.append(1))
@@ -176,7 +176,27 @@ def test_hover_leave_on_deleted_segment_does_not_raise(qapp):
     chart.set_segments([])  # rebuild deletes the hovered item's C++ object
     leave = QGraphicsSceneHoverEvent(QEvent.Type.GraphicsSceneHoverLeave)
     item.hoverLeaveEvent(leave)  # must not call into the deleted C++ object
+    assert left == [], "teardown of a deleted item must not re-emit hover_leave"
+
+
+def test_hover_leave_handler_may_rebuild_the_chart_without_recursing(qapp):
+    chart = SunburstChartWidget()
+    left = []
+
+    def rebuild_on_leave():
+        left.append(1)
+        chart.set_segments([_data(label="After", node_id="after")])
+
+    chart.segment_hover_leave.connect(rebuild_on_leave)
+    chart.set_segments([_data()])
+    item = _path_items(chart)[0]
+    enter = QGraphicsSceneHoverEvent(QEvent.Type.GraphicsSceneHoverEnter)
+    enter.setScenePos(QPointF(10, 10))
+    item.hoverEnterEvent(enter)
+    leave = QGraphicsSceneHoverEvent(QEvent.Type.GraphicsSceneHoverLeave)
+    item.hoverLeaveEvent(leave)
     assert left == [1]
+    assert [i._segment_data.node_id for i in _path_items(chart)] == ["after"]
 
 
 def test_tooltip_and_value_text_are_exposed(qapp):
