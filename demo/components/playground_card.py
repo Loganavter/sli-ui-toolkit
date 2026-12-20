@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
-    QButtonGroup,
     QGridLayout,
     QHBoxLayout,
     QVBoxLayout,
@@ -18,27 +17,50 @@ from sli_ui_toolkit.widgets import (
     popup_context_menu_for_anchor,
     CheckBox,
     CustomGroupWidget,
-    Label,
+    Text,
     RadioButton,
+    RadioButtonGroup,
     Slider,
     SpinBox,
 )
 
+from sli_ui_toolkit.i18n import get_current_language, tr, translatable_callback
+
 from demo.components.color_swatch import ColorSwatch
+from demo.typography import CAPTION, DESCRIPTION
 
 
-MENU_ITEMS = [("Option A", "a"), ("Option B", "b"), ("Long Option C", "c")]
+MENU_ITEMS = [
+    ("playground.option_a", "a"),
+    ("playground.option_b", "b"),
+    ("playground.option_c", "c"),
+]
 
 
-def _radio_row(values: list[str], default: str) -> tuple[QWidget, QButtonGroup, dict[str, RadioButton]]:
+def _radio_row(
+    values: list[str], default: str
+) -> tuple[QWidget, RadioButtonGroup, dict[str, RadioButton]]:
     host = QWidget()
     layout = QHBoxLayout(host)
     layout.setContentsMargins(0, 0, 0, 0)
     layout.setSpacing(10)
-    group = QButtonGroup(host)
+    group = RadioButtonGroup()
     radios: dict[str, RadioButton] = {}
+    radio_keys = {
+        "default": "buttons.btn.default",
+        "surface": "buttons.btn.surface",
+        "ghost": "buttons.btn.ghost",
+        "normal": "playground.mode.normal",
+        "toggle": "playground.mode.toggle",
+        "long press": "playground.mode.long_press",
+        "menu": "playground.mode.menu",
+        "Option A": "playground.option_a",
+        "Option B": "playground.option_b",
+        "Long Option C": "playground.option_c",
+    }
     for v in values:
         rb = RadioButton(v)
+        rb.setTextKey(radio_keys[v])
         if v == default:
             rb.setChecked(True)
         group.addButton(rb)
@@ -53,13 +75,39 @@ class ButtonPlaygroundCard(CustomGroupWidget):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(title_text="Live Button Playground", parent=parent)
+        self._title_key = "playground.title"
+        translatable_callback(self, self.retranslate)
+        self._build()
 
+    def set_translator(self, tr_func, *, defer_when_hidden: bool = False) -> None:
+        from sli_ui_toolkit.i18n import translator_for
+
+        self._sli_translator = tr_func
+        self._sli_defer_when_hidden = defer_when_hidden
+
+    def retranslate(self, lang: str = "", *args) -> None:
+        from sli_ui_toolkit.i18n import get_current_language, translator_for
+
+        if getattr(self, "_title_key", None):
+            self.set_title(translator_for(self)(self._title_key, lang or get_current_language()))
+        if getattr(self, "_event_key", None):
+            self._event_label.setText(
+                translator_for(self)(self._event_key, lang or get_current_language())
+            )
+
+    def minimumSizeHint(self) -> QSize:
+        # The control grid's sizeHint() is its unwrapped width; the rows are
+        # free to reflow, so the card must not pin the page to it.
+        hint = super().minimumSizeHint()
+        return QSize(0, hint.height())
+
+    def _build(self) -> None:
         self._button: Button | None = None
         self._picked_color = QColor("#4CAF50")
         self._picked_color.setAlpha(255)
         self._underline_color = QColor("#808080")
         self._underline_color.setAlpha(255)
-        self._control_labels: dict[str, Label] = {}
+        self._control_labels: dict[str, Text] = {}
 
         preview_holder = QWidget()
         preview_holder.setMinimumHeight(80)
@@ -69,7 +117,7 @@ class ButtonPlaygroundCard(CustomGroupWidget):
         self._preview_layout.addStretch()
         self.add_widget(preview_holder)
 
-        self._event_label = Label("No events yet", pixel_size=10)
+        self._event_label = Text(text="No events yet", pixel_size=CAPTION, mode="plain")
         self.add_widget(self._event_label)
 
         variant_host, self._variant_group, self._variant_radios = _radio_row(
@@ -109,10 +157,10 @@ class ButtonPlaygroundCard(CustomGroupWidget):
         color_row = QHBoxLayout(color_row_host)
         color_row.setContentsMargins(0, 0, 0, 0)
         color_row.setSpacing(10)
-        color_row.addWidget(Label("Fill", pixel_size=11))
+        color_row.addWidget(Text(text="Fill", text_key="playground.fill", pixel_size=DESCRIPTION, mode="plain"))
         color_row.addWidget(self._color_swatch)
         color_row.addSpacing(16)
-        color_row.addWidget(Label("Underline", pixel_size=11))
+        color_row.addWidget(Text(text="Underline", text_key="playground.underline", pixel_size=DESCRIPTION, mode="plain"))
         color_row.addWidget(self._underline_color_swatch)
         color_row.addStretch()
 
@@ -121,8 +169,8 @@ class ButtonPlaygroundCard(CustomGroupWidget):
         grid.setHorizontalSpacing(12)
         grid.setVerticalSpacing(8)
         row = 0
-        row = self._add_row(grid, row, "Variant", variant_host)
-        row = self._add_row(grid, row, "Mode", mode_host)
+        row = self._add_row(grid, row, "Variant", variant_host, "playground.variant")
+        row = self._add_row(grid, row, "Mode", mode_host, "playground.mode.label")
         row = self._add_row(
             grid,
             row,
@@ -135,6 +183,7 @@ class ButtonPlaygroundCard(CustomGroupWidget):
                 ("Badge", self.badge_spin),
                 ("Line", self.underline_thickness_spin),
             ),
+            "playground.geometry",
         )
         row = self._add_row(
             grid,
@@ -147,9 +196,10 @@ class ButtonPlaygroundCard(CustomGroupWidget):
                 ("Footer", self.footer_check),
                 ("Custom bg", self.custom_color_check),
             ),
+            "playground.state",
         )
-        row = self._add_row(grid, row, "Color", color_row_host)
-        row = self._add_row(grid, row, "Alpha", self.alpha_slider)
+        row = self._add_row(grid, row, "Color", color_row_host, "playground.color")
+        row = self._add_row(grid, row, "Alpha", self.alpha_slider, "playground.alpha")
         self.add_widget(grid_host)
 
         self._sync_radius_limit()
@@ -177,7 +227,11 @@ class ButtonPlaygroundCard(CustomGroupWidget):
             if isinstance(widget, CheckBox):
                 widget.setText(label)
             else:
-                label_widget = Label(label, pixel_size=10)
+                label_key = f"playground.{label.lower()}" if label.lower() in {
+                    "w", "h", "r", "icon", "badge", "line", "enabled", "checked",
+                    "underline", "footer", "custom bg",
+                } else None
+                label_widget = Text(text=label, text_key=label_key, pixel_size=CAPTION, mode="plain")
                 self._control_labels[label] = label_widget
                 layout.addWidget(label_widget)
             layout.addWidget(widget)
@@ -185,8 +239,8 @@ class ButtonPlaygroundCard(CustomGroupWidget):
         layout.addStretch()
         return host
 
-    def _add_row(self, grid: QGridLayout, row: int, label: str, editor) -> int:
-        grid.addWidget(Label(label, pixel_size=11), row, 0)
+    def _add_row(self, grid: QGridLayout, row: int, label: str, editor, label_key: str | None = None) -> int:
+        grid.addWidget(Text(text=label, text_key=label_key, pixel_size=DESCRIPTION, mode="plain"), row, 0)
         if isinstance(editor, (QHBoxLayout, QVBoxLayout)):
             grid.addLayout(editor, row, 1)
         else:
@@ -235,8 +289,9 @@ class ButtonPlaygroundCard(CustomGroupWidget):
         self._apply()
 
     def _connect(self) -> None:
-        self._variant_group.buttonToggled.connect(lambda *_: self._rebuild())
-        self._mode_group.buttonToggled.connect(lambda *_: self._rebuild())
+        for radios in (self._variant_radios, self._mode_radios):
+            for radio in radios.values():
+                radio.toggled.connect(lambda *_: self._rebuild())
         for spin in (self.width_spin, self.height_spin):
             spin.valueChanged.connect(self._on_size_changed)
         for spin in (self.radius_spin, self.icon_size_spin, self.badge_spin,
@@ -264,7 +319,7 @@ class ButtonPlaygroundCard(CustomGroupWidget):
         return c
 
     def _text(self) -> str:
-        return "Menu" if self._mode() == "menu" else "Preview"
+        return tr("playground.menu" if self._mode() == "menu" else "playground.preview", get_current_language())
 
     def _rebuild(self, *args) -> None:
         if self._button is not None:
@@ -307,7 +362,9 @@ class ButtonPlaygroundCard(CustomGroupWidget):
         parent = button.window()
         if parent is None:
             return
-        entries = entries_from_labeled_data(MENU_ITEMS, checkable=False)
+        entries = entries_from_labeled_data(
+            [(tr(k, get_current_language()), v) for k, v in MENU_ITEMS], checkable=False
+        )
 
         def on_triggered(_action_id: str, data: object) -> None:
             self._set_event(f"menu: {data}")
@@ -354,4 +411,13 @@ class ButtonPlaygroundCard(CustomGroupWidget):
         self._button.update()
 
     def _set_event(self, text: str) -> None:
-        self._event_label.setText(text)
+        self._event_key = {
+            "clicked": "playground.clicked",
+            "toggled: True": "playground.toggled",
+            "toggled: False": "playground.toggled",
+            "long pressed": "playground.long_pressed",
+        }.get(text)
+        if self._event_key:
+            self.retranslate()
+        else:
+            self._event_label.setText(text)

@@ -1,80 +1,151 @@
 # SLI UI Toolkit Demo Application
 
-A showcase of all main widget families in the `sli-ui-toolkit` PySide6 library, with light and dark theme support.
+A gallery of the toolkit's public widgets, built entirely on `sli_ui_toolkit`
+primitives. Light and dark themes are both first-class.
 
 ## What's Included
 
-The demo displays:
+`MainWindow` shows a sidebar (`IconListWidget`) and a stacked set of `GalleryPage`
+pages. Every card carries a *View source* footer that opens the page module.
 
-- **Buttons**: Live editor for one `Button`: text, variant, mode, size, radius, badge, badge fill, state, underline, footer mode, and custom color
-- **Inputs**: ComboBox, LineEdit, SpinBox, Slider, Switch, CheckBox, RadioButton, and variants
-- **Composites**: CustomGroupWidget and reusable form blocks
-- **Dialogs**: MarkdownHelpDialog and SidebarDialogShell with scrollable pages
-- **Misc**: Labels, LoadingSpinner, ToastNotification, Tooltips
+| Page | Highlights |
+|------|------------|
+| Home | Catalogue tiles linking each section |
+| Buttons | Button variants/modes/badges, live playground, custom `Layer`/`ButtonCapability` recipe, `ButtonRow(html=...)`, `ButtonFamily` |
+| Basic Inputs | CustomLineEdit, TimeLineEdit, SpinBox, DoubleSpinBox, Stepper, Slider, ComboBox (`fit_width=True`), Switch, CheckBox, RadioButton |
+| ComboBoxes | ComboBox, ScrollableComboBox, SimpleOptionsFlyout |
+| Labels & Text | `Text` in plain/rich/code modes, TextScrollArea, RichTextView, ImageLabel, DropZoneLabel |
+| Lists & Items | IconListWidget, TextListWidget, EditableListItem |
+| Composites | CustomGroupBuilder, MenuStrip/ContextMenu and window-chrome notes |
+| Tabs & Layout | TopTabHost, TopTabBar, AdaptiveTabStrip, ControlRow, Splitter, SurfacePanel |
+| Flyouts | IconActionFlyout, IndexedToggleFlyout, SimpleOptionsFlyout, BaseFlyout, ListPanel |
+| Dialogs | MarkdownHelpDialog, SidebarDialogShell, MessageDialog, TextInputDialog |
+| Feedback | LoadingSpinner, ProgressBar, OverlayScrollArea, tooltips, ToastManager |
+| Charts | SunburstChartWidget with interactive segment data and readable labels |
+| Console | LogConsoleWidget, ProcessConsoleWidget running a short bounded Python process |
+| Misc | CalendarWidget, PreviewPanel |
 
 ## Running
 
-### From repository root:
+From the repository root, with the package installed in editable mode:
+
 ```bash
 python -m demo
 ```
 
-### Or use as a module:
+`python -m demo.main` is equivalent. For a checkout without an editable install,
+put the in-repo source first on the path:
+
 ```bash
-python -m demo.main
+PYTHONPATH=src python -m demo
 ```
 
 ## Features
 
-- **Theme Toggle**: Button in header switches between light and dark themes
-- **Responsive**: Widgets are scrollable on smaller screens
-- **Self-Documenting**: Widget families are organized in tabs with focused live examples
+- **Sidebar navigation** built from the page registry in `demo/pages/__init__.py`.
+- **Theme toggle** in the header switches light/dark and relabels the button.
+- **Language toggle (EN / RU)** in the header switches every existing page in
+  place: titles, cards, descriptions, statuses and navigation all follow the
+  toolkit's translation events. English lives in `demo/translations/en`, Russian
+  in `demo/translations/ru`; no Cyrillic UI strings are hard-coded in Python.
+- **Bounded process console**: the demo starts a short Python process, shows its
+  stdout/stderr and stops it when the window closes — no interactive shell.
+- **Self-documenting cards** with source links and short descriptions.
+- **No external assets**: icons and the sample pixmap are generated in-process.
+
+## Internationalization
+
+`demo/main.py` calls `configure_demo_i18n()`, which points the toolkit at
+`demo/translations`. `MainWindow` installs a subtree translator on itself:
+
+```python
+from sli_ui_toolkit.i18n import install_translator, tr
+
+install_translator(window, lambda key, lang: tr(key, language=lang))
+```
+
+Declarative widgets then use keys instead of literals:
+
+```python
+from sli_ui_toolkit.widgets import Button, Text
+
+Text(text="Switch to Dark", text_key="app.theme.to_dark")
+Button(text="Save", text_key="buttons.menu.save")
+```
+
+Dynamic status labels use `translatable_text` / `translatable_callback` so an
+existing label is updated on a language switch. The header buttons call
+`emit_language_changed("en" | "ru")`; use that API rather than emitting the
+signal directly. Add new keys to **both** JSON packs — a missing key paints the
+key itself, which the gallery tests flag.
 
 ## Structure
 
-```
+```text
 demo/
-├── main.py              # Entry point and QApplication setup
-├── app.py               # MainWindow with tabs and theme toggle
-├── config.py            # Light and dark palettes
-└── pages/
-    ├── base_page.py     # BasePageWidget for reusable page construction
-    ├── buttons_page.py  # Standalone page module, not used by the current entry point
-    ├── inputs_page.py   # Input widgets showcase
-    ├── composites_page.py # Dialogs showcase
-    └── misc_page.py     # Labels, spinners, toasts, tooltips
+├── __main__.py          # python -m demo entry point
+├── main.py              # QApplication, icon resolver, theme/palette setup
+├── app.py               # MainWindow: header, sidebar, stacked pages, theme toggle
+├── config.py            # Example light/dark palette dictionaries
+├── i18n.py              # EN/RU pack bootstrap + language helpers
+├── translations/        # strings.json packs: en/ and ru/
+├── typography.py        # Explicit demo type scale
+├── icon_resolver.py     # Glyph-based QIcon resolver (no bundled assets)
+├── components/
+│   ├── gallery_page.py  # Scrollable page host: header, sections, cards
+│   ├── example_card.py  # Bordered card with title, description, source link
+│   ├── playground_card.py  # Live Button control panel
+│   └── color_swatch.py  # Round Button opening QColorDialog
+└── pages/               # One module per gallery page
+    ├── __init__.py      # build_pages() registry (display order)
+    ├── home_page.py
+    ├── buttons_page.py
+    ├── inputs_page.py
+    ├── comboboxes_page.py
+    ├── labels_page.py
+    ├── lists_page.py
+    ├── composites_page.py
+    ├── tabs_page.py
+    ├── flyouts_page.py
+    ├── dialogs_page.py
+    ├── feedback_page.py
+    ├── charts_page.py
+    ├── console_page.py
+    └── misc_page.py
 ```
+
+## Adding a page
+
+1. Create `demo/pages/my_page.py`. Subclass `GalleryPage` and add cards:
+
+   ```python
+   from PySide6.QtWidgets import QWidget
+   from sli_ui_toolkit.widgets import Text
+   from demo.components import GalleryPage
+
+   class MyPage(GalleryPage):
+       def __init__(self, parent: QWidget | None = None) -> None:
+           super().__init__(
+               title="My Page", subtitle="...", source_file=__file__, parent=parent,
+               title_key="page.my.title", subtitle_key="page.my.subtitle",
+           )
+           self.add_card(
+               "A widget", Text(text="Hello", text_key="page.my.hello", mode="plain"),
+               "What it shows.", title_key="page.my.card", description_key="page.my.desc",
+           )
+           self.add_stretch()
+   ```
+
+2. Register it in `build_pages()` in `demo/pages/__init__.py` with
+   `_add("My Page", MyPage)`. The sidebar entry and stack index follow from
+   that registry; no separate navigation edit is needed.
+
+`GalleryPage.add_section(title)` groups cards, `add_card(title, widget,
+description=None, source_file=None)` adds a card, and `add_stretch()` closes the
+column. Use public imports from `sli_ui_toolkit` / `sli_ui_toolkit.widgets`.
 
 ## Requirements
 
 - Python 3.10+
 - PySide6 >= 6.6
-- sli-ui-toolkit (installed in editable mode)
-
-## Development
-
-Each page is a self-contained `BasePageWidget` subclass. To add a new widget showcase:
-
-1. Create a new page in `pages/my_page.py`:
-```python
-from demo.pages.base_page import BasePageWidget
-from sli_ui_toolkit.widgets import MyWidget
-
-class MyPage(BasePageWidget):
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        
-        section = self.add_section("My Widget")
-        my_widget = MyWidget()
-        section.addWidget(my_widget)
-```
-
-2. Register in `app.py`:
-```python
-from .pages.my_page import MyPage
-
-# In MainWindow.__init__:
-self._tabs.addTab(MyPage(), "My Tab")
-```
-
-The `add_section(title)` and `add_row(*widgets)` helpers handle layout automatically.
+- sli-ui-toolkit (editable install or `PYTHONPATH=src`)

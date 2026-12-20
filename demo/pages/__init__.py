@@ -16,8 +16,8 @@ def build_pages() -> list[tuple[str, QWidget]]:
         try:
             pages.append((label, factory()))
         except Exception as exc:  # pragma: no cover - dev-only safety net
-            from sli_ui_toolkit.widgets import Label
-            stub = Label(f"{label} page failed: {exc!r}", pixel_size=11)
+            from sli_ui_toolkit.widgets import Text
+            stub = Text(f"{label} page failed: {exc!r}", pixel_size=11, mode="plain")
             stub.setWordWrap(True)
             pages.append((label, stub))
 
@@ -28,6 +28,7 @@ def build_pages() -> list[tuple[str, QWidget]]:
     from demo.pages.labels_page import LabelsPage
     from demo.pages.lists_page import ListsPage
     from demo.pages.composites_page import CompositesPage
+    from demo.pages.tabs_page import TabsPage
     from demo.pages.flyouts_page import FlyoutsPage
     from demo.pages.dialogs_page import DialogsPage
     from demo.pages.feedback_page import FeedbackPage
@@ -42,6 +43,7 @@ def build_pages() -> list[tuple[str, QWidget]]:
     _add("Labels & Text", LabelsPage)
     _add("Lists & Items", ListsPage)
     _add("Composites", CompositesPage)
+    _add("Tabs & Layout", TabsPage)
     _add("Flyouts", FlyoutsPage)
     _add("Dialogs", DialogsPage)
     _add("Feedback", FeedbackPage)

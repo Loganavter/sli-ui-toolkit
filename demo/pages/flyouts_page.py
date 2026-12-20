@@ -12,7 +12,7 @@ from sli_ui_toolkit.widgets import (
     IconAction,
     IconActionFlyout,
     IndexedToggleFlyout,
-    Label,
+    Text,
     ListPanel,
     ListRowSpec,
     ScrollableComboBox,
@@ -21,14 +21,19 @@ from sli_ui_toolkit.widgets import (
     Switch,
 )
 
+from sli_ui_toolkit.i18n import get_current_language, tr
+
 from demo.components import GalleryPage
 from demo.components.color_swatch import ColorSwatch
+from demo.typography import CAPTION, DESCRIPTION
 
 
 class _DemoRow(Button):
     """Minimal host-built ListPanel row (the assembly-pattern example)."""
 
     itemSelected = Signal(int)
+    itemSelectionToggled = Signal(int)
+    itemRightClicked = Signal(int)
 
     def __init__(self, spec: ListRowSpec):
         super().__init__(text="", size=(0, spec.item_height), parent=None)
@@ -39,9 +44,14 @@ class _DemoRow(Button):
         self.is_selected = False
         layout = QVBoxLayout(self)
         layout.setContentsMargins(8, 0, 8, 0)
-        self.name_label = Label(spec.text)
+        layout.setAlignment(Qt.AlignmentFlag.AlignVCenter)
+        self.name_label = Text(text=spec.text, mode="plain", pixel_size=CAPTION)
         layout.addWidget(self.name_label)
         self.clicked.connect(lambda: self.itemSelected.emit(self.index))
+
+    def contextMenuEvent(self, event) -> None:  # noqa: N802
+        self.itemRightClicked.emit(self.index)
+        event.accept()
 
     def set_selected(self, selected: bool) -> None:
         self.is_selected = bool(selected)
@@ -100,15 +110,19 @@ class _FontFlyout(BaseFlyout):
         self.bg_color_swatch = ColorSwatch(QColor("#000000"), parent=self)
         self.draw_bg_switch = Switch()
 
-        self.add_row("Font size", self.size_slider)
-        self.add_row("Bold", self.weight_slider)
-        self.add_row("Opacity", self.opacity_slider)
-        self.add_row("Color", self.color_swatch)
-        self.add_row("Background", self.bg_color_swatch)
-        self.add_row("Draw text background", self.draw_bg_switch)
+        lang = get_current_language()
+        self.add_row(tr("flyouts.font.font_size", lang), self.size_slider)
+        self.add_row(tr("flyouts.font.bold", lang), self.weight_slider)
+        self.add_row(tr("flyouts.font.opacity", lang), self.opacity_slider)
+        self.add_row(tr("flyouts.font.color", lang), self.color_swatch)
+        self.add_row(tr("flyouts.font.background", lang), self.bg_color_swatch)
+        self.add_row(tr("flyouts.font.draw_bg", lang), self.draw_bg_switch)
         _, self._pos_group, self._pos_radios = self.add_radio_row(
-            "Text position",
-            [("At edges", "edges"), ("Near split line", "split_line")],
+            tr("flyouts.font.position", get_current_language()),
+            [
+                (tr("flyouts.font.edges", get_current_language()), "edges"),
+                (tr("flyouts.font.split", get_current_language()), "split_line"),
+            ],
             default="edges",
         )
 
@@ -174,7 +188,9 @@ class FlyoutsPage(GalleryPage):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(
             title="Flyouts",
-            subtitle="Всплывающие меню, привязанные к якорному виджету.",
+            subtitle="Overlay menus anchored to a widget.",
+            title_key="page.flyouts.title",
+            subtitle_key="page.flyouts.subtitle",
             source_file=__file__,
             parent=parent,
         )
@@ -183,30 +199,40 @@ class FlyoutsPage(GalleryPage):
         self._indexed_flyout: IndexedToggleFlyout | None = None
         self._simple_flyout: SimpleOptionsFlyout | None = None
         self._font_flyout: _FontFlyout | None = None
-        self._simple_options = ["Light", "Dark", "Use system setting"]
+        lang = get_current_language()
+        self._simple_options = [
+            tr("flyouts.option.light", lang),
+            tr("flyouts.option.dark", lang),
+            tr("flyouts.option.system", lang),
+        ]
         self._simple_current_index = 0
 
-        self._action_status = Label("Click an action in the flyout...", pixel_size=11)
+        self._action_status = Text(
+            text="Click an action in the flyout...", text_key="flyouts.action.status",
+            pixel_size=CAPTION, mode="plain",
+        )
         action_holder = QWidget()
         ch = QVBoxLayout(action_holder)
         ch.setContentsMargins(0, 0, 0, 0)
         ch.setSpacing(6)
-        ch.addWidget(_trigger("Open icon action flyout", self._show_actions))
+        ch.addWidget(_trigger(tr("flyouts.action.trigger", get_current_language()), self._show_actions))
         ch.addWidget(self._action_status)
         self.add_card(
             "IconActionFlyout",
             action_holder,
-            "Единый горизонтальный flyout для кастомных icon-actions.",
+            "A single horizontal flyout for custom icon actions.",
+            title_key="flyouts.action.title", description_key="flyouts.action.desc",
         )
 
         self.add_card(
             "IndexedToggleFlyout",
             _HoverTriggerButton(
-                "Hover indexed flyout",
+                tr("flyouts.indexed.trigger", get_current_language()),
                 self._show_indexed,
                 self._schedule_indexed_hide,
             ),
-            "Слоты 1..N с переключаемым активным индексом и бейджами; открывается по наведению сверху.",
+            "Slots 1..N with a switchable active index and badges; opens on hover.",
+            description_key="flyouts.indexed.desc",
         )
 
         self._simple_button = Button(
@@ -217,16 +243,19 @@ class FlyoutsPage(GalleryPage):
         self.add_card(
             "SimpleOptionsFlyout",
             self._simple_button,
-            "Простой список текстовых опций с подсвеченным текущим.",
+            "A simple list of text options with the current one highlighted.",
+            description_key="flyouts.simple.desc",
         )
 
         font_holder = QWidget()
         font_layout = QVBoxLayout(font_holder)
         font_layout.setContentsMargins(0, 0, 0, 0)
         font_layout.setSpacing(6)
-        font_button = Button(text="Open text settings flyout", variant="surface")
+        font_button = Button(text="Open text settings flyout", text_key="flyouts.font.trigger", variant="surface")
         font_button.clicked.connect(lambda: self._show_font_settings(font_button))
-        self._font_status = Label("Size 100, weight 50, opacity 100", pixel_size=11)
+        self._font_status = Text(
+            text="Size 100, weight 50, opacity 100", pixel_size=CAPTION, mode="plain"
+        )
         self._font_status.setWordWrap(True)
         self._font_status.setMaximumWidth(320)
         font_layout.addWidget(font_button)
@@ -234,8 +263,10 @@ class FlyoutsPage(GalleryPage):
         self.add_card(
             "Font settings flyout (built via BaseFlyout)",
             font_holder,
-            "Пример: размер, жирность, opacity, color swatches, background и позиция — "
-            "целиком собрано через add_row/add_radio_row.",
+            "Size, weight, opacity, color swatches, background and position — "
+            "all built with add_row/add_radio_row.",
+            title_key="flyouts.font.title",
+            description_key="flyouts.font.desc",
         )
 
         # --- ListPanel: example of assembling a list picker from library
@@ -247,20 +278,26 @@ class FlyoutsPage(GalleryPage):
         self._list_popup = None
         self._list_anchor = ScrollableComboBox()
         self._list_anchor.setFixedWidth(220)
-        list_items_text = ["Alpha", "Beta", "Gamma", "Delta", "Epsilon"]
+        lang = get_current_language()
+        self._list_item_keys = ["tabs.alpha", "tabs.beta", "tabs.gamma", "flyouts.item.delta", "flyouts.item.epsilon"]
+        list_items_text = [tr(k, lang) for k in self._list_item_keys]
         self._list_anchor.updateState(
             count=len(list_items_text), current_index=0,
             text=list_items_text[0], items=list_items_text,
         )
         self._list_anchor.clicked.connect(self._open_list_panel)
         ll.addWidget(self._list_anchor)
-        self._list_status = Label("Кликните по кнопке списка.", pixel_size=11)
+        self._list_status = Text(
+            text="Click the list button.", text_key="flyouts.list.trigger",
+            pixel_size=CAPTION, mode="plain",
+        )
         ll.addWidget(self._list_status)
         self.add_card(
             "ListPanel (assembled picker)",
             list_holder,
-            "Пример сборки из примитивов: generic ListPanel + собственная строка "
-            "(row factory) + BaseFlyout как оболочка поп-апа.",
+            "Assembled from primitives: a generic ListPanel, a host-built row "
+            "factory and a BaseFlyout shell.",
+            description_key="flyouts.list.desc",
         )
 
         self.add_stretch()
@@ -295,13 +332,12 @@ class FlyoutsPage(GalleryPage):
         return self._list_popup
 
     def _on_list_item_chosen(self, index: int) -> None:
-        names = ["Alpha", "Beta", "Gamma", "Delta", "Epsilon"]
-        if 0 <= index < len(names):
+        if 0 <= index < len(self._list_item_keys):
             self._list_anchor.setCurrentIndex(index)
-            self._list_status.setText(f"Выбран '{names[index]}'")
-
-    def _show_simple(self, anchor: Button) -> None:
-        self.add_stretch()
+            self._list_status.setText(
+                f"{tr('flyouts.list.selected', get_current_language())} '"
+                f"{tr(self._list_item_keys[index], get_current_language())}'"
+            )
 
     def _show_simple(self, anchor: Button) -> None:
         if self._simple_flyout is None:
@@ -325,17 +361,19 @@ class FlyoutsPage(GalleryPage):
     def _show_actions(self, anchor: Button) -> None:
         if self._action_flyout is None:
             actions = [
-                IconAction(action_id="add", icon="add", tooltip="Add"),
-                IconAction(action_id="edit", icon="edit", tooltip="Edit"),
-                IconAction(action_id="save", icon="save", tooltip="Save"),
-                IconAction(action_id="delete", icon="delete", tooltip="Delete"),
+                IconAction(action_id="add", icon="add", tooltip=tr("flyouts.add", get_current_language())),
+                IconAction(action_id="edit", icon="edit", tooltip=tr("flyouts.edit", get_current_language())),
+                IconAction(action_id="save", icon="save", tooltip=tr("flyouts.save", get_current_language())),
+                IconAction(action_id="delete", icon="delete", tooltip=tr("flyouts.delete", get_current_language())),
             ]
             self._action_flyout = IconActionFlyout(
                 parent=self.window(),
                 actions=actions,
             )
             self._action_flyout.actionTriggered.connect(
-                lambda action_id: self._action_status.setText(f"Last action: {action_id}")
+                lambda action_id: self._action_status.setText(
+                    f"{tr('flyouts.last_action', get_current_language())} {action_id}"
+                )
             )
         try:
             self._action_flyout.show_aligned(

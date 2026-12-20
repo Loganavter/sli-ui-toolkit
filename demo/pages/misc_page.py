@@ -1,22 +1,25 @@
-"""Misc page — Calendar, PreviewPanel и одиночные виджеты."""
+"""Misc page — Calendar, PreviewPanel and standalone widgets."""
 
 from __future__ import annotations
 
 from PySide6.QtCore import QDate
 from PySide6.QtWidgets import QHBoxLayout, QWidget
 
+# PreviewPanel and build_default_view_model are internal — no public export exists.
 from sli_ui_toolkit.ui.widgets.composite import PreviewPanel
 from sli_ui_toolkit.ui.widgets.composite.calendar_widget.models import (
-    CalendarMonthInfo,
-    CalendarViewModel,
-    CalendarYearInfo,
     build_default_view_model,
 )
 from sli_ui_toolkit.widgets import (
     Button,
+    CalendarMonthInfo,
+    CalendarViewModel,
     CalendarWidget,
-    Label,
+    CalendarYearInfo,
+    Text,
 )
+
+from sli_ui_toolkit.i18n import get_current_language, tr
 
 from demo.components import GalleryPage
 
@@ -25,7 +28,9 @@ class MiscPage(GalleryPage):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(
             title="Misc",
-            subtitle="Календарь, preview и прочие одиночные виджеты.",
+            subtitle="Calendar, preview and other standalone widgets.",
+            title_key="page.misc.title",
+            subtitle_key="page.misc.subtitle",
             source_file=__file__,
             parent=parent,
         )
@@ -153,13 +158,13 @@ class MiscPage(GalleryPage):
         cal.month_context_menu.connect(_toggle_month)
         cal.year_context_menu.connect(_toggle_year)
         _refresh_calendar()
-        self.add_card("CalendarWidget", cal, "Клик по заголовку переключает дни/месяцы/годы; правый клик toggles disabled state.")
+        self.add_card("CalendarWidget", cal, "Click the title to switch days/months/years; right-click toggles disabled state.", title_key="misc.calendar.title", description_key="misc.calendar.desc")
 
         try:
-            preview = PreviewPanel("File preview", show_actions=True)
+            preview = PreviewPanel(tr("misc.preview.title", get_current_language()), show_actions=True)
             preview.setMinimumHeight(120)
-            self.add_card("PreviewPanel", preview, "Панель просмотра с edit/save/revert.")
+            self.add_card("PreviewPanel", preview, "Preview panel with edit/save/revert actions.", title_key="misc.preview.title", description_key="misc.preview.desc")
         except Exception as e:
-            self.add_card("PreviewPanel", Label(f"requires setup: {e}", pixel_size=11))
+            self.add_card("PreviewPanel", Text(f"requires setup: {e}", pixel_size=11, mode="plain"))
 
         self.add_stretch()
