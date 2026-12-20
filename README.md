@@ -76,6 +76,12 @@ Compatibility for the current release: Python `>=3.10`,
 `QtCore`/`QtGui`/`QtWidgets`, so the Essentials wheel is sufficient; PySide6 6.12.0 is
 excluded because of a core-dump regression (6.12.1 is covered by CI).
 
+### Platform support
+
+- **Linux** — CI-covered: `ubuntu-latest`, Python 3.10–3.13, offscreen Qt, full test suite, mypy, build and twine checks.
+- **Windows 10/11** — used and manually tested on Windows hosts (raster/DirectWrite baselines and Windows-specific regressions were measured on Windows 11 with PySide6 6.8/6.11); not covered by the GitHub Actions matrix.
+- **macOS** — no CI job and no current test evidence. Pure PySide6 widgets are expected to work, but treat macOS as untested/community-supported and report platform-specific issues.
+
 ## Versioning
 
 sli-ui-toolkit uses **CalVer** `YYYY.MM.DD` (PEP 440). The version names the release
