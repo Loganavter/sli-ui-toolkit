@@ -8,7 +8,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFrame, QVBoxLayout, QWidget
 
-from sli_ui_toolkit.widgets import Label, OverlayScrollArea
+from sli_ui_toolkit.widgets import Text, OverlayScrollArea
 
 from demo.components.example_card import ExampleCard
 
@@ -33,18 +33,18 @@ class GalleryPage(OverlayScrollArea):
         self._layout.setContentsMargins(28, 24, 28, 24)
         self._layout.setSpacing(20)
 
-        header = Label(title, pixel_size=22, bold=True)
+        header = Text(title, pixel_size=22, bold=True, mode="plain")
         self._layout.addWidget(header)
 
         if subtitle:
-            sub = Label(subtitle, pixel_size=12)
+            sub = Text(subtitle, pixel_size=12, mode="plain")
             sub.setWordWrap(True)
             self._layout.addWidget(sub)
 
         self._layout.addSpacing(6)
 
     def add_section(self, title: str) -> None:
-        section = Label(title, pixel_size=15, bold=True)
+        section = Text(title, pixel_size=15, bold=True, mode="plain")
         self._layout.addSpacing(6)
         self._layout.addWidget(section)
 

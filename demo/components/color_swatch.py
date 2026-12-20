@@ -7,7 +7,7 @@ from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QColorDialog, QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
-from sli_ui_toolkit.ui.widgets.buttons import Button
+from sli_ui_toolkit.widgets import Button
 
 
 class ColorSwatch(Button):

@@ -5,17 +5,18 @@ from __future__ import annotations
 from PySide6.QtCore import QDate
 from PySide6.QtWidgets import QHBoxLayout, QWidget
 
+# PreviewPanel and build_default_view_model are internal — no public export exists.
 from sli_ui_toolkit.ui.widgets.composite import PreviewPanel
 from sli_ui_toolkit.ui.widgets.composite.calendar_widget.models import (
-    CalendarMonthInfo,
-    CalendarViewModel,
-    CalendarYearInfo,
     build_default_view_model,
 )
 from sli_ui_toolkit.widgets import (
     Button,
+    CalendarMonthInfo,
+    CalendarViewModel,
     CalendarWidget,
-    Label,
+    CalendarYearInfo,
+    Text,
 )
 
 from demo.components import GalleryPage
@@ -160,6 +161,6 @@ class MiscPage(GalleryPage):
             preview.setMinimumHeight(120)
             self.add_card("PreviewPanel", preview, "Панель просмотра с edit/save/revert.")
         except Exception as e:
-            self.add_card("PreviewPanel", Label(f"requires setup: {e}", pixel_size=11))
+            self.add_card("PreviewPanel", Text(f"requires setup: {e}", pixel_size=11, mode="plain"))
 
         self.add_stretch()

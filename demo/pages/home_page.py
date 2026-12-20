@@ -5,7 +5,7 @@ from __future__ import annotations
 from PySide6.QtWidgets import QGridLayout, QWidget
 
 from sli_ui_toolkit import __version__
-from sli_ui_toolkit.widgets import CustomGroupWidget, Label
+from sli_ui_toolkit.widgets import CustomGroupWidget, Text
 
 from demo.components import GalleryPage
 
@@ -14,7 +14,7 @@ _SECTIONS = [
     ("Buttons", "Все варианты Button + интерактивный playground."),
     ("Basic Inputs", "Текстовые поля, спинбоксы, слайдеры, чекбоксы, свитчи, радио."),
     ("ComboBoxes", "Стандартный и scrollable combobox."),
-    ("Labels & Text", "Label-варианты, drop-zone, editable text."),
+    ("Labels & Text", "Text-варианты, drop-zone, editable text."),
     ("Lists & Items", "IconListWidget, EditableListItem."),
     ("Composites", "CustomGroupWidget и составные формовые блоки."),
     ("Flyouts", "Color/Font/Indexed/Simple options flyouts."),
@@ -45,7 +45,7 @@ class HomePage(GalleryPage):
 
         for idx, (title, desc) in enumerate(_SECTIONS):
             tile = CustomGroupWidget(title_text=title)
-            d = Label(desc, pixel_size=11)
+            d = Text(desc, pixel_size=11, mode="plain")
             d.setWordWrap(True)
             tile.add_widget(d)
             grid.addWidget(tile, idx // 3, idx % 3)

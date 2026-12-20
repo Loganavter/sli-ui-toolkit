@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QVBoxLayout, QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.widgets import (
-    Label,
+    Text,
     SunburstChartWidget,
     SunburstSegmentData,
 )
@@ -106,7 +106,7 @@ class ChartsPage(GalleryPage):
         text_color = tm.try_get_color("dialog.text")
         if text_color is not None:
             chart.set_center_text_color(text_color)
-        status = Label("All components", pixel_size=11)
+        status = Text("All components", pixel_size=11, mode="plain")
         state = {"focus": None, "selected": None}
 
         def render(focus: str | None = None, selected: str | None = None) -> None:
@@ -160,7 +160,7 @@ class ChartsPage(GalleryPage):
 
         self.add_card(
             "TimelineWidget",
-            Label(
+            Text(
                 "TimelineWidget требует подготовленных snapshot-данных "
                 "и стор, см. composite/timeline_widget/ — не показан в gallery.",
                 pixel_size=11,

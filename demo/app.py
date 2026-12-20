@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
 )
 
 from sli_ui_toolkit.theme import ThemeManager
-from sli_ui_toolkit.widgets import Button, IconListWidget, Label
+from sli_ui_toolkit.widgets import Button, IconListWidget, Text
 
 from demo.pages import build_pages
 
@@ -69,7 +69,7 @@ class MainWindow(QWidget):
         layout.setContentsMargins(16, 10, 16, 10)
         layout.setSpacing(12)
 
-        layout.addWidget(Label("SLI UI Toolkit Gallery", pixel_size=15, bold=True))
+        layout.addWidget(Text("SLI UI Toolkit Gallery", pixel_size=15, bold=True, mode="plain"))
         layout.addStretch()
 
         self._theme_button = Button(text=self._theme_label(), variant="surface")

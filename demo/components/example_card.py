@@ -1,7 +1,7 @@
 """ExampleCard — wraps a widget sample with title + 'View source' footer.
 
 Built only on sli_ui_toolkit primitives: CustomGroupWidget (border + title),
-Label (texts), no raw QFrame/QLabel.
+Text (texts), no raw QFrame/QLabel.
 """
 
 from __future__ import annotations
@@ -12,21 +12,17 @@ from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QMouseEvent
 from PySide6.QtWidgets import QHBoxLayout, QSizePolicy, QWidget
 
-from sli_ui_toolkit.theme import ThemeManager
-from sli_ui_toolkit.widgets import CustomGroupWidget, Label
+from sli_ui_toolkit.widgets import CustomGroupWidget, Text
 
 
-class _SourceLink(Label):
+class _SourceLink(Text):
     def __init__(self, source_path: str | None, parent: QWidget | None = None) -> None:
-        super().__init__("View source", pixel_size=11, parent=parent)
+        super().__init__(
+            "View source", mode="plain", pixel_size=11,
+            color_token="accent", parent=parent,
+        )
         self._source_path = source_path
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        tm = ThemeManager.get_instance()
-        try:
-            color = tm.get_color("accent")
-            self.setStyleSheet(f"color: {color.name()};")
-        except Exception:
-            self.setStyleSheet("color: #0078D4;")
 
     def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         if self._source_path and event.button() == Qt.MouseButton.LeftButton:
@@ -49,7 +45,7 @@ class ExampleCard(CustomGroupWidget):
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
 
         if description:
-            desc = Label(description, pixel_size=11)
+            desc = Text(description, pixel_size=11, mode="plain")
             desc.setWordWrap(True)
             self.add_widget(desc)
 

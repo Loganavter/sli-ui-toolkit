@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
-from sli_ui_toolkit.widgets import DropZoneLabel, Label
+from sli_ui_toolkit.widgets import DropZoneLabel, Text
 
 from demo.components import GalleryPage
 
@@ -23,25 +23,25 @@ class LabelsPage(GalleryPage):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(
             title="Labels & Text",
-            subtitle="Label-варианты, обрезание, drop-zone.",
+            subtitle="Text-варианты, обрезание, drop-zone.",
             source_file=__file__,
             parent=parent,
         )
 
         self.add_card(
-            "Label sizes",
+            "Text sizes",
             _stack(
-                Label("Title — 18 bold", pixel_size=18, bold=True),
-                Label("Header — 14 bold", pixel_size=14, bold=True),
-                Label("Body — 12", pixel_size=12),
-                Label("Caption — 11", pixel_size=11),
-                Label("Mono — 10", pixel_size=10),
+                Text("Title — 18 bold", pixel_size=18, bold=True, mode="plain"),
+                Text("Header — 14 bold", pixel_size=14, bold=True, mode="plain"),
+                Text("Body — 12", pixel_size=12, mode="plain"),
+                Text("Caption — 11", pixel_size=11, mode="plain"),
+                Text("Mono — 10", pixel_size=10, mode="plain"),
             ),
         )
 
         self.add_card(
             "Selectable",
-            Label("Этот текст можно выделить мышью.", pixel_size=12, selectable=True),
+            Text("Этот текст можно выделить мышью.", pixel_size=12, selectable=True, mode="plain"),
         )
 
         dz = DropZoneLabel("Drop files here")

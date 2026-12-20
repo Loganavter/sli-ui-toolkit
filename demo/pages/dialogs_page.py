@@ -11,7 +11,7 @@ from sli_ui_toolkit.widgets import (
     ComboBox,
     CustomLineEdit,
     IconListItem,
-    Label,
+    Text,
     MarkdownHelpDialog,
     MarkdownHelpSection,
     ScrollableDialogPage,
@@ -88,7 +88,7 @@ class DialogsPage(GalleryPage):
 
         general = ScrollableDialogPage()
         general_layout = general.content_layout
-        general_layout.addWidget(Label("General", pixel_size=14, bold=True))
+        general_layout.addWidget(Text("General", pixel_size=14, bold=True, mode="plain"))
         general_layout.addWidget(CheckBox("Enable notifications"))
         name_input = CustomLineEdit(underline_color=QColor("#808080"))
         name_input.setPlaceholderText("Profile name")
@@ -99,7 +99,7 @@ class DialogsPage(GalleryPage):
 
         advanced = ScrollableDialogPage()
         advanced_layout = advanced.content_layout
-        advanced_layout.addWidget(Label("Advanced", pixel_size=14, bold=True))
+        advanced_layout.addWidget(Text("Advanced", pixel_size=14, bold=True, mode="plain"))
         mode_combo = ComboBox()
         mode_combo.addItems(("Balanced", "Quality", "Performance"))
         advanced_layout.addWidget(mode_combo)
@@ -110,9 +110,9 @@ class DialogsPage(GalleryPage):
 
         about = ScrollableDialogPage()
         about_layout = about.content_layout
-        about_layout.addWidget(Label("About", pixel_size=14, bold=True))
-        about_layout.addWidget(Label("SidebarDialogShell не рендерит markdown. Это layout shell для ваших страниц.", pixel_size=11, word_wrap=True))
-        about_layout.addWidget(Label("ScrollableDialogPage используется как содержимое страниц, когда форма может не помещаться по высоте.", pixel_size=11, word_wrap=True))
+        about_layout.addWidget(Text("About", pixel_size=14, bold=True, mode="plain"))
+        about_layout.addWidget(Text("SidebarDialogShell не рендерит markdown. Это layout shell для ваших страниц.", pixel_size=11, word_wrap=True, mode="plain"))
+        about_layout.addWidget(Text("ScrollableDialogPage используется как содержимое страниц, когда форма может не помещаться по высоте.", pixel_size=11, word_wrap=True, mode="plain"))
         about_layout.addStretch()
 
         for page in (general, advanced, about):

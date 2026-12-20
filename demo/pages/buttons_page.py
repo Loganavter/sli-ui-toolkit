@@ -6,17 +6,18 @@ from PySide6.QtCore import QRect, Qt
 from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import QHBoxLayout, QWidget
 
+# ButtonCapability is intentionally internal — no public export exists.
 from sli_ui_toolkit.ui.widgets.buttons.capabilities import ButtonCapability
-from sli_ui_toolkit.ui.widgets.buttons.content import ButtonRow
-from sli_ui_toolkit.ui.widgets.buttons.layers._base import Layer
-from sli_ui_toolkit.ui.widgets.buttons.painter import default_layers
-from sli_ui_toolkit.ui.widgets.style_bridge import read_widget_style
 from sli_ui_toolkit.widgets import (
     Button,
     ButtonGroup,
+    ButtonRow,
     InstancesCounterButton,
+    Layer,
+    default_layers,
     entries_from_labeled_data,
     popup_context_menu_for_anchor,
+    read_widget_style,
 )
 
 from demo.components import ButtonPlaygroundCard, GalleryPage

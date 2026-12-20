@@ -12,7 +12,7 @@ from sli_ui_toolkit.widgets import (
     IconAction,
     IconActionFlyout,
     IndexedToggleFlyout,
-    Label,
+    Text,
     ListPanel,
     ListRowSpec,
     ScrollableComboBox,
@@ -39,7 +39,7 @@ class _DemoRow(Button):
         self.is_selected = False
         layout = QVBoxLayout(self)
         layout.setContentsMargins(8, 0, 8, 0)
-        self.name_label = Label(spec.text)
+        self.name_label = Text(spec.text, mode="plain")
         layout.addWidget(self.name_label)
         self.clicked.connect(lambda: self.itemSelected.emit(self.index))
 
@@ -186,7 +186,7 @@ class FlyoutsPage(GalleryPage):
         self._simple_options = ["Light", "Dark", "Use system setting"]
         self._simple_current_index = 0
 
-        self._action_status = Label("Click an action in the flyout...", pixel_size=11)
+        self._action_status = Text("Click an action in the flyout...", pixel_size=11, mode="plain")
         action_holder = QWidget()
         ch = QVBoxLayout(action_holder)
         ch.setContentsMargins(0, 0, 0, 0)
@@ -226,7 +226,7 @@ class FlyoutsPage(GalleryPage):
         font_layout.setSpacing(6)
         font_button = Button(text="Open text settings flyout", variant="surface")
         font_button.clicked.connect(lambda: self._show_font_settings(font_button))
-        self._font_status = Label("Size 100, weight 50, opacity 100", pixel_size=11)
+        self._font_status = Text("Size 100, weight 50, opacity 100", pixel_size=11, mode="plain")
         self._font_status.setWordWrap(True)
         self._font_status.setMaximumWidth(320)
         font_layout.addWidget(font_button)
@@ -254,7 +254,7 @@ class FlyoutsPage(GalleryPage):
         )
         self._list_anchor.clicked.connect(self._open_list_panel)
         ll.addWidget(self._list_anchor)
-        self._list_status = Label("Кликните по кнопке списка.", pixel_size=11)
+        self._list_status = Text("Кликните по кнопке списка.", pixel_size=11, mode="plain")
         ll.addWidget(self._list_status)
         self.add_card(
             "ListPanel (assembled picker)",

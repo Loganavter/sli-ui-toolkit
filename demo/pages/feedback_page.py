@@ -6,7 +6,7 @@ from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 
 from sli_ui_toolkit.widgets import (
     Button,
-    Label,
+    Text,
     LoadingSpinner,
     OverlayScrollArea,
     ToastManager,
@@ -61,8 +61,8 @@ class FeedbackPage(GalleryPage):
             ("Resize behavior", "The thumb height follows the viewport/content ratio after resize and content layout changes."),
             ("Usage", "Use OverlayScrollArea directly; do not replace its vertical scrollbar manually."),
         ):
-            il.addWidget(Label(title, pixel_size=12, bold=True))
-            il.addWidget(Label(body, pixel_size=11, word_wrap=True))
+            il.addWidget(Text(title, pixel_size=12, bold=True, mode="plain"))
+            il.addWidget(Text(body, pixel_size=11, word_wrap=True, mode="plain"))
         il.addStretch()
         scroll_area.setWidget(inner)
         scroll_demo_layout.addWidget(scroll_area)

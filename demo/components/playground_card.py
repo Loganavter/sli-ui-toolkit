@@ -5,7 +5,6 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
-    QButtonGroup,
     QGridLayout,
     QHBoxLayout,
     QVBoxLayout,
@@ -18,8 +17,9 @@ from sli_ui_toolkit.widgets import (
     popup_context_menu_for_anchor,
     CheckBox,
     CustomGroupWidget,
-    Label,
+    Text,
     RadioButton,
+    RadioButtonGroup,
     Slider,
     SpinBox,
 )
@@ -30,12 +30,14 @@ from demo.components.color_swatch import ColorSwatch
 MENU_ITEMS = [("Option A", "a"), ("Option B", "b"), ("Long Option C", "c")]
 
 
-def _radio_row(values: list[str], default: str) -> tuple[QWidget, QButtonGroup, dict[str, RadioButton]]:
+def _radio_row(
+    values: list[str], default: str
+) -> tuple[QWidget, RadioButtonGroup, dict[str, RadioButton]]:
     host = QWidget()
     layout = QHBoxLayout(host)
     layout.setContentsMargins(0, 0, 0, 0)
     layout.setSpacing(10)
-    group = QButtonGroup(host)
+    group = RadioButtonGroup()
     radios: dict[str, RadioButton] = {}
     for v in values:
         rb = RadioButton(v)
@@ -59,7 +61,7 @@ class ButtonPlaygroundCard(CustomGroupWidget):
         self._picked_color.setAlpha(255)
         self._underline_color = QColor("#808080")
         self._underline_color.setAlpha(255)
-        self._control_labels: dict[str, Label] = {}
+        self._control_labels: dict[str, Text] = {}
 
         preview_holder = QWidget()
         preview_holder.setMinimumHeight(80)
@@ -69,7 +71,7 @@ class ButtonPlaygroundCard(CustomGroupWidget):
         self._preview_layout.addStretch()
         self.add_widget(preview_holder)
 
-        self._event_label = Label("No events yet", pixel_size=10)
+        self._event_label = Text("No events yet", pixel_size=10, mode="plain")
         self.add_widget(self._event_label)
 
         variant_host, self._variant_group, self._variant_radios = _radio_row(
@@ -109,10 +111,10 @@ class ButtonPlaygroundCard(CustomGroupWidget):
         color_row = QHBoxLayout(color_row_host)
         color_row.setContentsMargins(0, 0, 0, 0)
         color_row.setSpacing(10)
-        color_row.addWidget(Label("Fill", pixel_size=11))
+        color_row.addWidget(Text("Fill", pixel_size=11, mode="plain"))
         color_row.addWidget(self._color_swatch)
         color_row.addSpacing(16)
-        color_row.addWidget(Label("Underline", pixel_size=11))
+        color_row.addWidget(Text("Underline", pixel_size=11, mode="plain"))
         color_row.addWidget(self._underline_color_swatch)
         color_row.addStretch()
 
@@ -177,7 +179,7 @@ class ButtonPlaygroundCard(CustomGroupWidget):
             if isinstance(widget, CheckBox):
                 widget.setText(label)
             else:
-                label_widget = Label(label, pixel_size=10)
+                label_widget = Text(label, pixel_size=10, mode="plain")
                 self._control_labels[label] = label_widget
                 layout.addWidget(label_widget)
             layout.addWidget(widget)
@@ -186,7 +188,7 @@ class ButtonPlaygroundCard(CustomGroupWidget):
         return host
 
     def _add_row(self, grid: QGridLayout, row: int, label: str, editor) -> int:
-        grid.addWidget(Label(label, pixel_size=11), row, 0)
+        grid.addWidget(Text(label, pixel_size=11, mode="plain"), row, 0)
         if isinstance(editor, (QHBoxLayout, QVBoxLayout)):
             grid.addLayout(editor, row, 1)
         else:
@@ -235,8 +237,9 @@ class ButtonPlaygroundCard(CustomGroupWidget):
         self._apply()
 
     def _connect(self) -> None:
-        self._variant_group.buttonToggled.connect(lambda *_: self._rebuild())
-        self._mode_group.buttonToggled.connect(lambda *_: self._rebuild())
+        for radios in (self._variant_radios, self._mode_radios):
+            for radio in radios.values():
+                radio.toggled.connect(lambda *_: self._rebuild())
         for spin in (self.width_spin, self.height_spin):
             spin.valueChanged.connect(self._on_size_changed)
         for spin in (self.radius_spin, self.icon_size_spin, self.badge_spin,

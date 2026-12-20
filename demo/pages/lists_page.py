@@ -5,8 +5,7 @@ from __future__ import annotations
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import QHBoxLayout, QStackedWidget, QVBoxLayout, QWidget
 
-from sli_ui_toolkit.ui.widgets.list_items import EditableListItem
-from sli_ui_toolkit.widgets import IconListItem, IconListWidget, Label
+from sli_ui_toolkit.widgets import EditableListItem, IconListItem, IconListWidget, Text
 
 from demo.components import GalleryPage
 
@@ -33,7 +32,7 @@ class ListsPage(GalleryPage):
         lw.enable_minimal_scrollbar()
         lw.setFixedSize(320, 220)
         lw.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        list_status = Label("Selected path: -", pixel_size=11)
+        list_status = Text("Selected path: -", pixel_size=11, mode="plain")
         lw.currentItemChanged.connect(
             lambda item, _prev: list_status.setText(
                 f"Selected path: {item.data(Qt.ItemDataRole.UserRole)}" if item else "Selected path: -"
@@ -69,8 +68,8 @@ class ListsPage(GalleryPage):
             page = QWidget()
             page_layout = QVBoxLayout(page)
             page_layout.setContentsMargins(0, 0, 0, 0)
-            page_layout.addWidget(Label(title, pixel_size=14, bold=True))
-            page_layout.addWidget(Label("Страница меняется через currentRowChanged.", pixel_size=11))
+            page_layout.addWidget(Text(title, pixel_size=14, bold=True, mode="plain"))
+            page_layout.addWidget(Text("Страница меняется через currentRowChanged.", pixel_size=11, mode="plain"))
             page_layout.addStretch()
             stack.addWidget(page)
         nav.currentRowChanged.connect(stack.setCurrentIndex)
@@ -83,7 +82,7 @@ class ListsPage(GalleryPage):
         item_layout = QVBoxLayout(item_host)
         item_layout.setContentsMargins(0, 0, 0, 0)
         item_layout.setSpacing(4)
-        edit_status = Label("Enabled items: 3", pixel_size=11)
+        edit_status = Text("Enabled items: 3", pixel_size=11, mode="plain")
 
         def update_edit_status() -> None:
             rows = item_host.findChildren(EditableListItem)

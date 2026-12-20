@@ -4,13 +4,14 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QButtonGroup, QHBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QWidget
 
 from sli_ui_toolkit.widgets import (
     CheckBox,
     CustomLineEdit,
-    Label,
+    Text,
     RadioButton,
+    RadioButtonGroup,
     Slider,
     SpinBox,
     Switch,
@@ -97,18 +98,18 @@ class InputsPage(GalleryPage):
 
         sw = Switch()
         sw.setChecked(True)
-        self.add_card("Switch", _row(Label("On:", pixel_size=11), sw))
+        self.add_card("Switch", _row(Text("On:", pixel_size=11, mode="plain"), sw))
 
         radios = QWidget()
         radio_layout = QHBoxLayout(radios)
         radio_layout.setContentsMargins(0, 0, 0, 0)
         radio_layout.setSpacing(12)
-        group = QButtonGroup(radios)
+        self._radio_group = RadioButtonGroup()
         for i, name in enumerate(("Option A", "Option B", "Option C")):
             rb = RadioButton(name)
             if i == 0:
                 rb.setChecked(True)
-            group.addButton(rb)
+            self._radio_group.addButton(rb)
             radio_layout.addWidget(rb)
         self.add_card("RadioButton group", radios)
 
