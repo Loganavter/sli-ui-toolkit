@@ -129,3 +129,6 @@ ui_nav_state
 widgetResizable
 workspace
 worldTransform
+Key_Any
+Key_Space
+cap_combo_to_row

@@ -413,7 +413,7 @@ class Label(QLabel):
         (hundreds of setFont/updateGeometry calls). Font tokens do not change
         with light/dark; colors do.
         """
-        if not sip.isValid(self):
+        if not sip.isValid(self):  # type: ignore[attr-defined]  # stubs gap: shiboken6.isValid
             self._disconnect_theme()
             return
         if self._applying_style:
