@@ -386,7 +386,8 @@ class PathTooltip(QObject):
         return time.monotonic() * 1000.0
 
     def _is_tooltip_visible(self) -> bool:
-        return self._is_alive(self._label) and bool(self._label.isVisible())
+        label = self._label
+        return label is not None and self._is_alive(label) and bool(label.isVisible())
 
     def session_active(self) -> bool:
         """True while a tooltip bubble is currently visible (no instant hand-over: moving hides it)."""
