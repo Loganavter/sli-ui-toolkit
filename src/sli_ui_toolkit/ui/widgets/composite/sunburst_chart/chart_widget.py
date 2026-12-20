@@ -72,6 +72,10 @@ class SunburstChartWidget(QWidget):
         self._view.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self._view.setMinimumSize(0, 0)
         self._view.setMouseTracking(True)
+        # Honour alpha in set_background_color(): let the host surface show
+        # through the viewport instead of blending with the stock palette.
+        self._view.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self._view.viewport().setAutoFillBackground(False)
         layout.addWidget(self._view)
 
         # Deferred fit lives on a child timer so deleting the chart cancels it

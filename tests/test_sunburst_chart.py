@@ -629,3 +629,39 @@ def test_direct_segment_item_construction(qapp):
     assert item._label_item is not None
     assert item._label_item.parentItem() is item
     assert item.toolTip() == "tip\n55%"
+
+
+def test_background_alpha_composites_over_parent(qapp):
+    from PySide6.QtWidgets import QWidget
+
+    class _RedHost(QWidget):
+        def paintEvent(self, event):  # noqa: N802
+            painter = QPainter(self)
+            painter.fillRect(self.rect(), QColor(255, 0, 0))
+            painter.end()
+
+    host = _RedHost()
+    host.resize(300, 300)
+    chart = SunburstChartWidget(host)
+    chart.setGeometry(0, 0, 300, 300)
+    chart.set_background_color(QColor(0, 0, 255, 128))
+    chart.set_segments([])
+    host.show()
+    qapp.processEvents()
+
+    image = QImage(300, 300, QImage.Format.Format_ARGB32)
+    image.fill(Qt.GlobalColor.transparent)
+    host.render(image)
+    blended = image.pixelColor(10, 10)
+    assert blended.alpha() == 255
+    assert abs(blended.red() - 127) <= 3
+    assert blended.green() == 0
+    assert abs(blended.blue() - 128) <= 3
+
+    chart.set_background_color(QColor(0, 0, 255))
+    qapp.processEvents()
+    opaque = image
+    opaque.fill(Qt.GlobalColor.transparent)
+    host.render(opaque)
+    solid = opaque.pixelColor(10, 10)
+    assert solid.red() == 0 and solid.green() == 0 and solid.blue() == 255
