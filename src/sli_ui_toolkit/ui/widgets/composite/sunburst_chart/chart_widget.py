@@ -15,14 +15,19 @@ from sli_ui_toolkit.ui.widgets.composite.sunburst_chart.models import SunburstSe
 from sli_ui_toolkit.ui.widgets.composite.sunburst_chart.segment_item import (
     SegmentSignals,
     SunburstSegmentItem,
+    is_valid_segment,
 )
 from sli_ui_toolkit.theme import ThemeManager
+
 
 class SunburstChartWidget(QWidget):
     """Generic sunburst/donut chart widget.
 
     Feed it a list of ``SunburstSegmentData`` via ``set_segments()``.
-    Connect to signals for user interaction.
+    Labels, tooltip/value text, clickability and disabled state are honoured
+    directly: hosts no longer need to paint their own labels. Hover signals
+    carry the full segment data, so ``tooltip``/``value_text`` are available
+    without changing the legacy signal signatures.
     """
 
     segment_clicked = Signal(str, int)
@@ -40,6 +45,18 @@ class SunburstChartWidget(QWidget):
         self._gap_color: QColor | None = None
         self._center_text_color: QColor | None = None
 
+        #: Inputs of the last ``set_segments`` call, retained so theme changes
+        #: can rebuild the scene with freshly resolved colors and live text.
+        self._segments: list[SunburstSegmentData] = []
+        self._center_text = ""
+        self._center_sub_text = ""
+        self._center_font_scale = 1.0
+        #: Strong Python references to the text items: ``QGraphicsScene`` owns
+        #: the C++ side, but an unreferenced Python wrapper gets collected and
+        #: its text silently disappears on the next event-loop turn.
+        self._center_main_item: QGraphicsTextItem | None = None
+        self._center_sub_item: QGraphicsTextItem | None = None
+
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
 
@@ -54,6 +71,7 @@ class SunburstChartWidget(QWidget):
         self._view.setFrameShape(QGraphicsView.Shape.NoFrame)
         self._view.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self._view.setMinimumSize(0, 0)
+        self._view.setMouseTracking(True)
         layout.addWidget(self._view)
 
         self._signals = SegmentSignals()
@@ -79,26 +97,44 @@ class SunburstChartWidget(QWidget):
             pass
         return QColor(30, 30, 30)
 
+    @staticmethod
+    def _theme_color(key: str, fallback: QColor) -> QColor:
+        try:
+            color = ThemeManager.get_instance().try_get_color(key)
+            if color is not None and color.isValid():
+                return QColor(color)
+        except Exception:
+            pass
+        return QColor(fallback)
+
+    def _resolved_gap_color(self) -> QColor:
+        """Gap stroke: host override, else the scene fill so gaps read as air."""
+        return QColor(self._gap_color) if self._gap_color is not None else QColor(self._bg_color)
+
     def _on_theme_changed(self, *_args) -> None:
-        # Center text already resolves live at draw time; the default scene
-        # background is the cached piece — refresh it unless the host pinned
-        # one via set_background_color(), then repaint either way.
         if not self._bg_custom:
             self._bg_color = self._default_background()
-            if self._scene.items():
-                self._view.setBackgroundBrush(QBrush(self._bg_color))
+        self._center_main_item = None
+        self._center_sub_item = None
+        if self._segments or self._center_text or self._center_sub_text:
+            self._rebuild_scene()
+        else:
+            self._view.setBackgroundBrush(QBrush(self._bg_color))
         self.update()
 
     def set_background_color(self, color: QColor) -> None:
         self._bg_color = QColor(color)
         self._bg_custom = True
         self._view.setBackgroundBrush(QBrush(self._bg_color))
+        self._rebuild_scene()
 
     def set_gap_color(self, color: QColor) -> None:
         self._gap_color = QColor(color)
+        self._rebuild_scene()
 
     def set_center_text_color(self, color: QColor) -> None:
         self._center_text_color = QColor(color)
+        self._update_center_text_color()
 
     def set_segments(
         self,
@@ -108,35 +144,80 @@ class SunburstChartWidget(QWidget):
         center_sub_text: str = "",
         center_font_scale: float = 1.0,
     ) -> None:
+        """Replace the chart contents.
+
+        Segments with a non-positive sweep, negative radii or an inner radius
+        at or beyond the outer radius are skipped. ``center_sub_text`` is
+        drawn even when ``center_text`` is empty. A default center color and
+        the gap/hover fills follow ``theme_changed`` until pinned by the
+        matching setter.
+        """
+        self._segments = list(segments)
+        self._center_text = center_text
+        self._center_sub_text = center_sub_text
+        try:
+            scale = float(center_font_scale)
+        except (TypeError, ValueError):
+            scale = 1.0
+        self._center_font_scale = max(0.35, min(4.0, scale)) if scale > 0 else 1.0
+        self._rebuild_scene()
+
+    def clear(self) -> None:
+        self._segments = []
+        self._center_text = ""
+        self._center_sub_text = ""
+        self._center_main_item = None
+        self._center_sub_item = None
         self._scene.clear()
         self._view.setBackgroundBrush(QBrush(self._bg_color))
 
-        for seg in segments:
-            item = SunburstSegmentItem(seg, self._signals, gap_color=self._gap_color)
+    def _rebuild_scene(self) -> None:
+        """Rebind every scene item from retained inputs and current colors."""
+        self._center_main_item = None
+        self._center_sub_item = None
+        self._scene.clear()
+        self._view.setBackgroundBrush(QBrush(self._bg_color))
+
+        gap = self._resolved_gap_color()
+        tint = self._theme_color("list_item.background.hover", self._bg_color)
+        disabled_bg = self._theme_color("surface.background", self._bg_color)
+        for seg in self._segments:
+            if not is_valid_segment(seg):
+                continue
+            item = SunburstSegmentItem(
+                seg,
+                self._signals,
+                gap_color=gap,
+                hover_tint=tint,
+                disabled_bg=disabled_bg,
+            )
             self._scene.addItem(item)
 
-        if center_text:
+        if self._center_text or self._center_sub_text:
             inner_radius_norm = min(
-                (seg.inner_radius for seg in segments), default=0.5
+                (float(seg.inner_radius) for seg in self._segments if is_valid_segment(seg)),
+                default=0.5,
             )
-            inner_radius_scene = inner_radius_norm * SunburstSegmentItem.SCENE_SCALE
+            inner_radius_scene = max(0.0, inner_radius_norm) * SunburstSegmentItem.SCENE_SCALE
             self._draw_center_text(
-                center_text,
-                center_sub_text,
-                center_font_scale,
+                self._center_text,
+                self._center_sub_text,
+                self._center_font_scale,
                 inner_radius_scene,
             )
-
-        bounds = self._scene.itemsBoundingRect().adjusted(-10, -10, 10, 10)
-        self._view.fitInView(bounds, Qt.AspectRatioMode.KeepAspectRatio)
+        self.fit_to_view()
         QTimer.singleShot(0, self.fit_to_view)
 
-    def clear(self) -> None:
-        self._scene.clear()
-
     def fit_to_view(self) -> None:
-        bounds = self._scene.itemsBoundingRect().adjusted(-10, -10, 10, 10)
-        self._view.fitInView(bounds, Qt.AspectRatioMode.KeepAspectRatio)
+        viewport = self._view.viewport()
+        if viewport.width() <= 0 or viewport.height() <= 0 or not self._scene.items():
+            return
+        bounds = self._scene.itemsBoundingRect()
+        if bounds.isEmpty() or bounds.width() <= 0 or bounds.height() <= 0:
+            return
+        self._view.fitInView(
+            bounds.adjusted(-10, -10, 10, 10), Qt.AspectRatioMode.KeepAspectRatio
+        )
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -155,46 +236,53 @@ class SunburstChartWidget(QWidget):
         sub_text_color.setAlpha(210)
 
         max_width = max(20.0, inner_radius * 2.0 * 0.9)
+        base_size = max(8, min(72, int(round(12 * font_scale))))
 
-        base_size = max(1, int(12 * font_scale))
-        main_font = self._fit_font(text, base_size, bold=True, max_width=max_width)
-        sub_font = None
+        main_item: QGraphicsTextItem | None = None
+        sub_item: QGraphicsTextItem | None = None
+        main_metrics: QFontMetricsF | None = None
+        sub_metrics: QFontMetricsF | None = None
+
+        if text:
+            main_font = self._fit_font(text, base_size, bold=True, max_width=max_width)
+            main_item = QGraphicsTextItem(self._elide(text, main_font, max_width))
+            main_item.setFont(main_font)
+            main_item.setDefaultTextColor(text_color)
+            main_metrics = QFontMetricsF(main_font)
         if sub_text:
             sub_base = max(8, base_size - 3)
             sub_font = self._fit_font(sub_text, sub_base, bold=False, max_width=max_width)
-
-        main_text = self._elide(text, main_font, max_width)
-        main_item = QGraphicsTextItem(main_text)
-        main_item.setFont(main_font)
-        main_item.setDefaultTextColor(text_color)
-        main_metrics = QFontMetricsF(main_font)
-
-        sub_item = None
-        sub_metrics = None
-        if sub_text and sub_font is not None:
-            sub_text_fit = self._elide(sub_text, sub_font, max_width)
-            sub_item = QGraphicsTextItem(sub_text_fit)
+            sub_item = QGraphicsTextItem(self._elide(sub_text, sub_font, max_width))
             sub_item.setFont(sub_font)
             sub_item.setDefaultTextColor(sub_text_color)
             sub_metrics = QFontMetricsF(sub_font)
 
-        gap = (main_metrics.descent() + 2.0) if sub_item is not None else 0.0
-        main_h = main_metrics.height()
+        if main_item is None and sub_item is None:
+            return
+
+        gap = (main_metrics.descent() + 2.0) if main_metrics is not None and sub_item is not None else 0.0
+        main_h = main_metrics.height() if main_metrics is not None else 0.0
         sub_h = sub_metrics.height() if sub_metrics is not None else 0.0
         total_h = main_h + gap + sub_h
 
-        main_br = main_item.boundingRect()
-        main_x = -main_br.width() / 2.0
-        main_y = -total_h / 2.0 - (main_br.height() - main_h) / 2.0
-        main_item.setPos(main_x, main_y)
-        self._scene.addItem(main_item)
-
-        if sub_item is not None:
+        if main_item is not None and main_metrics is not None:
+            main_br = main_item.boundingRect()
+            main_item.setPos(-main_br.width() / 2.0, -total_h / 2.0 - (main_br.height() - main_h) / 2.0)
+            self._scene.addItem(main_item)
+            self._center_main_item = main_item
+        if sub_item is not None and sub_metrics is not None:
             sub_br = sub_item.boundingRect()
-            sub_x = -sub_br.width() / 2.0
-            sub_y = main_y + main_br.height() + gap - (sub_br.height() - sub_h) / 2.0
-            sub_item.setPos(sub_x, sub_y)
+            main_bottom = (
+                main_item.pos().y() + main_item.boundingRect().height()
+                if main_item is not None
+                else -total_h / 2.0
+            )
+            sub_item.setPos(
+                -sub_br.width() / 2.0,
+                main_bottom + gap - (sub_br.height() - sub_h) / 2.0,
+            )
             self._scene.addItem(sub_item)
+            self._center_sub_item = sub_item
 
     @staticmethod
     def _fit_font(text: str, base_size: int, *, bold: bool, max_width: float) -> QFont:
@@ -221,9 +309,18 @@ class SunburstChartWidget(QWidget):
             return QColor(self._center_text_color)
         color = ThemeManager.get_instance().try_get_color("dialog.text")
         if color is not None and color.isValid():
-            return color
+            return QColor(color)
         luminance = 0.2126 * self._bg_color.red() + 0.7152 * self._bg_color.green() + 0.0722 * self._bg_color.blue()
         return QColor("#111111") if luminance > 170 else QColor("#ffffff")
+
+    def _update_center_text_color(self) -> None:
+        color = self._resolved_center_text_color()
+        if self._center_main_item is not None:
+            self._center_main_item.setDefaultTextColor(color)
+        if self._center_sub_item is not None:
+            sub_color = QColor(color)
+            sub_color.setAlpha(210)
+            self._center_sub_item.setDefaultTextColor(sub_color)
 
     @property
     def scene(self) -> QGraphicsScene:
