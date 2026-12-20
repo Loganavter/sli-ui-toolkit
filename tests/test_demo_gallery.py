@@ -16,6 +16,7 @@ from sli_ui_toolkit.widgets import (
     AdaptiveTabStrip,
     Button,
     ComboBox,
+    CustomGroupWidget,
     ImageLabel,
     LogConsoleWidget,
     MenuStrip,
@@ -66,6 +67,42 @@ def window(qapp):
 
 def _page(window, title: str):
     return window._stack.widget(EXPECTED_TITLES.index(title))
+
+
+def _assert_no_horizontal_overflow(page, label: str) -> None:
+    # GalleryPage is an OverlayScrollArea: both the native range and the
+    # mirrored overlay thumb must be at 0, otherwise content is clipped or a
+    # horizontal bar appears at the bottom of the window.
+    native = page.horizontalScrollBar().maximum()
+    overlay = page.custom_h_scrollbar.maximum()
+    assert native == 0, f"{label}: native horizontal scrollbar maximum is {native}"
+    assert overlay == 0, f"{label}: overlay horizontal scrollbar maximum is {overlay}"
+
+
+@pytest.mark.parametrize("size", [(1100, 760), (900, 700)])
+def test_pages_have_no_horizontal_overflow(window, qapp, size):
+    window.resize(*size)
+    qapp.processEvents()
+    for index, title in enumerate(EXPECTED_TITLES):
+        window._nav.setCurrentRow(index)
+        qapp.processEvents()
+        _assert_no_horizontal_overflow(_page(window, title), f"{title} at {size}")
+
+
+@pytest.mark.parametrize("size", [(1100, 760), (900, 700)])
+def test_home_cards_stay_inside_viewport(window, qapp, size):
+    window.resize(*size)
+    qapp.processEvents()
+    window._nav.setCurrentRow(0)
+    qapp.processEvents()
+    page = _page(window, "Home")
+    viewport = page.viewport()
+    limit = viewport.width()
+    for card in page.widget().findChildren(CustomGroupWidget):
+        right = viewport.mapFromGlobal(card.mapToGlobal(card.rect().topRight())).x()
+        assert right <= limit, (
+            f"{size}: card {card.get_title()!r} ends at x={right}, viewport is {limit}"
+        )
 
 
 def test_all_pages_are_real_gallery_pages(window):

@@ -174,7 +174,7 @@ class FlyoutsPage(GalleryPage):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(
             title="Flyouts",
-            subtitle="Всплывающие меню, привязанные к якорному виджету.",
+            subtitle="Overlay menus anchored to a widget.",
             source_file=__file__,
             parent=parent,
         )
@@ -196,7 +196,7 @@ class FlyoutsPage(GalleryPage):
         self.add_card(
             "IconActionFlyout",
             action_holder,
-            "Единый горизонтальный flyout для кастомных icon-actions.",
+            "A single horizontal flyout for custom icon actions.",
         )
 
         self.add_card(
@@ -206,7 +206,7 @@ class FlyoutsPage(GalleryPage):
                 self._show_indexed,
                 self._schedule_indexed_hide,
             ),
-            "Слоты 1..N с переключаемым активным индексом и бейджами; открывается по наведению сверху.",
+            "Slots 1..N with a switchable active index and badges; opens on hover.",
         )
 
         self._simple_button = Button(
@@ -217,7 +217,7 @@ class FlyoutsPage(GalleryPage):
         self.add_card(
             "SimpleOptionsFlyout",
             self._simple_button,
-            "Простой список текстовых опций с подсвеченным текущим.",
+            "A simple list of text options with the current one highlighted.",
         )
 
         font_holder = QWidget()
@@ -234,8 +234,8 @@ class FlyoutsPage(GalleryPage):
         self.add_card(
             "Font settings flyout (built via BaseFlyout)",
             font_holder,
-            "Пример: размер, жирность, opacity, color swatches, background и позиция — "
-            "целиком собрано через add_row/add_radio_row.",
+            "Size, weight, opacity, color swatches, background and position — "
+            "all built with add_row/add_radio_row.",
         )
 
         # --- ListPanel: example of assembling a list picker from library
@@ -254,13 +254,13 @@ class FlyoutsPage(GalleryPage):
         )
         self._list_anchor.clicked.connect(self._open_list_panel)
         ll.addWidget(self._list_anchor)
-        self._list_status = Text("Кликните по кнопке списка.", pixel_size=11, mode="plain")
+        self._list_status = Text("Click the list button.", pixel_size=11, mode="plain")
         ll.addWidget(self._list_status)
         self.add_card(
             "ListPanel (assembled picker)",
             list_holder,
-            "Пример сборки из примитивов: generic ListPanel + собственная строка "
-            "(row factory) + BaseFlyout как оболочка поп-апа.",
+            "Assembled from primitives: a generic ListPanel, a host-built row "
+            "factory and a BaseFlyout shell.",
         )
 
         self.add_stretch()
@@ -298,7 +298,7 @@ class FlyoutsPage(GalleryPage):
         names = ["Alpha", "Beta", "Gamma", "Delta", "Epsilon"]
         if 0 <= index < len(names):
             self._list_anchor.setCurrentIndex(index)
-            self._list_status.setText(f"Выбран '{names[index]}'")
+            self._list_status.setText(f"Selected '{names[index]}'")
 
     def _show_simple(self, anchor: Button) -> None:
         if self._simple_flyout is None:

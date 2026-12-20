@@ -5,12 +5,20 @@ Uses OverlayScrollArea from the toolkit instead of raw QScrollArea.
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import QFrame, QVBoxLayout, QWidget
 
 from sli_ui_toolkit.widgets import Text, OverlayScrollArea
 
 from demo.components.example_card import ExampleCard
+
+
+class _PageContent(QWidget):
+    """Content widget that never forces the page wider than its viewport."""
+
+    def minimumSizeHint(self) -> QSize:
+        hint = super().minimumSizeHint()
+        return QSize(0, hint.height())
 
 
 class GalleryPage(OverlayScrollArea):
@@ -27,7 +35,7 @@ class GalleryPage(OverlayScrollArea):
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
 
-        container = QWidget()
+        container = _PageContent()
         self.setWidget(container)
         self._layout = QVBoxLayout(container)
         self._layout.setContentsMargins(28, 24, 28, 24)

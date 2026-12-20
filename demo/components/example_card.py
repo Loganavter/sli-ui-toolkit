@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QUrl
+from PySide6.QtCore import QSize, Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QMouseEvent
 from PySide6.QtWidgets import QHBoxLayout, QSizePolicy, QWidget
 
@@ -60,3 +60,11 @@ class ExampleCard(CustomGroupWidget):
         if source_file:
             resolved = str(Path(source_file).resolve())
             self.add_widget(_SourceLink(resolved, self))
+
+    def minimumSizeHint(self) -> QSize:
+        # CustomGroupWidget mirrors sizeHint() into minimumSizeHint(). For a
+        # word-wrapped description sizeHint() is the full one-line width, so
+        # every card wedged the page open at its longest sentence. Text wraps
+        # at any width; only the height is a real constraint.
+        hint = super().minimumSizeHint()
+        return QSize(0, hint.height())

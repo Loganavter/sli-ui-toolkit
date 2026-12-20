@@ -15,19 +15,7 @@ from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.widgets import install_application_tooltips
 from sli_ui_toolkit.palettes import FLUENT_LIGHT, FLUENT_DARK
 from demo.app import MainWindow
-from demo.icon_resolver import demo_icon_resolver
-
-
-_NAMED_ICONS = {
-    name: name
-    for name in (
-        "add", "add_circle", "remove", "delete", "close",
-        "check", "chevron_down", "chevron_up", "chevron_left", "chevron_right",
-        "divider_hidden", "line_weight", "info", "warning", "error",
-        "settings", "folder", "file", "edit", "save", "search",
-        "menu", "more", "play", "pause", "stop",
-    )
-}
+from demo.icon_resolver import DEMO_NAMED_ICONS, demo_icon_resolver
 
 
 def _native_qss(tm: ThemeManager) -> str:
@@ -75,7 +63,7 @@ def main():
     app = QApplication(sys.argv)
 
     # Provide a glyph-based icon resolver so demo widgets get visible icons.
-    configure_icon_resolver(demo_icon_resolver, named_icons=_NAMED_ICONS)
+    configure_icon_resolver(demo_icon_resolver, named_icons=DEMO_NAMED_ICONS)
 
     # Configure toolkit
     configure_toolkit(

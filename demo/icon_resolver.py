@@ -40,14 +40,52 @@ _GLYPHS: dict[str, str] = {
     "play": "▶",
     "pause": "‖",
     "stop": "■",
+    # Gallery navigation glyphs.
+    "home": "⌂",
+    "buttons": "▣",
+    "inputs": "✎",
+    "comboboxes": "▾",
+    "labels": "A",
+    "lists": "☰",
+    "composites": "▤",
+    "tabs": "▦",
+    "flyouts": "◳",
+    "dialogs": "❐",
+    "feedback": "◉",
+    "charts": "◕",
+    "console": "⌨",
+    "misc": "✦",
 }
+
+NAV_ICONS = {
+    "Home": "home",
+    "Buttons": "buttons",
+    "Basic Inputs": "inputs",
+    "ComboBoxes": "comboboxes",
+    "Labels & Text": "labels",
+    "Lists & Items": "lists",
+    "Composites": "composites",
+    "Tabs & Layout": "tabs",
+    "Flyouts": "flyouts",
+    "Dialogs": "dialogs",
+    "Feedback": "feedback",
+    "Charts": "charts",
+    "Console": "console",
+    "Misc": "misc",
+}
+
+DEMO_NAMED_ICONS = {name: name for name in _GLYPHS}
 
 
 def _foreground() -> QColor:
+    manager = ThemeManager.get_instance()
     try:
-        return QColor(ThemeManager.get_instance().get_color("dialog.text"))
+        color = manager.try_get_color("dialog.text")
+        if color is not None:
+            return QColor(color)
     except Exception:
-        return QColor("#1f1f1f")
+        pass
+    return QColor("#ffffff" if manager.is_dark() else "#1f1f1f")
 
 
 def _build_pixmap(glyph: str, size: int = 32) -> QPixmap:

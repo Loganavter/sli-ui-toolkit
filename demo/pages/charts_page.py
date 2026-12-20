@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QVBoxLayout, QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.widgets import (
+    OverlayScrollArea,
     SunburstChartWidget,
     SunburstSegmentData,
     Text,
@@ -89,7 +90,7 @@ class ChartsPage(GalleryPage):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(
             title="Charts",
-            subtitle="Sunburst-чарт с реальными данными.",
+            subtitle="Sunburst chart with real segment data and a timeline.",
             source_file=__file__,
             parent=parent,
         )
@@ -157,17 +158,24 @@ class ChartsPage(GalleryPage):
         self.add_card(
             "SunburstChartWidget",
             chart_host,
-            "Двухкольцевой sunburst с hover/click-сигналами и нормализованными радиусами.",
+            "Two-ring sunburst with hover/click signals and normalized radii.",
         )
 
         timeline = TimelineWidget()
         timeline.setMinimumHeight(180)
         snapshots = [SimpleNamespace(timestamp=i / 10.0) for i in range(60)]
         timeline.set_data(snapshots, fps=10, duration=5.9)
+
+        # The timeline sizes itself to its content. Give it a bounded host so
+        # panning stays inside the card instead of widening the whole page.
+        timeline_host = OverlayScrollArea()
+        timeline_host.setWidgetResizable(True)
+        timeline_host.setFixedHeight(200)
+        timeline_host.setWidget(timeline)
         self.add_card(
             "TimelineWidget",
-            timeline,
-            "Синтетические snapshot-данные (60 кадров, 10 fps); zoom/selection/playhead работают.",
+            timeline_host,
+            "Synthetic snapshot data (60 frames at 10 fps); zoom, selection and playhead work. Scroll inside the card to pan.",
         )
 
         self.add_stretch()

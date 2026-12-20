@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QGridLayout,
@@ -55,7 +55,15 @@ class ButtonPlaygroundCard(CustomGroupWidget):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(title_text="Live Button Playground", parent=parent)
+        self._build()
 
+    def minimumSizeHint(self) -> QSize:
+        # The control grid's sizeHint() is its unwrapped width; the rows are
+        # free to reflow, so the card must not pin the page to it.
+        hint = super().minimumSizeHint()
+        return QSize(0, hint.height())
+
+    def _build(self) -> None:
         self._button: Button | None = None
         self._picked_color = QColor("#4CAF50")
         self._picked_color.setAlpha(255)

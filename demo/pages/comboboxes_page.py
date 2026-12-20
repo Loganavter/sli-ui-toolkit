@@ -13,7 +13,7 @@ class ComboBoxesPage(GalleryPage):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(
             title="ComboBoxes",
-            subtitle="Выпадающие списки разных стилей.",
+            subtitle="Drop-down lists in different styles.",
             source_file=__file__,
             parent=parent,
         )
@@ -39,7 +39,7 @@ class ComboBoxesPage(GalleryPage):
         self.add_card(
             "ScrollableComboBox",
             self._scrollable_combo,
-            "Прокрутка колесом мыши над виджетом + клик открывает список.",
+            "Wheel over the widget to change the item; click to open the list.",
         )
 
         self.add_stretch()

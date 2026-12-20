@@ -17,7 +17,7 @@ class ConsolePage(GalleryPage):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(
             title="Console & Logs",
-            subtitle="Виджеты лог-консоли.",
+            subtitle="Log and process console widgets.",
             source_file=__file__,
             parent=parent,
         )
@@ -48,7 +48,7 @@ class ConsolePage(GalleryPage):
         self.add_card(
             "ProcessConsoleWidget",
             proc,
-            "Виджет вывода процесса (stdout/stderr). Демо запускает интерактивный шелл — введите команду и нажмите Send.",
+            "Process output (stdout/stderr). The demo starts a shell: type a command and press Send.",
         )
 
         self.add_stretch()

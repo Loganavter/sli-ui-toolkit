@@ -20,7 +20,7 @@ class ListsPage(GalleryPage):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(
             title="Lists & Items",
-            subtitle="Списки и одиночные элементы списка.",
+            subtitle="Lists and individual list items.",
             source_file=__file__,
             parent=parent,
         )
@@ -50,7 +50,7 @@ class ListsPage(GalleryPage):
         self.add_card(
             "IconListWidget",
             list_host,
-            "Обычный список строк с иконками, data payload и MinimalistScrollBar.",
+            "A list of rows with icons, data payload and a minimal scrollbar.",
         )
 
         text_list = TextListWidget(row_height=26)
@@ -59,7 +59,7 @@ class ListsPage(GalleryPage):
         self.add_card(
             "TextListWidget",
             text_list,
-            "Пainted-список текстовых строк с selection и tooltip-провайдером.",
+            "Painted text rows with selection and a tooltip provider.",
         )
 
         nav_host = QWidget()
@@ -84,14 +84,14 @@ class ListsPage(GalleryPage):
             page_layout = QVBoxLayout(page)
             page_layout.setContentsMargins(0, 0, 0, 0)
             page_layout.addWidget(Text(title, pixel_size=14, bold=True, mode="plain"))
-            page_layout.addWidget(Text("Страница меняется через currentRowChanged.", pixel_size=11, mode="plain"))
+            page_layout.addWidget(Text("The page follows currentRowChanged.", pixel_size=11, mode="plain"))
             page_layout.addStretch()
             stack.addWidget(page)
         nav.currentRowChanged.connect(stack.setCurrentIndex)
         nav.setCurrentRow(0)
         nav_layout.addWidget(nav)
         nav_layout.addWidget(stack, 1)
-        self.add_card("IconListWidget driving QStackedWidget", nav_host, "Навигационный паттерн: IconListWidget управляет QStackedWidget.")
+        self.add_card("IconListWidget driving QStackedWidget", nav_host, "Navigation pattern: IconListWidget drives a QStackedWidget.")
 
         item_host = QWidget()
         item_layout = QVBoxLayout(item_host)
@@ -118,6 +118,6 @@ class ListsPage(GalleryPage):
         for text in ("Draft note", "Saved checklist", "Recipe ideas"):
             add_editable_row(text)
         item_layout.addWidget(edit_status)
-        self.add_card("EditableListItem", item_host, "Редактирование текста, checkbox state и delete signal подключены.")
+        self.add_card("EditableListItem", item_host, "Text editing, checkbox state and the delete signal are wired up.")
 
         self.add_stretch()

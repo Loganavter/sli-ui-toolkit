@@ -20,7 +20,7 @@ class CompositesPage(GalleryPage):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(
             title="Composites",
-            subtitle="Композитные виджеты: group builder, MenuStrip/ContextMenu и оболочки.",
+            subtitle="Composite widgets: group builder, MenuStrip/ContextMenu and shells.",
             source_file=__file__,
             parent=parent,
         )
@@ -58,19 +58,19 @@ class CompositesPage(GalleryPage):
         self.add_card(
             "MenuStrip / ContextMenu",
             menu_holder,
-            "MenuStrip раскрывает ContextMenu через общий entries API.",
+            "MenuStrip opens a ContextMenu through the shared entries API.",
         )
 
         self.add_card(
             "StripBand",
-            Text("GPU filmstrip: хост рисует тайлы в QRhi; в gallery показан только описанием.", mode="plain", pixel_size=11),
-            "TimelineWidget.enable_strip_band() отдаёт StripBand хосту.",
+            Text("GPU filmstrip: the host paints tiles in QRhi; the gallery shows a note.", mode="plain", pixel_size=11),
+            "TimelineWidget.enable_strip_band() hands a StripBand to the host.",
         )
 
         self.add_card(
             "CustomTitleBar / WindowChrome",
-            Text("Frameless-оболочка окна собирается хостом; toolkit даёт title bar и chrome config.", mode="plain", pixel_size=11),
-            "Публичные классы — sli_ui_toolkit.CustomTitleBar / WindowChrome.",
+            Text("A frameless window shell is built by the host; the toolkit supplies the title bar and chrome config.", mode="plain", pixel_size=11),
+            "Public classes: sli_ui_toolkit.CustomTitleBar / WindowChrome.",
         )
 
         self.add_stretch()

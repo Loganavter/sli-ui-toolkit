@@ -42,7 +42,7 @@ class InputsPage(GalleryPage):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(
             title="Basic Inputs",
-            subtitle="Текстовые поля, спинбоксы, слайдеры, чекбоксы, свитчи и радио-кнопки.",
+            subtitle="Line edits, spinboxes, sliders, checkboxes, switches and radio buttons.",
             source_file=__file__,
             parent=parent,
         )
@@ -80,7 +80,7 @@ class InputsPage(GalleryPage):
             underline_color=_UNDERLINE_GRAY,
             focused_underline_color=_FOCUSED_UNDERLINE_ACCENT,
         )
-        self.add_card("TimeLineEdit", tle, "Поле ввода времени.")
+        self.add_card("TimeLineEdit", tle, "A time input field.")
 
         self.add_section("Numeric")
         s1 = SpinBox(
@@ -105,7 +105,7 @@ class InputsPage(GalleryPage):
 
         fitted = ComboBox(fit_width=True)
         fitted.addItems(["Short", "A much longer option that sizes the combo", "Mid"])
-        self.add_card("ComboBox(fit_width=True)", fitted, "Ширина подстраивается под самый длинный пункт.")
+        self.add_card("ComboBox(fit_width=True)", fitted, "Width follows the longest item.")
 
         self.add_section("Booleans")
         self.add_card("CheckBox", CheckBox("Enabled"))

@@ -92,7 +92,7 @@ class ValueBelowIconLayer(Layer):
 MENU_LONG = [
     ("Save", "save"),
     ("Export PDF", "export"),
-    ("Очень длинный пункт меню", "long"),
+    ("A very long menu item", "long"),
 ]
 
 
@@ -111,7 +111,7 @@ class ButtonsPage(GalleryPage):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(
             title="Buttons",
-            subtitle="Composable Button widget: варианты, режимы, бейджи, меню и кастомизация.",
+            subtitle="Composable Button widget: variants, modes, badges, menus and customization.",
             source_file=__file__,
             parent=parent,
         )
@@ -119,7 +119,7 @@ class ButtonsPage(GalleryPage):
         self.add_card(
             title="Interactive Playground",
             widget=ButtonPlaygroundCard(),
-            description="Меняйте свойства live и наблюдайте за кнопкой.",
+            description="Change properties live and watch the button update.",
             source_file=__file__,
         )
 
@@ -133,7 +133,7 @@ class ButtonsPage(GalleryPage):
                 Button(text="Surface", variant="surface"),
                 Button(text="Ghost", variant="ghost"),
             ),
-            description="Три variant-токена. subtle/primary удалены — используйте ghost/surface.",
+            description="Three variant tokens. Use ghost/surface for secondary actions.",
         )
 
         self.add_section("Modes")
@@ -141,7 +141,7 @@ class ButtonsPage(GalleryPage):
         toggle_btn.toggled.connect(
             lambda v: toggle_btn.setText("Toggle On" if v else "Toggle Off")
         )
-        self.add_card("Toggle", toggle_btn, "Бистабильная кнопка.")
+        self.add_card("Toggle", toggle_btn, "A two-state toggle button.")
 
         wheel_counter = WheelCounterCapability(min_value=0, max_value=10, start=3)
         scroll_btn = Button(
@@ -153,10 +153,9 @@ class ButtonsPage(GalleryPage):
         self.add_card(
             "Wheel counter (app-level recipe)",
             scroll_btn,
-            "Button больше не знает про scroll-counter'ы из коробки. Это "
-            "WheelCounterCapability + ValueBelowIconLayer — обе накрафчены "
-            "на app-уровне поверх ButtonCapability/Layer API (см. исходник "
-            "этой страницы).",
+            "The toolkit no longer ships a built-in scroll counter. This "
+            "recipe layers WheelCounterCapability and ValueBelowIconLayer on "
+            "top of the public capability/layer API (see this page's source).",
         )
 
         lp_btn = Button(
@@ -164,7 +163,7 @@ class ButtonsPage(GalleryPage):
             background_color=QColor("#D93025"),
         )
         lp_btn.longPressed.connect(lambda: lp_btn.setText("Long-pressed!"))
-        self.add_card("Long Press", lp_btn, "Удерживайте кнопку 600 мс.")
+        self.add_card("Long Press", lp_btn, "Hold the button for 600 ms.")
 
         wide_menu = Button(text="Actions", variant="surface")
         wide_menu.clicked.connect(
@@ -177,7 +176,7 @@ class ButtonsPage(GalleryPage):
         self.add_card(
             "Button menu",
             wide_menu,
-            "Клик открывает ContextMenu; ширина подстраивается под самый длинный пункт.",
+            "Click opens a ContextMenu; width follows the longest item.",
         )
 
         self.add_section("Badges")
@@ -202,7 +201,7 @@ class ButtonsPage(GalleryPage):
         self.add_card(
             "Footer mode",
             footer_btn,
-            "Кнопка в режиме нижней панели.",
+            "Renders a footer band inside the button.",
         )
 
         custom_bg_btn = Button(text="Custom", variant="default",
@@ -211,7 +210,7 @@ class ButtonsPage(GalleryPage):
         self.add_card(
             "Custom background + alpha",
             custom_bg_btn,
-            "Произвольный фон через background_color, alpha сохраняется.",
+            "Custom background via background_color; alpha is preserved.",
         )
 
         group_btns = [Button(text=x) for x in ("Compact", "Cozy", "Spacious")]
@@ -229,7 +228,7 @@ class ButtonsPage(GalleryPage):
         self.add_card(
             "Multi-row text via `rows=`",
             rows_btn,
-            "ButtonRow позволяет задавать строки с разным размером/жирностью/выравниванием.",
+            "ButtonRow supports rows with different sizes, weights and alignment.",
         )
 
         html_btn = Button(
@@ -240,7 +239,7 @@ class ButtonsPage(GalleryPage):
         self.add_card(
             "ButtonRow(html=...)",
             html_btn,
-            "Inline-разметка в строке кнопки через html= (fallback text сохраняется).",
+            "Inline markup via html= (the fallback text is kept).",
         )
 
         self._family = ButtonFamily()
@@ -256,7 +255,7 @@ class ButtonsPage(GalleryPage):
         self.add_card(
             "ButtonFamily (shared hover)",
             _row(*family_buttons),
-            "Общий hover-эффект для группы кнопок через публичный ButtonFamily.",
+            "One shared hover effect across a group of buttons via ButtonFamily.",
         )
 
         counter = InstancesCounterButton()
@@ -265,7 +264,7 @@ class ButtonsPage(GalleryPage):
         self.add_card(
             "Button regions: add/remove split",
             counter,
-            "Одна Button-капсула с двумя region-зонами, divider и общим painter/ripple.",
+            "One Button capsule with two regions, a divider and a shared painter/ripple.",
         )
 
         self.add_stretch()

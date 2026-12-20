@@ -60,7 +60,7 @@ class LabelsPage(GalleryPage):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(
             title="Labels & Text",
-            subtitle="Text в режимах plain/rich/code, RichTextView, ImageLabel и drop-zone.",
+            subtitle="Text in plain/rich/code modes, RichTextView, ImageLabel and drop zone.",
             source_file=__file__,
             parent=parent,
         )
@@ -79,33 +79,33 @@ class LabelsPage(GalleryPage):
         self.add_card(
             "Selectable",
             Text(
-                "Этот текст можно выделить мышью.",
+                "This text can be selected with the mouse.",
                 mode="plain", pixel_size=12, selectable=True,
             ),
         )
 
         rich = Text(_MARKDOWN, mode="rich")
         rich.setFixedHeight(150)
-        self.add_card("Text(mode='rich')", rich, "Markdown рендерится через painted engine.")
+        self.add_card("Text(mode='rich')", rich, "Markdown rendered by the painted engine.")
 
         code = TextScrollArea(_CODE, mode="code", editable=True)
         code.setFixedHeight(170)
         self.add_card(
             "TextScrollArea + Text(mode='code')",
             code,
-            "Редактируемый код в scroll-хoste; текст и каретка рисуются toolkit'ом.",
+            "Editable code in a scroll host; text and caret are painted by the toolkit.",
         )
 
         view = RichTextView()
         view.setMarkdown(_MARKDOWN)
         view.setFixedHeight(150)
-        self.add_card("RichTextView", view, "Read-only rich document с выбором и копированием.")
+        self.add_card("RichTextView", view, "Read-only rich document with selection and copying.")
 
         image = ImageLabel(pixmap=_swatch())
-        self.add_card("ImageLabel", image, "Pixmap создаётся в процессе, без внешних ассетов.")
+        self.add_card("ImageLabel", image, "Pixmap is generated in-process; no external assets.")
 
         dz = DropZoneLabel("Drop files here")
         dz.setMinimumSize(280, 80)
-        self.add_card("DropZoneLabel", dz, "Цель для drag&drop файлов/контента.")
+        self.add_card("DropZoneLabel", dz, "Drop target for files or content.")
 
         self.add_stretch()

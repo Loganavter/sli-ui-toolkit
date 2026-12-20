@@ -21,7 +21,7 @@ class FeedbackPage(GalleryPage):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(
             title="Feedback & Indicators",
-            subtitle="Спиннеры, тосты, тонкие скроллбары.",
+            subtitle="Spinners, toasts and slim scrollbars.",
             source_file=__file__,
             parent=parent,
         )
@@ -65,7 +65,7 @@ class FeedbackPage(GalleryPage):
             pcl.addWidget(btn)
         pcl.addStretch()
         pl.addWidget(progress_controls)
-        self.add_card("ProgressBar", progress_holder, "Определённое/неопределённое состояние и state=success/error.")
+        self.add_card("ProgressBar", progress_holder, "Determinate and indeterminate states plus success/error states.")
 
         scroll_demo_host = QWidget()
         scroll_demo_host.setFixedHeight(160)
@@ -94,11 +94,11 @@ class FeedbackPage(GalleryPage):
         self.add_card(
             "OverlayScrollArea",
             scroll_demo_host,
-            "Overlay thumb поверх обычного QScrollArea: наведение работает в любой точке viewport'а, не только над полосой.",
+            "An overlay thumb over a normal QScrollArea: hover works anywhere in the viewport, not only over the bar.",
         )
 
         tip_btn = Button(text="Hover me", variant="surface")
-        tip_btn.setToolTip("Tooltip via setToolTip() — стилизуется toolkit'ом.")
+        tip_btn.setToolTip("Tooltip via setToolTip() — themed by the toolkit.")
         self.add_card("Tooltips", tip_btn)
 
         toast_holder = QWidget()
@@ -121,7 +121,7 @@ class FeedbackPage(GalleryPage):
         self.add_card(
             "ToastManager",
             toast_holder,
-            "Тосты позиционируются в левом верхнем углу окна. ",
+            "Toasts appear in the top-left corner of the window.",
         )
 
         self.add_stretch()
@@ -146,12 +146,12 @@ class FeedbackPage(GalleryPage):
         return self._toast_manager
 
     def _show_info_toast(self) -> None:
-        self._ensure_toast_manager().show_toast("Файл сохранён", duration=2500)
+        self._ensure_toast_manager().show_toast("File saved", duration=2500)
 
     def _show_action_toast(self) -> None:
         mgr = self._ensure_toast_manager()
         mgr.show_toast(
-            "Удалено 3 элемента",
+            "3 items removed",
             duration=5000,
             actions=[ToastAction("Undo", self._show_info_toast)],
         )
@@ -161,7 +161,7 @@ class FeedbackPage(GalleryPage):
         mgr = self._ensure_toast_manager()
         self._toast_progress_value = 0
         self._toast_progress_id = mgr.show_toast(
-            "Загрузка…",
+            "Uploading…",
             duration=0,
             progress=0,
         )
@@ -176,7 +176,7 @@ class FeedbackPage(GalleryPage):
             if self._toast_progress_value >= 100:
                 mgr.update_toast(
                     self._toast_progress_id,
-                    "Готово",
+                    "Done",
                     success=True,
                     duration=2000,
                     progress=None,
@@ -186,7 +186,7 @@ class FeedbackPage(GalleryPage):
                 return
             mgr.update_toast(
                 self._toast_progress_id,
-                f"Загрузка… {self._toast_progress_value}%",
+                f"Uploading… {self._toast_progress_value}%",
                 success=False,
                 duration=0,
                 progress=self._toast_progress_value,
