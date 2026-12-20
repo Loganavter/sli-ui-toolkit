@@ -1,7 +1,6 @@
 # SLI UI Toolkit
 
-[![CI](https://github.com/Loganavter/sli-ui-toolkit/actions/workflows/ci.yml/badge.svg)](https://github.com/Loganavter/sli-ui-toolkit/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![release: 2026.12.20](https://img.shields.io/badge/release-2026.12.20-blue?style=flat-square)](CHANGELOG.md) [![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE) [![Python 3.10–3.13](https://img.shields.io/badge/python-3.10--3.13-3776ab?style=flat-square&logo=python&logoColor=white)](pyproject.toml) [![PySide6 6.6–6.12](https://img.shields.io/badge/PySide6-6.6--6.12-41cd52?style=flat-square&logo=qt&logoColor=white)](pyproject.toml)
 
 Reusable PySide6 widgets and UI infrastructure for compact desktop tools.
 
@@ -76,6 +75,12 @@ Compatibility for the current release: Python `>=3.10`,
 `PySide6-Essentials>=6.6,!=6.12.0,<6.13`, `markdown>=3.4`. The toolkit imports only
 `QtCore`/`QtGui`/`QtWidgets`, so the Essentials wheel is sufficient; PySide6 6.12.0 is
 excluded because of a core-dump regression (6.12.1 is covered by CI).
+
+### Platform support
+
+- **Linux** — CI-covered (`ubuntu-latest`, Python 3.10–3.13, offscreen Qt) and verified live on Linux desktops.
+- **Windows 10/11** — CI-covered (`windows-latest`) and verified live on Windows hosts; Windows-specific raster/DirectWrite baselines were measured on Windows 11 with PySide6 6.8/6.11.
+- **macOS** — no CI job and no current test evidence. Pure PySide6 widgets are expected to work, but treat macOS as untested/community-supported and report platform-specific issues.
 
 ## Versioning
 
@@ -194,6 +199,10 @@ toolkit internals, or only when no public export exists yet.
 - [DPR contract](docs/dev/DPR_CONTRACT.md)
 - [Changelog](CHANGELOG.md)
 - [Docs index](docs/README.md)
+
+## Development
+
+sli-ui-toolkit is developed with **AI assistance through the SLI framework**: work is tracked on a task board, implemented in isolated branches, and verified by local gates and CI before merge. The framework owns the knowledge plane, review protocol and evidence records around this repository.
 
 ## Development Notes
 
