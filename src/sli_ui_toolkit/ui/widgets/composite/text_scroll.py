@@ -21,7 +21,7 @@ content and the dialog's own scroll area scrolls the page.
 from __future__ import annotations
 
 from PySide6.QtCore import QEvent, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPalette, QPen, QRegion
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPalette, QPen
 from PySide6.QtWidgets import QFrame, QScrollArea, QSizePolicy, QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
@@ -244,13 +244,14 @@ class TextScrollArea(QScrollArea):
         viewport = self.viewport()
         if not viewport.autoFillBackground():
             return
+        from sli_ui_toolkit.ui.widgets.helpers.paint_contract import scaled_radius
+
+        radius = scaled_radius(text_constants.RADIUS)
         path = QPainterPath()
-        path.addRoundedRect(
-            QRectF(viewport.rect()),
-            text_constants.RADIUS,
-            text_constants.RADIUS,
-        )
-        viewport.setMask(QRegion(path.toFillPolygon().toPolygon()))
+        path.addRoundedRect(QRectF(viewport.rect()), radius, radius)
+        from sli_ui_toolkit.ui.windows.rounded_body import mask_widget_to_rounded_path
+
+        mask_widget_to_rounded_path(viewport, path)
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
@@ -314,9 +315,10 @@ class TextScrollArea(QScrollArea):
         rect = target.rect().adjusted(0, 0, -1, -1)
         painter.setPen(QPen(QColor(border), 1.0))
         painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawRoundedRect(
-            rect, text_constants.RADIUS, text_constants.RADIUS
-        )
+        from sli_ui_toolkit.ui.widgets.helpers.paint_contract import scaled_radius
+
+        radius = scaled_radius(text_constants.RADIUS)
+        painter.drawRoundedRect(rect, radius, radius)
 
 
 __all__ = ["TextScrollArea"]

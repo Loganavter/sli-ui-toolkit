@@ -22,6 +22,16 @@ from sli_ui_toolkit.ui.widgets.helpers.overlay_geometry import (
     centered_inner_offset,
     field_row_offset,
 )
+from sli_ui_toolkit.ui.widgets.helpers.paint_contract import (
+    CornerRadii,
+    crisp_stroke_rect,
+    ensure_antialiasing,
+    hairline_rect,
+    rounded_rect_path,
+    scaled_corner_radii,
+    scaled_radius,
+    set_rounded_clip,
+)
 from sli_ui_toolkit.ui.widgets.helpers.rounded_clip import RoundedClipEffect
 from sli_ui_toolkit.ui.widgets.helpers.shadow_painter import draw_rounded_shadow
 from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
@@ -63,11 +73,19 @@ __all__ = [
     "ensure_marquee_driver",
     "RoundedClipEffect",
     "WidgetPolicyProxyStyle",
+    "CornerRadii",
+    "crisp_stroke_rect",
+    "ensure_antialiasing",
+    "hairline_rect",
     "hover_coordinator",
     "install_scrollbar_policy",
     "register_widget_policy",
     "register_hover_widget",
     "reset_miss_warning",
     "resolve_token",
+    "rounded_rect_path",
+    "scaled_corner_radii",
+    "scaled_radius",
+    "set_rounded_clip",
     "unregister_hover_widget",
 ]

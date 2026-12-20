@@ -17,6 +17,10 @@ from sli_ui_toolkit.core.debug_flags import any_flag
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.ui_scale import UiScale
 from sli_ui_toolkit.ui.widgets.helpers import resolve_token
+from sli_ui_toolkit.ui.widgets.helpers.paint_contract import (
+    crisp_stroke_rect,
+    ensure_antialiasing,
+)
 
 from ..context import DrawContext
 from ._base import Layer
@@ -83,25 +87,21 @@ class FocusLayer(Layer):
         if _focus_debug_enabled():
             self._debug_draw(ctx)
         factor = UiScale.get_instance().factor()
-        radius = max(0, ctx.corner_radius)
-        # ctx.corner_radius is already scale-resolved (scaled_px); the
-        # painter scales arc_radius by the factor exactly once — divide it
-        # back out so the ring wraps the painted corner circle at every
-        # interface scale (same convention as UnderlineLayer).
-        design_radius = radius / factor if factor > 0 else radius
+        # ctx.corner_radius is already resolved at the paint boundary
+        # (scaled_px); use it directly so the ring wraps the painted corner.
+        radius = max(0.0, float(ctx.corner_radius))
 
         rect: QRect | QRectF = ctx.rect
         if hasattr(rect, "toAlignedRect"):
             rect = rect.toAlignedRect()
 
         thickness = max(1.0, 2.0 * factor)
-        inset = thickness * 0.5
-        ring = QRectF(rect).adjusted(inset, inset, -inset, -inset)
+        ring = crisp_stroke_rect(QRectF(rect), thickness)
         if ring.width() <= 0 or ring.height() <= 0:
             return
 
         path = QPainterPath()
-        path.addRoundedRect(ring, design_radius, design_radius)
+        path.addRoundedRect(ring, radius, radius)
 
         color = resolve_token(ctx.widget, "accent")
         color.setAlpha(220)
@@ -109,7 +109,7 @@ class FocusLayer(Layer):
         painter = ctx.painter
         painter.save()
         try:
-            painter.setRenderHint(painter.RenderHint.Antialiasing, True)
+            ensure_antialiasing(painter)
             pen = QPen(color)
             pen.setWidthF(thickness)
             painter.setPen(pen)

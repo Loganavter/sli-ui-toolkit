@@ -9,7 +9,11 @@ from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 
 from sli_ui_toolkit.theme import ThemeManager
 
-from sli_ui_toolkit.ui.widgets.helpers import resolve_token
+from sli_ui_toolkit.ui.widgets.helpers import resolve_token, rounded_rect_path
+from sli_ui_toolkit.ui.widgets.helpers.paint_contract import (
+    crisp_stroke_rect,
+    ensure_antialiasing,
+)
 
 from ..context import DrawContext
 from ..specs import CornerRadii, is_uniform_radii
@@ -30,38 +34,6 @@ from ._base import Layer
 _AMBIENT_HOVER_FACTOR = 0.45
 
 
-def _clamp_radii(rect: QRectF, radii: CornerRadii) -> tuple[float, float, float, float]:
-    max_r = min(rect.width(), rect.height()) / 2.0
-    tl, tr, br, bl = (max(0.0, float(r)) for r in radii)
-    return (min(tl, max_r), min(tr, max_r), min(br, max_r), min(bl, max_r))
-
-
-def rounded_rect_path(rect: QRectF, radii: CornerRadii) -> QPainterPath:
-    """Build a closed path representing a rectangle with per-corner radii.
-
-    Order: (top-left, top-right, bottom-right, bottom-left), clockwise.
-    Identical pixel output to ``QPainter.drawRoundedRect`` when all four
-    corners are equal.
-    """
-    tl, tr, br, bl = _clamp_radii(rect, radii)
-    path = QPainterPath()
-    path.moveTo(rect.left() + tl, rect.top())
-    path.lineTo(rect.right() - tr, rect.top())
-    if tr > 0:
-        path.arcTo(rect.right() - 2 * tr, rect.top(), 2 * tr, 2 * tr, 90.0, -90.0)
-    path.lineTo(rect.right(), rect.bottom() - br)
-    if br > 0:
-        path.arcTo(rect.right() - 2 * br, rect.bottom() - 2 * br, 2 * br, 2 * br, 0.0, -90.0)
-    path.lineTo(rect.left() + bl, rect.bottom())
-    if bl > 0:
-        path.arcTo(rect.left(), rect.bottom() - 2 * bl, 2 * bl, 2 * bl, 270.0, -90.0)
-    path.lineTo(rect.left(), rect.top() + tl)
-    if tl > 0:
-        path.arcTo(rect.left(), rect.top(), 2 * tl, 2 * tl, 180.0, -90.0)
-    path.closeSubpath()
-    return path
-
-
 def _footer_path(rect: QRectF, radius: int) -> QPainterPath:
     """Плоский верх, скруглённый низ (uniform bottom radius)."""
     return rounded_rect_path(rect, (0, 0, int(radius), int(radius)))
@@ -73,6 +45,7 @@ def _footer_path_radii(rect: QRectF, radii: CornerRadii) -> QPainterPath:
 
 
 def _fill_outer(p: QPainter, rect: QRectF, radii: CornerRadii) -> None:
+    ensure_antialiasing(p)
     if is_uniform_radii(radii):
         r = radii[0]
         p.drawRoundedRect(rect, r, r)
@@ -81,6 +54,7 @@ def _fill_outer(p: QPainter, rect: QRectF, radii: CornerRadii) -> None:
 
 
 def _stroke_outer(p: QPainter, rect: QRectF, radii: CornerRadii) -> None:
+    ensure_antialiasing(p)
     if is_uniform_radii(radii):
         r = radii[0]
         p.drawRoundedRect(rect, r, r)
@@ -318,9 +292,8 @@ class BackgroundLayer(Layer):
         from ._base import outline_width
 
         pen_width = outline_width(ctx.widget) if has_border else 1.0
-        half = pen_width / 2.0
         if has_border:
-            widget_rect = ctx.rect.adjusted(half, half, -half, -half)
+            widget_rect = crisp_stroke_rect(QRectF(ctx.rect), pen_width)
         else:
             widget_rect = QRectF(ctx.rect)
         path = _footer_path_radii(widget_rect, outer_radii) if ctx.is_footer else None
@@ -369,6 +342,7 @@ class BackgroundLayer(Layer):
                     # overflow at the button's true edges.
                     region_path = ctx.effective_fill_path
                 p.save()
+                ensure_antialiasing(p)
                 p.setClipPath(outer)
                 p.setClipPath(region_path, Qt.ClipOperation.IntersectClip)
                 p.drawPath(region_path)

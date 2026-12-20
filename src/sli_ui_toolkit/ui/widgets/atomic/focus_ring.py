@@ -23,6 +23,10 @@ from PySide6.QtWidgets import QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.ui_scale import UiScale
+from sli_ui_toolkit.ui.widgets.helpers.paint_contract import (
+    crisp_stroke_rect,
+    ensure_antialiasing,
+)
 
 
 def paint_focus_ring(
@@ -41,8 +45,7 @@ def paint_focus_ring(
     theme = theme_manager or ThemeManager.get_instance()
     factor = UiScale.get_instance().factor()
     thickness = max(1.0, 2.0 * factor)
-    inset = thickness * 0.5
-    ring = QRectF(widget.rect()).adjusted(inset, inset, -inset, -inset)
+    ring = crisp_stroke_rect(QRectF(widget.rect()), thickness)
     if ring.width() <= 0 or ring.height() <= 0:
         return False
     radius = (
@@ -60,6 +63,7 @@ def paint_focus_ring(
     color.setAlpha(220)
     painter.save()
     try:
+        ensure_antialiasing(painter)
         pen = QPen(color)
         pen.setWidthF(thickness)
         painter.setPen(pen)

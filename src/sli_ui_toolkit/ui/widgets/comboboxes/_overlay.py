@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QApplication, QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.ui_scale import UiScale, scaled_px
+from sli_ui_toolkit.ui.widgets.helpers.paint_contract import crisp_stroke_rect
 from sli_ui_toolkit.ui.managers.ui_font import paint_font
 from sli_ui_toolkit.ui.widgets.atomic.minimalist_scrollbar import (
     MINIMAL_SCROLLBAR_WIDTH,
@@ -107,7 +108,8 @@ class _SlotBgLayer(Layer):
         # so the band read as a surface laid over the trigger rather than its
         # continuation (owner report 2026-12-01). The rounded corners stay;
         # the current-index ring paints its own crisp inset inside this rect.
-        p.drawRoundedRect(ctx.rect.toRect(), 6, 6)
+        radius = scaled_px(6)
+        p.drawRoundedRect(ctx.rect.toRect(), radius, radius)
 
 
 class _CurrentIndexRingLayer(Layer):
@@ -152,21 +154,19 @@ class _CurrentIndexRingLayer(Layer):
     def draw(self, ctx, tm: ThemeManager) -> None:
         owner = ctx.widget._overlay._owner
         factor = UiScale.get_instance().factor()
-        radius = max(0, ctx.corner_radius)
-        design_radius = radius / factor if factor > 0 else radius
+        radius = max(0.0, float(ctx.corner_radius))
 
         rect = ctx.rect
         if hasattr(rect, "toAlignedRect"):
             rect = rect.toAlignedRect()
 
         thickness = max(1.0, 2.0 * factor)
-        inset = thickness * 0.5
-        ring = QRectF(rect).adjusted(inset, inset, -inset, -inset)
+        ring = crisp_stroke_rect(QRectF(rect), thickness)
         if ring.width() <= 0 or ring.height() <= 0:
             return
 
         path = QPainterPath()
-        path.addRoundedRect(ring, design_radius, design_radius)
+        path.addRoundedRect(ring, radius, radius)
 
         color = resolve_token(owner, "accent")
         color.setAlpha(220)
@@ -641,9 +641,10 @@ class _DropdownOverlay(BaseFlyout):
         rounds the rows) and the shadow follow the same value.
         """
         radius = scaled_px(self._owner.field_corner_radius())
-        if radius == self.CONTENT_RADIUS:
+        if getattr(self, "_content_radius_resolved", False) and radius == self.CONTENT_RADIUS:
             return
         self.CONTENT_RADIUS = radius
+        self._content_radius_resolved = True
         clip = getattr(self, "_container_clip", None)
         if clip is not None:
             clip.set_radius(radius)

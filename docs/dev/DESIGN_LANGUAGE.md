@@ -7,6 +7,9 @@ For other needs:
 - integration overview: [../../README.md](../../README.md)
 - public widget reference: [../user/API_CATALOG.md](../user/API_CATALOG.md)
 - internal layering: [ARCHITECTURE.md](ARCHITECTURE.md)
+- rounded corners, AA clips, crisp hairlines, CSD silhouettes and GPU edge
+  feathering: [ROUNDED_AA_CONTRACT.md](ROUNDED_AA_CONTRACT.md)
+- HiDPI rasters: [DPR_CONTRACT.md](DPR_CONTRACT.md)
 
 ## Overview
 

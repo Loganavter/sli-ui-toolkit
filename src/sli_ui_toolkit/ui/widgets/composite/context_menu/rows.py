@@ -132,13 +132,15 @@ class _RowBgLayer(Layer):
         # borrow from `list_item.background.hover`), so a host that restyles menus leaves list rows alone.
         p.setBrush(QBrush(tm.get_color("menu.background.hover")))
         pos = getattr(widget, "position", "middle")
+        inner_r = scaled_px(self.INNER_R)
+        outer_r = scaled_px(self.OUTER_R)
         if pos == "middle":
-            p.drawRoundedRect(rect, self.INNER_R, self.INNER_R)
+            p.drawRoundedRect(rect, inner_r, inner_r)
             return
-        tl = self.OUTER_R if pos in ("first", "only") else self.INNER_R
-        tr = self.OUTER_R if pos in ("first", "only") else self.INNER_R
-        bl = self.OUTER_R if pos in ("last", "only") else self.INNER_R
-        br = self.OUTER_R if pos in ("last", "only") else self.INNER_R
+        tl = outer_r if pos in ("first", "only") else inner_r
+        tr = outer_r if pos in ("first", "only") else inner_r
+        bl = outer_r if pos in ("last", "only") else inner_r
+        br = outer_r if pos in ("last", "only") else inner_r
         p.drawPath(rounded_rect_path(rect, (tl, tr, br, bl)))
 
 

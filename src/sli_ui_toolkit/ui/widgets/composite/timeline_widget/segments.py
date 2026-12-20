@@ -346,6 +346,7 @@ def _curve_path(points: list[tuple[float, float]]) -> QPainterPath:
     return path
 
 def _draw_keyframe_segments(widget, painter: QPainter, *, group, track, channel, duration: float, logical_width: float, row_center_y: float, start_x: float, end_x: float, line_col: QColor, point_radius: float) -> None:
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
     if track.kind == "color":
         _draw_color_track_segments(
             widget,

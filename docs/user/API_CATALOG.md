@@ -735,7 +735,7 @@ manager adapters:
 - Inputs: `RadioButtonGroup`, `Stepper`, `OverlayScrollbarConfig`, `MINIMAL_SCROLLBAR_WIDTH`, `overlay_scrollbar_max_inset`
 - Text engine: `TextFacade`, `TextOptions`, `TextSize`, `python_line_spans`, `python_span_colors`
 - Virtual list: `MeasuredHeights`, `RowPool`, `VirtualListController`, `max_scroll_px`, `visible_window`
-- Paint/helpers: `hairline_rect`, `TriggeredCallback`, `painter_dpr`, `widget_dpr`
+- Paint/helpers: `hairline_rect`, `scaled_radius`, `scaled_corner_radii`, `crisp_stroke_rect`, `ensure_antialiasing`, `set_rounded_clip`, `TriggeredCallback`, `painter_dpr`, `widget_dpr` (rounded/AA/crisp-line contract: `docs/dev/ROUNDED_AA_CONTRACT.md`)
 - Marquee/policy: `MarqueeDriver`, `WidgetPolicyProxyStyle`, `apply_marquee`, `draw_marquee_text`, `install_scrollbar_policy`, `register_widget_policy`, `DEFAULT_MARQUEE_ACCENT`, `MarqueeBandWidget`, `resolve_band_rects`
 - Console/text lists: `ConsoleLine`, `RichTextView`, `TextListWidget`
 - Tabs/composite: `TabStyle`, `TopTabItem`, `CloseButtonPolicy`, `ListRowSpec`

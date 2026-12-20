@@ -71,7 +71,11 @@ def draw_gutter_background(widget, painter: QPainter, rect: QRectF, gutter_bg: Q
     painter.restore()
 
 def draw_group_header_label(widget, painter: QPainter, rect: QRectF, group, label: str, text_col: QColor, sep_soft: QColor) -> None:
+    from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
+    from sli_ui_toolkit.ui.widgets.helpers.paint_contract import ensure_antialiasing
+
     painter.save()
+    ensure_antialiasing(painter)
     # Thin-owner geometry: the group helpers live in layout.py as plain
     # functions-taking-widget (function-level import — no new top-level
     # cross-module edge per the cycle rule).
@@ -87,7 +91,8 @@ def draw_group_header_label(widget, painter: QPainter, rect: QRectF, group, labe
     gradient.setColorAt(1.0, _TRANSPARENT)
     painter.setPen(Qt.PenStyle.NoPen)
     painter.setBrush(QBrush(gradient))
-    painter.drawRoundedRect(rect.adjusted(4, 1, -8, -1), 7, 7)
+    header_radius = scaled_px(7)
+    painter.drawRoundedRect(rect.adjusted(4, 1, -8, -1), header_radius, header_radius)
 
     accent_bar = QRectF(rect.left() + 4, rect.top() + 2, 3, rect.height() - 4)
     accent_fill = _alpha_color(accent, 210)

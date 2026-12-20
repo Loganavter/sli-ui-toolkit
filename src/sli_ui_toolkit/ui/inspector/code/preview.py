@@ -13,7 +13,7 @@ import inspect
 import logging
 
 from PySide6.QtCore import QRectF, QTimer, Qt
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QRegion
+from PySide6.QtGui import QColor, QPainter, QPainterPath
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
@@ -54,16 +54,15 @@ class _PanelWell(QWidget):
         self._fill = QColor(color)
         self.update()
 
-    def resizeEvent(self, event) -> None:  # noqa: N802
-        super().resizeEvent(event)
+    def paintEvent(self, event) -> None:  # noqa: N802
+        painter = QPainter(self)
         radius = scaled_px(_PANEL_RADIUS)
         path = QPainterPath()
         path.addRoundedRect(QRectF(self.rect()), radius, radius)
-        self.setMask(QRegion(path.toFillPolygon().toPolygon()))
-
-    def paintEvent(self, event) -> None:  # noqa: N802
-        painter = QPainter(self)
-        painter.fillRect(event.rect(), self._fill)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(self._fill)
+        painter.drawPath(path)
         painter.end()
 
 

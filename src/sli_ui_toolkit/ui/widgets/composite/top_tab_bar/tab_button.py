@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, cast
 
 from PySide6.QtCore import QEvent, QRect, QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QCursor, QFontMetrics, QPainterPath, QPen
+from PySide6.QtGui import QColor, QCursor, QFontMetrics, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
@@ -49,6 +49,7 @@ class TopTabContent(Content):
     def draw(self, ctx, tm: ThemeManager) -> None:
         widget = ctx.widget
         p = ctx.painter
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         style = read_widget_style(widget)
         selected = widget.isChecked()
         font = paint_font(widget)
@@ -114,6 +115,7 @@ class TopTabContent(Content):
             return
         widget = ctx.widget
         p = ctx.painter
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         radii = getattr(widget, "_corner_radii_px", None)
         if isinstance(radii, tuple) and len(radii) >= 2:
             radius = float(radii[0])

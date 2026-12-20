@@ -20,6 +20,7 @@ def draw_rounded_shadow(
     historical hardcoded shadow.
     """
     base = color if color is not None else QColor(0, 0, 0)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
     painter.setPen(Qt.PenStyle.NoPen)
     for i in range(steps):
         alpha = int(alpha_max * (1 - i / steps) ** 2)

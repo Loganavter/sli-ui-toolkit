@@ -437,6 +437,7 @@ class CalendarWidget(QWidget):
         in one pass. There are no child widgets to show through the fill."""
         painter = QPainter(self)
         try:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
             painter.fillRect(self.rect(), QColor(self._bg))
             layout = self._layout()
             self._paint_header(painter, layout)
@@ -478,6 +479,7 @@ class CalendarWidget(QWidget):
         painter.drawText(rect, alignment, text)
 
     def _paint_plate(self, painter: QPainter, rect: QRect, color: str, radius: float) -> None:
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(QColor(color))
         painter.drawRoundedRect(rect, radius, radius)
@@ -657,6 +659,7 @@ class CalendarWidget(QWidget):
         pen.setWidthF(thickness)
         painter.save()
         try:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
             painter.setPen(pen)
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawPath(path)

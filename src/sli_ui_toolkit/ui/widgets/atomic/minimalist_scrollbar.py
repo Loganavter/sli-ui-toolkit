@@ -7,12 +7,17 @@ from typing import Any
 
 from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, Qt, QTimer
 from PySide6.QtGui import (QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPalette, QPixmap,
-                           QRegion, QWheelEvent)
+                           QWheelEvent)
 from PySide6.QtWidgets import QApplication, QScrollArea, QScrollBar, QWidget
 
 from sli_ui_toolkit.core.debug_flags import any_flag
 from sli_ui_toolkit.theme import ThemeManager
+from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.widgets.helpers import register_hover_widget
+from sli_ui_toolkit.ui.widgets.helpers.paint_contract import (
+    scaled_radius,
+    set_rounded_clip,
+)
 
 _sdbg_logger = logging.getLogger("sli_ui_toolkit.scrollbar")
 
@@ -601,8 +606,9 @@ class _EdgeFade(QWidget):
             from PySide6.QtGui import QPainterPath
 
             path = QPainterPath()
-            path.addRoundedRect(QRectF(self.rect()), float(self._radius), float(self._radius))
-            painter.setClipPath(path)
+            radius = float(scaled_radius(self._radius))
+            path.addRoundedRect(QRectF(self.rect()), radius, radius)
+            set_rounded_clip(painter, path)
         solid = QColor(self._colour)
         solid.setAlpha(255)
         clear = QColor(self._colour)
@@ -670,6 +676,9 @@ class OverlayScrollArea(QScrollArea):
         # horizontal axis; False lets a host draw its own horizontal control
         # (the native scrollbar stays the scrolling mechanism either way).
         self._h_scrollbar_enabled = True
+        connect_ui_metrics(
+            self, self._on_scale_changed_radius, axes=frozenset({AXIS_SCALE})
+        )
         self.setFrameShape(QScrollArea.Shape.NoFrame)
         self.setWidgetResizable(False if widget_resizable is False else True)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -1216,13 +1225,19 @@ class OverlayScrollArea(QScrollArea):
         viewport = self.viewport()
         if viewport is None:
             return
-        if self._corner_radius <= 0:
+        radius = scaled_radius(self._corner_radius)
+        if radius <= 0:
             viewport.clearMask()
             return
         path = QPainterPath()
-        path.addRoundedRect(QRectF(viewport.rect()), self._corner_radius, self._corner_radius)
-        region = QRegion(path.toFillPolygon().toPolygon())
-        viewport.setMask(region)
+        path.addRoundedRect(QRectF(viewport.rect()), radius, radius)
+        from sli_ui_toolkit.ui.windows.rounded_body import mask_widget_to_rounded_path
+
+        mask_widget_to_rounded_path(viewport, path)
+
+    def _on_scale_changed_radius(self, *_args: object) -> None:
+        self._apply_viewport_mask()
+        self._sync_edge_fade()
 
     def _enter_sync(self) -> bool:
         """Try entering a sync pass; False when already inside (cut it)."""

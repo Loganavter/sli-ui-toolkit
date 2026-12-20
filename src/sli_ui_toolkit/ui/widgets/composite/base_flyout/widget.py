@@ -25,6 +25,7 @@ from PySide6.QtCore import (
     QEvent,
     QParallelAnimationGroup,
     QPropertyAnimation,
+    QRectF,
     Qt,
     QVariantAnimation,
     Signal,
@@ -43,6 +44,7 @@ from sli_ui_toolkit.ui.in_window_surface import (
 from sli_ui_toolkit.ui.inspector.spec import InspectSpec, SpecField
 from sli_ui_toolkit.ui.managers.nav_rows import accepts_keyboard_focus, group_visual_rows
 from sli_ui_toolkit.ui.widgets.composite.gpu_fill.widget import FlyoutGpuFillWidget
+from sli_ui_toolkit.ui.widgets.helpers.paint_contract import crisp_stroke_rect
 from sli_ui_toolkit.ui.widgets.helpers.rounded_clip import RoundedClipEffect
 
 from .animation import FlyoutFadeController
@@ -153,7 +155,7 @@ class BaseFlyout(
         # Background + border are painted on the flyout shell; children are clipped
         # to the same corner radius so row hovers/ripples do not bleed past corners.
         self.container.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)
-        self._container_clip = RoundedClipEffect(self.CONTENT_RADIUS, self.container)
+        self._container_clip = RoundedClipEffect(self.content_radius_px(), self.container)
         self.container.setGraphicsEffect(self._container_clip)
 
         # Host-overridable surface style (background/border/shadow) — see
@@ -212,11 +214,23 @@ class BaseFlyout(
             self, self._on_scale_for_focus_ring, axes=frozenset({AXIS_SCALE})
         )
 
+    def content_radius_px(self) -> int:
+        """Resolved corner radius in rendered px (design px unless a subclass
+        already resolved it through ``scaled_px``, as the combo card does)."""
+        from sli_ui_toolkit.ui.widgets.helpers.paint_contract import scaled_radius
+
+        if getattr(self, "_content_radius_resolved", False):
+            return max(0, int(self.CONTENT_RADIUS))
+        return scaled_radius(self.CONTENT_RADIUS)
+
     def _on_scale_for_focus_ring(self, *_args: object) -> None:
         from sli_ui_toolkit.ui.managers.ui_scale import scaled_px as _sp
 
         base = getattr(self, "_focus_ring_base_width", 2)
         self._focus_ring_width = _sp(int(base))
+        clip = getattr(self, "_container_clip", None)
+        if clip is not None:
+            clip.set_radius(self.content_radius_px())
         self.update()
 
     def set_focus_ring_width(self, width: int) -> None:
@@ -315,14 +329,14 @@ class BaseFlyout(
             p.setPen(QPen(c, w))
             p.setBrush(Qt.BrushStyle.NoBrush)
             # Кольцо по капсуле (container), а не по тени — для value-флайоута хоста 46x47 это пилюля
+            radius = self.content_radius_px()
             try:
                 geom = self.container.geometry()
-                # radius как у Button FocusLayer: design_radius = corner_radius / factor
-                r_design = float(self.CONTENT_RADIUS) / factor if factor > 0 else float(self.CONTENT_RADIUS)
-                # scaled radius уже в geom, но path.addRoundedRect ждёт design_radius
-                p.drawRoundedRect(geom.adjusted(w * 0.5, w * 0.5, -w * 0.5, -w * 0.5), r_design, r_design)
+                p.drawRoundedRect(crisp_stroke_rect(QRectF(geom), w), radius, radius)
             except Exception:
-                p.drawRoundedRect(self.rect().adjusted(w * 0.5, w * 0.5, -w * 0.5, -w * 0.5), self.CONTENT_RADIUS, self.CONTENT_RADIUS)
+                p.drawRoundedRect(
+                    crisp_stroke_rect(QRectF(self.rect()), w), radius, radius
+                )
             p.end()
 
     def keyPressEvent(self, event):

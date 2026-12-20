@@ -19,7 +19,6 @@ is styled through QSS.
 
 from __future__ import annotations
 
-import math
 from typing import Callable
 
 from PySide6.QtCore import QRectF, Qt
@@ -27,6 +26,7 @@ from PySide6.QtGui import QColor, QMouseEvent, QPainter, QPalette
 from PySide6.QtWidgets import QSplitter, QSplitterHandle, QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
+from sli_ui_toolkit.ui.widgets.helpers.paint_contract import hairline_rect
 from sli_ui_toolkit.ui.widgets.helpers.paint_device import painter_dpr
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
@@ -40,32 +40,6 @@ DEFAULT_HANDLE_WIDTH = 6
 #: Callable answering the Y (in the handle's own space) of a horizontal rule
 #: that must meet the divider line, or ``None`` for "no rule".
 FooterRuleProvider = Callable[[], "int | None"]
-
-
-def hairline_rect(
-    *, extents: float, length: float, dpr: float, vertical: bool
-) -> QRectF:
-    """One *device* px thick strip, centred across *extents*, snapped to the
-    device grid.
-
-    A 1-``logical``-px pen at a fractional ratio (125 % / 150 %) straddles
-    two device columns and rasterizes as a blurred two-column band — the
-    divider then reads as a thicker line that merges with the group border
-    next to it. A strip of ``1 / dpr`` logical px whose leading edge is a
-    whole number of device px covers exactly one device column, whatever
-    the ratio. ``vertical`` says which axis the strip runs along (a vertical
-    line in a horizontal splitter's handle).
-    """
-    ratio = dpr if dpr > 0.0 else 1.0
-    thickness = 1.0 / ratio
-    center = extents / 2.0
-    # floor to the device grid; the epsilon keeps an exact device boundary
-    # (e.g. 4.5 * 1.25/1.25) from landing a column early on float error.
-    leading_device = math.floor((center - thickness / 2.0) * ratio + 1e-9)
-    leading = leading_device / ratio
-    if vertical:
-        return QRectF(leading, 0.0, thickness, length)
-    return QRectF(0.0, leading, length, thickness)
 
 
 class SplitterHandle(QSplitterHandle):

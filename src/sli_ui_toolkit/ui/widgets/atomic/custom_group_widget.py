@@ -10,13 +10,17 @@ from sli_ui_toolkit.ui.inspector.spec import InspectSpec, SpecField  # noqa: E40
 from typing import TYPE_CHECKING, ClassVar, Literal
 
 from PySide6.QtCore import QRect, QRectF, QSize, Qt
-from PySide6.QtGui import QFontMetrics, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.ui_font import paint_font, ui_font
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_FONT, AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import UiScale, scaled_px
+from sli_ui_toolkit.ui.widgets.helpers.paint_contract import (
+    rounded_rect_path as _rounded_rect_path,
+    scaled_corner_radii,
+)
 
 if TYPE_CHECKING:
     from sli_ui_toolkit.ui.widget_descriptor import WidgetDescriptor
@@ -35,31 +39,6 @@ def _normalize_corner_radii(
         return (int(tl), int(tr), int(br), int(bl))
     base = int(corner_radius) if corner_radius is not None else fallback
     return (base, base, base, base)
-
-
-def _rounded_rect_path(rect: QRectF, radii: CornerRadii) -> QPainterPath:
-    """Rectangle path with independent per-corner radii, clockwise from
-    top-left. Local copy of ``buttons.layers.background.rounded_rect_path``
-    — duplicated rather than imported to keep this module import-cycle-free
-    from ``buttons`` (which itself re-exports ``ButtonGroup`` from here)."""
-    max_r = min(rect.width(), rect.height()) / 2.0
-    tl, tr, br, bl = (min(max(0, float(r)), max_r) for r in radii)
-    path = QPainterPath()
-    path.moveTo(rect.left() + tl, rect.top())
-    path.lineTo(rect.right() - tr, rect.top())
-    if tr > 0:
-        path.arcTo(rect.right() - 2 * tr, rect.top(), 2 * tr, 2 * tr, 90.0, -90.0)
-    path.lineTo(rect.right(), rect.bottom() - br)
-    if br > 0:
-        path.arcTo(rect.right() - 2 * br, rect.bottom() - 2 * br, 2 * br, 2 * br, 0.0, -90.0)
-    path.lineTo(rect.left() + bl, rect.bottom())
-    if bl > 0:
-        path.arcTo(rect.left(), rect.bottom() - 2 * bl, 2 * bl, 2 * bl, 270.0, -90.0)
-    path.lineTo(rect.left(), rect.top() + tl)
-    if tl > 0:
-        path.arcTo(rect.left(), rect.top(), 2 * tl, 2 * tl, 180.0, -90.0)
-    path.closeSubpath()
-    return path
 
 
 class CustomGroupWidget(QWidget):
@@ -218,6 +197,7 @@ class CustomGroupWidget(QWidget):
             self._paint_top_caption(painter)
 
     def _paint_top_caption(self, painter: QPainter) -> None:
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         border_color = self.theme_manager.get_color("dialog.border")
         pen = QPen(border_color, self._border_width)
         painter.setPen(pen)
@@ -227,7 +207,7 @@ class CustomGroupWidget(QWidget):
         top_y = int(title_h / 2)
 
         border_rect = QRectF(0, top_y, rect.width() - 1, rect.height() - top_y - 1)
-        radii = self._corner_radii
+        radii = scaled_corner_radii(self._corner_radii)
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawPath(_rounded_rect_path(border_rect, radii))
 
@@ -255,6 +235,7 @@ class CustomGroupWidget(QWidget):
         """Verbatim port of the old ``ButtonGroup.paintEvent`` — geometry
         must stay pixel-identical, ``magnifier_settings_flyout.py`` mirrors
         this exact routine to dock flush underneath a group using it."""
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         border_color = self.theme_manager.get_color("dialog.border")
         bg_color = self.theme_manager.get_color("surface.background")
         text_color = self.theme_manager.get_color("WindowText")
@@ -279,13 +260,7 @@ class CustomGroupWidget(QWidget):
             rect.width() - margin_h * 2 - 1,
             bottom_y - margin_v * 2,
         )
-        tl, tr, br, bl = self._corner_radii
-        radii: CornerRadii = (
-            0 if tl == 0 else scaled_px(tl),
-            0 if tr == 0 else scaled_px(tr),
-            0 if br == 0 else scaled_px(br),
-            0 if bl == 0 else scaled_px(bl),
-        )
+        radii = scaled_corner_radii(self._corner_radii)
         painter.drawPath(_rounded_rect_path(QRectF(draw_rect), radii))
         painter.translate(-0.5, -0.5)
 

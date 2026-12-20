@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QRect, QRectF, Qt
-from PySide6.QtGui import QColor, QPen
+from PySide6.QtGui import QColor, QPainter, QPen
 
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.ui_font import ui_font
@@ -89,6 +89,7 @@ class BadgeLayer(Layer):
             text_color.setAlpha(220)
             badge_bg.setAlpha(80)
 
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         if bordered_enabled:
             p.setPen(QPen(border_color, 1.0))
         else:

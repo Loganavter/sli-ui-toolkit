@@ -23,6 +23,7 @@ from sli_ui_toolkit.ui.managers.ui_metrics import connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import UiScale, scaled_px
 from sli_ui_toolkit.icons import resolve_icon
 from sli_ui_toolkit.ui.widgets.helpers.icon_pixmap import normalized_icon_pixmap
+from sli_ui_toolkit.ui.widgets.helpers.paint_contract import crisp_stroke_rect
 from sli_ui_toolkit.ui.widgets.helpers.paint_device import painter_dpr
 
 from .close_button import _PaintedCloseSlot
@@ -874,6 +875,7 @@ class _AdaptiveTabBar(QWidget):
     ) -> None:
         """One chevron, painter-drawn from theme tokens (no icons, no QSS)."""
         painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         if hovered:
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(palette["hover"]))
@@ -943,6 +945,7 @@ class _AdaptiveTabBar(QWidget):
         if rect.isEmpty() or not rect.intersects(exposed_rect):
             return
         painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(QColor(palette["accent"]))
         radius = scaled_px(1)
@@ -1316,13 +1319,12 @@ class _AdaptiveTabBar(QWidget):
             from PySide6.QtGui import QPainterPath
 
             factor = UiScale.get_instance().factor()
-            design_radius = self._RADIUS / factor if factor > 0 else self._RADIUS
+            radius = float(scaled_px(self._RADIUS))
             thickness = max(1.0, 2.0 * factor)
-            inset = thickness * 0.5
-            ring = QRectF(rect).adjusted(inset, inset, -inset, -inset)
+            ring = crisp_stroke_rect(QRectF(rect), thickness)
             if ring.width() > 0 and ring.height() > 0:
                 path = QPainterPath()
-                path.addRoundedRect(ring, design_radius, design_radius)
+                path.addRoundedRect(ring, radius, radius)
                 accent_raw = palette.get("accent")
                 if accent_raw is None:
                     from sli_ui_toolkit.theme import ThemeManager as _TM
@@ -1420,6 +1422,7 @@ class _AdaptiveTabBar(QWidget):
         hovered = self._hover_close_index == index
         pressed = self._pressed_close_index == index
         painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         if hovered or pressed:
             painter.setPen(Qt.PenStyle.NoPen)
             fill = QColor(palette["hover"])
@@ -1485,6 +1488,7 @@ class _AdaptiveTabBar(QWidget):
         return None
 
     def _paint_selected_background(self, painter, rect, palette) -> None:
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(QColor(palette["background"]))
         painter.drawRoundedRect(rect, scaled_px(self._RADIUS), scaled_px(self._RADIUS))
@@ -1496,6 +1500,7 @@ class _AdaptiveTabBar(QWidget):
         if rect.width() <= 0 or rect.height() <= 0:
             return
         painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.setClipRect(
             QRectF(
                 rect.left() - 1,

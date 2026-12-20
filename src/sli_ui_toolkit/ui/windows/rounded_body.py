@@ -139,8 +139,8 @@ def _dense_polygon_region(path: QPainterPath) -> QRegion:
     return QRegion(polygon.toPolygon())
 
 
-def _mask_from_path(widget: QWidget, path: QPainterPath) -> None:
-    """Clip ``widget`` to ``path``.
+def mask_widget_to_rounded_path(widget: QWidget, path: QPainterPath) -> None:
+    """Clip an OPAQUE child widget to ``path`` with a device-resolution mask.
 
     A device-pixel ``QBitmap`` tagged with ``devicePixelRatio`` is the real
     path: the QImage is allocated at ``round(logical * dpr)``, ``QPainter``
@@ -149,6 +149,10 @@ def _mask_from_path(widget: QWidget, path: QPainterPath) -> None:
     mask covers the whole widget (measured: radius 12 at DPR 2 spans 24 device
     rows). The flattened logical ``QRegion`` fallback (bitmap path unavailable)
     can only step per LOGICAL pixel, i.e. coarser edges at DPR > 1.
+
+    This is the opaque-child corner contract: never call ``setMask`` on a
+    translucent/AA-painted shell or title bar — a binary mask destroys its
+    antialiased edge. See ``docs/dev/ROUNDED_AA_CONTRACT.md`` rule E/D.
     """
     dpr = max(1.0, float(widget.devicePixelRatioF()))
     logical_w = max(0, int(widget.width()))
@@ -204,7 +208,7 @@ def apply_rounded_window_mask(
         radius=float(radius),
         squared=False,
     )
-    _mask_from_path(widget, path)
+    mask_widget_to_rounded_path(widget, path)
 
 
 def apply_bottom_rounded_mask(
@@ -222,7 +226,7 @@ def apply_bottom_rounded_mask(
         radius=float(radius),
         squared=False,
     )
-    _mask_from_path(widget, path)
+    mask_widget_to_rounded_path(widget, path)
 
 
 def apply_top_rounded_mask(
@@ -240,7 +244,7 @@ def apply_top_rounded_mask(
         radius=float(radius),
         squared=False,
     )
-    _mask_from_path(widget, path)
+    mask_widget_to_rounded_path(widget, path)
 
 
 def apply_top_trailing_rounded_mask(
@@ -258,7 +262,7 @@ def apply_top_trailing_rounded_mask(
         radius=float(radius),
         squared=False,
     )
-    _mask_from_path(widget, path)
+    mask_widget_to_rounded_path(widget, path)
 
 
 def resolve_window_bg_color(window: QWidget, bg_token: str = "surface.background") -> QColor:

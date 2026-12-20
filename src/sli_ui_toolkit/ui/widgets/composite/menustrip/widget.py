@@ -540,6 +540,7 @@ class MenuStrip(QWidget):
         theme = ThemeManager.get_instance()
         painter = QPainter(self)
         try:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
             for index, trigger in enumerate(self._triggers):
                 rect = QRect(trigger.rect)
                 rect.setHeight(max(1, self.height()))
@@ -577,6 +578,7 @@ class MenuStrip(QWidget):
             return
         painter.save()
         try:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(overlay)
             painter.drawRoundedRect(rect, radius, radius)
@@ -629,6 +631,7 @@ class MenuStrip(QWidget):
         radius = float(scaled_px(MenuStrip.TRIGGER_RADIUS))
         painter.save()
         try:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
             painter.setPen(pen)
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawRoundedRect(rect, radius, radius)

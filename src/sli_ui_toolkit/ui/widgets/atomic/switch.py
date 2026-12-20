@@ -17,6 +17,7 @@ from sli_ui_toolkit.ui.widgets.helpers import (
     register_hover_widget,
     resolve_token,
 )
+from sli_ui_toolkit.ui.widgets.helpers.paint_contract import crisp_stroke_rect
 
 if TYPE_CHECKING:
     from sli_ui_toolkit.ui.widget_descriptor import WidgetDescriptor
@@ -328,7 +329,7 @@ class Switch(QWidget, TokenOverrideMixin):
             pen.setWidthF(1.0)
             painter.setPen(pen)
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawRoundedRect(track_rect.adjusted(0.5, 0.5, -0.5, -0.5), radius, radius)
+            painter.drawRoundedRect(crisp_stroke_rect(track_rect, 1.0), radius, radius)
 
         knob_d = scaled_px(self.KNOB_DIAMETER)
         x_min = scaled_px(self.PADDING) + scaled_px(self.KNOB_MARGIN)

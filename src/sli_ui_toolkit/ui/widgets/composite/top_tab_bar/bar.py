@@ -73,9 +73,11 @@ class _CloseSlotBackgroundLayer(Layer):
         if over:
             color = QColor(color).darker(115)
         p = ctx.painter
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QColor(color))
-        p.drawRoundedRect(ctx.rect, 5, 5)
+        radius = scaled_px(5)
+        p.drawRoundedRect(ctx.rect, radius, radius)
 
 
 def _relative_luminance(colour: QColor) -> float:
@@ -928,6 +930,7 @@ class TopTabBar(QWidget):
     def _paint_painted_tab(
         self, painter: QPainter, index: int, rect: QRect, tm: ThemeManager
     ) -> None:
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         selected = index == self._current_index
         hovered = index == self._hover_index
         pressed = index == self._pressed_index
@@ -1077,7 +1080,8 @@ class TopTabBar(QWidget):
                             fill = fill.darker(115)
                         painter.setPen(Qt.PenStyle.NoPen)
                         painter.setBrush(fill)
-                        painter.drawRoundedRect(slot, 5, 5)
+                        slot_radius = scaled_px(5)
+                        painter.drawRoundedRect(slot, slot_radius, slot_radius)
                         painter.setBrush(Qt.BrushStyle.NoBrush)
                 close_ink = tm.try_get_color("dialog.text")
                 if close_ink is None or not close_ink.isValid():
