@@ -105,6 +105,14 @@ charts, feedback and miscellaneous primitives. On a headless machine:
 QT_QPA_PLATFORM=offscreen python -m demo
 ```
 
+## Screenshots
+
+| Light | Dark |
+| --- | --- |
+| ![Gallery home — light](docs/images/demo/home-light.png) | ![Gallery home — dark](docs/images/demo/home-dark.png) |
+| ![Charts — light](docs/images/demo/charts-light.png) | ![Console — light](docs/images/demo/console-light.png) |
+| ![Labels & Text — light](docs/images/demo/labels-light.png) | ![Home — Russian](docs/images/demo/home-ru.png) |
+
 ## Run Tests
 
 ```bash
