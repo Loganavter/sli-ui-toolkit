@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026.12.21
+
+- **Added:** shared clipped-edge fade helper `helpers/edge_fade.py` (PR #225, 2026-12-21). Resolves the ramp colour from the actual painted surface/plate (override, token, `painted_surface_colour()`, surface token, ancestor plate/panel, palette) and sizes the ramp dynamically from the content line height (capped at scaled 24 px, clamped to hidden overflow); `OverlayScrollArea`, `SurfaceScrollArea` and painted `ConsoleView` share one implementation. Tests: `tests/test_edge_fade_helper.py`.
+- **Fixed:** text selection offsets over styled markdown captions and console row geometry (PR #226, 2026-12-21). Figure captions now index plain caption text with styled spans instead of raw `*markup*` (selection, caret and copy share the painted stream); `ConsoleView` advances rows by each visual line's actual `QTextLine` height instead of `QFontMetrics.lineSpacing`, so placement and hit-testing no longer drift after long wrapped lines. Tests: `tests/test_text_selection_geometry.py`, `tests/test_console_line_position.py`.
+
 ## 2026.12.20
 
 ### Added
