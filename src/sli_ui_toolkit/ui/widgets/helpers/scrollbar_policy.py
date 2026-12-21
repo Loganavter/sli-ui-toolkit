@@ -21,22 +21,163 @@ idempotent and never raise (every call is guarded).
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Callable
 from weakref import WeakSet
 
-from PySide6.QtCore import QObject
+from PySide6.QtCore import QObject, Qt
 from PySide6.QtWidgets import QProxyStyle, QWidget
 
 
-class ScrollbarBehavior(str, Enum):
-    """Application-wide scrollbar visibility/response policy.
+class ScrollbarTrigger(str, Enum):
+    """An event or state that can reveal a scrollbar."""
 
-    Applied live to every ``MinimalistScrollBar`` (and therefore every
-    ``OverlayScrollArea`` / ``SurfaceScrollArea`` and retrofitted stock
-    ``QAbstractScrollArea``). Per-bar ``auto_hide_seconds`` still supplies the
-    idle timeout for the fading modes; always_visible / always_hidden
-    override visibility globally.
+    SCROLL = "scroll"
+    HOVER_WIDGET = "hover_widget"
+    HOVER_BAR = "hover_bar"
+    DRAG = "drag"
+    ALWAYS = "always"
+
+
+class _FadeDefault:
+    __slots__ = ()
+
+    def __repr__(self) -> str:
+        return "FADE_DEFAULT"
+
+
+FADE_DEFAULT: Any = _FadeDefault()
+
+
+@dataclass(frozen=True)
+class ScrollbarPolicyContext:
+    """Snapshot passed to :attr:`ScrollbarPolicy.visible_when`.
+
+    Built only on state changes (never in ``paintEvent``).
+    """
+
+    bar: Any
+    orientation: Qt.Orientation
+    overflowing: bool
+    hovering_widget: bool
+    hovering_bar: bool
+    dragging: bool
+    scroll_activity: bool
+    suppressed: bool
+    active_triggers: frozenset[ScrollbarTrigger]
+
+
+@dataclass(frozen=True)
+class ScrollbarPolicy:
+    """Composable scrollbar visibility policy.
+
+    Resolution precedence: ``hidden`` / host-suppressed axis, then
+    ``visible_when`` (``False`` hides, ``True`` forces visible and holds),
+    then overflow, then ``triggers`` / ``holds`` / fade timeout. Named
+    presets are classmethods; tweak one field with ``dataclasses.replace``.
+    """
+
+    triggers: frozenset[ScrollbarTrigger] = frozenset()
+    holds: frozenset[ScrollbarTrigger] = frozenset()
+    fade_seconds: float | None | _FadeDefault = FADE_DEFAULT
+    hide_on_leave: bool = False
+    hidden: bool = False
+    visible_when: Callable[[ScrollbarPolicyContext], bool | None] | None = None
+    on_visibility_changed: Callable[[bool], None] | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.triggers, frozenset):
+            object.__setattr__(self, "triggers", frozenset(self.triggers))
+        if not isinstance(self.holds, frozenset):
+            object.__setattr__(self, "holds", frozenset(self.holds))
+
+    @classmethod
+    def browser(cls) -> "ScrollbarPolicy":
+        rolling = frozenset(
+            {
+                ScrollbarTrigger.SCROLL,
+                ScrollbarTrigger.HOVER_WIDGET,
+                ScrollbarTrigger.HOVER_BAR,
+                ScrollbarTrigger.DRAG,
+            }
+        )
+        return cls(
+            triggers=rolling,
+            holds=frozenset(
+                {
+                    ScrollbarTrigger.HOVER_WIDGET,
+                    ScrollbarTrigger.HOVER_BAR,
+                    ScrollbarTrigger.DRAG,
+                }
+            ),
+        )
+
+    @classmethod
+    def always_visible(cls) -> "ScrollbarPolicy":
+        always = frozenset({ScrollbarTrigger.ALWAYS})
+        return cls(triggers=always, holds=always, fade_seconds=None)
+
+    @classmethod
+    def always_hidden(cls) -> "ScrollbarPolicy":
+        return cls(
+            triggers=frozenset(),
+            holds=frozenset(),
+            fade_seconds=None,
+            hidden=True,
+        )
+
+    @classmethod
+    def scroll_only(cls) -> "ScrollbarPolicy":
+        return cls(
+            triggers=frozenset(
+                {ScrollbarTrigger.SCROLL, ScrollbarTrigger.DRAG}
+            ),
+            holds=frozenset({ScrollbarTrigger.DRAG}),
+        )
+
+    @classmethod
+    def hover_fade(cls) -> "ScrollbarPolicy":
+        return cls(
+            triggers=frozenset(
+                {
+                    ScrollbarTrigger.SCROLL,
+                    ScrollbarTrigger.HOVER_WIDGET,
+                    ScrollbarTrigger.HOVER_BAR,
+                    ScrollbarTrigger.DRAG,
+                }
+            ),
+            holds=frozenset({ScrollbarTrigger.DRAG}),
+            hide_on_leave=True,
+        )
+
+    @classmethod
+    def hover_hold(cls) -> "ScrollbarPolicy":
+        return cls(
+            triggers=frozenset(
+                {
+                    ScrollbarTrigger.SCROLL,
+                    ScrollbarTrigger.HOVER_WIDGET,
+                    ScrollbarTrigger.HOVER_BAR,
+                    ScrollbarTrigger.DRAG,
+                }
+            ),
+            holds=frozenset(
+                {
+                    ScrollbarTrigger.HOVER_WIDGET,
+                    ScrollbarTrigger.HOVER_BAR,
+                    ScrollbarTrigger.DRAG,
+                }
+            ),
+            hide_on_leave=True,
+        )
+
+
+class ScrollbarBehavior(str, Enum):
+    """Deprecated string-enum preset names kept as compatibility shims.
+
+    Prefer :class:`ScrollbarPolicy` with :func:`set_scrollbar_policy` /
+    :func:`scrollbar_policy`.
     """
 
     BROWSER = "browser"
@@ -47,7 +188,16 @@ class ScrollbarBehavior(str, Enum):
     HOVER_HOLD = "hover_hold"
 
 
-_SCROLLBAR_BEHAVIOR: ScrollbarBehavior = ScrollbarBehavior.BROWSER
+_PRESET_BUILDERS: dict[ScrollbarBehavior, Callable[[], ScrollbarPolicy]] = {
+    ScrollbarBehavior.BROWSER: ScrollbarPolicy.browser,
+    ScrollbarBehavior.ALWAYS_VISIBLE: ScrollbarPolicy.always_visible,
+    ScrollbarBehavior.ALWAYS_HIDDEN: ScrollbarPolicy.always_hidden,
+    ScrollbarBehavior.SCROLL_ONLY: ScrollbarPolicy.scroll_only,
+    ScrollbarBehavior.HOVER_FADE: ScrollbarPolicy.hover_fade,
+    ScrollbarBehavior.HOVER_HOLD: ScrollbarPolicy.hover_hold,
+}
+
+_SCROLLBAR_POLICY: ScrollbarPolicy = ScrollbarPolicy.browser()
 _SCROLLBAR_BARS: WeakSet[Any] = WeakSet()
 
 
@@ -66,9 +216,26 @@ def _coerce_scrollbar_behavior(value: Any) -> ScrollbarBehavior:
     )
 
 
+def _policy_for_behavior(behavior: ScrollbarBehavior) -> ScrollbarPolicy:
+    return _PRESET_BUILDERS[behavior]()
+
+
 def scrollbar_behavior() -> ScrollbarBehavior:
-    """The active application-wide scrollbar behavior (default browser)."""
-    return _SCROLLBAR_BEHAVIOR
+    """Deprecated: the legacy preset name matching the active global policy.
+
+    Returns ``ScrollbarBehavior.BROWSER`` when the global policy is a custom
+    :class:`ScrollbarPolicy` with no legacy preset equivalent.
+    """
+    active = _SCROLLBAR_POLICY
+    for behavior, builder in _PRESET_BUILDERS.items():
+        if active == builder():
+            return behavior
+    return ScrollbarBehavior.BROWSER
+
+
+def scrollbar_policy() -> ScrollbarPolicy:
+    """The active application-wide scrollbar policy (default browser preset)."""
+    return _SCROLLBAR_POLICY
 
 
 def _register_scrollbar_bar(bar: Any) -> None:
@@ -78,16 +245,23 @@ def _register_scrollbar_bar(bar: Any) -> None:
         pass
 
 
-def set_scrollbar_behavior(behavior: Any) -> None:
-    """Set the application-wide scrollbar behavior, live for existing bars.
+def set_scrollbar_policy(policy: ScrollbarPolicy | None) -> None:
+    """Set the application-wide scrollbar policy, live for existing bars.
 
-    Accepts a ``ScrollbarBehavior`` member or its value/name string
-    case-insensitively (``"browser"``, ``"Always_Visible"``, ...). Raises
-    ``ValueError`` for anything else.
+    ``None`` resets to the default :meth:`ScrollbarPolicy.browser` preset.
+    Raises ``TypeError`` for anything else.
     """
-    global _SCROLLBAR_BEHAVIOR
-    normalized = _coerce_scrollbar_behavior(behavior)
-    _SCROLLBAR_BEHAVIOR = normalized
+    global _SCROLLBAR_POLICY
+    if policy is None:
+        normalized = ScrollbarPolicy.browser()
+    elif isinstance(policy, ScrollbarPolicy):
+        normalized = policy
+    else:
+        raise TypeError(
+            "scrollbar policy must be a ScrollbarPolicy or None, "
+            f"got {type(policy).__name__}"
+        )
+    _SCROLLBAR_POLICY = normalized
     bars: list[Any] = []
     try:
         bars.extend(list(_SCROLLBAR_BARS))
@@ -117,9 +291,24 @@ def set_scrollbar_behavior(behavior: Any) -> None:
             if marker in seen:
                 continue
             seen.add(marker)
-            bar._apply_scrollbar_behavior()
+            apply_fn = getattr(bar, "_apply_scrollbar_policy", None)
+            if not callable(apply_fn):
+                apply_fn = getattr(bar, "_apply_scrollbar_behavior", None)
+            if callable(apply_fn):
+                apply_fn()
         except Exception:
             continue
+
+
+def set_scrollbar_behavior(behavior: Any) -> None:
+    """Deprecated: set the global policy from a legacy preset name.
+
+    Accepts a ``ScrollbarBehavior`` member or its value/name string
+    case-insensitively (``"browser"``, ``"Always_Visible"``, ...). Raises
+    ``ValueError`` for anything else.
+    """
+    normalized = _coerce_scrollbar_behavior(behavior)
+    set_scrollbar_policy(_policy_for_behavior(normalized))
 
 # (key, widget class, handler). Keyed so a widget polished before a late
 # registration still gets the new handler on the next sweep, and handlers
@@ -406,9 +595,15 @@ def install_scrollbar_policy(app: Any = None) -> bool:
 
 
 __all__ = [
+    "FADE_DEFAULT",
     "ScrollbarBehavior",
+    "ScrollbarPolicy",
+    "ScrollbarPolicyContext",
+    "ScrollbarTrigger",
     "set_scrollbar_behavior",
+    "set_scrollbar_policy",
     "scrollbar_behavior",
+    "scrollbar_policy",
     "WidgetPolicyProxyStyle",
     "install_scrollbar_policy",
     "register_widget_policy",

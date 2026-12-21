@@ -59,12 +59,18 @@ from sli_ui_toolkit.ui.widgets.helpers.wheel_scroll_policy import (
     WheelScrollPolicyMixin,
 )
 from sli_ui_toolkit.ui.widgets.helpers.scrollbar_policy import (
+    FADE_DEFAULT,
     ScrollbarBehavior,
+    ScrollbarPolicy,
+    ScrollbarPolicyContext,
+    ScrollbarTrigger,
     WidgetPolicyProxyStyle,
     install_scrollbar_policy,
     register_widget_policy,
     scrollbar_behavior,
+    scrollbar_policy,
     set_scrollbar_behavior,
+    set_scrollbar_policy,
 )
 
 __all__ = [
@@ -96,6 +102,10 @@ __all__ = [
     "ensure_marquee_driver",
     "RoundedClipEffect",
     "ScrollbarBehavior",
+    "ScrollbarPolicy",
+    "ScrollbarPolicyContext",
+    "ScrollbarTrigger",
+    "FADE_DEFAULT",
     "WidgetPolicyProxyStyle",
     "CornerRadii",
     "crisp_stroke_rect",
@@ -111,7 +121,9 @@ __all__ = [
     "scaled_corner_radii",
     "scaled_radius",
     "scrollbar_behavior",
+    "scrollbar_policy",
     "set_rounded_clip",
     "set_scrollbar_behavior",
+    "set_scrollbar_policy",
     "unregister_hover_widget",
 ]

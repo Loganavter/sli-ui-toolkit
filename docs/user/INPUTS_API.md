@@ -459,12 +459,12 @@ track), `switch.knob.off` / `switch.knob.on` / `switch.knob.border` and
 |--------|-------------|
 | `MinimalistScrollBar` | Thin minimalist scrollbar for custom scroll areas. |
 | `OverlayScrollArea` | Scroll area with overlay-style thin scrollbars. |
-| `SurfaceScrollArea` | `OverlayScrollArea` that paints its surface from a theme token (default `surface.background`), or pins viewport + content transparent — `src/sli_ui_toolkit/ui/widgets/atomic/minimalist_scrollbar.py:1651`, `src/sli_ui_toolkit/ui/widgets/atomic/minimalist_scrollbar.py:1684`. |
+| `SurfaceScrollArea` | `OverlayScrollArea` that paints its surface from a theme token (default `surface.background`), or pins viewport + content transparent — `src/sli_ui_toolkit/ui/widgets/atomic/minimalist_scrollbar.py:1786`, `src/sli_ui_toolkit/ui/widgets/atomic/minimalist_scrollbar.py:1840`. |
 
 `MinimalistScrollBar` is a plain `QScrollBar` subclass — `orientation`/
-`parent` only (`src/sli_ui_toolkit/ui/widgets/atomic/minimalist_scrollbar.py:110`; idle/hover/drag thicknesses are fixed internally).
-`OverlayScrollArea` (`src/sli_ui_toolkit/ui/widgets/atomic/minimalist_scrollbar.py:938`) takes a
-declarative policy object (`OverlayScrollbarConfig`, `src/sli_ui_toolkit/ui/widgets/atomic/minimalist_scrollbar.py:70`)
+`parent` only (`src/sli_ui_toolkit/ui/widgets/atomic/minimalist_scrollbar.py:115`; idle/hover/drag thicknesses are fixed internally).
+`OverlayScrollArea` (`src/sli_ui_toolkit/ui/widgets/atomic/minimalist_scrollbar.py:1019`) takes a
+declarative policy object (`OverlayScrollbarConfig`, `src/sli_ui_toolkit/ui/widgets/atomic/minimalist_scrollbar.py:73`)
 plus individual kwargs (kwargs win over the config), and every field stays tunable at
 runtime through setters:
 
@@ -518,57 +518,127 @@ one over the viewport. Thumb/value sync and the auto-hide activity poke are
 unchanged. `MinimalistScrollBar` thumb thickness and opacity snap between
 idle/hover/drag states (no interpolation).
 
-### Global scrollbar behavior
+### Scrollbar visibility policy
 
-`ScrollbarBehavior` (`src/sli_ui_toolkit/ui/widgets/helpers/scrollbar_policy.py:32`)
-controls visibility and hover rules globally for every `MinimalistScrollBar`,
+`ScrollbarPolicy` (`src/sli_ui_toolkit/ui/widgets/helpers/scrollbar_policy.py`)
+is a frozen, composable visibility policy for every `MinimalistScrollBar`,
 `OverlayScrollArea`, `SurfaceScrollArea` and stock `QAbstractScrollArea`
 retrofitted by `install_scrollbar_policy()`. It is exported from
 `sli_ui_toolkit.widgets`, `sli_ui_toolkit.ui.widgets.atomic` and
-`sli_ui_toolkit.ui.widgets.helpers`; changes apply immediately to live bars
-as well as new ones:
+`sli_ui_toolkit.ui.widgets.helpers`.
+
+Primitive fields:
+
+- `triggers: frozenset[ScrollbarTrigger]` — `SCROLL`, `HOVER_WIDGET`,
+  `HOVER_BAR`, `DRAG`, `ALWAYS`: the events/states that show the bar.
+- `holds: frozenset[ScrollbarTrigger]` — active triggers that hold the bar
+  without the idle fade. A trigger not in `holds` shows the bar and then
+  lets the idle timeout fade it even while that trigger stays active.
+- `fade_seconds` — `FADE_DEFAULT` (use the bar's `auto_hide_seconds`),
+  `None` (no fade; persistent while overflowing) or a positive float
+  (fixed override).
+- `hide_on_leave: bool = False` — pointer leaving the scrollable widget
+  (or hover trigger) hides immediately once the fade is enabled.
+- `hidden: bool = False` — never show regardless of triggers/predicate.
+- `visible_when: Callable[[ScrollbarPolicyContext], bool | None] | None` —
+  predicate called on relevant state changes (not in `paintEvent`):
+  `True` forces visible and held, `False` forces hidden, `None` defers to
+  overflow and triggers/holds/fade.
+- `on_visibility_changed: Callable[[bool], None] | None` — guarded callback
+  fired when effective visibility flips; callback exceptions never break
+  painting or events.
+
+`ScrollbarPolicyContext` carries `bar`, `orientation` (`Qt.Orientation`),
+`overflowing`, `hovering_widget`, `hovering_bar`, `dragging`,
+`scroll_activity`, `suppressed` and `active_triggers` (the configured
+triggers currently active).
+
+The six named presets are classmethods over those same primitive fields;
+start from one and `dataclasses.replace()` a field:
 
 ```python
+from dataclasses import replace
+
 from sli_ui_toolkit.widgets import (
-    ScrollbarBehavior,
-    scrollbar_behavior,
-    set_scrollbar_behavior,
+    FADE_DEFAULT,
+    MinimalistScrollBar,
+    OverlayScrollArea,
+    OverlayScrollbarConfig,
+    ScrollbarPolicy,
+    ScrollbarPolicyContext,
+    ScrollbarTrigger,
+    scrollbar_policy,
+    set_scrollbar_policy,
 )
 
-set_scrollbar_behavior("hover_fade")     # enum or case-insensitive string
-scrollbar_behavior()                     # -> ScrollbarBehavior.HOVER_FADE
-set_scrollbar_behavior(ScrollbarBehavior.BROWSER)
+set_scrollbar_policy(ScrollbarPolicy.hover_hold())   # global, live
+scrollbar_policy()                                   # -> effective global policy
+set_scrollbar_policy(None)                           # reset to browser preset
+
+# Custom policy: start from a preset and replace one field.
+custom = replace(
+    ScrollbarPolicy.browser(),
+    fade_seconds=0.4,
+    visible_when=lambda ctx: True if ctx.orientation.name == "Vertical" else None,
+    on_visibility_changed=lambda visible: print("bar", visible),
+)
+set_scrollbar_policy(custom)
+
+# Per-bar override (None clears it and follows the global policy again).
+bar = MinimalistScrollBar()
+bar.set_policy(ScrollbarPolicy.always_visible())
+bar.policy()        # effective
+bar.own_policy()    # local override or None
+bar.set_policy(None)
+
+# Per-axis override on an area ("vertical" / "horizontal" / None = both).
+area = OverlayScrollArea(
+    config=OverlayScrollbarConfig(
+        policy=ScrollbarPolicy.always_visible(),  # forwarded to both axes
+    )
+)
+area.set_scrollbar_policy(ScrollbarPolicy.scroll_only(), axis="vertical")
+area.scrollbar_policy("vertical")    # -> local override
+area.scrollbar_policy("horizontal")  # -> global or its own override
+area.set_scrollbar_policy(None, axis="vertical")  # back to global
 ```
 
-Strings are accepted case-insensitively (spaces around and `-` for `_` are
-tolerated); invalid values raise `ValueError`.
+`ScrollbarBehavior`, `set_scrollbar_behavior()` and `scrollbar_behavior()` are
+retained as deprecated compatibility shims mapping the old enum/string names
+onto the matching presets (`browser`, `always_visible`, `always_hidden`,
+`scroll_only`, `hover_fade`, `hover_hold`).
 
-| Mode | Visibility | Pointer hover | Timeout / leave |
-|---|---|---|---|
-| `browser` (default) | Show on scroll activity; hidden until activity when `auto_hide_seconds` is set. | Hovering anywhere over the scrollable widget (or the bar) shows the bar and holds it while the pointer stays there; bar hover still thickens the thumb. | Idle timeout fades after the last activity/hover end; leaving the area lets the timer fade it. |
-| `always_visible` | Visible whenever the axis overflows, never auto-hides; hidden when the axis fits. | Hover/thickness/drag still work normally. | No idle fade. |
-| `always_hidden` | Never painted or visible, even when the axis overflows; scrolling (wheel, keyboard, programmatic) still works. | No hover reveal or thickness feedback. | No timer. |
-| `scroll_only` | Show on scroll activity; auto-hide after idle. | Pointer hover over content does not reveal or hold it. The bar's own strip also never reveals/holds on hover; while visible it still drags (drag holds it), and a press counts as activity. | Fades after the configured idle timeout even while hovered. |
-| `hover_fade` | Hovering the scrollable widget shows the bar; scroll activity also shows/pokes it. | Hover itself never holds the bar. | Fades after the idle timeout even while the pointer remains (scroll activity restarts the timer); leaving the area hides it immediately. |
-| `hover_hold` | Hovering anywhere over the scrollable widget shows the bar and keeps it for the whole hover; scroll activity also counts as activity. | Hover holds the bar (thickness still works). | Leaving the area hides it immediately. Outside hover, scroll activity shows it and it fades after the idle timeout. |
+| Preset | Construction / behavior |
+|---|---|
+| `browser()` (default) | triggers `SCROLL`, `HOVER_WIDGET`, `HOVER_BAR`, `DRAG`; holds `HOVER_WIDGET`, `HOVER_BAR`, `DRAG`; default fade. Hidden until activity; hover anywhere over the widget/bar holds; leaving lets the timer fade it. Preserves #212/#232 behavior. |
+| `always_visible()` | triggers/holds `ALWAYS`; `fade_seconds=None`. Visible whenever the axis overflows, hidden when it fits; hover/thickness/drag still work. |
+| `always_hidden()` | `hidden=True`. Never mapped/painted; scrolling (wheel, keyboard, programmatic) still works. |
+| `scroll_only()` | triggers `SCROLL`, `DRAG`; holds `DRAG`. Hover never reveals/holds; dragging holds; fades after idle even while hovered. |
+| `hover_fade()` | triggers all four rolling triggers; holds `DRAG`; `hide_on_leave=True`. Hover shows then fades despite the pointer; leaving hides immediately once fade is enabled. |
+| `hover_hold()` | triggers all four rolling triggers; holds `HOVER_WIDGET`, `HOVER_BAR`, `DRAG`; `hide_on_leave=True`. Hover holds; leaving hides immediately once fade is enabled; outside hover scroll activity fades after idle. |
 
 Precedence and existing-behavior guarantees:
 
+- Local overrides win over the global policy; clearing a per-bar or per-axis
+  override returns that bar/axis to the current global policy. Per-axis
+  overrides survive global changes while set.
+- Within a policy: `hidden` / host-suppressed axis > `visible_when`
+  (`False` hides, `True` forces visible and holds) > overflow > active
+  triggers (held when in `holds`, otherwise idle fade).
 - Host-owned axes win in every mode: `MinimalistScrollBar.set_suppressed(True)`
   and `OverlayScrollArea.set_horizontal_scrollbar_enabled(False)` keep the
   axis hidden.
-- `always_visible` and `always_hidden` override the per-bar timeout globally.
-  In the four fading modes (`browser`, `scroll_only`, `hover_fade`,
-  `hover_hold`) each bar's configured `auto_hide_seconds` supplies the idle
-  timeout (`OverlayScrollArea` defaults to 1.2 s). An explicit `None` (via
-  `OverlayScrollbarConfig(auto_hide_seconds=None)` or
+- `fade_seconds=FADE_DEFAULT` uses each bar's `auto_hide_seconds`
+  (`OverlayScrollArea` defaults to 1.2 s). An explicit `auto_hide_seconds=None`
+  (via `OverlayScrollbarConfig(auto_hide_seconds=None)` or
   `set_scrollbar_auto_hide(None)`, or a bare `MinimalistScrollBar`'s default)
-  means no fade and a persistent bar once shown — `always_hidden` still hides
-  it, and leaving does not hide it in the hover modes.
+  means no fade and a persistent bar while overflowing; leaving does not hide
+  it in the hover presets. A policy `fade_seconds` float overrides the bar's
+  setting; `fade_seconds=None` is always persistent.
 - Layout margins and `overlay_scrollbar_inset()` / `overlay_horizontal_scrollbar_inset()`
   keep their existing semantics: reserve mode keeps its constant gutter,
   floating mode reports the inset only while its bar is actually visible
-  (`0` in `always_hidden` or when the axis fits).
+  (`0` when hidden or when the axis fits).
 - `OverlayScrollArea.setHoverActive` / `MinimalistScrollBar.set_wake_hold`
   cooperate with the policy: the pointer-over-area flag still drives hover
   reveal in `browser`, `hover_fade` and `hover_hold`, is ignored by
@@ -581,7 +651,7 @@ returns `0` when nothing overflows (or when `reserve_scrollbar_space` is on,
 since the bar then gets its own viewport margin).
 
 `SurfaceScrollArea(parent=None, *, surface_token="surface.background")`
-(`src/sli_ui_toolkit/ui/widgets/atomic/minimalist_scrollbar.py:1651-1660`) is an
+(`src/sli_ui_toolkit/ui/widgets/atomic/minimalist_scrollbar.py:1786-1792`) is an
 `OverlayScrollArea` that also owns its surface. Stock `QScrollArea`
 viewports and `setWidget`-flipped content widgets auto-fill the QPalette
 `Window` role, which hosts keep darker than the dialog surface token — the
@@ -604,11 +674,11 @@ shows through — the same pattern `SimpleOptionsFlyout` uses for its panel.
 
 The scrollbar's public API is deliberately small:
 
-- `overlay_scrollbar_max_inset()` (`src/sli_ui_toolkit/ui/widgets/atomic/minimalist_scrollbar.py:807`) —
+- `overlay_scrollbar_max_inset()` (`src/sli_ui_toolkit/ui/widgets/atomic/minimalist_scrollbar.py:888`) —
   the always-on static estimate (bar width + gap + margin) for callers that must reserve space before the
   bar's visibility is known (column counting that also determines overflow),
   or when no live `OverlayScrollArea` instance is available.
-- `MINIMAL_SCROLLBAR_WIDTH` (`src/sli_ui_toolkit/ui/widgets/atomic/minimalist_scrollbar.py:60`) —
+- `MINIMAL_SCROLLBAR_WIDTH` (`src/sli_ui_toolkit/ui/widgets/atomic/minimalist_scrollbar.py:63`) —
   the bar's fixed widget width, for positioning the bar itself. Gap, margin, thumb thicknesses and track padding are
   internal to the bar.
 
