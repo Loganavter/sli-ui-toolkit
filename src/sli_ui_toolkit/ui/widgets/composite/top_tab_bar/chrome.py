@@ -64,6 +64,14 @@ def _pane_fill_color(tm: ThemeManager) -> QColor | None:
     return QColor(window) if window is not None else None
 
 
+def pane_fill_colour(fill_token: str | None) -> QColor | None:
+    """The fill colour ``paint_pane_chrome`` uses for *fill_token*."""
+    if fill_token is None:
+        return None
+    tm = ThemeManager.get_instance()
+    return QColor(tm.try_get_color(fill_token) or _pane_fill_color(tm) or QColor(0, 0, 0))
+
+
 def paint_pane_chrome(
     pane: QWidget,
     *,
@@ -79,7 +87,7 @@ def paint_pane_chrome(
     stock build (page QSS on every widget) was uniform `#16191d` and the toolkit pane showed `#1f232a` underneath.
     """
     tm = ThemeManager.get_instance()
-    bg = None if fill_token is None else QColor(tm.try_get_color(fill_token) or _pane_fill_color(tm) or QColor(0, 0, 0))
+    bg = pane_fill_colour(fill_token)
     border_colour = tm.try_get_color("separator.color") if border else None
 
     painter = QPainter(pane)

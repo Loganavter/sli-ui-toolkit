@@ -556,6 +556,10 @@ class DeckTile(QWidget):
     def _surface(self) -> QColor:
         return self._surface_colour or self._colour("surface.background", "#2c313c")
 
+    def painted_surface_colour(self) -> QColor:
+        """The exact colour ``paintEvent`` fills the card surface with."""
+        return QColor(self._surface())
+
     def _ink(self) -> QColor:
         """The name/detail ink: the theme's TEXT role, flipped to white on a host's dark surface.
 

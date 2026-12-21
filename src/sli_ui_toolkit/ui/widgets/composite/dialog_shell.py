@@ -235,6 +235,10 @@ class _SurfaceWidget(QWidget):
         except RuntimeError:
             pass
 
+    def painted_surface_colour(self) -> QColor:
+        """The exact colour ``paintEvent`` fills this surface with."""
+        return QColor(self._surface_color)
+
     def paintEvent(self, event) -> None:  # noqa: N802
         painter = QPainter(self)
         painter.fillRect(self.rect(), self._surface_color)

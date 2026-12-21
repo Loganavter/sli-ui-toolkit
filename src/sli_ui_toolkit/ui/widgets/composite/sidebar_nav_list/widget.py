@@ -152,6 +152,10 @@ class IconListWidget(QWidget):
         painter.fillRect(self.rect(), self._surface_color)
         painter.end()
 
+    def painted_surface_colour(self) -> QColor:
+        """The exact colour ``paintEvent`` fills this surface with."""
+        return QColor(self._surface_color)
+
     def _read_surface_color(self) -> None:
         """Re-read the ``dialog.background`` token into ``_surface_color``.
 

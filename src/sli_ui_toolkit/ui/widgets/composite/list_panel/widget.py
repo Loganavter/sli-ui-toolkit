@@ -442,6 +442,10 @@ class ListPanel(QWidget):
             paint_focus_ring(self, painter, self.theme_manager)
             painter.end()
 
+    def painted_surface_colour(self) -> QColor:
+        """The exact colour the panel's surface filter fills it with."""
+        return QColor(self.theme_manager.get_color("surface.background"))
+
     # -------- sizing --------
 
     def recalculate_and_set_height(self, max_height: int | None = None):

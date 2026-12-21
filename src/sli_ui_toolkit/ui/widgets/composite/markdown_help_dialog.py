@@ -394,6 +394,10 @@ class MarkdownHelpDialog(QDialog):
             color = QColor(self.palette().window().color())
         self._dialog_surface_color = color
 
+    def painted_surface_colour(self) -> QColor:
+        """The exact colour ``paintEvent`` fills the dialog surface with."""
+        return QColor(self._dialog_surface_color)
+
     def paintEvent(self, event) -> None:  # noqa: N802
         """Fill the dialog surface with the ``dialog.background`` token.
 
