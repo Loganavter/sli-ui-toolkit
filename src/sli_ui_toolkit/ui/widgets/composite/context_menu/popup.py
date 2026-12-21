@@ -25,13 +25,11 @@ from PySide6.QtWidgets import QWidget
 from sli_ui_toolkit.config import get_flyout_timings
 from sli_ui_toolkit.core.debug_flags import any_flag
 from sli_ui_toolkit.ui.in_window_surface import (
-    clamp_surface_rect,
     surface_anchor_rect,
     surface_available_rect,
 )
 from sli_ui_toolkit.ui.popup_surface import (
     bind_popup_transient_parent,
-    place_popup_at_global,
     screen_available_rect,
 )
 from sli_ui_toolkit.ui.widgets.composite.base_flyout import (
@@ -41,6 +39,9 @@ from sli_ui_toolkit.ui.widgets.composite.base_flyout import (
     slide_start_delta,
 )
 from sli_ui_toolkit.ui.widgets.composite.context_menu import submenu as submenu_ops
+from sli_ui_toolkit.ui.widgets.helpers.overlay_geometry import (
+    calculate_cursor_menu_geometry,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -164,6 +165,36 @@ def popup_show_aligned(
     anim.start()
 
 
+def _cursor_menu_target(menu, global_pos: QPoint) -> QRect:
+    """Shadow-aware cursor placement rect in the geometry space ``menu`` uses."""
+    if menu.is_popup_surface():
+        available = screen_available_rect(menu, margin=0, global_pos=global_pos)
+        return calculate_cursor_menu_geometry(
+            cursor=global_pos,
+            outer_size=menu.size(),
+            shadow_radius=menu.SHADOW_RADIUS,
+            available=available,
+        )
+    parent = menu.parentWidget()
+    if parent is not None and not menu.isWindow():
+        cursor = parent.mapFromGlobal(global_pos)
+    else:
+        cursor = global_pos
+    available = surface_available_rect(menu, None, menu.overlay_layer, margin=0)
+    return calculate_cursor_menu_geometry(
+        cursor=cursor,
+        outer_size=menu.size(),
+        shadow_radius=menu.SHADOW_RADIUS,
+        available=available,
+    )
+
+
+def _apply_cursor_menu_geometry(menu, global_pos: QPoint) -> QRect:
+    target = _cursor_menu_target(menu, global_pos)
+    menu.setGeometry(target)
+    return target
+
+
 def popup_at(menu, global_pos: QPoint, *, animation: str | None = None) -> None:
     submenu_ops.close_submenu(menu, reason="popup-reopen")
     menu._submenu_closed_row = None
@@ -182,13 +213,9 @@ def popup_at(menu, global_pos: QPoint, *, animation: str | None = None) -> None:
     menu._fade.fade_out_enabled = "fade" in mode
     want_fade = "fade" in mode
 
-    # Keep the open cursor outside the widget (incl. shadow) so the same
-    # spot can dismiss on the next press. Opaque content still sits near
-    # the cursor via the shadow inset.
-    origin = global_pos + QPoint(1, 1)
     if menu.is_popup_surface():
         bind_popup_transient_parent(menu, menu._logical_parent)
-        place_popup_at_global(menu, origin, margin=4)
+        _apply_cursor_menu_geometry(menu, global_pos)
         menu.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
         # Show FIRST, snapshot second: grab() of a top-level popup window
         # that was never shown can miss content (corners, shadow — the
@@ -199,27 +226,14 @@ def popup_at(menu, global_pos: QPoint, *, animation: str | None = None) -> None:
         menu.show()
         menu.raise_()
         # Wayland may ignore pre-show geometry; re-apply once mapped.
-        place_popup_at_global(menu, origin, margin=4)
+        _apply_cursor_menu_geometry(menu, global_pos)
         if want_fade:
             menu._fade.capture(menu)
             menu._fade.set_opacity(menu, 0.0)
             _start_popup_fade_in(menu)
         return
 
-    parent = menu.parentWidget()
-    local_pos = parent.mapFromGlobal(origin) if parent is not None else origin
-    target = QRect(local_pos, menu.size())
-    if menu.overlay_layer is not None and hasattr(menu.overlay_layer, "clamp_rect"):
-        try:
-            target = menu.overlay_layer.clamp_rect(target, margin=4)
-        except TypeError:
-            target = menu.overlay_layer.clamp_rect(target)
-    else:
-        target = clamp_surface_rect(
-            target,
-            surface_available_rect(menu, None, menu.overlay_layer, margin=4),
-        )
-    menu.setGeometry(target)
+    _apply_cursor_menu_geometry(menu, global_pos)
 
     menu.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
     if want_fade:

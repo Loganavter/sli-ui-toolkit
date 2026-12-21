@@ -11,17 +11,18 @@ from PySide6.QtWidgets import QApplication, QWidget
 from sli_ui_toolkit.core.debug_flags import any_flag
 from sli_ui_toolkit.i18n import get_current_language
 from sli_ui_toolkit.ui.in_window_surface import (
-    clamp_surface_rect,
     surface_anchor_rect,
     surface_available_rect,
 )
 from sli_ui_toolkit.ui.popup_surface import (
     bind_popup_transient_parent,
-    clamp_popup_rect,
     screen_available_rect,
 )
 from sli_ui_toolkit.ui.widgets.composite.context_menu.models import ContextMenuAction
 from sli_ui_toolkit.ui.widgets.composite.context_menu.rows import ContextMenuRow
+from sli_ui_toolkit.ui.widgets.helpers.overlay_geometry import (
+    calculate_submenu_geometry,
+)
 
 if TYPE_CHECKING:
     from sli_ui_toolkit.ui.widgets.composite.context_menu.menu import ContextMenu
@@ -144,19 +145,14 @@ def position_submenu(
     if menu.is_popup_surface():
         anchor_tl = row.mapToGlobal(QPoint(0, 0))
         anchor_rect = QRect(anchor_tl, row.size())
-        available = screen_available_rect(submenu, margin=4)
-        target = QRect(
-            anchor_rect.right() + 2,
-            anchor_rect.top() - menu.SHADOW_RADIUS,
-            size.width(),
-            size.height(),
+        available = screen_available_rect(submenu, margin=0)
+        target = calculate_submenu_geometry(
+            anchor_rect=anchor_rect,
+            outer_size=size,
+            shadow_radius=menu.SHADOW_RADIUS,
+            available=available,
         )
-        if (
-            target.right() > available.right()
-            and anchor_rect.left() - size.width() - 2 >= available.left()
-        ):
-            target.moveLeft(anchor_rect.left() - size.width() - 2)
-        submenu.setGeometry(clamp_popup_rect(target, submenu, margin=4))
+        submenu.setGeometry(target)
         _submenu_debug(
             "[ctx-menu] submenu position row=%s target=%s (popup)",
             _row_label(row),
@@ -165,19 +161,13 @@ def position_submenu(
         return
 
     anchor_rect = surface_anchor_rect(submenu, row, submenu.overlay_layer)
-    available = surface_available_rect(submenu, row, submenu.overlay_layer, margin=4)
-    target = QRect(
-        anchor_rect.right() + 2,
-        anchor_rect.top() - menu.SHADOW_RADIUS,
-        size.width(),
-        size.height(),
+    available = surface_available_rect(submenu, row, submenu.overlay_layer, margin=0)
+    target = calculate_submenu_geometry(
+        anchor_rect=anchor_rect,
+        outer_size=size,
+        shadow_radius=menu.SHADOW_RADIUS,
+        available=available,
     )
-    if (
-        target.right() > available.right()
-        and anchor_rect.left() - size.width() - 2 >= available.left()
-    ):
-        target.moveLeft(anchor_rect.left() - size.width() - 2)
-    target = clamp_surface_rect(target, available)
     submenu.setGeometry(target)
     _submenu_debug(
         "[ctx-menu] submenu position row=%s target=%s (in-window)",
