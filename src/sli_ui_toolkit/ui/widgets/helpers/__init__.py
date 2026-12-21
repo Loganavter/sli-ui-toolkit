@@ -8,6 +8,17 @@ from sli_ui_toolkit.ui.widgets.helpers.marquee_text import (
     draw_marquee_text,
     ensure_marquee_driver,
 )
+from sli_ui_toolkit.ui.widgets.helpers.edge_fade import (
+    EDGE_FADE_LINE_FACTOR,
+    EDGE_FADE_MAX_HEIGHT,
+    EDGE_FADE_MIN_OVERFLOW,
+    apply_edge_fades,
+    edge_fade_line_height,
+    edge_fade_ramp_height,
+    enable_edge_fade,
+    paint_edge_fade_ramps,
+    resolve_edge_fade_colour,
+)
 from sli_ui_toolkit.ui.widgets.helpers.editable_text import (
     apply_editable_text_behavior,
 )
@@ -55,6 +66,15 @@ from sli_ui_toolkit.ui.widgets.helpers.scrollbar_policy import (
 
 __all__ = [
     "ContextMenuMixin",
+    "EDGE_FADE_LINE_FACTOR",
+    "EDGE_FADE_MAX_HEIGHT",
+    "EDGE_FADE_MIN_OVERFLOW",
+    "apply_edge_fades",
+    "edge_fade_line_height",
+    "edge_fade_ramp_height",
+    "enable_edge_fade",
+    "paint_edge_fade_ramps",
+    "resolve_edge_fade_colour",
     "MarqueeDriver",
     "NEUTRAL_TOKEN_FALLBACK",
     "TokenOverrideMixin",
