@@ -1173,48 +1173,68 @@ def _figure_from_body(
         part_end = starts[open_index] + len(lines[open_index])
     part = SourceRange(starts[open_index], part_end)
 
-    caption = " ".join(text for _, text in caption_parts)
+    caption_raw = " ".join(text for _, text in caption_parts)
+    caption_spans: tuple[InlineSpan, ...] = ()
     chars: list[int] = []
-    if caption:
+    span_sources: tuple[SpanSource, ...] = ()
+    if caption_raw:
+        # Parse inline markup the same way the layout builder does, so the
+        # text index stores the PLAIN caption and per-character source
+        # geometry excludes the markup delimiters. Storing the raw ``*…*``
+        # text here made every selection/caret offset after the first run
+        # drift by the markup length.
+        caption_spans, raw_sources = _parse_inline_with_source(caption_raw, base=0)
+        caption = spans_to_plain(caption_spans)
+        joined_map: list[int] = []
         for position, (index, text) in enumerate(caption_parts):
-            if position:
-                previous = caption_parts[position - 1][0]
-                chars.append(starts[previous] + len(lines[previous]))
-            indent = len(lines[index]) - len(lines[index].lstrip())
+            raw_line = lines[index]
+            indent = len(raw_line) - len(raw_line.lstrip())
             start = starts[index] + indent
-            chars.extend(range(start, start + len(text)))
-    elif alt and image_line is not None and image_match is not None:
-        indent = len(lines[image_line]) - len(lines[image_line].lstrip())
-        start = starts[image_line] + indent + image_match.start("alt")
-        chars.extend(range(start, start + len(alt)))
-    elif path and image_line is not None and image_match is not None:
-        indent = len(lines[image_line]) - len(lines[image_line].lstrip())
-        path_group = image_match.group("path")
-        start = (
-            starts[image_line]
-            + indent
-            + image_match.start("path")
-            + (len(path_group) - len(path_group.lstrip()))
-        )
-        chars.extend(range(start, start + len(path)))
+            joined_map.extend(range(start, start + len(text)))
+            if position < len(caption_parts) - 1:
+                joined_map.append(starts[index] + len(raw_line))
+        mapped = tuple(joined_map)
+        chars.extend(_chars_from_spans(raw_sources, mapped))
+        span_sources = _span_sources(caption_spans, raw_sources, char_map=mapped)
+        plain = caption
+    else:
+        caption = ""
+        if alt and image_line is not None and image_match is not None:
+            indent = len(lines[image_line]) - len(lines[image_line].lstrip())
+            start = starts[image_line] + indent + image_match.start("alt")
+            chars.extend(range(start, start + len(alt)))
+        elif path and image_line is not None and image_match is not None:
+            indent = len(lines[image_line]) - len(lines[image_line].lstrip())
+            path_group = image_match.group("path")
+            start = (
+                starts[image_line]
+                + indent
+                + image_match.start("path")
+                + (len(path_group) - len(path_group.lstrip()))
+            )
+            chars.extend(range(start, start + len(path)))
+        plain = alt or path
+        if chars and plain:
+            span_sources = (
+                SpanSource(
+                    plain_start=0,
+                    plain_end=len(plain),
+                    text=SourceRange(chars[0], chars[-1] + 1),
+                    full=part,
+                ),
+            )
 
-    plain = caption or alt or path
     sources: tuple[SegmentSource, ...] = ()
     if chars and plain:
-        span = SpanSource(
-            plain_start=0,
-            plain_end=len(plain),
-            text=SourceRange(chars[0], chars[-1] + 1),
-            full=part,
-        )
         sources = (
-            SegmentSource(part=part, emit=part, chars=tuple(chars), spans=(span,)),
+            SegmentSource(part=part, emit=part, chars=tuple(chars), spans=span_sources),
         )
 
     return FigureBlock(
         alt=alt,
         path=path,
         caption=caption,
+        caption_spans=caption_spans,
         side=side,
         width=width,
         width_percent=width_percent,

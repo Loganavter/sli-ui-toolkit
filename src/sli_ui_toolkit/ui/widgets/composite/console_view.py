@@ -17,6 +17,7 @@ their level semantics on top.
 from __future__ import annotations
 
 import bisect
+import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Iterable
 
@@ -27,6 +28,7 @@ from PySide6.QtGui import (
     QLinearGradient,
     QFont,
     QFontMetrics,
+    QFontMetricsF,
     QGuiApplication,
     QKeyEvent,
     QKeySequence,
@@ -246,6 +248,14 @@ class ConsoleView(ContextMenuMixin, QWidget):
         self._frag_tops: list[float] = []
         self._line_offsets: list[int] = []
         self._row_count = 0
+        #: Rendered top of every visual row (a wrapped QTextLayout row has a
+        #: height of its own, which can differ from QFontMetrics.lineSpacing:
+        #: DejaVu Sans 10 pt lays rows at 16 px where lineSpacing reports 15).
+        #: Row hit-testing and new-line placement read these, not a uniform
+        #: `_row_height` grid, so they agree with what the engine paints.
+        self._visual_tops: list[float] = []
+        self._visual_sources: list[int] = []
+        self._total_height = 0.0
         #: key -> (layout, wrapped rows, layout ascent); the rows/ascent are
         #: read on every layout pass, so they ride with the layout.
         self._row_cache: dict[tuple[str, int, bool, bool], tuple[QTextLayout, int, float]] = {}
@@ -872,7 +882,7 @@ class ConsoleView(ContextMenuMixin, QWidget):
         if self._row_count <= 0:
             return False
         top = self._pad - self._vbar.value()
-        return top <= y <= top + self._row_count * self._row_height
+        return top <= y <= top + self._total_height
 
     def build_context_menu(
         self,
@@ -1075,6 +1085,25 @@ class ConsoleView(ContextMenuMixin, QWidget):
         self._layout_dirty = True
         self.update()
 
+    @staticmethod
+    def _layout_line_boxes(layout: QTextLayout) -> list[tuple[float, float]]:
+        """Per-visual-row ``(y, height)`` inside one source line's layout."""
+        boxes: list[tuple[float, float]] = []
+        for index in range(layout.lineCount()):
+            line = layout.lineAt(index)
+            if line.isValid():
+                boxes.append((float(line.y()), float(line.height())))
+        return boxes
+
+    def _base_line_height(self) -> float:
+        """The height Qt gives one line of the console's base font.
+
+        ``QFontMetrics.lineSpacing()`` is smaller on common fonts (DejaVu Sans
+        10 pt: 15 vs 16 px), so row accounting that used it silently placed
+        wrapped lines and every following source line too high.
+        """
+        return float(max(1, math.ceil(QFontMetricsF(self._font).height())))
+
     def _ensure_layout(self) -> None:
         # A width that moved without an event reaching us is dirty too. A pane laid out while hidden (at a construction
         # width or a page width it no longer has) otherwise keeps that wrap until something else marks the layout
@@ -1091,7 +1120,8 @@ class ConsoleView(ContextMenuMixin, QWidget):
             self._layout_dirty = False
             return
         fm = QFontMetrics(self._font)
-        self._row_height = max(1, fm.lineSpacing())
+        base_line_height = self._base_line_height()
+        self._row_height = max(1, int(round(base_line_height)))
         # A line's layout depends on (text, ink, emphasis, width): a log that grows by a few lines per tick then lays out
         # only those lines, and a stale width drops everything.
         if self._wrap_width != width:
@@ -1104,11 +1134,14 @@ class ConsoleView(ContextMenuMixin, QWidget):
         entries: list[RowEntry] = []
         tops: list[float] = []
         offsets: list[int] = []
-        row_height = float(self._row_height)
+        visual_tops: list[float] = []
+        visual_sources: list[int] = []
         baseline = float(fm.ascent())
-        y = float(self._pad)
         offset = 0
         rows_total = 0
+        total_height = 0.0
+        render_y = float(self._pad)
+        first_line = True
         # The row table already owns one prepared layout per source line, so a pass compares it against the lines and
         # re-shapes only what changed. An append adds a suffix to the lines and a trim keeps one, so the old table is
         # aligned from its END; but a key carries the line's text, so a misaligned row can only cost a re-shape - it can
@@ -1148,23 +1181,38 @@ class ConsoleView(ContextMenuMixin, QWidget):
             else:
                 layout, line_rows, ascent = entry[1], entry[2], entry[3]
             entries.append(entry)
-            height = line_rows * row_height
-            # The engine draws a layout from its top-left, so the layout's own
-            # (fractional) ascent decides where the baseline lands. Shift the
-            # rect by the difference to the integer ascent the console has
-            # always painted at - without it a row sits half a device pixel
-            # higher at DPR 2, which changes the antialiasing.
-            rows.append((y + baseline - ascent, height, offset, offset + len(line.text), layout))
-            tops.append(y)
+            boxes = self._layout_line_boxes(layout)
+            if not boxes:
+                boxes = [(0.0, base_line_height)]
+            height = boxes[-1][0] + boxes[-1][1]
+            if first_line:
+                # The engine draws a layout from its top-left, so the layout's
+                # own (fractional) ascent decides where the baseline lands.
+                # Shift the first fragment by the difference to the integer
+                # ascent the console has always painted at - without it a row
+                # sits half a device pixel higher at DPR 2, which changes the
+                # antialiasing. Subsequent lines advance by their own laid-out
+                # height so every rendered row stays contiguous.
+                render_y = float(self._pad) + baseline - ascent
+                first_line = False
+            rows.append((render_y, height, offset, offset + len(line.text), layout))
+            tops.append(render_y)
             offsets.append(offset)
-            y += height
+            for line_y, _line_h in boxes:
+                visual_tops.append(render_y + line_y)
+                visual_sources.append(index)
+            render_y += height
             offset += len(line.text) + 1
-            rows_total += line_rows
+            rows_total += len(boxes)
+            total_height += height
         self._rows = rows
         self._row_entries = entries
         self._frag_tops = tops
         self._line_offsets = offsets
+        self._visual_tops = visual_tops
+        self._visual_sources = visual_sources
         self._row_count = rows_total
+        self._total_height = total_height
         self._layout_dirty = False
         self._rows_version = self._model_version
         self._update_scroll_range()
@@ -1201,29 +1249,36 @@ class ConsoleView(ContextMenuMixin, QWidget):
             return False
         rows = self._rows
         entries = self._row_entries
-        _top, height, _start, end, _layout = rows[-1]
-        # `_frag_tops` holds each row's exact top; the tuple's first field is
-        # the baseline anchor, not the top (see the pass above).
-        y = self._frag_tops[-1] + height
+        last_top, last_height, _start, end, _layout = rows[-1]
+        render_y = last_top + last_height
         offset = end + 1
-        fm = QFontMetrics(self._font)
-        baseline = float(fm.ascent())
-        row_height = float(self._row_height)
+        base_line_height = self._base_line_height()
         width = int(self._wrap_width)
         rows_total = self._row_count
-        for line in self._lines[len(self._lines) - added :]:
+        total_height = self._total_height
+        first_new = len(self._lines) - added
+        for source_index in range(first_new, len(self._lines)):
+            line = self._lines[source_index]
             layout, line_rows, ascent = self._line_layout(line, width)
-            line_height = line_rows * row_height
+            boxes = self._layout_line_boxes(layout)
+            if not boxes:
+                boxes = [(0.0, base_line_height)]
+            line_height = boxes[-1][0] + boxes[-1][1]
             rows.append(
-                (y + baseline - ascent, line_height, offset, offset + len(line.text), layout)
+                (render_y, line_height, offset, offset + len(line.text), layout)
             )
             entries.append((self._line_key(line), layout, line_rows, ascent))
-            self._frag_tops.append(y)
+            self._frag_tops.append(render_y)
             self._line_offsets.append(offset)
-            y += line_height
+            for line_y, _line_h in boxes:
+                self._visual_tops.append(render_y + line_y)
+                self._visual_sources.append(source_index)
+            render_y += line_height
             offset += len(line.text) + 1
-            rows_total += line_rows
+            rows_total += len(boxes)
+            total_height += line_height
         self._row_count = rows_total
+        self._total_height = total_height
         self._rows_version = self._model_version
         return True
 
@@ -1301,7 +1356,7 @@ class ConsoleView(ContextMenuMixin, QWidget):
 
     def _content_height(self) -> int:
         """Painted content height in px - one owner for the scroll range and the scrollbar facade."""
-        return 2 * self._pad + self._row_count * self._row_height
+        return int(math.ceil(2 * self._pad + self._total_height))
 
     def _update_scroll_range(self) -> None:
         self._ensure_layout()
@@ -1337,26 +1392,18 @@ class ConsoleView(ContextMenuMixin, QWidget):
         """Visual row under *y* (clamped to the body - a drag past the edge still selects)."""
         self._ensure_layout()
         rows = self._row_count
-        if rows <= 0:
+        if rows <= 0 or not self._visual_tops:
             return 0
-        rel = y - self._pad + self._vbar.value()
-        row = int(rel // max(1, self._row_height))
+        content_y = y + self._vbar.value()
+        row = bisect.bisect_right(self._visual_tops, content_y) - 1
         return max(0, min(row, rows - 1))
 
     def _fragment_at_row(self, row: int) -> int:
         """Index of the source line that owns visual *row*."""
-        if not self._frag_tops:
+        if not self._visual_sources:
             return 0
-        row = max(0, min(row, self._row_count - 1))
-        # The MIDDLE of the visual row, not its top: `_frag_tops` is a float
-        # accumulator (`y += rows * row_height`) and `_pad + row*row_height`
-        # is not, so with a fractional row height (measured on Windows,
-        # PySide6 6.8/DirectWrite: every row of a 20-row log mapped to the
-        # previous line) the row's own top can land one ULP BELOW its stored
-        # top and bisect to the line above.
-        y = self._pad + (row + 0.5) * self._row_height
-        index = bisect.bisect_right(self._frag_tops, float(y)) - 1
-        return max(0, min(index, len(self._frag_tops) - 1))
+        row = max(0, min(int(row), len(self._visual_sources) - 1))
+        return self._visual_sources[row]
 
     def _point_at(self, x: float, y: float) -> tuple[int, int] | None:
         """(source line, char) under a widget point, through the layout's own mapping."""

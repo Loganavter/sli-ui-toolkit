@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QFont, QFontMetrics, QPixmap, QTextOption
+from PySide6.QtGui import QFont, QFontMetrics, QFontMetricsF, QPixmap, QTextOption
 
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.ui_font import ui_font
@@ -224,7 +225,11 @@ class _LayoutBuilder:
         # on "\n" and emit one fragment per line so hard breaks always hold
         # (code blocks keep their line structure). Empty lines reserve the
         # font's line height without a fragment.
-        line_height = float(QFontMetrics(base_font).lineSpacing())
+        # QTextLayout gives a line the rounded-up font height; the metrics
+        # lineSpacing can be a pixel smaller (DejaVu Sans 10 pt: 15 vs 16), so
+        # an empty line in a split segment would otherwise pull every line
+        # after it off the rendered grid.
+        line_height = float(max(1, math.ceil(QFontMetricsF(base_font).height())))
         running = 0.0
         start = 0
         for idx, ch in enumerate(text):
