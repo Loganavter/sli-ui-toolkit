@@ -14,10 +14,13 @@ from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.widgets.helpers import register_hover_widget
 from sli_ui_toolkit.ui.widgets.helpers.scrollbar_policy import (
-    ScrollbarBehavior,
+    FADE_DEFAULT,
+    ScrollbarPolicy,
+    ScrollbarPolicyContext,
+    ScrollbarTrigger,
     _register_scrollbar_bar,
     scrollbar_behavior,
-    set_scrollbar_behavior,
+    scrollbar_policy,
 )
 from sli_ui_toolkit.ui.widgets.helpers.edge_fade import (
     EDGE_FADE_MAX_HEIGHT,
@@ -80,6 +83,7 @@ class OverlayScrollbarConfig:
     reserve_width: int = MINIMAL_SCROLLBAR_WIDTH
     gap: int = _MINIMAL_SCROLLBAR_GAP
     auto_hide_seconds: float | None = 1.2
+    policy: ScrollbarPolicy | None = None
 
     def to_kwargs(self) -> dict[str, Any]:
         """Field values keyed by the ``OverlayScrollArea.__init__`` kwarg."""
@@ -88,6 +92,7 @@ class OverlayScrollbarConfig:
             "scrollbar_width": self.reserve_width,
             "scrollbar_gap": self.gap,
             "scrollbar_auto_hide": self.auto_hide_seconds,
+            "scrollbar_policy": self.policy,
         }
 _MINIMAL_SCROLLBAR_THICKNESS_IDLE = 4
 _MINIMAL_SCROLLBAR_THICKNESS_HOVER = 6
@@ -140,6 +145,9 @@ class MinimalistScrollBar(QScrollBar):
         #: Held True while the pointer is anywhere over the owning scroll area: a browser-style overlay
         #: bar stays shown for the whole hover, not only for `auto_hide_seconds` after the last mouse move.
         self._wake_hold = False
+        self._policy_override: ScrollbarPolicy | None = None
+        self._reported_visible: bool = False
+        self._notifying_visibility: bool = False
         self._idle_timer = QTimer(self)
         self._idle_timer.setSingleShot(True)
         self._idle_timer.timeout.connect(self._on_idle_timeout)
@@ -153,8 +161,7 @@ class MinimalistScrollBar(QScrollBar):
         self.setCursor(Qt.CursorShape.ArrowCursor)
         _register_scrollbar_bar(self)
         self.rangeChanged.connect(self._on_range_changed_behavior)
-        if scrollbar_behavior() is not ScrollbarBehavior.BROWSER:
-            self._apply_scrollbar_behavior()
+        self._apply_scrollbar_policy()
         register_hover_widget(self)
 
     def _update_colors(self):
@@ -304,20 +311,25 @@ class MinimalistScrollBar(QScrollBar):
 
     def enterEvent(self, event):
         sdbg(f"enter widget={self.__class__.__name__} rect={self.rect()}")
-        if scrollbar_behavior() is not ScrollbarBehavior.ALWAYS_HIDDEN:
-            self.setHoverActive(True)
-        else:
+        if self.policy().hidden:
             self._force_hidden()
+        else:
+            self.setHoverActive(True)
         super().enterEvent(event)
 
     def leaveEvent(self, event):
         sdbg(f"leave widget={self.__class__.__name__} rect={self.rect()}")
         self.setHoverActive(False)
-        if scrollbar_behavior() in (
-            ScrollbarBehavior.BROWSER,
-            ScrollbarBehavior.ALWAYS_VISIBLE,
+        policy = self.policy()
+        if (
+            not policy.hidden
+            and not self._suppressed
+            and not policy.hide_on_leave
+            and ScrollbarTrigger.HOVER_BAR in policy.holds
+            and self._effective_fade_seconds(policy) is not None
+            and self.isVisible()
         ):
-            self._restart_idle_timer()
+            self._restart_idle_timer(policy)
         super().leaveEvent(event)
 
     def hoverHitTest(self, pos) -> bool:
@@ -328,71 +340,115 @@ class MinimalistScrollBar(QScrollBar):
 
     def setHoverActive(self, active: bool) -> None:
         active = bool(active)
-        behavior = scrollbar_behavior()
-        if behavior is ScrollbarBehavior.ALWAYS_HIDDEN:
+        policy = self.policy()
+        if policy.hidden:
             active = False
-        if self._hovered != active:
-            self._hovered = active
-            self._update_state_targets()
-            if active:
-                if behavior in (
-                    ScrollbarBehavior.BROWSER,
-                    ScrollbarBehavior.ALWAYS_VISIBLE,
-                    ScrollbarBehavior.HOVER_FADE,
-                    ScrollbarBehavior.HOVER_HOLD,
-                ):
-                    self._poke()
-            elif (
-                behavior
-                in (
-                    ScrollbarBehavior.HOVER_FADE,
-                    ScrollbarBehavior.HOVER_HOLD,
-                )
-                and not self._wake_hold
-                and self._auto_hide_seconds is not None
-            ):
+        if self._hovered == active:
+            return
+        self._hovered = active
+        self._update_state_targets()
+        if policy.hidden:
+            self._force_hidden()
+            self.update()
+            return
+        if active:
+            self._apply_scrollbar_policy()
+            self.update()
+            return
+        fade = self._effective_fade_seconds(policy)
+        if policy.visible_when is not None:
+            self._apply_scrollbar_policy()
+        elif policy.hide_on_leave:
+            if fade is None:
+                self._apply_scrollbar_policy()
+            elif not self._wake_hold:
                 self._fade_out_now()
             self.update()
+        elif not self._overflowing():
+            self._force_hidden()
+        else:
+            if ScrollbarTrigger.HOVER_BAR in policy.holds and fade is not None:
+                if self.isVisible():
+                    self._restart_idle_timer(policy)
+            self._notify_visibility_changed(policy)
+        self.update()
 
     def show(self) -> None:
-        behavior = scrollbar_behavior()
-        if behavior is ScrollbarBehavior.ALWAYS_HIDDEN or (
-            behavior is ScrollbarBehavior.ALWAYS_VISIBLE and not self._overflowing()
-        ):
+        policy = self.policy()
+        if policy.hidden or self._suppressed:
             self._force_hidden()
+            return
+        verdict = self._predicate_verdict(policy)
+        if verdict is False:
+            self._force_hidden()
+            return
+        if verdict is True:
+            self._show_bar(restart_timer=False, policy=policy)
+            return
+        if ScrollbarTrigger.ALWAYS in policy.triggers:
+            if self._overflowing():
+                self._show_bar(restart_timer=False, policy=policy)
+            else:
+                self._force_hidden()
             return
         super().show()
+        self._notify_visibility_changed(policy)
 
     def setVisible(self, visible: bool) -> None:
-        behavior = scrollbar_behavior()
-        if visible and (
-            behavior is ScrollbarBehavior.ALWAYS_HIDDEN
-            or (
-                behavior is ScrollbarBehavior.ALWAYS_VISIBLE
-                and not self._overflowing()
-            )
-        ):
-            self._force_hidden()
+        policy = self.policy()
+        if visible:
+            if policy.hidden or self._suppressed:
+                self._force_hidden()
+                return
+            verdict = self._predicate_verdict(policy)
+            if verdict is False:
+                self._force_hidden()
+                return
+            if verdict is True:
+                self._show_bar(restart_timer=False, policy=policy)
+                return
+            if ScrollbarTrigger.ALWAYS in policy.triggers:
+                if self._overflowing():
+                    self._apply_scrollbar_policy()
+                else:
+                    self._force_hidden()
+                return
+            super().setVisible(True)
+            self._notify_visibility_changed(policy)
             return
+        if policy.visible_when is not None:
+            verdict = self._predicate_verdict(policy)
+            if verdict is True:
+                self._show_bar(restart_timer=False, policy=policy)
+                return
         if (
-            not visible
-            and behavior is ScrollbarBehavior.ALWAYS_VISIBLE
+            ScrollbarTrigger.ALWAYS in policy.triggers
+            and not policy.hidden
             and not self._suppressed
             and self._overflowing()
         ):
-            self._apply_scrollbar_behavior()
+            self._apply_scrollbar_policy()
             return
-        super().setVisible(bool(visible))
+        super().setVisible(False)
+        self._notify_visibility_changed(policy)
 
     def hide(self) -> None:
+        policy = self.policy()
+        if policy.visible_when is not None:
+            verdict = self._predicate_verdict(policy)
+            if verdict is True:
+                self._show_bar(restart_timer=False, policy=policy)
+                return
         if (
-            scrollbar_behavior() is ScrollbarBehavior.ALWAYS_VISIBLE
+            ScrollbarTrigger.ALWAYS in policy.triggers
+            and not policy.hidden
             and not self._suppressed
             and self._overflowing()
         ):
-            self._apply_scrollbar_behavior()
+            self._apply_scrollbar_policy()
             return
         super().hide()
+        self._notify_visibility_changed(policy)
 
     # -------- instant visuals / auto-hide --------
 
@@ -414,6 +470,110 @@ class MinimalistScrollBar(QScrollBar):
         except RuntimeError:
             return False
 
+    def set_policy(self, policy: ScrollbarPolicy | None) -> None:
+        """Override the policy for this bar; ``None`` clears it and follows global."""
+        if policy is not None and not isinstance(policy, ScrollbarPolicy):
+            raise TypeError(
+                "policy must be a ScrollbarPolicy or None, "
+                f"got {type(policy).__name__}"
+            )
+        self._policy_override = policy
+        self._apply_scrollbar_policy()
+
+    def policy(self) -> ScrollbarPolicy:
+        """Effective policy for this bar (local override else global)."""
+        override = self._policy_override
+        if override is not None:
+            return override
+        return scrollbar_policy()
+
+    def own_policy(self) -> ScrollbarPolicy | None:
+        """The local policy override, or ``None`` when following the global policy."""
+        return self._policy_override
+
+    def _effective_fade_seconds(
+        self, policy: ScrollbarPolicy | None = None
+    ) -> float | None:
+        active = policy if policy is not None else self.policy()
+        fade = active.fade_seconds
+        if fade is FADE_DEFAULT:
+            return self._auto_hide_seconds
+        if fade is None:
+            return None
+        if isinstance(fade, (int, float)):
+            return float(fade)
+        return self._auto_hide_seconds
+
+    def _trigger_is_active(self, trigger: ScrollbarTrigger) -> bool:
+        if trigger is ScrollbarTrigger.SCROLL:
+            return bool(self._activity_seen)
+        if trigger is ScrollbarTrigger.HOVER_WIDGET:
+            return bool(self._wake_hold)
+        if trigger is ScrollbarTrigger.HOVER_BAR:
+            return bool(self._hovered)
+        if trigger is ScrollbarTrigger.DRAG:
+            return bool(self._is_dragging)
+        return True
+
+    def _active_triggers(self, policy: ScrollbarPolicy) -> frozenset[ScrollbarTrigger]:
+        return frozenset(
+            trigger
+            for trigger in policy.triggers
+            if self._trigger_is_active(trigger)
+        )
+
+    def _policy_context(self, policy: ScrollbarPolicy) -> ScrollbarPolicyContext:
+        return ScrollbarPolicyContext(
+            bar=self,
+            orientation=self.orientation(),
+            overflowing=self._overflowing(),
+            hovering_widget=bool(self._wake_hold),
+            hovering_bar=bool(self._hovered),
+            dragging=bool(self._is_dragging),
+            scroll_activity=bool(self._activity_seen),
+            suppressed=bool(self._suppressed),
+            active_triggers=self._active_triggers(policy),
+        )
+
+    def _predicate_verdict(self, policy: ScrollbarPolicy) -> bool | None:
+        predicate = policy.visible_when
+        if predicate is None:
+            return None
+        try:
+            result = predicate(self._policy_context(policy))
+        except Exception:
+            return None
+        if result is None:
+            return None
+        return bool(result)
+
+    def _visible_for_callback(self) -> bool:
+        try:
+            return bool(self.isVisible() and self._anim_alpha > 0.01)
+        except RuntimeError:
+            return False
+
+    def _notify_visibility_changed(
+        self, policy: ScrollbarPolicy | None = None
+    ) -> None:
+        if self._notifying_visibility:
+            return
+        visible = self._visible_for_callback()
+        if visible == self._reported_visible:
+            return
+        self._reported_visible = visible
+        active = policy if policy is not None else self.policy()
+        callback = active.on_visibility_changed
+        if callback is None:
+            return
+        self._notifying_visibility = True
+        try:
+            callback(visible)
+        except Exception:
+            pass
+        finally:
+            self._notifying_visibility = False
+
     def _force_hidden(self) -> None:
         self._idle_timer.stop()
         self._anim_alpha = 0.0
@@ -422,15 +582,29 @@ class MinimalistScrollBar(QScrollBar):
         except RuntimeError:
             return
         self.update()
+        self._notify_visibility_changed()
 
-    def _show_bar(self) -> None:
-        if self._suppressed or scrollbar_behavior() is ScrollbarBehavior.ALWAYS_HIDDEN:
+    def _show_bar(
+        self,
+        *,
+        restart_timer: bool = True,
+        policy: ScrollbarPolicy | None = None,
+    ) -> None:
+        active = policy if policy is not None else self.policy()
+        if self._suppressed or active.hidden:
             return
         if not self.isVisible():
-            super().setVisible(True)
+            try:
+                super().setVisible(True)
+            except RuntimeError:
+                return
         self._anim_alpha = 1.0
         self.update()
-        self._restart_idle_timer()
+        if restart_timer:
+            self._restart_idle_timer(active)
+        else:
+            self._idle_timer.stop()
+        self._notify_visibility_changed(active)
 
     def _fade_out_now(self) -> None:
         self._idle_timer.stop()
@@ -438,101 +612,92 @@ class MinimalistScrollBar(QScrollBar):
         if self._anim_alpha != 0.0:
             self._anim_alpha = 0.0
             self.update()
+        self._notify_visibility_changed()
 
     def _on_range_changed_behavior(self, *_args) -> None:
-        behavior = scrollbar_behavior()
-        if self._suppressed or behavior is ScrollbarBehavior.BROWSER:
-            return
-        self._apply_scrollbar_behavior()
-
-    def _apply_scrollbar_behavior(self) -> None:
-        """Re-apply the active global policy to this bar (mode switch / range change)."""
         if self._suppressed:
             self._force_hidden()
             return
-        behavior = scrollbar_behavior()
-        if behavior is ScrollbarBehavior.ALWAYS_HIDDEN:
+        policy = self.policy()
+        if policy.hidden:
             self._force_hidden()
             return
-        overflow = self._overflowing()
-        if behavior is ScrollbarBehavior.ALWAYS_VISIBLE:
-            self._idle_timer.stop()
-            if overflow:
-                self._anim_alpha = 1.0
-                if not self.isVisible():
-                    super().setVisible(True)
-                self.update()
-            else:
-                self._force_hidden()
-            return
-        if not overflow:
-            self._force_hidden()
-            return
-        if behavior is ScrollbarBehavior.BROWSER:
-            if self._auto_hide_seconds is None:
-                self._idle_timer.stop()
-                self._anim_alpha = 1.0
-                if not self.isVisible():
-                    super().setVisible(True)
-                self.update()
-            elif (
-                self._activity_seen
-                or self._wake_hold
-                or self._hovered
-                or self.isVisible()
-            ):
-                self._show_bar()
-            else:
-                self._force_hidden()
-            return
-        if self._auto_hide_seconds is None:
-            self._idle_timer.stop()
-            self._anim_alpha = 1.0
-            if not self.isVisible():
-                super().setVisible(True)
-            self.update()
-            return
-        if behavior is ScrollbarBehavior.SCROLL_ONLY:
-            visible_now = self._activity_seen and self.isVisible()
-        else:
-            visible_now = (
-                self._wake_hold
-                or self._hovered
-                or (self._activity_seen and self.isVisible())
-            )
-        if visible_now:
-            self._show_bar()
-        else:
-            self._force_hidden()
-
-    def _restart_idle_timer(self) -> None:
-        if scrollbar_behavior() in (
-            ScrollbarBehavior.ALWAYS_VISIBLE,
-            ScrollbarBehavior.ALWAYS_HIDDEN,
+        if (
+            self._policy_override is None
+            and policy.visible_when is None
+            and policy == ScrollbarPolicy.browser()
         ):
             return
-        if self._auto_hide_seconds is None:
+        self._apply_scrollbar_policy()
+
+    def _apply_scrollbar_behavior(self) -> None:
+        self._apply_scrollbar_policy()
+
+    def _apply_scrollbar_policy(self) -> None:
+        policy = self.policy()
+        verdict = self._predicate_verdict(policy)
+        if policy.hidden or self._suppressed:
+            self._force_hidden()
             return
-        self._idle_timer.start(int(self._auto_hide_seconds * 1000))
+        if verdict is False:
+            self._force_hidden()
+            return
+        if verdict is True:
+            self._show_bar(restart_timer=False, policy=policy)
+            return
+        if not self._overflowing():
+            self._force_hidden()
+            return
+        fade = self._effective_fade_seconds(policy)
+        active = self._active_triggers(policy)
+        if ScrollbarTrigger.ALWAYS in active or fade is None:
+            self._show_bar(restart_timer=False, policy=policy)
+            return
+        if not active:
+            self._force_hidden()
+            return
+        if active & policy.holds:
+            self._show_bar(restart_timer=False, policy=policy)
+            return
+        self._show_bar(restart_timer=True, policy=policy)
+
+    def _restart_idle_timer(self, policy: ScrollbarPolicy | None = None) -> None:
+        active = policy if policy is not None else self.policy()
+        fade = self._effective_fade_seconds(active)
+        if (
+            active.hidden
+            or self._suppressed
+            or fade is None
+            or ScrollbarTrigger.ALWAYS in active.triggers
+        ):
+            self._idle_timer.stop()
+            return
+        self._idle_timer.start(max(0, int(fade * 1000)))
 
     def _on_idle_timeout(self) -> None:
         self._activity_seen = False
         if not self.isVisible():
             return
-        behavior = scrollbar_behavior()
-        if behavior in (
-            ScrollbarBehavior.ALWAYS_VISIBLE,
-            ScrollbarBehavior.ALWAYS_HIDDEN,
-        ):
+        policy = self.policy()
+        if policy.hidden or self._suppressed:
+            self._force_hidden()
             return
-        if behavior is ScrollbarBehavior.BROWSER:
-            hold = self._is_dragging or self._hovered or self._wake_hold
-        elif behavior is ScrollbarBehavior.HOVER_HOLD:
-            hold = self._is_dragging or self._hovered or self._wake_hold
-        else:
-            hold = self._is_dragging
-        if hold:
-            self._restart_idle_timer()
+        verdict = self._predicate_verdict(policy)
+        if verdict is False:
+            self._force_hidden()
+            return
+        if verdict is True:
+            self._show_bar(restart_timer=False, policy=policy)
+            return
+        if not self._overflowing():
+            self._force_hidden()
+            return
+        if self._effective_fade_seconds(policy) is None:
+            self._show_bar(restart_timer=False, policy=policy)
+            return
+        active = self._active_triggers(policy)
+        if active & policy.holds:
+            self._show_bar(restart_timer=False, policy=policy)
             return
         # FADE OUT, do not unmap. A hidden widget cannot be hovered, and the gutter is exactly where a reader reaches
         # for after the bar has gone - measured: with the bar unmapped, entering the strip that should hold it did
@@ -540,42 +705,13 @@ class MinimalistScrollBar(QScrollBar):
         # at alpha 0, and its own `enterEvent` pokes it back.
         self._anim_alpha = 0.0
         self.update()
+        self._notify_visibility_changed(policy)
 
     def _on_activity(self, *_args) -> None:
-        # Scroll activity (mirrored value changes), hover, or drag keeps the
-        # bar around; it also re-shows a hidden bar — unless the owner has
-        # suppressed it for an axis it draws itself.
+        self._activity_seen = True
         if self._suppressed:
             return
-        behavior = scrollbar_behavior()
-        if behavior is ScrollbarBehavior.ALWAYS_HIDDEN:
-            return
-        if behavior is ScrollbarBehavior.ALWAYS_VISIBLE:
-            if self._overflowing():
-                self._anim_alpha = 1.0
-                if not self.isVisible():
-                    super().setVisible(True)
-                self.update()
-            return
-        if self._auto_hide_seconds is None:
-            if behavior is ScrollbarBehavior.BROWSER:
-                return
-            self._activity_seen = True
-            if self._overflowing():
-                self._anim_alpha = 1.0
-                if not self.isVisible():
-                    super().setVisible(True)
-                self.update()
-            return
-        if behavior is not ScrollbarBehavior.BROWSER:
-            self._activity_seen = True
-            if not self._overflowing():
-                return
-        if not self.isVisible():
-            super().setVisible(True)
-        self._anim_alpha = 1.0
-        self.update()
-        self._restart_idle_timer()
+        self._apply_scrollbar_policy()
 
     def set_thumb_thickness(self, idle: int | None = None, hover: int | None = None, drag: int | None = None) -> None:
         """Set the thumb's idle / hover / drag thickness in px; ``None`` leaves one alone.
@@ -601,116 +737,67 @@ class MinimalistScrollBar(QScrollBar):
         return (self._idle_thickness, self._hover_thickness, self._drag_thickness)
 
     def set_available(self, available: bool) -> None:
-        """Tell the bar its axis overflows. An auto-hiding bar stays hidden until activity (see `_poke`)."""
-        available = bool(available)
-        if self._available == available:
-            if scrollbar_behavior() is not ScrollbarBehavior.BROWSER:
-                self._apply_scrollbar_behavior()
-            return
-        self._available = available
-        if self._suppressed:
-            self._force_hidden()
-            return
-        behavior = scrollbar_behavior()
-        if behavior is ScrollbarBehavior.ALWAYS_HIDDEN:
-            self._force_hidden()
-            return
-        if behavior is ScrollbarBehavior.ALWAYS_VISIBLE:
-            self._apply_scrollbar_behavior()
-            return
-        if not available:
-            self._anim_alpha = 0.0
-            super().setVisible(False)
-            self._idle_timer.stop()
-            self.update()
-            return
-        if behavior is not ScrollbarBehavior.BROWSER:
-            if self._auto_hide_seconds is None:
-                self._anim_alpha = 1.0
-                if not self.isVisible():
-                    super().setVisible(True)
-                self.update()
-                return
-            show = self._activity_seen or (
-                behavior in (
-                    ScrollbarBehavior.HOVER_FADE,
-                    ScrollbarBehavior.HOVER_HOLD,
-                )
-                and self._wake_hold
-            )
-            if show:
-                self._show_bar()
-            else:
-                self._force_hidden()
-            return
-        if self._auto_hide_seconds is None or self._activity_seen or self._wake_hold:
-            self._anim_alpha = 1.0
-            if not self.isVisible():
-                super().setVisible(True)
-            self._restart_idle_timer()
-            self.update()
+        """Tell the bar its axis overflows. An auto-hiding bar stays hidden until activity."""
+        self._available = bool(available)
+        self._apply_scrollbar_policy()
 
     def set_wake_hold(self, held: bool) -> None:
-        """Keep the bar shown while the pointer hovers anywhere over its scroll area (browser overlay rule).
-
-        Unlike `setHoverActive` this does not change the thumb thickness: the pointer is over the
-        content, not on the thumb. Policy modes reuse the same flag: hover_fade reveals then
-        fades despite it, hover_hold holds for the hover and hides on leave, scroll_only
-        ignores it (no hover reveal/hold), and the fixed modes ignore it.
-        """
+        """Keep the bar shown while the pointer hovers anywhere over its scroll area."""
         held = bool(held)
         if held == self._wake_hold:
             return
         self._wake_hold = held
-        behavior = scrollbar_behavior()
-        if behavior is ScrollbarBehavior.ALWAYS_HIDDEN:
+        policy = self.policy()
+        if policy.hidden:
             self._force_hidden()
             return
         if self._suppressed:
             return
-        if behavior is ScrollbarBehavior.BROWSER:
-            if held:
-                if self._available and not self._suppressed:
-                    self._poke()
-            else:
-                self._restart_idle_timer()
-            return
-        if behavior is ScrollbarBehavior.ALWAYS_VISIBLE:
-            self._apply_scrollbar_behavior()
-            return
-        if behavior is ScrollbarBehavior.SCROLL_ONLY:
-            return
+        fade = self._effective_fade_seconds(policy)
         if held:
+            if (
+                ScrollbarTrigger.HOVER_WIDGET in policy.triggers
+                or ScrollbarTrigger.ALWAYS in policy.triggers
+                or policy.visible_when is not None
+                or fade is None
+            ):
+                self._apply_scrollbar_policy()
+            return
+        if policy.visible_when is not None:
+            verdict = self._predicate_verdict(policy)
+            if verdict is True:
+                self._show_bar(restart_timer=False, policy=policy)
+                return
+            if verdict is False:
+                self._force_hidden()
+                return
+            if policy.hide_on_leave and fade is not None:
+                self._fade_out_now()
+                return
+            self._apply_scrollbar_policy()
+            return
+        if policy.hide_on_leave:
+            if fade is not None:
+                self._fade_out_now()
+            elif self._overflowing():
+                self._show_bar(restart_timer=False, policy=policy)
+            return
+        if fade is None:
             if self._overflowing():
-                self._show_bar()
-        elif self._auto_hide_seconds is not None:
-            self._fade_out_now()
+                self._show_bar(restart_timer=False, policy=policy)
+            return
+        if (
+            ScrollbarTrigger.HOVER_WIDGET in policy.triggers
+            and ScrollbarTrigger.HOVER_WIDGET in policy.holds
+            and self.isVisible()
+        ):
+            self._restart_idle_timer(policy)
 
     def _poke(self) -> None:
         self._activity_seen = True
         if self._suppressed:
             return
-        behavior = scrollbar_behavior()
-        if behavior is ScrollbarBehavior.ALWAYS_HIDDEN:
-            self._force_hidden()
-            return
-        if behavior is ScrollbarBehavior.ALWAYS_VISIBLE:
-            self._apply_scrollbar_behavior()
-            return
-        if behavior is ScrollbarBehavior.BROWSER:
-            if self._auto_hide_seconds is None:
-                return
-            self._show_bar()
-            return
-        if not self._overflowing():
-            return
-        if self._auto_hide_seconds is None:
-            self._anim_alpha = 1.0
-            if not self.isVisible():
-                super().setVisible(True)
-            self.update()
-            return
-        self._show_bar()
+        self._apply_scrollbar_policy()
 
     def scrub_report(self) -> dict:
         """The bar's own paint/hover state, for the control channel's `state:` verb."""
@@ -727,34 +814,29 @@ class MinimalistScrollBar(QScrollBar):
     def set_auto_hide(self, seconds: float | None) -> None:
         """Hide the bar after ``seconds`` without scroll activity.
 
-        Value changes (mirrored from the scroll area), hovering, and
-        dragging all count as activity and re-show a hidden bar. ``None``
-        (default) keeps the bar always visible.
+        Value changes, hovering and dragging count as activity and re-show a
+        hidden bar; ``None`` means no fade.
         """
         self._auto_hide_seconds = float(seconds) if seconds is not None else None
-        behavior = scrollbar_behavior()
-        if behavior is ScrollbarBehavior.ALWAYS_HIDDEN:
-            self._idle_timer.stop()
+        policy = self.policy()
+        if policy.hidden or self._suppressed:
             self._force_hidden()
             return
-        if self._suppressed:
-            self._idle_timer.stop()
+        if ScrollbarTrigger.ALWAYS in policy.triggers:
+            self._apply_scrollbar_policy()
             return
-        if behavior is ScrollbarBehavior.ALWAYS_VISIBLE:
-            self._idle_timer.stop()
-            self._apply_scrollbar_behavior()
+        if self._effective_fade_seconds(policy) is None:
+            self._apply_scrollbar_policy()
             return
-        if self._auto_hide_seconds is None:
-            self._idle_timer.stop()
-            if behavior is not ScrollbarBehavior.BROWSER and not self._overflowing():
-                self._force_hidden()
-                return
-            if not self.isVisible():
-                super().setVisible(True)
-            self._anim_alpha = 1.0
-            self.update()
-        else:
-            self._restart_idle_timer()
+        if policy.visible_when is not None:
+            self._apply_scrollbar_policy()
+            return
+        if self.isVisible():
+            active = self._active_triggers(policy)
+            if active & policy.holds:
+                self._idle_timer.stop()
+            else:
+                self._restart_idle_timer(policy)
 
     def set_suppressed(self, suppressed: bool) -> None:
         """Keep the bar hidden regardless of scroll activity.
@@ -768,41 +850,40 @@ class MinimalistScrollBar(QScrollBar):
         if self._suppressed == suppressed:
             return
         self._suppressed = suppressed
-        if not suppressed:
-            # The host explicitly re-enabled the axis: that is activity, so an auto-hiding bar comes back.
-            self._activity_seen = True
         if suppressed:
             self._idle_timer.stop()
-            if self.isVisible():
-                self._anim_alpha = 0.0
-                super().setVisible(False)
-                self.update()
+            self._apply_scrollbar_policy()
             return
-        behavior = scrollbar_behavior()
-        if behavior is not ScrollbarBehavior.BROWSER:
-            self._apply_scrollbar_behavior()
+        self._activity_seen = True
+        self._apply_scrollbar_policy()
 
     def set_animated_visible(self, visible: bool) -> None:
         """Show/hide instantly (kept name for caller compatibility)."""
-        behavior = scrollbar_behavior()
-        if behavior is ScrollbarBehavior.ALWAYS_HIDDEN:
+        policy = self.policy()
+        if policy.hidden or self._suppressed:
             self._force_hidden()
             return
-        if behavior is ScrollbarBehavior.ALWAYS_VISIBLE:
-            self._apply_scrollbar_behavior()
+        if ScrollbarTrigger.ALWAYS in policy.triggers:
+            self._apply_scrollbar_policy()
             return
         if visible:
+            verdict = self._predicate_verdict(policy)
+            if verdict is False:
+                self._force_hidden()
+                return
             if not self.isVisible():
                 super().setVisible(True)
             self._anim_alpha = 1.0
             self.update()
-            self._restart_idle_timer()
+            self._restart_idle_timer(policy)
+            self._notify_visibility_changed(policy)
         else:
             if not self.isVisible():
                 return
             self._anim_alpha = 0.0
             super().setVisible(False)
             self.update()
+            self._notify_visibility_changed(policy)
 
 def overlay_scrollbar_max_inset(
     bar_width: int = MINIMAL_SCROLLBAR_WIDTH,
@@ -945,6 +1026,7 @@ class OverlayScrollArea(QScrollArea):
         scrollbar_width: int | None = None,
         scrollbar_gap: int | None = None,
         scrollbar_auto_hide: Any = _UNSET,
+        scrollbar_policy: ScrollbarPolicy | None = None,
         corner_radius: int | None = None,
         widget_resizable: bool | None = None,
         content_inset: int = 0,
@@ -999,6 +1081,9 @@ class OverlayScrollArea(QScrollArea):
         # "the bar came back on hover" is a claim a probe has to be able to read instead of guessing from a capture.
         self.custom_v_scrollbar.setObjectName("overlayVScrollBar")
         self.custom_h_scrollbar.setObjectName("overlayHScrollBar")
+        initial_policy = cfg.policy if scrollbar_policy is None else scrollbar_policy
+        if initial_policy is not None:
+            self.set_scrollbar_policy(initial_policy)
         # Edge fades are opt-in: a host enables them (RVE does it for every area in one walk) and states the colour the
         # content sits on, because the fade has to end in that colour, not in a guess. The ramp itself is LAZY (W4):
         # a fitting area carries no `_EdgeFade` child at all; one appears on the first real overflow.
@@ -1361,6 +1446,7 @@ class OverlayScrollArea(QScrollArea):
         self.set_scrollbar_width(config.reserve_width)
         self.set_scrollbar_gap(config.gap)
         self.set_scrollbar_auto_hide(config.auto_hide_seconds)
+        self.set_scrollbar_policy(config.policy)
 
     def scrollbar_config(self) -> OverlayScrollbarConfig:
         """Current scrollbar policy as a config object."""
@@ -1369,7 +1455,47 @@ class OverlayScrollArea(QScrollArea):
             reserve_width=self._scrollbar_width,
             gap=self._scrollbar_gap,
             auto_hide_seconds=self.custom_v_scrollbar._auto_hide_seconds,
+            policy=self.custom_v_scrollbar.own_policy(),
         )
+
+    def _scrollbar_bar_for_axis(self, axis: str) -> MinimalistScrollBar:
+        key = str(axis).strip().lower()
+        if key == "vertical":
+            return self.custom_v_scrollbar
+        if key == "horizontal":
+            return self.custom_h_scrollbar
+        raise ValueError(
+            f"unknown scrollbar axis {axis!r}; expected 'vertical' or 'horizontal'"
+        )
+
+    def set_scrollbar_policy(
+        self,
+        policy: ScrollbarPolicy | None,
+        *,
+        axis: str | None = None,
+    ) -> None:
+        """Set a local scrollbar policy override for one axis or both.
+
+        ``axis=None`` applies to both axes; ``"vertical"`` / ``"horizontal"``
+        target one. ``policy=None`` clears the local override on the selected
+        axis so it follows the global policy again.
+        """
+        if policy is not None and not isinstance(policy, ScrollbarPolicy):
+            raise TypeError(
+                "policy must be a ScrollbarPolicy or None, "
+                f"got {type(policy).__name__}"
+            )
+        bars: tuple[MinimalistScrollBar, ...]
+        if axis is None:
+            bars = (self.custom_v_scrollbar, self.custom_h_scrollbar)
+        else:
+            bars = (self._scrollbar_bar_for_axis(axis),)
+        for bar in bars:
+            bar.set_policy(policy)
+
+    def scrollbar_policy(self, axis: str = "vertical") -> ScrollbarPolicy:
+        """Effective policy for ``axis`` (local override else global)."""
+        return self._scrollbar_bar_for_axis(axis).policy()
 
     def overlay_scrollbar_inset(self) -> int:
         """Content-side clearance (px) content must leave for the bar.

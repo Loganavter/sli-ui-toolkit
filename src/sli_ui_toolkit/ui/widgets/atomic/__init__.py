@@ -20,11 +20,19 @@ from sli_ui_toolkit.ui.widgets.atomic.minimalist_scrollbar import (
     MinimalistScrollBar,
     OverlayScrollArea,
     OverlayScrollbarConfig,
-    ScrollbarBehavior,
     SurfaceScrollArea,
     overlay_scrollbar_max_inset,
+)
+from sli_ui_toolkit.ui.widgets.helpers.scrollbar_policy import (
+    FADE_DEFAULT,
+    ScrollbarBehavior,
+    ScrollbarPolicy,
+    ScrollbarPolicyContext,
+    ScrollbarTrigger,
     scrollbar_behavior,
+    scrollbar_policy,
     set_scrollbar_behavior,
+    set_scrollbar_policy,
 )
 # ComboBox's dropdown overlay (comboboxes/_overlay.py) is now a BaseFlyout
 # subclass (see docs/legacy/plan_combobox_baseflyout_unification.md), which
@@ -76,12 +84,18 @@ __all__ = [
     "OverlayScrollArea",
     "OverlayScrollbarConfig",
     "ScrollbarBehavior",
+    "ScrollbarPolicy",
+    "ScrollbarPolicyContext",
+    "ScrollbarTrigger",
+    "FADE_DEFAULT",
     "ProgressBar",
     "SurfaceScrollArea",
     "MINIMAL_SCROLLBAR_WIDTH",
     "overlay_scrollbar_max_inset",
     "scrollbar_behavior",
+    "scrollbar_policy",
     "set_scrollbar_behavior",
+    "set_scrollbar_policy",
     "ScrollableComboBox",
     "TimeLineEdit",
 ]
