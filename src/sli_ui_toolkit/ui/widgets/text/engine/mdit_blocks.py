@@ -73,6 +73,7 @@ from .markdown import (
     ListBlock,
     ParagraphBlock,
     TableBlock,
+    parse_inline,
     spans_to_plain,
 )
 
@@ -186,8 +187,10 @@ def _figure_block(attrs: dict[str, str], body_lines: list[str]) -> FigureBlock:
             height = max(1, int(raw_h.strip()))
         except ValueError:
             height = None
+    caption_spans = parse_inline(" ".join(caption_parts)) if caption_parts else ()
     return FigureBlock(
-        alt=alt, path=path, caption=" ".join(caption_parts),
+        alt=alt, path=path, caption=spans_to_plain(caption_spans),
+        caption_spans=caption_spans,
         side=side, width=width, width_percent=width_percent, height=height,
     )
 
