@@ -192,14 +192,13 @@ class _CanvasEventsApi:
             self.update()
             return
         pos = self._pos_from_point(point)
-        count = self._selection.press(pos, point=(point.x(), point.y()))
         if event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+            self._selection.extend_click(pos, caret=self._cursor)
             self._cursor = pos
-            if self._selection.anchor is None:
-                self._selection.anchor = pos
-            self._selection.focus = pos
+            self._caret_placed = True
             self._chain_selecting = None
         else:
+            count = self._selection.press(pos, point=(point.x(), point.y()))
             self._click_select(pos, count)
         self._press_point = point
         self._drag_extending = False
@@ -229,8 +228,14 @@ class _CanvasEventsApi:
             event.accept()
             return
         pos = self._pos_from_point(point)
-        count = self._selection.press(pos, point=(point.x(), point.y()))
-        self._click_select(pos, count)
+        if event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+            self._selection.extend_click(pos, caret=self._cursor)
+            self._cursor = pos
+            self._caret_placed = True
+            self._chain_selecting = None
+        else:
+            count = self._selection.press(pos, point=(point.x(), point.y()))
+            self._click_select(pos, count)
         self._press_point = point
         self._drag_extending = False
         self.update()

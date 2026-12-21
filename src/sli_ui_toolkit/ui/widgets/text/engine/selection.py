@@ -172,6 +172,23 @@ class SelectionState(Generic[Coord]):
         """The caret offset - the moving end of the selection, set by every click."""
         return self.focus
 
+    def break_chain(self) -> None:
+        """Drop the multi-click chain so a modified click never arms word/line mode."""
+        self.click_count = 0
+        self._last_point = None
+        self._last_time = 0.0
+
+    def extend_click(self, focus: Coord, *, caret: Coord | None = None) -> None:
+        """Shift+click: keep the existing anchor (or the pre-click caret), move focus.
+
+        A Shift+click is a plain range extension: it never arms word/line mode
+        and breaks the click chain so the next unmodified click starts fresh.
+        """
+        self.break_chain()
+        if self.anchor is None:
+            self.anchor = caret if caret is not None else focus
+        self.focus = focus
+
     def _same_spot(self, point) -> bool:
         """Whether ``point`` sits within the chain distance of the previous press.
 
@@ -323,13 +340,28 @@ class DocumentSelection(SelectionState[int]):
 
     # -- press --------------------------------------------------------------
 
-    def press(self, offset: int | None, point) -> None:
+    def press(
+        self,
+        offset: int | None,
+        point,
+        *,
+        extend: bool = False,
+        caret: int | None = None,
+    ) -> None:
         """Anchor the selection at ``offset``; ``point`` drives the
-        multi-click chain (double-click = word, triple-click = segment)."""
-        count = self.press_chain(point)
-        self.press_offset = offset
+        multi-click chain (double-click = word, triple-click = segment).
+
+        With ``extend=True`` this is a Shift+click: keep the existing anchor
+        (or the pre-click ``caret``) and move focus to ``offset`` without
+        arming word/segment mode.
+        """
         self.press_point = point
         self.dragged = False
+        if extend:
+            self.extend_click(offset, caret=caret)
+            return
+        count = self.press_chain(point)
+        self.press_offset = offset
         self._mode = None
         self._mode_anchor = None
         if offset is None:
@@ -350,6 +382,30 @@ class DocumentSelection(SelectionState[int]):
         self.anchor = offset
         self.focus = offset
         self.selection = (offset, offset)
+
+    def extend_click(
+        self, focus: int | None, *, caret: int | None = None
+    ) -> None:
+        """Shift+click in document offsets (see ``SelectionState.extend_click``)."""
+        self._mode = None
+        self._mode_anchor = None
+        if focus is None:
+            self.break_chain()
+            self.anchor = None
+            self.focus = None
+            self.selection = None
+            self.press_offset = None
+            return
+        base = self.anchor
+        if base is None:
+            base = caret if caret is not None else self.focus
+        if base is None:
+            base = 0
+        self.break_chain()
+        self.anchor = base
+        self.focus = focus
+        self.selection = (base, focus)
+        self.press_offset = focus
 
     def arm(self, mode: str, bounds: tuple[int, int]) -> None:
         """Arm ``word``/``paragraph`` extension mode and select ``bounds``."""

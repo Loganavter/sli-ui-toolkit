@@ -117,8 +117,10 @@ class _CanvasEditingApi:
 
     def _move_cursor(self, dx: int, dy: int, event) -> None:
         line, col = self._cursor
+        caret_before = self._cursor
         self._caret_placed = True
-        if not event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+        shift = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+        if not shift:
             self._selection.clear()
             self._chain_selecting = None
         if dy:
@@ -127,9 +129,9 @@ class _CanvasEditingApi:
         if dx:
             col = max(0, min(len(self._lines[line]), col + dx))
         self._cursor = (line, col)
-        if event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+        if shift:
             if self._selection.anchor is None:
-                self._selection.anchor = self._cursor
+                self._selection.anchor = caret_before
             self._selection.focus = self._cursor
         self._ensure_cursor_visible()
         self.update()
@@ -244,15 +246,17 @@ class _CanvasEditingApi:
             self.insert_text(text)
 
     def _move_cursor_to_col(self, col: int, event) -> None:
-        if not event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+        caret_before = self._cursor
+        shift = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+        if not shift:
             self._selection.clear()
             self._chain_selecting = None
         self._cursor = (
             self._cursor[0],
             max(0, min(len(self._lines[self._cursor[0]]), col)),
         )
-        if event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+        if shift:
             if self._selection.anchor is None:
-                self._selection.anchor = self._cursor
+                self._selection.anchor = caret_before
             self._selection.focus = self._cursor
         self.update()
