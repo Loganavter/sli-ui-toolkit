@@ -3,8 +3,8 @@
 Every custom scroll host in the toolkit owns a `MinimalistScrollBar` child
 above or beside its content. Without the host's event filter, the bar takes
 the wheel through the stock `QScrollBar` handler - a different distance per
-notch (and, in `OverlayScrollArea`, no glide at all) than the content's own
-`wheelEvent`. These tests pin the parity for each host.
+notch than the content's own `wheelEvent`. These tests pin the parity for
+each host; `OverlayScrollArea` applies the standard notch immediately.
 """
 
 from __future__ import annotations
@@ -34,6 +34,51 @@ def _wheel(widget, angle_y: int = -120):
     )
     QApplication.sendEvent(widget, event)
     return event
+
+
+def test_overlay_bars_wheel_over_viewport_bar_and_horizontal_only_match(qtbot):
+    from sli_ui_toolkit.widgets import OverlayScrollArea
+
+    area = OverlayScrollArea()
+    qtbot.addWidget(area)
+    content = QWidget()
+    content.setMinimumHeight(1200)
+    area.setWidget(content)
+    area.resize(300, 200)
+    area.show()
+    qtbot.waitExposed(area)
+    QApplication.processEvents()
+    native = area.verticalScrollBar()
+    assert native.maximum() > 0
+
+    native.setValue(0)
+    _wheel(area.viewport())
+    over_body = native.value()
+    native.setValue(0)
+    _wheel(area.custom_v_scrollbar)
+    over_bar = native.value()
+    assert over_body > 0
+    assert over_bar == over_body
+
+    horizontal = OverlayScrollArea(widget_resizable=False)
+    qtbot.addWidget(horizontal)
+    wide = QWidget()
+    wide.setFixedSize(2000, 100)
+    horizontal.setWidget(wide)
+    horizontal.resize(300, 140)
+    horizontal.show()
+    qtbot.waitExposed(horizontal)
+    QApplication.processEvents()
+    h_native = horizontal.horizontalScrollBar()
+    assert h_native.maximum() > 0
+    _wheel(horizontal.viewport())
+    over_wide_body = h_native.value()
+    h_native.setValue(0)
+    _wheel(horizontal.custom_h_scrollbar)
+    over_wide_bar = h_native.value()
+    assert over_wide_body > 0
+    assert over_wide_bar == over_wide_body
+    horizontal.close()
 
 
 def test_text_scroll_area_wheel_over_bar_matches_body(qtbot):

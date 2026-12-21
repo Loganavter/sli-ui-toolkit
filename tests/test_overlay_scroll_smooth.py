@@ -1,8 +1,8 @@
-"""OverlayScrollArea wheel-glide tests.
+"""OverlayScrollArea wheel response tests.
 
-Wheel deltas accumulate into a target scroll position and the viewport eases
-toward it over several ticks (Chrome/Firefox-style) instead of jumping in
-discrete steps. External setValue cancels the glide.
+Discrete wheel notches move immediately by the standard Qt step
+(``wheelScrollLines() * singleStep()``, no custom floor and no glide);
+touchpad ``pixelDelta`` moves 1:1. External setValue simply sets the value.
 """
 
 from __future__ import annotations
@@ -44,84 +44,63 @@ def _wheel(angle_y=-120, pixel_y=0):
     )
 
 
-def test_wheel_glides_smoothly(qtbot):
+def test_wheel_notch_moves_immediately(qtbot):
     area = _build_area(qtbot)
     native = area.verticalScrollBar()
     assert native.maximum() == 1600
     samples: list[int] = []
     native.valueChanged.connect(samples.append)
     QApplication.sendEvent(area.viewport(), _wheel())
-    expected = area._scroll_target
-    assert expected == 60  # wheelScrollLines(3) * singleStep(20), min 40
-    qtbot.waitUntil(lambda: native.value() == expected, timeout=2000)
-    assert samples == sorted(samples)  # monotonic — no jumps or backtracking
-    assert len(set(samples)) > 3  # eased over many ticks, not one step
-    # Glide finished: no further activity.
-    count = len(samples)
-    qtbot.wait(150)
-    assert len(samples) == count
+    assert native.value() == 60  # wheelScrollLines(3) * singleStep(20)
+    assert samples == [60]
 
 
-def test_wheel_accumulates_during_glide(qtbot):
+def test_wheel_notches_accumulate_exactly_without_glide(qtbot):
     area = _build_area(qtbot)
     native = area.verticalScrollBar()
     QApplication.sendEvent(area.viewport(), _wheel())
-    qtbot.wait(50)  # glide in flight
-    assert 0 < native.value() < 60
     QApplication.sendEvent(area.viewport(), _wheel())
-    qtbot.waitUntil(lambda: native.value() == 120, timeout=2000)
+    assert native.value() == 120
 
 
-def test_external_setvalue_cancels_glide(qtbot):
+def test_external_setvalue_is_not_fought_after_wheel(qtbot):
     area = _build_area(qtbot)
     native = area.verticalScrollBar()
     QApplication.sendEvent(area.viewport(), _wheel())
-    qtbot.wait(30)
-    assert native.value() > 0
-    native.setValue(500)  # thumb drag / programmatic scroll
-    qtbot.wait(300)
+    assert native.value() == 60
+    native.setValue(500)
+    qtbot.wait(50)
     assert native.value() == 500
 
 
-def test_touchpad_pixel_delta_glides(qtbot):
+def test_touchpad_pixel_delta_is_one_to_one(qtbot):
     area = _build_area(qtbot)
     native = area.verticalScrollBar()
     samples: list[int] = []
     native.valueChanged.connect(samples.append)
     # Negative pixel delta = finger down = scroll down (Qt convention).
     QApplication.sendEvent(area.viewport(), _wheel(pixel_y=-25))
-    qtbot.waitUntil(lambda: native.value() == 25, timeout=2000)
-    assert len(set(samples)) > 2
+    assert native.value() == 25
+    assert samples == [25]
 
 
-def test_wheel_over_the_overlay_bar_takes_the_same_glide(qtbot):
-    """The wheel over the floating bar must not bypass the viewport's glide.
-
-    The bar is a child above the viewport, and without the area's filter it
-    took the wheel through QScrollBar's stock handler: an instant jump while
-    the same notch over the content eased a target over several ticks, which
-    read as the bar scrolling faster than the page.
-    """
+def test_wheel_over_the_overlay_bar_takes_the_same_step(qtbot):
+    """The wheel over the floating bar must match the viewport's step."""
     area = _build_area(qtbot)
     native = area.verticalScrollBar()
-    samples: list[int] = []
-    native.valueChanged.connect(samples.append)
+    QApplication.sendEvent(area.viewport(), _wheel())
+    over_viewport = native.value()
+    native.setValue(0)
     QApplication.sendEvent(area.custom_v_scrollbar, _wheel())
-    assert area._scroll_target == 60
-    assert native.value() == 0, "wheel over the bar jumped instead of starting a glide"
-    qtbot.waitUntil(lambda: native.value() == 60, timeout=2000)
-    assert samples == sorted(samples)
-    assert len(set(samples)) > 3
+    assert native.value() == over_viewport == 60
 
 
-def test_wheel_over_the_overlay_bar_accumulates_during_glide(qtbot):
+def test_wheel_over_the_overlay_bar_accumulates_immediately(qtbot):
     area = _build_area(qtbot)
     native = area.verticalScrollBar()
     QApplication.sendEvent(area.custom_v_scrollbar, _wheel())
-    qtbot.wait(50)
-    assert 0 < native.value() < 60
     QApplication.sendEvent(area.custom_v_scrollbar, _wheel())
-    qtbot.waitUntil(lambda: native.value() == 120, timeout=2000)
+    assert native.value() == 120
 
 
 def test_no_scroll_range_ignores_wheel(qtbot):
@@ -129,5 +108,5 @@ def test_no_scroll_range_ignores_wheel(qtbot):
     native = area.verticalScrollBar()
     assert native.maximum() == 0
     QApplication.sendEvent(area.viewport(), _wheel())
-    qtbot.wait(100)
+    qtbot.wait(30)
     assert native.value() == 0

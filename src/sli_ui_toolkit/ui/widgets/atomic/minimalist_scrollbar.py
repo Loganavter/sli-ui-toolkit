@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-import time
 from dataclasses import dataclass
 from typing import Any
 
@@ -14,6 +13,12 @@ from sli_ui_toolkit.core.debug_flags import any_flag
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.widgets.helpers import register_hover_widget
+from sli_ui_toolkit.ui.widgets.helpers.scrollbar_policy import (
+    ScrollbarBehavior,
+    _register_scrollbar_bar,
+    scrollbar_behavior,
+    set_scrollbar_behavior,
+)
 from sli_ui_toolkit.ui.widgets.helpers.edge_fade import (
     EDGE_FADE_MAX_HEIGHT,
     EDGE_FADE_MIN_OVERFLOW,
@@ -89,17 +94,10 @@ _MINIMAL_SCROLLBAR_THICKNESS_HOVER = 6
 _MINIMAL_SCROLLBAR_THICKNESS_DRAG = MINIMAL_SCROLLBAR_WIDTH
 _MINIMAL_SCROLLBAR_HANDLE_PADDING = 8
 
-# Wheel-scroll glide (Chrome/Firefox-style): deltas accumulate into a target
-# scroll position and the viewport eases toward it at tick rate, stopping
-# when the target is reached. The timer only runs while a glide is in flight.
-_SCROLL_TICK_MS = 16
-_SCROLL_EASE = 0.14
-_SCROLL_MIN_NOTCH_PX = 40
-# A ``ScrollBegin`` only re-bases the glide when it starts a genuinely new
-# gesture: an active glide plus a wheel event within this gap is the same
-# gesture (high-resolution wheels / smooth-scroll compositors mark EVERY
-# event ScrollBegin — re-basing each one makes the viewport crawl).
-_SCROLL_GESTURE_GAP_S = 0.12
+# Standard wheel response (no glide): a notch moves
+# QApplication.wheelScrollLines() * singleStep(), touchpad pixelDelta moves 1:1.
+# The 0.8 viewport span below preserves the existing wheelScrollLines()==0
+# page-scroll convention. There is deliberately no minimum notch floor.
 
 # The smallest overflow treated as real hidden content (px). 1-2 px is the
 # layout rounding a panel hits when its content measures a hair taller than
@@ -153,6 +151,10 @@ class MinimalistScrollBar(QScrollBar):
         # explicit cursor the bar would inherit the parent's shape on some
         # platforms and show IBeam over the thumb/track. Keep it Arrow.
         self.setCursor(Qt.CursorShape.ArrowCursor)
+        _register_scrollbar_bar(self)
+        self.rangeChanged.connect(self._on_range_changed_behavior)
+        if scrollbar_behavior() is not ScrollbarBehavior.BROWSER:
+            self._apply_scrollbar_behavior()
         register_hover_widget(self)
 
     def _update_colors(self):
@@ -302,13 +304,20 @@ class MinimalistScrollBar(QScrollBar):
 
     def enterEvent(self, event):
         sdbg(f"enter widget={self.__class__.__name__} rect={self.rect()}")
-        self.setHoverActive(True)
+        if scrollbar_behavior() is not ScrollbarBehavior.ALWAYS_HIDDEN:
+            self.setHoverActive(True)
+        else:
+            self._force_hidden()
         super().enterEvent(event)
 
     def leaveEvent(self, event):
         sdbg(f"leave widget={self.__class__.__name__} rect={self.rect()}")
         self.setHoverActive(False)
-        self._restart_idle_timer()
+        if scrollbar_behavior() in (
+            ScrollbarBehavior.BROWSER,
+            ScrollbarBehavior.ALWAYS_VISIBLE,
+        ):
+            self._restart_idle_timer()
         super().leaveEvent(event)
 
     def hoverHitTest(self, pos) -> bool:
@@ -319,12 +328,71 @@ class MinimalistScrollBar(QScrollBar):
 
     def setHoverActive(self, active: bool) -> None:
         active = bool(active)
+        behavior = scrollbar_behavior()
+        if behavior is ScrollbarBehavior.ALWAYS_HIDDEN:
+            active = False
         if self._hovered != active:
             self._hovered = active
             self._update_state_targets()
             if active:
-                self._poke()
+                if behavior in (
+                    ScrollbarBehavior.BROWSER,
+                    ScrollbarBehavior.ALWAYS_VISIBLE,
+                    ScrollbarBehavior.HOVER_FADE,
+                    ScrollbarBehavior.HOVER_HOLD,
+                ):
+                    self._poke()
+            elif (
+                behavior
+                in (
+                    ScrollbarBehavior.HOVER_FADE,
+                    ScrollbarBehavior.HOVER_HOLD,
+                )
+                and not self._wake_hold
+                and self._auto_hide_seconds is not None
+            ):
+                self._fade_out_now()
             self.update()
+
+    def show(self) -> None:
+        behavior = scrollbar_behavior()
+        if behavior is ScrollbarBehavior.ALWAYS_HIDDEN or (
+            behavior is ScrollbarBehavior.ALWAYS_VISIBLE and not self._overflowing()
+        ):
+            self._force_hidden()
+            return
+        super().show()
+
+    def setVisible(self, visible: bool) -> None:
+        behavior = scrollbar_behavior()
+        if visible and (
+            behavior is ScrollbarBehavior.ALWAYS_HIDDEN
+            or (
+                behavior is ScrollbarBehavior.ALWAYS_VISIBLE
+                and not self._overflowing()
+            )
+        ):
+            self._force_hidden()
+            return
+        if (
+            not visible
+            and behavior is ScrollbarBehavior.ALWAYS_VISIBLE
+            and not self._suppressed
+            and self._overflowing()
+        ):
+            self._apply_scrollbar_behavior()
+            return
+        super().setVisible(bool(visible))
+
+    def hide(self) -> None:
+        if (
+            scrollbar_behavior() is ScrollbarBehavior.ALWAYS_VISIBLE
+            and not self._suppressed
+            and self._overflowing()
+        ):
+            self._apply_scrollbar_behavior()
+            return
+        super().hide()
 
     # -------- instant visuals / auto-hide --------
 
@@ -337,7 +405,112 @@ class MinimalistScrollBar(QScrollBar):
             self._anim_thickness = float(self._idle_thickness)
         self.update()
 
+    def _overflowing(self) -> bool:
+        try:
+            return bool(
+                self._available
+                or self.maximum() > self.minimum()
+            )
+        except RuntimeError:
+            return False
+
+    def _force_hidden(self) -> None:
+        self._idle_timer.stop()
+        self._anim_alpha = 0.0
+        try:
+            super().setVisible(False)
+        except RuntimeError:
+            return
+        self.update()
+
+    def _show_bar(self) -> None:
+        if self._suppressed or scrollbar_behavior() is ScrollbarBehavior.ALWAYS_HIDDEN:
+            return
+        if not self.isVisible():
+            super().setVisible(True)
+        self._anim_alpha = 1.0
+        self.update()
+        self._restart_idle_timer()
+
+    def _fade_out_now(self) -> None:
+        self._idle_timer.stop()
+        self._activity_seen = False
+        if self._anim_alpha != 0.0:
+            self._anim_alpha = 0.0
+            self.update()
+
+    def _on_range_changed_behavior(self, *_args) -> None:
+        behavior = scrollbar_behavior()
+        if self._suppressed or behavior is ScrollbarBehavior.BROWSER:
+            return
+        self._apply_scrollbar_behavior()
+
+    def _apply_scrollbar_behavior(self) -> None:
+        """Re-apply the active global policy to this bar (mode switch / range change)."""
+        if self._suppressed:
+            self._force_hidden()
+            return
+        behavior = scrollbar_behavior()
+        if behavior is ScrollbarBehavior.ALWAYS_HIDDEN:
+            self._force_hidden()
+            return
+        overflow = self._overflowing()
+        if behavior is ScrollbarBehavior.ALWAYS_VISIBLE:
+            self._idle_timer.stop()
+            if overflow:
+                self._anim_alpha = 1.0
+                if not self.isVisible():
+                    super().setVisible(True)
+                self.update()
+            else:
+                self._force_hidden()
+            return
+        if not overflow:
+            self._force_hidden()
+            return
+        if behavior is ScrollbarBehavior.BROWSER:
+            if self._auto_hide_seconds is None:
+                self._idle_timer.stop()
+                self._anim_alpha = 1.0
+                if not self.isVisible():
+                    super().setVisible(True)
+                self.update()
+            elif (
+                self._activity_seen
+                or self._wake_hold
+                or self._hovered
+                or self.isVisible()
+            ):
+                self._show_bar()
+            else:
+                self._force_hidden()
+            return
+        if self._auto_hide_seconds is None:
+            self._idle_timer.stop()
+            self._anim_alpha = 1.0
+            if not self.isVisible():
+                super().setVisible(True)
+            self.update()
+            return
+        if behavior is ScrollbarBehavior.SCROLL_ONLY:
+            visible_now = self._activity_seen and self.isVisible()
+        else:
+            visible_now = (
+                self._wake_hold
+                or self._hovered
+                or (self._activity_seen and self.isVisible())
+            )
+        if visible_now:
+            self._show_bar()
+        else:
+            self._force_hidden()
+
     def _restart_idle_timer(self) -> None:
+        if scrollbar_behavior() in (
+            ScrollbarBehavior.ALWAYS_VISIBLE,
+            ScrollbarBehavior.ALWAYS_HIDDEN,
+        ):
+            return
         if self._auto_hide_seconds is None:
             return
         self._idle_timer.start(int(self._auto_hide_seconds * 1000))
@@ -346,7 +519,19 @@ class MinimalistScrollBar(QScrollBar):
         self._activity_seen = False
         if not self.isVisible():
             return
-        if self._is_dragging or self._hovered or self._wake_hold:
+        behavior = scrollbar_behavior()
+        if behavior in (
+            ScrollbarBehavior.ALWAYS_VISIBLE,
+            ScrollbarBehavior.ALWAYS_HIDDEN,
+        ):
+            return
+        if behavior is ScrollbarBehavior.BROWSER:
+            hold = self._is_dragging or self._hovered or self._wake_hold
+        elif behavior is ScrollbarBehavior.HOVER_HOLD:
+            hold = self._is_dragging or self._hovered or self._wake_hold
+        else:
+            hold = self._is_dragging
+        if hold:
             self._restart_idle_timer()
             return
         # FADE OUT, do not unmap. A hidden widget cannot be hovered, and the gutter is exactly where a reader reaches
@@ -362,8 +547,30 @@ class MinimalistScrollBar(QScrollBar):
         # suppressed it for an axis it draws itself.
         if self._suppressed:
             return
-        if self._auto_hide_seconds is None:
+        behavior = scrollbar_behavior()
+        if behavior is ScrollbarBehavior.ALWAYS_HIDDEN:
             return
+        if behavior is ScrollbarBehavior.ALWAYS_VISIBLE:
+            if self._overflowing():
+                self._anim_alpha = 1.0
+                if not self.isVisible():
+                    super().setVisible(True)
+                self.update()
+            return
+        if self._auto_hide_seconds is None:
+            if behavior is ScrollbarBehavior.BROWSER:
+                return
+            self._activity_seen = True
+            if self._overflowing():
+                self._anim_alpha = 1.0
+                if not self.isVisible():
+                    super().setVisible(True)
+                self.update()
+            return
+        if behavior is not ScrollbarBehavior.BROWSER:
+            self._activity_seen = True
+            if not self._overflowing():
+                return
         if not self.isVisible():
             super().setVisible(True)
         self._anim_alpha = 1.0
@@ -397,13 +604,44 @@ class MinimalistScrollBar(QScrollBar):
         """Tell the bar its axis overflows. An auto-hiding bar stays hidden until activity (see `_poke`)."""
         available = bool(available)
         if self._available == available:
+            if scrollbar_behavior() is not ScrollbarBehavior.BROWSER:
+                self._apply_scrollbar_behavior()
             return
         self._available = available
+        if self._suppressed:
+            self._force_hidden()
+            return
+        behavior = scrollbar_behavior()
+        if behavior is ScrollbarBehavior.ALWAYS_HIDDEN:
+            self._force_hidden()
+            return
+        if behavior is ScrollbarBehavior.ALWAYS_VISIBLE:
+            self._apply_scrollbar_behavior()
+            return
         if not available:
             self._anim_alpha = 0.0
             super().setVisible(False)
             self._idle_timer.stop()
             self.update()
+            return
+        if behavior is not ScrollbarBehavior.BROWSER:
+            if self._auto_hide_seconds is None:
+                self._anim_alpha = 1.0
+                if not self.isVisible():
+                    super().setVisible(True)
+                self.update()
+                return
+            show = self._activity_seen or (
+                behavior in (
+                    ScrollbarBehavior.HOVER_FADE,
+                    ScrollbarBehavior.HOVER_HOLD,
+                )
+                and self._wake_hold
+            )
+            if show:
+                self._show_bar()
+            else:
+                self._force_hidden()
             return
         if self._auto_hide_seconds is None or self._activity_seen or self._wake_hold:
             self._anim_alpha = 1.0
@@ -416,30 +654,63 @@ class MinimalistScrollBar(QScrollBar):
         """Keep the bar shown while the pointer hovers anywhere over its scroll area (browser overlay rule).
 
         Unlike `setHoverActive` this does not change the thumb thickness: the pointer is over the
-        content, not on the thumb; it only prevents the idle timer from fading the bar while the
-        pointer stays inside the area, and pokes a hidden bar on entry.
+        content, not on the thumb. Policy modes reuse the same flag: hover_fade reveals then
+        fades despite it, hover_hold holds for the hover and hides on leave, scroll_only
+        ignores it (no hover reveal/hold), and the fixed modes ignore it.
         """
         held = bool(held)
         if held == self._wake_hold:
             return
         self._wake_hold = held
+        behavior = scrollbar_behavior()
+        if behavior is ScrollbarBehavior.ALWAYS_HIDDEN:
+            self._force_hidden()
+            return
+        if self._suppressed:
+            return
+        if behavior is ScrollbarBehavior.BROWSER:
+            if held:
+                if self._available and not self._suppressed:
+                    self._poke()
+            else:
+                self._restart_idle_timer()
+            return
+        if behavior is ScrollbarBehavior.ALWAYS_VISIBLE:
+            self._apply_scrollbar_behavior()
+            return
+        if behavior is ScrollbarBehavior.SCROLL_ONLY:
+            return
         if held:
-            if self._available and not self._suppressed:
-                self._poke()
-        else:
-            self._restart_idle_timer()
+            if self._overflowing():
+                self._show_bar()
+        elif self._auto_hide_seconds is not None:
+            self._fade_out_now()
 
     def _poke(self) -> None:
         self._activity_seen = True
         if self._suppressed:
             return
-        if self._auto_hide_seconds is None:
+        behavior = scrollbar_behavior()
+        if behavior is ScrollbarBehavior.ALWAYS_HIDDEN:
+            self._force_hidden()
             return
-        if not self.isVisible():
-            super().setVisible(True)
-        self._anim_alpha = 1.0
-        self.update()
-        self._restart_idle_timer()
+        if behavior is ScrollbarBehavior.ALWAYS_VISIBLE:
+            self._apply_scrollbar_behavior()
+            return
+        if behavior is ScrollbarBehavior.BROWSER:
+            if self._auto_hide_seconds is None:
+                return
+            self._show_bar()
+            return
+        if not self._overflowing():
+            return
+        if self._auto_hide_seconds is None:
+            self._anim_alpha = 1.0
+            if not self.isVisible():
+                super().setVisible(True)
+            self.update()
+            return
+        self._show_bar()
 
     def scrub_report(self) -> dict:
         """The bar's own paint/hover state, for the control channel's `state:` verb."""
@@ -450,6 +721,7 @@ class MinimalistScrollBar(QScrollBar):
             "auto_hide": self._auto_hide_seconds,
             "dragging": bool(self._is_dragging),
             "suppressed": bool(self._suppressed),
+            "behavior": scrollbar_behavior().value,
         }
 
     def set_auto_hide(self, seconds: float | None) -> None:
@@ -460,9 +732,22 @@ class MinimalistScrollBar(QScrollBar):
         (default) keeps the bar always visible.
         """
         self._auto_hide_seconds = float(seconds) if seconds is not None else None
+        behavior = scrollbar_behavior()
+        if behavior is ScrollbarBehavior.ALWAYS_HIDDEN:
+            self._idle_timer.stop()
+            self._force_hidden()
+            return
+        if self._suppressed:
+            self._idle_timer.stop()
+            return
+        if behavior is ScrollbarBehavior.ALWAYS_VISIBLE:
+            self._idle_timer.stop()
+            self._apply_scrollbar_behavior()
+            return
         if self._auto_hide_seconds is None:
             self._idle_timer.stop()
-            if self._suppressed:
+            if behavior is not ScrollbarBehavior.BROWSER and not self._overflowing():
+                self._force_hidden()
                 return
             if not self.isVisible():
                 super().setVisible(True)
@@ -492,9 +777,20 @@ class MinimalistScrollBar(QScrollBar):
                 self._anim_alpha = 0.0
                 super().setVisible(False)
                 self.update()
+            return
+        behavior = scrollbar_behavior()
+        if behavior is not ScrollbarBehavior.BROWSER:
+            self._apply_scrollbar_behavior()
 
     def set_animated_visible(self, visible: bool) -> None:
         """Show/hide instantly (kept name for caller compatibility)."""
+        behavior = scrollbar_behavior()
+        if behavior is ScrollbarBehavior.ALWAYS_HIDDEN:
+            self._force_hidden()
+            return
+        if behavior is ScrollbarBehavior.ALWAYS_VISIBLE:
+            self._apply_scrollbar_behavior()
+            return
         if visible:
             if not self.isVisible():
                 super().setVisible(True)
@@ -537,7 +833,7 @@ class _EdgeFade(QWidget):
     """
 
     #: Maximum height of a ramp (design px), kept as the class constant for callers/tests; the painted height is
-    #: derived per area from the content's painted line height and scale (`overlay_edge_fade_ramp_height`).
+    #: derived per area from the content's painted line height and scale (`edge_fade_ramp_height`).
     HEIGHT = EDGE_FADE_MAX_HEIGHT
 
     def __init__(self, area: QWidget) -> None:
@@ -737,13 +1033,6 @@ class OverlayScrollArea(QScrollArea):
         self._update_timer = QTimer(self)
         self._update_timer.setSingleShot(True)
         self._update_timer.timeout.connect(self._delayed_update_scrollbar)
-        # Wheel glide state: an accumulated target the ticker eases toward.
-        self._scroll_target: int | None = None
-        # Monotonic timestamp of the last accepted wheel event — tells a
-        # real new gesture (ScrollBegin after a pause) from a high-res
-        # stream that marks every event ScrollBegin (see wheelEvent).
-        self._last_wheel_ts = 0.0
-        self._syncing_scroll = False
         # Re-entrancy guard for the range/value sync below: layout feedback
         # (margins -> viewport -> ranges) can re-emit mid-pass, and each
         # nested pass costs dozens of frames (signal + sdbg env lookups),
@@ -758,11 +1047,7 @@ class OverlayScrollArea(QScrollArea):
         # renewing it on every unwind.
         self._sync_cuts = 0
         self._sync_entry_cuts = 0
-        self._scroll_timer = QTimer(self)
-        self._scroll_timer.setInterval(_SCROLL_TICK_MS)
-        self._scroll_timer.timeout.connect(self._scroll_tick)
         self.verticalScrollBar().valueChanged.connect(self.custom_v_scrollbar.setValue)
-        self.verticalScrollBar().valueChanged.connect(self._on_native_scroll_changed)
         self.verticalScrollBar().rangeChanged.connect(self.custom_v_scrollbar.setRange)
         self.verticalScrollBar().rangeChanged.connect(lambda *_: self._sync_steps_from_native())
         self.horizontalScrollBar().valueChanged.connect(self.custom_h_scrollbar.setValue)
@@ -770,8 +1055,7 @@ class OverlayScrollArea(QScrollArea):
         self.horizontalScrollBar().rangeChanged.connect(lambda *_: self._sync_h_steps_from_native())
         # Custom→native: dragging the floating thumb must move content
         # (previously the thumb set only its own value — dead drag).
-        # Same-value setValue() never re-emits, plus the _syncing_scroll
-        # guard, so no feedback loop.
+        # Same-value setValue() never re-emits, so there is no feedback loop.
         self.custom_v_scrollbar.valueChanged.connect(self._on_custom_v_changed)
         self.custom_h_scrollbar.valueChanged.connect(self._on_custom_h_changed)
         self.custom_v_scrollbar.set_auto_hide(
@@ -784,9 +1068,9 @@ class OverlayScrollArea(QScrollArea):
         self.custom_h_scrollbar.setVisible(False)
         # The overlay bars sit above the viewport and receive the wheel when the
         # pointer is over them. Without this filter their stock QScrollBar
-        # wheelEvent consumed the event (jumping a dry step, no glide), while the
-        # viewport wheel path eased an accumulated target - the same notch moved
-        # at visibly different speeds depending on which strip the pointer was on.
+        # wheelEvent consumed the event with Qt's 3-line step, so the wheel
+        # moved the viewport at one distance over the content and another over
+        # the bar. Route both through this area's wheelEvent for parity.
         self.custom_v_scrollbar.installEventFilter(self)
         self.custom_h_scrollbar.installEventFilter(self)
         self._sync_steps_from_native()
@@ -801,16 +1085,12 @@ class OverlayScrollArea(QScrollArea):
         self._pointer_over_area = False
 
     def _on_custom_v_changed(self, value: int) -> None:
-        if self._syncing_scroll:
-            return
         try:
             self.verticalScrollBar().setValue(int(value))
         except Exception:
             pass
 
     def _on_custom_h_changed(self, value: int) -> None:
-        if self._syncing_scroll:
-            return
         try:
             self.horizontalScrollBar().setValue(int(value))
         except Exception:
@@ -1126,14 +1406,31 @@ class OverlayScrollArea(QScrollArea):
         # until the next scroll event. No-op when no ramp exists yet.
         self._sync_edge_fade()
 
-    def wheelEvent(self, event: QWheelEvent) -> None:  # noqa: N802
-        """Glide the vertical scroll position to an accumulated target.
+    def _wheel_delta(self, angle: int, bar: QScrollBar) -> int:
+        """Standard wheel step for one axis: lines × singleStep, or a page when lines == 0."""
+        lines = QApplication.wheelScrollLines()
+        step = max(1, int(bar.singleStep()))
+        if lines == 0:
+            viewport = self.viewport()
+            span = (
+                viewport.height()
+                if bar.orientation() == Qt.Orientation.Vertical
+                else viewport.width()
+            )
+            step = max(step, int(span * 0.8))
+        else:
+            step = max(step * lines, 1)
+        # Qt convention: positive angleDelta (wheel up / finger up) moves
+        # the viewport toward the top, i.e. decreases the scroll value.
+        return int(round(angle / 120.0 * step))
 
-        Wheel deltas accumulate Chrome/Firefox-style and the ticker eases
-        toward the target instead of jumping in discrete steps. A
-        ``ScrollBegin`` re-bases the target on the live position only when
-        it starts a genuinely new gesture — an active glide plus a wheel
-        event within ``_SCROLL_GESTURE_GAP_S`` is still the same gesture.
+    def wheelEvent(self, event: QWheelEvent) -> None:  # noqa: N802
+        """Apply the wheel immediately with Qt's standard per-notch step.
+
+        A discrete notch moves ``wheelScrollLines() * singleStep()`` (no custom
+        minimum floor, no animation); touchpad ``pixelDelta`` moves 1:1. A
+        horizontal-only strip takes the wheel through the same helper; an axis
+        with no scroll range ignores the event.
         """
         native = self.verticalScrollBar()
         if native.minimum() == native.maximum():
@@ -1153,25 +1450,11 @@ class OverlayScrollArea(QScrollArea):
                 if not angle:
                     event.ignore()
                     return
-                delta = -int(round(angle / 120.0 * max(1, horizontal.singleStep()) * 3))
+                delta = -self._wheel_delta(angle, horizontal)
             horizontal.setValue(horizontal.value() + delta)
             self.custom_h_scrollbar._poke()   # the same module owns both; the bar shows while it moves
             event.accept()
             return
-        now = time.monotonic()
-        if event.phase() == Qt.ScrollPhase.ScrollBegin:
-            # High-resolution wheels and smooth-scroll compositors mark
-            # EVERY event ScrollBegin; re-basing each one resets the
-            # accumulated target to the still-unmoved live value faster
-            # than the 16 ms ticker advances it, so the viewport crawls
-            # (~1 px per event). Re-base only for a real restarted
-            # gesture: no glide in flight, or a pause since the last
-            # wheel event.
-            if (
-                self._scroll_target is None
-                or (now - self._last_wheel_ts) > _SCROLL_GESTURE_GAP_S
-            ):
-                self._scroll_target = native.value()
         pixel = event.pixelDelta().y()
         if pixel:
             delta = -int(round(pixel))
@@ -1180,60 +1463,10 @@ class OverlayScrollArea(QScrollArea):
             if not angle:
                 event.ignore()
                 return
-            lines = QApplication.wheelScrollLines()
-            base = max(1, native.singleStep())
-            if lines == 0:
-                base = max(base, int(self.viewport().height() * 0.8))
-            else:
-                base = max(base * lines, _SCROLL_MIN_NOTCH_PX)
-            # Qt convention: positive angleDelta (wheel up / finger up) moves
-            # the viewport toward the top, i.e. decreases the scroll value.
-            delta = -int(round(angle / 120 * base))
-        current = (
-            self._scroll_target
-            if self._scroll_target is not None
-            else native.value()
-        )
-        target = max(native.minimum(), min(current + delta, native.maximum()))
-        self._last_wheel_ts = now
-        if target != native.value():
-            self._scroll_target = target
-            if not self._scroll_timer.isActive():
-                self._scroll_timer.start()
+            delta = -self._wheel_delta(angle, native)
+        native.setValue(native.value() + delta)
+        self.custom_v_scrollbar._poke()
         event.accept()
-
-    def _on_native_scroll_changed(self, _value: int) -> None:
-        # An external setValue (thumb drag, keyboard, programmatic scroll)
-        # cancels an in-flight wheel glide so the bar never fights it.
-        if not self._syncing_scroll and self._scroll_target is not None:
-            self._scroll_target = None
-            self._scroll_timer.stop()
-
-    def _scroll_tick(self) -> None:
-        native = self.verticalScrollBar()
-        target = self._scroll_target
-        if target is None:
-            self._scroll_timer.stop()
-            return
-        value = native.value()
-        remaining = target - value
-        if abs(remaining) <= 0.5:
-            self._syncing_scroll = True
-            try:
-                native.setValue(target)
-            finally:
-                self._syncing_scroll = False
-            self._scroll_target = None
-            self._scroll_timer.stop()
-            return
-        step = remaining * _SCROLL_EASE
-        if abs(step) < 1:
-            step = 1 if step > 0 else -1
-        self._syncing_scroll = True
-        try:
-            native.setValue(value + int(step))
-        finally:
-            self._syncing_scroll = False
 
     def resizeEvent(self, event):
         super().resizeEvent(event)

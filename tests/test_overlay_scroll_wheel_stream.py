@@ -1,27 +1,12 @@
 """High-resolution wheel streams that mark EVERY event ``ScrollBegin``.
 
-Owner live report (2026-10-22): vertical scrolling in the image-gallery grid
-"crawls" — one wheel notch seems to take seconds, with a storm of events even
-at ~50 cards. Plain xdotool notches settle to 60 px in ~0.5 s (measured on a
-private Xvfb), so the defect shows only for devices/compositors that emit a
-high-resolution stream.
-
-Defect: ``OverlayScrollArea.wheelEvent`` re-based ``_scroll_target`` on
-``event.phase() == Qt.ScrollPhase.ScrollBegin``. A high-resolution wheel (or a
-smooth-scroll compositor) marks every event as ``ScrollBegin``, so each event
-reset the accumulated glide target back to the still-unmoved live value before
-the 16 ms ticker could advance it — every event discarded the previous one's
-progress.
-
-Red on the unmodified code: 10 ``ScrollBegin`` notches 16 ms apart advanced the
-viewport 132 px (~13 px/notch) instead of the nominal 600 px (60/notch); a
-40-event stream 2 ms apart advanced 100 px (~2.5 px/event).
+Every event now applies its own delta immediately (standard Qt notch step),
+so a stream accumulates exactly in event order with no target, glide or timer.
 """
 
 from __future__ import annotations
 
 import os
-import time
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -58,12 +43,7 @@ def _wheel(angle_y=-120, pixel_y=0, phase=Qt.ScrollPhase.NoScrollPhase):
     )
 
 
-def test_scroll_begin_stream_advances_each_notch(qtbot):
-    """10 ScrollBegin notches 16 ms apart must move >= 10 * 40 px.
-
-    Red on the unmodified code (measured 132 px = ~13 px/notch): the target
-    was re-based on every event, so only the last notch survived the glide.
-    """
+def test_scroll_begin_stream_advances_each_notch_exactly(qtbot):
     area = _build_area(qtbot)
     native = area.verticalScrollBar()
     assert native.maximum() >= 1000
@@ -72,23 +52,20 @@ def test_scroll_begin_stream_advances_each_notch(qtbot):
         QApplication.sendEvent(
             area.viewport(), _wheel(phase=Qt.ScrollPhase.ScrollBegin)
         )
-        qtbot.wait(16)
-    qtbot.waitUntil(lambda: native.value() >= notches * 40, timeout=3000)
-    assert native.value() >= notches * 40
+    assert native.value() == notches * 60
 
 
-def test_scroll_begin_stream_accumulates_target(qtbot):
-    """Each ScrollBegin notch adds a full notch to the target (~60 px)."""
+def test_scroll_begin_stream_accumulates_without_glide_state(qtbot):
     area = _build_area(qtbot)
+    native = area.verticalScrollBar()
     notches = 8
     for _ in range(notches):
         QApplication.sendEvent(
             area.viewport(), _wheel(phase=Qt.ScrollPhase.ScrollBegin)
         )
-        qtbot.wait(16)
-    # wheelScrollLines(3) * singleStep(20), floored at _SCROLL_MIN_NOTCH_PX(40)
-    assert area._scroll_target is not None
-    assert area._scroll_target >= notches * 40
+    assert native.value() == notches * 60
+    assert not hasattr(area, "_scroll_target")
+    assert not hasattr(area, "_scroll_timer")
 
 
 def test_single_begin_then_update_behaves_as_before(qtbot):
@@ -97,44 +74,34 @@ def test_single_begin_then_update_behaves_as_before(qtbot):
     QApplication.sendEvent(
         area.viewport(), _wheel(phase=Qt.ScrollPhase.ScrollBegin)
     )
-    qtbot.waitUntil(lambda: native.value() == 60, timeout=2000)
+    assert native.value() == 60
     QApplication.sendEvent(area.viewport(), _wheel(phase=Qt.ScrollPhase.ScrollUpdate))
-    qtbot.waitUntil(lambda: native.value() == 120, timeout=2000)
     assert native.value() == 120
 
 
-def test_new_gesture_after_settle_rebases_from_live(qtbot):
-    """A real new gesture after the glide settled continues from live value."""
+def test_new_gesture_after_settle_continues_from_live(qtbot):
     area = _build_area(qtbot)
     native = area.verticalScrollBar()
     QApplication.sendEvent(area.viewport(), _wheel())
-    qtbot.waitUntil(lambda: native.value() == 60, timeout=2000)
+    assert native.value() == 60
     samples: list[int] = []
     native.valueChanged.connect(samples.append)
     QApplication.sendEvent(
         area.viewport(), _wheel(phase=Qt.ScrollPhase.ScrollBegin)
     )
-    qtbot.waitUntil(lambda: native.value() == 120, timeout=2000)
     assert native.value() == 120
-    assert samples == sorted(samples), samples  # no jump backwards
-    assert all(value >= 60 for value in samples), samples
+    assert samples == [120]
 
 
-def test_begin_after_long_gap_rebases_while_glide_in_flight(qtbot):
-    """A ScrollBegin >120 ms after the last wheel event starts a new gesture.
-
-    Exercises the staleness branch deterministically: an in-flight target is
-    present, but the previous wheel event is old, so the new gesture re-bases
-    from the live value instead of stacking two notches on one.
-    """
+def test_begin_after_gap_is_immediate_and_does_not_rebase(qtbot):
     area = _build_area(qtbot)
     native = area.verticalScrollBar()
-    area._scroll_target = 60  # in-flight glide target, ticker not started
-    area._last_wheel_ts = time.monotonic() - 1.0
+    QApplication.sendEvent(area.viewport(), _wheel())
+    assert native.value() == 60
     QApplication.sendEvent(
         area.viewport(), _wheel(phase=Qt.ScrollPhase.ScrollBegin)
     )
-    assert area._scroll_target == native.value() + 60
+    assert native.value() == 120
 
 
 def test_pixel_delta_stays_one_to_one(qtbot):
@@ -143,14 +110,27 @@ def test_pixel_delta_stays_one_to_one(qtbot):
     QApplication.sendEvent(
         area.viewport(), _wheel(angle_y=0, pixel_y=-25, phase=Qt.ScrollPhase.ScrollBegin)
     )
-    qtbot.waitUntil(lambda: native.value() == 25, timeout=2000)
     assert native.value() == 25
+
+
+def test_high_resolution_stream_accumulates_exact_pixel_deltas(qtbot):
+    area = _build_area(qtbot)
+    native = area.verticalScrollBar()
+    for _ in range(20):
+        QApplication.sendEvent(area.viewport(), _wheel(angle_y=0, pixel_y=-7))
+    assert native.value() == 140
 
 
 def test_no_phase_notch_still_uses_single_step_lines(qtbot):
     area = _build_area(qtbot)
     native = area.verticalScrollBar()
     QApplication.sendEvent(area.viewport(), _wheel())
-    assert area._scroll_target == 60  # wheelScrollLines(3) * singleStep(20)
-    qtbot.waitUntil(lambda: native.value() == 60, timeout=2000)
-    assert native.value() == 60
+    assert native.value() == 60  # wheelScrollLines(3) * singleStep(20)
+
+
+def test_no_minimum_notch_floor_applies(qtbot):
+    area = _build_area(qtbot)
+    native = area.verticalScrollBar()
+    native.setSingleStep(4)
+    QApplication.sendEvent(area.viewport(), _wheel())
+    assert native.value() == 12  # 3 lines * 4 px, not the old 40 px floor

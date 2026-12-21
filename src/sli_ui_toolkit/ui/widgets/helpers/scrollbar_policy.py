@@ -21,10 +21,105 @@ idempotent and never raise (every call is guarded).
 
 from __future__ import annotations
 
+from enum import Enum
 from typing import Any, Callable
+from weakref import WeakSet
 
 from PySide6.QtCore import QObject
 from PySide6.QtWidgets import QProxyStyle, QWidget
+
+
+class ScrollbarBehavior(str, Enum):
+    """Application-wide scrollbar visibility/response policy.
+
+    Applied live to every ``MinimalistScrollBar`` (and therefore every
+    ``OverlayScrollArea`` / ``SurfaceScrollArea`` and retrofitted stock
+    ``QAbstractScrollArea``). Per-bar ``auto_hide_seconds`` still supplies the
+    idle timeout for the fading modes; always_visible / always_hidden
+    override visibility globally.
+    """
+
+    BROWSER = "browser"
+    ALWAYS_VISIBLE = "always_visible"
+    ALWAYS_HIDDEN = "always_hidden"
+    SCROLL_ONLY = "scroll_only"
+    HOVER_FADE = "hover_fade"
+    HOVER_HOLD = "hover_hold"
+
+
+_SCROLLBAR_BEHAVIOR: ScrollbarBehavior = ScrollbarBehavior.BROWSER
+_SCROLLBAR_BARS: WeakSet[Any] = WeakSet()
+
+
+def _coerce_scrollbar_behavior(value: Any) -> ScrollbarBehavior:
+    if isinstance(value, ScrollbarBehavior):
+        return value
+    if isinstance(value, str):
+        key = value.strip().lower().replace("-", "_")
+        try:
+            return ScrollbarBehavior(key)
+        except ValueError:
+            pass
+    allowed = ", ".join(member.value for member in ScrollbarBehavior)
+    raise ValueError(
+        f"unknown scrollbar behavior {value!r}; expected one of: {allowed}"
+    )
+
+
+def scrollbar_behavior() -> ScrollbarBehavior:
+    """The active application-wide scrollbar behavior (default browser)."""
+    return _SCROLLBAR_BEHAVIOR
+
+
+def _register_scrollbar_bar(bar: Any) -> None:
+    try:
+        _SCROLLBAR_BARS.add(bar)
+    except Exception:
+        pass
+
+
+def set_scrollbar_behavior(behavior: Any) -> None:
+    """Set the application-wide scrollbar behavior, live for existing bars.
+
+    Accepts a ``ScrollbarBehavior`` member or its value/name string
+    case-insensitively (``"browser"``, ``"Always_Visible"``, ...). Raises
+    ``ValueError`` for anything else.
+    """
+    global _SCROLLBAR_BEHAVIOR
+    normalized = _coerce_scrollbar_behavior(behavior)
+    _SCROLLBAR_BEHAVIOR = normalized
+    bars: list[Any] = []
+    try:
+        bars.extend(list(_SCROLLBAR_BARS))
+    except Exception:
+        pass
+    try:
+        from PySide6.QtWidgets import QApplication as _QA
+
+        app: Any = _QA.instance()
+        if app is not None:
+            from sli_ui_toolkit.ui.widgets.atomic.minimalist_scrollbar import (
+                MinimalistScrollBar as _MSB,
+            )
+
+            for widget in list(app.allWidgets()):
+                try:
+                    if isinstance(widget, _MSB):
+                        bars.append(widget)
+                except Exception:
+                    continue
+    except Exception:
+        pass
+    seen: set[int] = set()
+    for bar in bars:
+        try:
+            marker = id(bar)
+            if marker in seen:
+                continue
+            seen.add(marker)
+            bar._apply_scrollbar_behavior()
+        except Exception:
+            continue
 
 # (key, widget class, handler). Keyed so a widget polished before a late
 # registration still gets the new handler on the next sweep, and handlers
@@ -311,6 +406,9 @@ def install_scrollbar_policy(app: Any = None) -> bool:
 
 
 __all__ = [
+    "ScrollbarBehavior",
+    "set_scrollbar_behavior",
+    "scrollbar_behavior",
     "WidgetPolicyProxyStyle",
     "install_scrollbar_policy",
     "register_widget_policy",
