@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, Qt, QTimer
-from PySide6.QtGui import (QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPalette, QPixmap,
+from PySide6.QtGui import (QColor, QImage, QPainter, QPainterPath, QPixmap,
                            QWheelEvent)
 from PySide6.QtWidgets import QApplication, QScrollArea, QScrollBar, QWidget
 
@@ -14,6 +14,14 @@ from sli_ui_toolkit.core.debug_flags import any_flag
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.widgets.helpers import register_hover_widget
+from sli_ui_toolkit.ui.widgets.helpers.edge_fade import (
+    EDGE_FADE_MAX_HEIGHT,
+    EDGE_FADE_MIN_OVERFLOW,
+    edge_fade_line_height,
+    edge_fade_ramp_height,
+    paint_edge_fade_ramps,
+    resolve_edge_fade_colour,
+)
 from sli_ui_toolkit.ui.widgets.helpers.paint_contract import (
     scaled_radius,
     set_rounded_clip,
@@ -99,7 +107,7 @@ _SCROLL_GESTURE_GAP_S = 0.12
 # close enough to that rounding that a ramp over it is clutter. Above this
 # floor the honest ramp is only a few pixels tall, so a low gate costs no
 # false promise: a 4 px ramp says "4 px are hidden", not "24 px are hidden".
-_EDGE_FADE_MIN_OVERFLOW = 4
+_EDGE_FADE_MIN_OVERFLOW = EDGE_FADE_MIN_OVERFLOW
 
 class MinimalistScrollBar(QScrollBar):
     def __init__(self, orientation=Qt.Orientation.Vertical, parent=None) -> None:
@@ -528,9 +536,9 @@ class _EdgeFade(QWidget):
     affordable on a small, static widget.
     """
 
-    #: Maximum height of a ramp. 24 px is enough for the eye to read it as a fade and short enough not to hide a text
-    #: line; a smaller overflow paints a correspondingly shorter ramp instead of covering reachable content.
-    HEIGHT = 24
+    #: Maximum height of a ramp (design px), kept as the class constant for callers/tests; the painted height is
+    #: derived per area from the content's painted line height and scale (`overlay_edge_fade_ramp_height`).
+    HEIGHT = EDGE_FADE_MAX_HEIGHT
 
     def __init__(self, area: QWidget) -> None:
         super().__init__(area)
@@ -539,6 +547,7 @@ class _EdgeFade(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self._colour = QColor(0, 0, 0)
+        self._ramp_height = int(self.HEIGHT)
         #: The area's corner radius: the ramp is clipped to it, so it can never square a rounded plate (reported
         #: 2026-12-10: the band's solid end painted over the plate's bottom corners).
         self._radius = 0
@@ -560,16 +569,26 @@ class _EdgeFade(QWidget):
             self._colour = colour
             self.update()
 
+    def set_ramp_height(self, height: int) -> None:
+        """Set the dynamic ramp height (px) derived from the content line height/scale."""
+        height = max(1, int(height))
+        if height != self._ramp_height:
+            self._ramp_height = height
+            self.update()
+
+    def ramp_height(self) -> int:
+        return int(self._ramp_height)
+
     def set_edges(self, top: bool, bottom: bool) -> None:
         """Bool entry point, kept for callers that only know which side continues.
 
         It states a full-ramp overflow per visible side; use `set_overflow`
         when the real pixel counts are known.
         """
-        self.set_overflow(self.HEIGHT if top else 0, self.HEIGHT if bottom else 0)
+        self.set_overflow(self._ramp_height if top else 0, self._ramp_height if bottom else 0)
 
     def set_overflow(self, top_px: int, bottom_px: int) -> None:
-        """State the real hidden pixels per edge; each ramp is `min(HEIGHT, hidden)`.
+        """State the real hidden pixels per edge; each ramp is `min(ramp_height, hidden)`.
 
         The two sides are independent: scrolling to the end makes the top ramp
         follow the scroll position while the bottom one disappears. A side
@@ -594,8 +613,8 @@ class _EdgeFade(QWidget):
 
     def ramp_heights(self) -> tuple[int, int]:
         """The (top, bottom) ramp heights actually painted, 0 for a quiet edge."""
-        return (min(self.HEIGHT, self._top_px) if self._top else 0,
-                min(self.HEIGHT, self._bottom_px) if self._bottom else 0)
+        return (min(self._ramp_height, self._top_px) if self._top else 0,
+                min(self._ramp_height, self._bottom_px) if self._bottom else 0)
 
     def paintEvent(self, event) -> None:  # noqa: N802 - Qt API
         painter = QPainter(self)
@@ -609,23 +628,15 @@ class _EdgeFade(QWidget):
             radius = float(scaled_radius(self._radius))
             path.addRoundedRect(QRectF(self.rect()), radius, radius)
             set_rounded_clip(painter, path)
-        solid = QColor(self._colour)
-        solid.setAlpha(255)
-        clear = QColor(self._colour)
-        clear.setAlpha(0)
         top_height, bottom_height = self.ramp_heights()
-        if top_height:
-            height = min(top_height, self.height())
-            gradient = QLinearGradient(0, 0, 0, height)
-            gradient.setColorAt(0.0, solid)
-            gradient.setColorAt(1.0, clear)
-            painter.fillRect(QRect(0, 0, self.width(), height), gradient)
-        if bottom_height:
-            height = min(bottom_height, self.height())
-            gradient = QLinearGradient(0, self.height() - height, 0, self.height())
-            gradient.setColorAt(0.0, clear)
-            gradient.setColorAt(1.0, solid)
-            painter.fillRect(QRect(0, self.height() - height, self.width(), height), gradient)
+        paint_edge_fade_ramps(
+            painter,
+            width=float(self.width()),
+            height=float(self.height()),
+            colour=self._colour,
+            top_height=min(top_height, self.height()),
+            bottom_height=min(bottom_height, self.height()),
+        )
 
 
 class OverlayScrollArea(QScrollArea):
@@ -696,10 +707,18 @@ class OverlayScrollArea(QScrollArea):
         # content sits on, because the fade has to end in that colour, not in a guess. The ramp itself is LAZY (W4):
         # a fitting area carries no `_EdgeFade` child at all; one appears on the first real overflow.
         self._edge_fade_enabled = False
-        self._edge_fade_colour: QColor | None = None
+        self._edge_fade_colour_override: QColor | None = None
         self._edge_fade: _EdgeFade | None = None
         self.verticalScrollBar().valueChanged.connect(self._sync_edge_fade)
         self.verticalScrollBar().rangeChanged.connect(self._sync_edge_fade)
+        try:
+            # A derived ramp colour (ancestor plate/token) must follow a live
+            # theme switch even when no scroll event arrives.
+            ThemeManager.get_instance().theme_changed.connect(
+                self._on_edge_fade_theme_changed
+            )
+        except Exception:
+            pass
         self._scrollbar_width = max(
             0, int(cfg.reserve_width if scrollbar_width is None else scrollbar_width)
         )
@@ -916,44 +935,49 @@ class OverlayScrollArea(QScrollArea):
     def edge_fade_enabled(self) -> bool:
         return bool(self._edge_fade_enabled)
 
+    def _on_edge_fade_theme_changed(self, *_args) -> None:
+        """Re-derive the ramp colour from the painted surface after a theme switch."""
+        if getattr(self, "_edge_fade_enabled", False) or getattr(self, "_edge_fade", None) is not None:
+            self._sync_edge_fade(force=True)
+
     def set_edge_fade_colour(self, colour) -> None:
         """Override the ramp colour; ``None`` restores the derived surface colour."""
-        self._edge_fade_colour = QColor(colour) if colour is not None else None
+        self._edge_fade_colour_override = QColor(colour) if colour is not None else None
         self._sync_edge_fade(force=True)
 
-    def edge_fade_colour(self) -> QColor:
-        """The colour the content sits on.
+    @property
+    def _edge_fade_colour(self) -> QColor | None:
+        """Effective ramp colour (override or derived); kept readable for probes/tests.
 
-        Order: an explicit override, the area's own surface token, then the nearest ANCESTOR that paints a surface
-        (a toolkit panel carries its token) - the pane a scroll area lives in, which is the colour the ramp has to end in.
-        Only then the palette Window role. The first version used the palette alone and showed a band wherever the pane's
-        plate differed by a few levels.
+        The actual storage is ``_edge_fade_colour_override``; the public API
+        is ``edge_fade_colour()`` and ``set_edge_fade_colour()``.
         """
-        if self._edge_fade_colour is not None:
-            return QColor(self._edge_fade_colour)
-        manager = ThemeManager.get_instance()
-        token = getattr(self, "_surface_token", None)
-        if not token:
-            parent = self.parentWidget()
-            while parent is not None:
-                candidate = getattr(parent, "background_token", None)
-                if callable(candidate):
-                    try:
-                        found = candidate()
-                    except Exception:
-                        found = None
-                    if found:
-                        token = found
-                        break
-                parent = parent.parentWidget()
-        if token:
-            try:
-                colour = QColor(manager.get_color(token))
-                if colour.isValid():
-                    return colour
-            except Exception:
-                pass
-        return QColor(self.palette().color(QPalette.ColorRole.Window))
+        override = getattr(self, "_edge_fade_colour_override", None)
+        if override is not None:
+            return QColor(override)
+        return self.edge_fade_colour()
+
+    @_edge_fade_colour.setter
+    def _edge_fade_colour(self, colour) -> None:
+        self._edge_fade_colour_override = QColor(colour) if colour is not None else None
+
+    def edge_fade_colour(self) -> QColor:
+        """The colour the content sits on, derived from the real painted surface.
+
+        Shared helper order: explicit override, host fade token, the host's own
+        painted surface/token, the nearest ancestor that paints a surface (a
+        ``SurfacePanel`` token, a custom plate's ``painted_surface_colour()``,
+        a ``Text(panel_fill=True)`` body), then the palette Window role.
+        """
+        return resolve_edge_fade_colour(
+            self,
+            override=getattr(self, "_edge_fade_colour_override", None),
+            token=getattr(self, "_fade_token", None),
+        )
+
+    def edge_fade_ramp_height(self) -> int:
+        """Dynamic ramp height (px) from the content line height and UI scale."""
+        return edge_fade_ramp_height(edge_fade_line_height(self, self.widget()))
 
     def edge_fade_hidden_amounts(self) -> tuple[int, int]:
         """(top, bottom) - real pixels of content hidden past each viewport edge."""
@@ -989,6 +1013,7 @@ class OverlayScrollArea(QScrollArea):
             fade.setGeometry(geometry)
         fade.set_colour(self.edge_fade_colour())
         fade.set_radius(self._corner_radius)
+        fade.set_ramp_height(self.edge_fade_ramp_height())
         fade.set_overflow(*self.edge_fade_hidden_amounts())
         # The bars own the right/bottom edge; keep them above the ramp.
         self.custom_v_scrollbar.raise_()
@@ -1475,24 +1500,17 @@ class SurfaceScrollArea(OverlayScrollArea):
         """State the colour the edge ramp ends in, as a THEME TOKEN (``None`` = derive it from the surface).
 
         A scroll area whose content sits on a plate it does not own - a transparent body inside a table that paints the
-        frame - cannot derive that colour from itself: the ancestor chain answers with whatever page the pane hangs in,
-        and a ramp in that colour reads as a veil over the content instead of the content fading into its plate
-        (reported 2026-12-10). The host that owns the plate states the token ONCE here, and the area re-resolves it on
-        every theme switch, next to its own surface.
+        frame - can derive that colour through the shared helper's ancestor walk (a painted plate's
+        ``painted_surface_colour()`` or a ``SurfacePanel`` token). This remains the host escape hatch for a painted
+        surface the walk cannot see, and is re-resolved on every theme switch next to its own surface.
         """
         self._fade_token = token
         self._restate_fade_token()
 
     def _restate_fade_token(self) -> None:
-        token = getattr(self, "_fade_token", None)
-        if not token:
-            return
-        try:
-            colour = ThemeManager.get_instance().try_get_color(token)
-        except Exception:
-            colour = None
-        if colour is not None:
-            self.set_edge_fade_colour(colour)
+        # `edge_fade_colour()` reads the live theme token, and the shared
+        # helper walks the painted surface; a restate just re-syncs the ramp.
+        self._sync_edge_fade(force=True)
 
     def setWidget(self, widget):  # noqa: N802
         super().setWidget(widget)

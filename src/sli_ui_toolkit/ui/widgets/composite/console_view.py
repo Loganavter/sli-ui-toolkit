@@ -24,7 +24,6 @@ from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, QSize, Qt
 from PySide6.QtGui import (
     QTextOption,
     QColor,
-    QLinearGradient,
     QFont,
     QFontMetrics,
     QGuiApplication,
@@ -57,6 +56,13 @@ from sli_ui_toolkit.ui.widgets.atomic.minimalist_scrollbar import (
 from sli_ui_toolkit.ui.widgets.helpers.context_menu import (
     ContextMenuMixin,
     TriggeredCallback,
+)
+from sli_ui_toolkit.ui.widgets.helpers.edge_fade import (
+    EDGE_FADE_MAX_HEIGHT,
+    edge_fade_line_height,
+    edge_fade_ramp_height,
+    paint_edge_fade_ramps,
+    resolve_edge_fade_colour,
 )
 from sli_ui_toolkit.ui.widgets.helpers.selection_coordinator import (
     claim_selection,
@@ -99,8 +105,9 @@ from sli_ui_toolkit.ui.widgets.text.engine.text_index import (
 _RADIUS = 6
 _PADDING = 6
 _BOTTOM_TOLERANCE = 2
-#: Height of the clipped-edge ramp, design px - enough to read as a fade, short enough not to hide a text line.
-_EDGE_FADE_HEIGHT = 24
+#: Design-px cap for the clipped-edge ramp (dynamic painted height comes
+#: from the content line height/scale through the shared edge fade helper).
+_EDGE_FADE_HEIGHT = EDGE_FADE_MAX_HEIGHT
 #: Alpha of the selection wash (the engine's document bodies use 80; the
 #: console shipped 90 and a log's low-contrast rows need it).
 _SELECTION_ALPHA = 90
@@ -559,9 +566,11 @@ class ConsoleView(ContextMenuMixin, QWidget):
     def set_edge_fade_enabled(self, enabled: bool) -> None:
         """Fade the content that continues past the top/bottom edge (``False`` by default).
 
-        A painted 24 px gradient in the SURFACE colour, drawn over the rows - not a ``QGraphicsEffect``: an effect
-        renders the whole widget into an offscreen pixmap on every paint, which a log pane cannot afford (it froze the
-        GUI thread, see `_EdgeFade` in `minimalist_scrollbar`). One ``fillRect`` per edge keeps it free.
+        A painted gradient in the console's own surface colour, drawn over the rows - not a ``QGraphicsEffect``: an
+        effect renders the whole widget into an offscreen pixmap on every paint, which a log pane cannot afford (it
+        froze the GUI thread, see ``_EdgeFade`` in ``minimalist_scrollbar``). One ``fillRect`` per edge keeps it free.
+        The ramp height is derived from the console's painted line height and scale, and its colour is derived from
+        the console's own surface (shared helper in ``helpers.edge_fade``).
         """
         enabled = bool(enabled)
         if enabled == self._edge_fade:
@@ -576,6 +585,34 @@ class ConsoleView(ContextMenuMixin, QWidget):
         """Override the ramp colour; ``None`` restores the console's own surface colour."""
         self._edge_fade_colour = QColor(colour) if colour is not None else None
         self.update()
+
+    def painted_surface_colour(self) -> QColor:
+        """The exact colour ``paintEvent`` fills the console plate with."""
+        return QColor(self._bg_color)
+
+    def edge_fade_colour(self) -> QColor:
+        """The ramp colour: explicit override, else the console's own painted surface/token, else ancestors/palette."""
+        return resolve_edge_fade_colour(self, override=self._edge_fade_colour)
+
+    def edge_fade_ramp_height(self) -> int:
+        """Dynamic ramp height (px) from the console font's line height and UI scale."""
+        return edge_fade_ramp_height(edge_fade_line_height(self, None))
+
+    def edge_fade_hidden_amounts(self) -> tuple[int, int]:
+        """(top, bottom) - real pixels of log content hidden past each edge."""
+        bar = self._vbar
+        return (max(0, bar.value() - bar.minimum()),
+                max(0, bar.maximum() - bar.value()))
+
+    def edge_fade_ramp_heights(self) -> tuple[int, int]:
+        """The (top, bottom) ramp heights actually painted (clamped to hidden overflow)."""
+        if not self._edge_fade:
+            return (0, 0)
+        top, bottom = self.edge_fade_sides()
+        ramp = min(self.edge_fade_ramp_height(), max(1, self.height() // 2))
+        top_px, bottom_px = self.edge_fade_hidden_amounts()
+        return (min(ramp, top_px) if top else 0,
+                min(ramp, bottom_px) if bottom else 0)
 
     def edge_fade_sides(self) -> tuple[bool, bool]:
         """(top, bottom) - the edges where content continues past the viewport."""
@@ -971,31 +1008,24 @@ class ConsoleView(ContextMenuMixin, QWidget):
         top, bottom = self.edge_fade_sides()
         if not (top or bottom):
             return
-        colour = QColor(self._edge_fade_colour) if self._edge_fade_colour is not None else QColor(self._bg_color)
+        colour = self.edge_fade_colour()
         if not colour.isValid():
             return
-        height = min(scaled_px(_EDGE_FADE_HEIGHT), max(1, self.height() // 2))
-        solid = QColor(colour)
-        solid.setAlpha(255)
-        clear = QColor(colour)
-        clear.setAlpha(0)
+        top_height, bottom_height = self.edge_fade_ramp_heights()
+        if top_height <= 0 and bottom_height <= 0:
+            return
         painter.save()
         from sli_ui_toolkit.ui.widgets.helpers.paint_contract import set_rounded_clip
 
         set_rounded_clip(painter, clip)
-        width = float(self.width())
-        if top:
-            gradient = QLinearGradient(0, 0, 0, height)
-            gradient.setColorAt(0.0, solid)
-            gradient.setColorAt(1.0, clear)
-            painter.fillRect(QRectF(0, 0, width, height), gradient)
-        if bottom:
-            gradient = QLinearGradient(0, self.height() - height, 0, self.height())
-            gradient.setColorAt(0.0, clear)
-            gradient.setColorAt(1.0, solid)
-            painter.fillRect(
-                QRectF(0, self.height() - height, width, height), gradient
-            )
+        paint_edge_fade_ramps(
+            painter,
+            width=float(self.width()),
+            height=float(self.height()),
+            colour=colour,
+            top_height=top_height,
+            bottom_height=bottom_height,
+        )
         painter.restore()
 
     def _selection_wash(self) -> QColor:
