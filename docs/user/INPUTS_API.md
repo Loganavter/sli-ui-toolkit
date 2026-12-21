@@ -107,8 +107,11 @@ drag, and it keeps counting past three — a fourth click selects the whole
 value. A drag out of a double click extends the selection by whole words, out
 of a third click and above by the whole value; a drag out of a single click
 stays by character. Ctrl (Cmd on macOS) plus a double click adds the word to
-the existing selection instead of replacing it. A click's caret lands at the
-nearest glyph boundary, past the halfway point of a glyph's advance.
+the existing selection instead of replacing it. Shift+click keeps the existing
+anchor (or the pre-click caret when collapsed) and moves the focus to the
+clicked position; it never enters word/value click-chain mode. A click's caret
+lands at the nearest glyph boundary, past the halfway point of a glyph's
+advance.
 
 Opt-in submit preset — the standard single-shot submit-field contract
 (`CustomLineEdit(submit_preset=True)` or `setSubmitPreset(True)`, off by

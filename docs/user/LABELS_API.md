@@ -191,8 +191,11 @@ note = Text(config=TextConfig(text="Pinned", bold=True, selectable=True))
 - Plain mode hover: I-beam only over glyphs, Arrow over empty space (for
   `selectable=True`).
 - `selectable=True` adds mouse drag, double-click word selection, `Ctrl+A`,
-  `Ctrl+C`, arrow/Home/End keys with Shift, and the right-click Copy / Select
-  all menu. `selectionChanged` fires on each change.
+  `Ctrl+C`, arrow/Home/End keys with Shift, Shift+click extending the current
+  anchor (or the pre-click caret when collapsed), and the right-click Copy /
+  Select all menu. `selectionChanged` fires on each change. Engine `rich` and
+  `code` modes share the same Shift+click rule; in rich mode a Shift+click on
+  a link extends the selection instead of activating the link.
 - Known gap vs the internal `Label`: `sizeHint()` of a wrapped text is the
   single-line width, not `QLabel`'s area-balanced hint. Layouts should rely on
   `heightForWidth()`, which matches `Label`.
