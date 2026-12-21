@@ -18,6 +18,7 @@ class LogConsoleEntry:
     bold: bool = False
     italic: bool = False
     metadata: dict[str, Any] = field(default_factory=dict)
+    markdown: bool = False
 
 
 class LogConsoleWidget(QWidget):
@@ -83,6 +84,7 @@ class LogConsoleWidget(QWidget):
         bold: bool = False,
         italic: bool = False,
         metadata: dict[str, Any] | None = None,
+        markdown: bool = False,
     ) -> LogConsoleEntry:
         entry = LogConsoleEntry(
             level=self._normalize_level(level),
@@ -91,6 +93,7 @@ class LogConsoleWidget(QWidget):
             bold=bool(bold),
             italic=bool(italic),
             metadata=dict(metadata or {}),
+            markdown=bool(markdown),
         )
         self._entries.append(entry)
         self._entries = self._entries[-self._max_entries :]
@@ -99,6 +102,7 @@ class LogConsoleWidget(QWidget):
             color=self._entry_color(entry),
             bold=self._entry_bold(entry),
             italic=entry.italic,
+            markdown=entry.markdown,
         )
         return entry
 
@@ -119,6 +123,7 @@ class LogConsoleWidget(QWidget):
             bold=entry.bold,
             italic=entry.italic,
             metadata=entry.metadata,
+            markdown=entry.markdown,
         )
 
     def set_entries(self, entries: list[LogConsoleEntry]) -> None:
@@ -135,6 +140,7 @@ class LogConsoleWidget(QWidget):
             self._entry_color(entry),
             self._entry_bold(entry),
             entry.italic,
+            entry.markdown,
         )
 
     def _entry_color(self, entry: LogConsoleEntry) -> QColor:

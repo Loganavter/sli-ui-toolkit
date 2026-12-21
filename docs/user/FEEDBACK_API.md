@@ -27,10 +27,31 @@ process.start_shell()  # or start_process(program, args, workdir=..., env=...)
 process.send_input("ls -la")
 ```
 
-`LogConsoleWidget.append_message(text, *, level="info", color=None, bold=False, italic=False, metadata=None)`
+`LogConsoleWidget.append_message(text, *, level="info", color=None, bold=False, italic=False, metadata=None, markdown=False)`
 accepts `level` in `{"info", "error", "status"}` (unknown values fall back to
 `"info"`) (`src/sli_ui_toolkit/ui/widgets/composite/log_console_widget.py:81,153`),
 `color` as a hex string or `QColor`, and free-form `metadata`.
+
+### Opt-in inline Markdown (`markdown=True`)
+
+Console lines render plain text by default (`markdown=False`), and that default
+path is unchanged. A line opts into inline Markdown with `markdown=True` on
+`ConsoleView.append` / `ConsoleView.append_lines`, on `ConsoleLine.markdown`,
+on `LogConsoleEntry.markdown`, or on `LogConsoleWidget.append_message` (and the
+`append_info` / `append_error` / `append_status` helpers).
+
+Supported inline subset (the text engine's `parse_inline`): `**bold**`,
+`*italic*`, `` `code` ``, and `[label](href)` plus bare/angle autolinks. The
+markup delimiters are not painted; `ConsoleLine.text` / `LogConsoleEntry.text`
+keep the source markup while layout, `visual_lines()`, selection and
+`ConsoleView.text()` use the rendered plain text. Per-line `bold` / `italic`
+and `color` still apply on top of / as the base of the span styles; link colour
+and code tint come from the theme through `build_text_layout`.
+
+Block Markdown is not supported on console lines: headings (`# `), lists,
+tables, quotes, images and fences stay literal text (only inline spans inside
+the line are parsed). Links are styled text only and are not clickable in this
+wave; unterminated delimiters stay literal.
 
 ## Notifications
 

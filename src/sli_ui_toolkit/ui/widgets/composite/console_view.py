@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import bisect
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Iterable
 
 from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, QSize, Qt
@@ -90,12 +90,13 @@ from sli_ui_toolkit.ui.widgets.text.engine.layout.hit_test import (
 from sli_ui_toolkit.ui.widgets.text.engine.layout.paint import paint_layout
 from sli_ui_toolkit.ui.widgets.text.engine.layout.text_layout import (
     build_text_layout,
+    styles_from_spans,
 )
 from sli_ui_toolkit.ui.widgets.text.engine.layout.types import (
     LayoutResult,
     TextFragment,
 )
-from sli_ui_toolkit.ui.widgets.text.engine.markdown import InlineKind
+from sli_ui_toolkit.ui.widgets.text.engine.markdown import InlineKind, parse_inline
 from sli_ui_toolkit.ui.widgets.text.engine.selection import TextSelection
 from sli_ui_toolkit.ui.widgets.text.engine.text_index import (
     CharStyle,
@@ -121,12 +122,15 @@ _SELECTION_ALPHA = 90
 #: depends on it: see `_ensure_layout`.
 _ROW_CACHE_LIMIT = 4096
 
-#: A row's shaping key: `(text, ink rgba, bold, italic)`. Two lines with the
-#: same key are interchangeable, so a stored layout can be reused verbatim.
-RowKey = tuple[str, int, bool, bool]
+#: A row's shaping key: `(raw source text, ink rgba, bold, italic, markdown)`.
+#: Two lines with the same key are interchangeable, so a stored layout can be
+#: reused verbatim. The raw source text is the key's text field (not the
+#: rendered plain text), so a markdown line and a plain line never collide.
+RowKey = tuple[str, int, bool, bool, bool]
 #: One row-table entry: the key that shaped it, the engine layout, its wrapped
-#: row count and its first-line ascent (the two scalars every pass reads).
-RowEntry = tuple[RowKey, QTextLayout, int, float]
+#: row count, its first-line ascent and the rendered text length (the two
+#: scalars every pass reads).
+RowEntry = tuple[RowKey, QTextLayout, int, float, int]
 
 
 @dataclass(frozen=True)
@@ -135,22 +139,26 @@ class ConsoleLine:
 
     ``color`` is the resolved paint color for the whole line (``None`` means
     "use the view's default text token"). ``bold``/``italic`` carry per-line
-    emphasis — the consoles use them for errors/commands.
+    emphasis — the consoles use them for errors/commands. ``markdown`` opts the
+    line's inline markup (``**bold**``, ``*italic*``, `` `code` ``,
+    ``[label](href)``) into rendering through the text engine; ``text`` stays
+    the source markup and the default is off.
     """
 
     text: str
     color: QColor | None = None
     bold: bool = False
     italic: bool = False
+    markdown: bool = False
 
 
 @dataclass(frozen=True)
 class VisualLine:
     """A wrapped visual row: a slice of its source line.
 
-    ``start``/``end`` are character offsets into the source line's text, so
-    a visual row maps back to an exact character range (selection, copy and
-    identity checks all use this).
+    ``start``/``end`` are character offsets into the source line's rendered
+    plain text, so a visual row maps back to an exact character range
+    (selection, copy and identity checks all use this).
     """
 
     text: str
@@ -265,7 +273,7 @@ class ConsoleView(ContextMenuMixin, QWidget):
         self._total_height = 0.0
         #: key -> (layout, wrapped rows, layout ascent); the rows/ascent are
         #: read on every layout pass, so they ride with the layout.
-        self._row_cache: dict[tuple[str, int, bool, bool], tuple[QTextLayout, int, float]] = {}
+        self._row_cache: dict[RowKey, tuple[QTextLayout, int, float]] = {}
         #: per-character style runs are identical for every line of the same
         #: length/emphasis; a log has a few distinct lengths, not thousands.
         self._span_cache: dict[tuple[int, bool, bool], tuple[tuple, tuple]] = {}
@@ -342,6 +350,7 @@ class ConsoleView(ContextMenuMixin, QWidget):
         color: QColor | None = None,
         bold: bool = False,
         italic: bool = False,
+        markdown: bool = False,
     ) -> ConsoleLine:
         """Append a line, following the tail while the view is at the bottom."""
         following = self._should_follow()
@@ -350,6 +359,7 @@ class ConsoleView(ContextMenuMixin, QWidget):
             QColor(color) if color is not None else None,
             bool(bold),
             bool(italic),
+            bool(markdown),
         )
         self._plain_text_cache = None
         self._lines.append(line)
@@ -361,7 +371,7 @@ class ConsoleView(ContextMenuMixin, QWidget):
         self.update()
         return line
 
-    def append_lines(self, lines: Iterable[str]) -> int:
+    def append_lines(self, lines: Iterable[str], *, markdown: bool = False) -> int:
         """Append many lines with ONE layout invalidation - the path for a log that arrives in batches.
 
         `append` per line invalidates (and therefore lays the whole console out) once per line; a render log delivers
@@ -373,7 +383,7 @@ class ConsoleView(ContextMenuMixin, QWidget):
         following = self._should_follow()
         self._plain_text_cache = None
         for text in texts:
-            self._lines.append(ConsoleLine(text))
+            self._lines.append(ConsoleLine(text, markdown=bool(markdown)))
         self._lines_changed()
         trimmed = self._trim()
         self._grow_layout(len(texts), trimmed)
@@ -531,7 +541,7 @@ class ConsoleView(ContextMenuMixin, QWidget):
         return tuple(self._lines)
 
     def text(self, *, separator: str = "\n") -> str:
-        return separator.join(line.text for line in self._lines)
+        return separator.join(self._display_text(line) for line in self._lines)
 
     # -- scrolling ----------------------------------------------------------
 
@@ -666,7 +676,7 @@ class ConsoleView(ContextMenuMixin, QWidget):
             return
         last = len(self._lines) - 1
         self._sel_anchor = (0, 0)
-        self._sel_cursor = (last, len(self._lines[last].text))
+        self._sel_cursor = (last, len(self._display_text(self._lines[last])))
         self._sync_selection_claim()
         self.update()
 
@@ -700,15 +710,15 @@ class ConsoleView(ContextMenuMixin, QWidget):
         end_line = min(end_line, len(lines) - 1)
         if start_line > end_line or start_line >= len(lines):
             return ""
-        first = lines[start_line].text
+        first = self._display_text(lines[start_line])
         start_char = max(0, min(len(first), start_char))
         if start_line == end_line:
             return first[start_char:max(start_char, min(len(first), end_char))]
-        last = lines[end_line].text
+        last = self._display_text(lines[end_line])
         end_char = max(0, min(len(last), end_char))
         middle = lines[start_line + 1 : end_line]
         return "\n".join(
-            [first[start_char:], *(line.text for line in middle), last[:end_char]]
+            [first[start_char:], *(self._display_text(line) for line in middle), last[:end_char]]
         )
 
     def has_selection(self) -> bool:
@@ -832,7 +842,7 @@ class ConsoleView(ContextMenuMixin, QWidget):
             self._clear_selection()
             self.update()
             return
-        line = self._lines[point[0]].text if 0 <= point[0] < len(self._lines) else ""
+        line = self._line_text(point[0])
         if count >= 3 and line:
             lo, hi = TextSelection.line_range(point, line)
             self._drag_granularity = "line"
@@ -876,8 +886,15 @@ class ConsoleView(ContextMenuMixin, QWidget):
 
     def _line_text(self, index: int) -> str:
         if 0 <= index < len(self._lines):
-            return self._lines[index].text
+            return self._display_text(self._lines[index])
         return ""
+
+    @staticmethod
+    def _display_text(line: ConsoleLine) -> str:
+        """The line's rendered plain text: span text for markdown, source otherwise."""
+        if not line.markdown:
+            return line.text
+        return "".join(span.text for span in parse_inline(line.text))
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         position = event.position()
@@ -1203,13 +1220,21 @@ class ConsoleView(ContextMenuMixin, QWidget):
                         and key[1] == ink
                         and key[2] == line.bold
                         and key[3] == line.italic
+                        and key[4] == line.markdown
                     ):
                         entry = candidate
             if entry is None:
                 layout, line_rows, ascent = self._line_layout(line, width)
-                entry = ((line.text, ink, line.bold, line.italic), layout, line_rows, ascent)
+                entry = (
+                    (line.text, ink, line.bold, line.italic, line.markdown),
+                    layout,
+                    line_rows,
+                    ascent,
+                    len(layout.text()),
+                )
             else:
                 layout, line_rows, ascent = entry[1], entry[2], entry[3]
+            text_len = entry[4]
             entries.append(entry)
             boxes = self._layout_line_boxes(layout)
             if not boxes:
@@ -1225,14 +1250,14 @@ class ConsoleView(ContextMenuMixin, QWidget):
                 # height so every rendered row stays contiguous.
                 render_y = float(self._pad) + baseline - ascent
                 first_line = False
-            rows.append((render_y, height, offset, offset + len(line.text), layout))
+            rows.append((render_y, height, offset, offset + text_len, layout))
             tops.append(render_y)
             offsets.append(offset)
             for line_y, _line_h in boxes:
                 visual_tops.append(render_y + line_y)
                 visual_sources.append(index)
             render_y += height
-            offset += len(line.text) + 1
+            offset += text_len + 1
             rows_total += len(boxes)
             total_height += height
         self._rows = rows
@@ -1294,17 +1319,18 @@ class ConsoleView(ContextMenuMixin, QWidget):
             if not boxes:
                 boxes = [(0.0, base_line_height)]
             line_height = boxes[-1][0] + boxes[-1][1]
+            text_len = len(layout.text())
             rows.append(
-                (render_y, line_height, offset, offset + len(line.text), layout)
+                (render_y, line_height, offset, offset + text_len, layout)
             )
-            entries.append((self._line_key(line), layout, line_rows, ascent))
+            entries.append((self._line_key(line), layout, line_rows, ascent, text_len))
             self._frag_tops.append(render_y)
             self._line_offsets.append(offset)
             for line_y, _line_h in boxes:
                 self._visual_tops.append(render_y + line_y)
                 self._visual_sources.append(source_index)
             render_y += line_height
-            offset += len(line.text) + 1
+            offset += text_len + 1
             rows_total += len(boxes)
             total_height += line_height
         self._row_count = rows_total
@@ -1313,13 +1339,13 @@ class ConsoleView(ContextMenuMixin, QWidget):
         return True
 
     def _line_key(self, line: ConsoleLine) -> RowKey:
-        """The shaping key of one source line: text, resolved ink, emphasis."""
+        """The shaping key of one source line: raw text, resolved ink, emphasis, markdown."""
         ink = (
             line.color.rgba()
             if line.color is not None and line.color.isValid()
             else self._text_ink
         )
-        return (line.text, ink, line.bold, line.italic)
+        return (line.text, ink, line.bold, line.italic, line.markdown)
 
     def _line_layout(
         self, line: ConsoleLine, width: int
@@ -1346,9 +1372,13 @@ class ConsoleView(ContextMenuMixin, QWidget):
     ) -> tuple[QTextLayout, int, float]:
         """Shape one source line through the engine (no cache)."""
         ink = line.color if line.color is not None and line.color.isValid() else self._text_color
-        styles, roles = self._span_styles(len(line.text), line.bold, line.italic)
+        if line.markdown:
+            text, styles, roles = self._markdown_styles(line)
+        else:
+            text = line.text
+            styles, roles = self._span_styles(len(text), line.bold, line.italic)
         layout, _links = build_text_layout(
-            line.text,
+            text,
             styles,
             roles,
             base_font=self._font,
@@ -1367,6 +1397,26 @@ class ConsoleView(ContextMenuMixin, QWidget):
         if first is not None and first.isValid():
             ascent = float(first.ascent())
         return (layout, rows, ascent)
+
+    def _markdown_styles(self, line: ConsoleLine) -> tuple[str, tuple, tuple]:
+        """Rendered plain text and per-character style/role runs for one markdown line.
+
+        Inline-only (`parse_inline`): delimiters drop out of the displayed text,
+        and the line's own bold/italic flags layer over every span's style.
+        """
+        spans = parse_inline(line.text)
+        text = "".join(span.text for span in spans)
+        styles, roles = styles_from_spans(spans)
+        if line.bold or line.italic:
+            styles = tuple(
+                replace(
+                    style,
+                    bold=style.bold or line.bold,
+                    italic=style.italic or line.italic,
+                )
+                for style in styles
+            )
+        return text, styles, roles
 
     def _span_styles(self, length: int, bold: bool, italic: bool) -> tuple[tuple, tuple]:
         """Per-character style runs for a uniformly styled line (cached by shape)."""
