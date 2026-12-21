@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **Fixed:** cursor-opened context menus now place their visible card one pixel right/below the pointer with the transparent shadow margin and card padding excluded, via one shared shadow-aware cursor-placement helper. Applies to both `in_window` and `popup` surfaces across `ContextMenu.popup_at`/`show_context_menu`/`ContextMenuMixin`/`open_label_context_menu`; cards flip left/above and clamp at window/screen edges, and submenu cards anchor 2 px clear of the owner row with the same shadow-excluded contract. Tests: `tests/test_context_menu_cursor_placement.py`.
+- **Fixed:** edge fades over a painted gray backdrop no longer fall back to the darker palette `Window` role (or black). `resolve_edge_fade_colour()` now resolves the palette `backgroundRole` of the nearest ancestor that actually paints its background (auto-fill, styled background, or top-level window) instead of a transparent child's reset palette; the theme's `surface.background` is the last resort before black. Toolkit painted surface hosts (`SidebarDialogShell.content_area`, `ListPanel`, `IconListWidget`, `DeckTile`, `TopTabPane`, `ProcessConsoleWidget`, `MarkdownHelpDialog`) expose `painted_surface_colour()` so an ancestor fade sees the colour they visibly fill, re-resolved on live token/theme changes. Tests: `tests/test_edge_fade_helper.py` (painted fade pixel RGB over gray dialog/palette; Base-role auto-fill; live token switch on a painted shell; `ConsoleView` fade pixels).
 
 ## 2026.12.21
 

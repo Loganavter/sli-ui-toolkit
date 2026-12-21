@@ -27,7 +27,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
-from PySide6.QtCore import QRectF
+from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPalette
 from PySide6.QtWidgets import QWidget
 
@@ -141,11 +141,44 @@ def _own_surface_token(widget: Any) -> str | None:
 
 def _panel_fill_colour(widget: Any) -> QColor | None:
     try:
-        if not bool(getattr(widget, "panel_fill", False)):
+        enabled = getattr(widget, "panel_fill", False)
+        if callable(enabled):
+            enabled = enabled()
+        if not bool(enabled):
             return None
         getter = getattr(widget, "_panel_color", None)
         if callable(getter):
             return _valid_colour(getter())
+    except Exception:
+        return None
+    return None
+
+
+def _palette_painted_colour(node: QWidget) -> QColor | None:
+    """The palette colour *node* actually fills itself with, or ``None``.
+
+    A transparent container does not paint its palette at all; its reset
+    ``Window`` role must not override a gray surface painted by an ancestor
+    (a styled/top-level dialog or an auto-filling widget). ``backgroundRole``
+    is the role Qt fills for an auto-filling widget, not always ``Window``.
+    """
+    try:
+        auto_fill = bool(node.autoFillBackground())
+        styled = bool(node.testAttribute(Qt.WidgetAttribute.WA_StyledBackground))
+        top_level = bool(node.isWindow())
+    except Exception:
+        return None
+    if not (auto_fill or styled or top_level):
+        return None
+    try:
+        palette = node.palette()
+        if auto_fill or styled:
+            colour = _valid_colour(palette.color(node.backgroundRole()))
+            if colour is not None and colour.alpha() > 0:
+                return colour
+        colour = _valid_colour(palette.color(QPalette.ColorRole.Window))
+        if colour is not None and colour.alpha() > 0:
+            return colour
     except Exception:
         return None
     return None
@@ -167,7 +200,10 @@ def resolve_edge_fade_colour(
     5. the nearest ancestor that paints a surface: its actual
        ``painted_surface_colour()``, its token-painted plate, or a
        ``Text(panel_fill=True)`` body's surface;
-    6. the palette Window role (palette-only hosts).
+    6. the palette colour of the nearest ancestor that actually paints a
+       background (auto-fill, styled background, or top-level window), using
+       its ``backgroundRole``; a transparent child's reset palette does not
+       override it. The theme's ``surface.background`` is the last resort.
     """
     colour = _valid_colour(override)
     if colour is not None:
@@ -195,10 +231,10 @@ def resolve_edge_fade_colour(
             return colour
         parent = parent.parentWidget()
 
-    # Palette fallback: a palette-only host paints its palette Window role.
-    # Prefer the nearest ancestor that actually auto-fills its background (the
-    # painted host) over a transparent child whose palette the style/QSS may
-    # have reset, then fall back to the host's own Window role.
+    # Palette fallback: a palette-only host paints its palette background
+    # role. Skip transparent children whose palette the style/QSS may have
+    # reset, so their darker Window role cannot override a painted ancestor
+    # (a styled/top-level dialog's gray surface, an auto-filling plate).
     if isinstance(host, QWidget):
         first_colour: QColor | None = None
         node: QWidget | None = host
@@ -207,17 +243,17 @@ def resolve_edge_fade_colour(
                 colour = _valid_colour(node.palette().color(QPalette.ColorRole.Window))
             except Exception:
                 colour = None
-            if colour is not None:
-                if first_colour is None:
-                    first_colour = colour
-                try:
-                    if node.autoFillBackground():
-                        return colour
-                except Exception:
-                    pass
+            if first_colour is None and colour is not None:
+                first_colour = colour
+            painted = _palette_painted_colour(node)
+            if painted is not None:
+                return painted
             node = node.parentWidget()
         if first_colour is not None:
             return first_colour
+    colour = _token_colour("surface.background")
+    if colour is not None:
+        return colour
     return QColor("#000000")
 
 

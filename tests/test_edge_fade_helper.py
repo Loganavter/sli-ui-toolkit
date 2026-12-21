@@ -15,8 +15,8 @@ from __future__ import annotations
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QFont, QFontMetrics
-from PySide6.QtWidgets import QLabel, QWidget
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QImage, QPalette
+from PySide6.QtWidgets import QApplication, QDialog, QLabel, QWidget
 
 from sli_ui_toolkit import FLUENT_DARK, FLUENT_LIGHT, ThemeManager
 from sli_ui_toolkit.ui.managers.ui_scale import UiScale
@@ -25,7 +25,8 @@ from sli_ui_toolkit.ui.widgets.atomic.minimalist_scrollbar import (
     OverlayScrollArea,
 )
 from sli_ui_toolkit.ui.widgets.atomic.surface_panel import SurfacePanel
-from sli_ui_toolkit.ui.widgets.composite.console_view import ConsoleView
+from sli_ui_toolkit.ui.widgets.composite.console_view import ConsoleLine, ConsoleView
+from sli_ui_toolkit.ui.widgets.composite.dialog_shell import SidebarDialogShell
 from sli_ui_toolkit.ui.widgets.helpers import (
     EDGE_FADE_MAX_HEIGHT,
     apply_edge_fades,
@@ -249,6 +250,152 @@ def test_console_edge_fade_colour_is_its_painted_surface_and_restates(qapp):
     _process(qapp)
     assert view.edge_fade_colour() == QColor(view._bg_color)
     assert view.edge_fade_colour() == QColor(manager.get_color("dialog.background"))
+
+
+def _channel_diff(left: QColor, right: QColor) -> int:
+    return max(
+        abs(left.red() - right.red()),
+        abs(left.green() - right.green()),
+        abs(left.blue() - right.blue()),
+    )
+
+
+def _fade_pixel(host: QWidget, area: OverlayScrollArea, *, from_bottom: int = 1) -> QColor:
+    image = host.grab().toImage()
+    viewport = area.viewport()
+    rect = viewport.rect()
+    origin = area.mapTo(host, rect.topLeft())
+    x = origin.x() + rect.width() // 2
+    y = origin.y() + rect.height() - from_bottom
+    return image.pixelColor(x, y)
+
+
+def _overflow_in(host: QWidget, *, area_geometry=(10, 10, 280, 160), content_colour="#000000"):
+    area = OverlayScrollArea(host)
+    area.setGeometry(*area_geometry)
+    content = QLabel()
+    content.setStyleSheet(f"background: {content_colour};")
+    content.setMinimumHeight(800)
+    area.setWidget(content)
+    host.show()
+    for _ in range(8):
+        QApplication.processEvents()
+    area.set_edge_fade_enabled(True)
+    for _ in range(8):
+        QApplication.processEvents()
+    assert area._edge_fade is not None
+    return area
+
+
+def test_palette_dialog_gray_backdrop_paints_gray_fade_not_host_window_role(qapp):
+    """The Properties dialog chain: a gray painted dialog whose transparent
+    scroll host keeps the app's darker Window palette. The ancestor dialog's
+    painted palette role must win over the transparent child's reset one."""
+    palette = qapp.palette()
+    palette.setColor(QPalette.ColorRole.Window, QColor("#1f232a"))
+    qapp.setPalette(palette)
+
+    dialog = QDialog()
+    dialog.resize(320, 240)
+    dialog.setStyleSheet("QDialog { background-color: #2c313c; }")
+    area = _overflow_in(dialog)
+    gray = QColor("#2c313c")
+
+    assert dialog.palette().color(QPalette.ColorRole.Window) == gray
+    assert area.palette().color(QPalette.ColorRole.Window) == QColor("#1f232a")
+    sheet_pixel = dialog.grab().toImage().pixelColor(2, 2)
+    assert sheet_pixel == gray, "fixture must visibly paint the dialog gray"
+
+    assert area.edge_fade_colour() == gray
+    assert area._edge_fade._colour == gray
+    fade_pixel = _fade_pixel(dialog, area)
+    assert _channel_diff(fade_pixel, gray) <= 8, (
+        f"fade painted {fade_pixel.name()} over a {gray.name()} backdrop")
+
+
+def test_palette_autofill_host_uses_its_background_role_not_window(qapp):
+    host = QWidget()
+    host.resize(320, 240)
+    host.setAutoFillBackground(True)
+    palette = host.palette()
+    palette.setColor(QPalette.ColorRole.Window, QColor("#101010"))
+    palette.setColor(QPalette.ColorRole.Base, QColor("#6f7f8f"))
+    host.setBackgroundRole(QPalette.ColorRole.Base)
+    host.setPalette(palette)
+    area = _overflow_in(host)
+    surface = QColor("#6f7f8f")
+
+    assert _channel_diff(host.grab().toImage().pixelColor(2, 2), surface) <= 8
+    assert area.edge_fade_colour() == surface
+    fade_pixel = _fade_pixel(host, area)
+    assert _channel_diff(fade_pixel, surface) <= 8, (
+        f"fade painted {fade_pixel.name()} over the host's Base surface {surface.name()}")
+
+
+def test_painted_toolkit_shell_backdrop_follows_live_surface_token(qapp):
+    """SidebarDialogShell's painted content_area is a surface ancestor; its
+    fade must match what it visibly paints and follow a live token change."""
+    manager = ThemeManager.get_instance()
+    first = QColor("#3a4a5a")
+    manager.set_color("surface.background", first)
+    shell = SidebarDialogShell()
+    shell.resize(420, 260)
+    area = _overflow_in(shell.content_area, area_geometry=(10, 10, 280, 160))
+    for _ in range(8):
+        qapp.processEvents()
+
+    painted = shell.content_area.grab().toImage().pixelColor(2, 2)
+    assert painted == first, "fixture must visibly paint the content_area surface"
+    assert area.edge_fade_colour() == first
+    fade_pixel = _fade_pixel(shell, area)
+    assert _channel_diff(fade_pixel, first) <= 8, (
+        f"fade painted {fade_pixel.name()} over {first.name()}")
+
+    second = QColor("#6a5444")
+    manager.set_color("surface.background", second)
+    for _ in range(8):
+        qapp.processEvents()
+    painted = shell.content_area.grab().toImage().pixelColor(2, 2)
+    assert painted == second, "live token change must repaint the content_area"
+    assert area.edge_fade_colour() == second
+    fade_pixel = _fade_pixel(shell, area)
+    assert _channel_diff(fade_pixel, second) <= 8, (
+        f"fade painted {fade_pixel.name()} after live token change, expected {second.name()}")
+
+
+def test_console_fade_pixels_match_its_painted_surface_and_live_token(qapp):
+    manager = ThemeManager.get_instance()
+    first = QColor("#44586a")
+    manager.set_color("surface.background", first)
+    view = ConsoleView(surface_token="surface.background", border=False, corner_radius=0)
+    view.resize(320, 120)
+    view.append_console_lines(
+        [ConsoleLine(f"line {index} the quick brown fox jumps over the lazy dog")
+         for index in range(200)])
+    view.show()
+    view.set_edge_fade_enabled(True)
+    view.set_scroll_value(view._vbar.maximum())
+    for _ in range(8):
+        qapp.processEvents()
+    assert view.edge_fade_sides() == (True, False)
+    image = QImage(320, 120, QImage.Format.Format_ARGB32_Premultiplied)
+    image.fill(QColor("#000000"))
+    view.render(image)
+    top_pixel = image.pixelColor(160, 0)
+    assert view.edge_fade_colour() == first
+    assert _channel_diff(top_pixel, first) <= 8, (
+        f"console fade painted {top_pixel.name()} over {first.name()}")
+
+    second = QColor("#6a4458")
+    manager.set_color("surface.background", second)
+    for _ in range(8):
+        qapp.processEvents()
+    image.fill(QColor("#000000"))
+    view.render(image)
+    top_pixel = image.pixelColor(160, 0)
+    assert view.edge_fade_colour() == second
+    assert _channel_diff(top_pixel, second) <= 8, (
+        f"console fade painted {top_pixel.name()} after live token change, expected {second.name()}")
 
 
 # -- no fade when content fits --------------------------------------------

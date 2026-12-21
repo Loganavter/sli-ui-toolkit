@@ -256,6 +256,10 @@ class ProcessConsoleWidget(QWidget):
         self._command_color = QColor(self.theme_manager.get_color("accent"))
         self._rebuild()
 
+    def painted_surface_colour(self) -> QColor:
+        """The exact colour ``paintEvent`` fills this surface with."""
+        return QColor(self._surface_color)
+
     def paintEvent(self, event) -> None:  # noqa: N802
         """Fill the widget surface from the ``dialog.background`` token.
 

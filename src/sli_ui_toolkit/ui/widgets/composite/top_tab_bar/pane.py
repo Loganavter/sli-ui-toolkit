@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QFrame
 
 from sli_ui_toolkit.ui.widgets.composite.top_tab_bar import chrome as pane_chrome
@@ -43,6 +44,12 @@ class TopTabPane(QFrame):
             selected_cover=cover,
             fill_token=self._host._pane_fill_token,
             border=self._host._tab_style.border,
+        )
+
+    def painted_surface_colour(self) -> QColor | None:
+        """The pane's token fill, or ``None`` when the pane paints transparently."""
+        return pane_chrome.pane_fill_colour(
+            getattr(self._host, "_pane_fill_token", None)
         )
 
     def resizeEvent(self, event) -> None:  # noqa: N802
