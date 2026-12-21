@@ -40,6 +40,132 @@ def field_row_offset(field_rect: QRect, row_height: int) -> int:
     return centered_inner_offset(field_rect.height(), row_height)
 
 
+# One-pixel inset of the visible menu card from the pointer on its preferred
+# side: keeps the open pointer outside the opaque panel (dismiss hit-tests and
+# a second right-click on the same spot) while reading as flush with it.
+CURSOR_MENU_INSET_PX = 1
+# Gap between an owner row's visible edge and a submenu's visible card.
+SUBMENU_ANCHOR_GAP_PX = 2
+
+
+def _place_visible_menu_body(
+    *,
+    preferred: QRect,
+    flipped: QRect,
+    outer_size: QSize,
+    shadow_radius: int,
+    available: QRect,
+) -> QRect:
+    """Flip/clamp a visible-body rect inside ``available``, then re-add shadow.
+
+    ``available`` bounds the opaque card, not the transparent shadow halo:
+    at a window edge the halo may be clipped, but the card itself never
+    gains the shadow margin back as dead gap. The returned rect keeps the
+    caller's ``outer_size`` (shadow margin included).
+    """
+    body = QRect(preferred)
+    avail_right = available.x() + available.width()
+    avail_bottom = available.y() + available.height()
+    if body.x() + body.width() > avail_right and flipped.x() >= available.x():
+        body.moveLeft(flipped.x())
+    if body.y() + body.height() > avail_bottom and flipped.y() >= available.y():
+        body.moveTop(flipped.y())
+    if body.x() + body.width() > avail_right:
+        body.moveLeft(avail_right - body.width())
+    if body.x() < available.x():
+        body.moveLeft(available.x())
+    if body.y() + body.height() > avail_bottom:
+        body.moveTop(avail_bottom - body.height())
+    if body.y() < available.y():
+        body.moveTop(available.y())
+    radius = max(0, int(shadow_radius))
+    return QRect(
+        body.x() - radius,
+        body.y() - radius,
+        max(0, int(outer_size.width())),
+        max(0, int(outer_size.height())),
+    )
+
+
+def calculate_cursor_menu_geometry(
+    *,
+    cursor: QPoint,
+    outer_size: QSize,
+    shadow_radius: int,
+    available: QRect,
+    inset: int = CURSOR_MENU_INSET_PX,
+) -> QRect:
+    """Place a cursor-opened shadowed menu so its visible card starts at the pointer.
+
+    The shared placement for every cursor-invoked context-menu path (direct
+    ``ContextMenu.popup_at``, ``show_context_menu``, ``ContextMenuMixin`` and
+    the label menu). ``outer_size`` is the full flyout shell size including the
+    transparent shadow margin; the card is inset by ``shadow_radius`` on every
+    side, so the card's top-left lands at ``cursor + (inset, inset)`` with no
+    shadow or content-padding offset. Near the right/bottom edge the card flips
+    to the left/above the pointer, then clamps inside ``available`` (card
+    bounds; shadow may clip).
+    """
+    radius = max(0, int(shadow_radius))
+    gap = max(0, int(inset))
+    width = max(0, int(outer_size.width()))
+    height = max(0, int(outer_size.height()))
+    body_width = max(0, width - 2 * radius)
+    body_height = max(0, height - 2 * radius)
+    preferred = QRect(cursor.x() + gap, cursor.y() + gap, body_width, body_height)
+    flipped = QRect(
+        cursor.x() - gap - body_width,
+        cursor.y() - gap - body_height,
+        body_width,
+        body_height,
+    )
+    return _place_visible_menu_body(
+        preferred=preferred,
+        flipped=flipped,
+        outer_size=outer_size,
+        shadow_radius=radius,
+        available=available,
+    )
+
+
+def calculate_submenu_geometry(
+    *,
+    anchor_rect: QRect,
+    outer_size: QSize,
+    shadow_radius: int,
+    available: QRect,
+    gap: int = SUBMENU_ANCHOR_GAP_PX,
+) -> QRect:
+    """Place a shadowed submenu card just right of ``anchor_rect`` (or left flipped).
+
+    Same shadow-excluded contract as :func:`calculate_cursor_menu_geometry`:
+    the card's left edge sits ``gap`` px past the anchor row's right edge and
+    its top aligns with the row's top; when the right side overflows it flips
+    to the left of the row, then clamps inside ``available``.
+    """
+    radius = max(0, int(shadow_radius))
+    spacing = max(0, int(gap))
+    width = max(0, int(outer_size.width()))
+    height = max(0, int(outer_size.height()))
+    body_width = max(0, width - 2 * radius)
+    body_height = max(0, height - 2 * radius)
+    anchor_right = anchor_rect.x() + anchor_rect.width()
+    preferred = QRect(anchor_right + spacing, anchor_rect.y(), body_width, body_height)
+    flipped = QRect(
+        anchor_rect.x() - spacing - body_width,
+        anchor_rect.y(),
+        body_width,
+        body_height,
+    )
+    return _place_visible_menu_body(
+        preferred=preferred,
+        flipped=flipped,
+        outer_size=outer_size,
+        shadow_radius=radius,
+        available=available,
+    )
+
+
 def calculate_centered_overlay_geometry(
     *,
     anchor_widget: QWidget,

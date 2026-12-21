@@ -25,6 +25,19 @@ menu = (
 menu.popup_at(global_pos)   # src/sli_ui_toolkit/ui/widgets/composite/context_menu/menu.py:744
 ```
 
+**Cursor placement.** `popup_at` places the visible card (the shadow-excluded
+`container`) one pixel right/below the pointer on both surfaces, using the
+shared `calculate_cursor_menu_geometry` helper
+(`src/sli_ui_toolkit/ui/widgets/helpers/overlay_geometry.py`). The transparent
+shadow margin and the card's internal content padding are not placement
+offsets; at the right/bottom window or screen edge the card flips left/above
+the pointer and clamps inside the available body bounds (shadow may clip).
+All cursor entry paths — `ContextMenuMixin`, `open_label_context_menu`,
+`show_context_menu` and direct `popup_at`/`exec_at` — share this geometry.
+Submenus use the same shadow-excluded contract through
+`calculate_submenu_geometry`: the visible card starts 2 px right of the owner
+row (or flips left of it, 2 px clear) and top-aligns with the row.
+
 `ContextMenuAction.defer_trigger: bool = False`
 (`src/sli_ui_toolkit/ui/widgets/composite/context_menu/models.py:47`) — the
 context-menu equivalent of `Button(defer_click=DEFER_CLICK_AWAIT_RIPPLE)`. A

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Fixed:** cursor-opened context menus now place their visible card one pixel right/below the pointer with the transparent shadow margin and card padding excluded, via one shared shadow-aware cursor-placement helper. Applies to both `in_window` and `popup` surfaces across `ContextMenu.popup_at`/`show_context_menu`/`ContextMenuMixin`/`open_label_context_menu`; cards flip left/above and clamp at window/screen edges, and submenu cards anchor 2 px clear of the owner row with the same shadow-excluded contract. Tests: `tests/test_context_menu_cursor_placement.py`.
+
 ## 2026.12.21
 
 - **Added:** shared clipped-edge fade helper `helpers/edge_fade.py` (PR #225, 2026-12-21). Resolves the ramp colour from the actual painted surface/plate (override, token, `painted_surface_colour()`, surface token, ancestor plate/panel, palette) and sizes the ramp dynamically from the content line height (capped at scaled 24 px, clamped to hidden overflow); `OverlayScrollArea`, `SurfaceScrollArea` and painted `ConsoleView` share one implementation. Tests: `tests/test_edge_fade_helper.py`.
