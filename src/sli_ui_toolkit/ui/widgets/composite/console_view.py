@@ -818,7 +818,10 @@ class ConsoleView(ContextMenuMixin, QWidget):
         if event.button() != Qt.MouseButton.LeftButton:
             super().mousePressEvent(event)
             return
-        self._press_at(event.position())
+        self._press_at(
+            event.position(),
+            extend=bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier),
+        )
         event.accept()
 
     def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:  # noqa: N802
@@ -826,18 +829,37 @@ class ConsoleView(ContextMenuMixin, QWidget):
         if event.button() != Qt.MouseButton.LeftButton:
             super().mouseDoubleClickEvent(event)
             return
-        self._press_at(event.position())
+        self._press_at(
+            event.position(),
+            extend=bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier),
+        )
         event.accept()
 
-    def _press_at(self, position) -> None:
+    def _press_at(self, position, *, extend: bool = False) -> None:
         """Anchor the gesture: caret, word (2nd click) or whole line (3rd), from the shared chain."""
         point = self._point_at(position.x(), position.y())
-        count = self._selection.press_chain(position)
         self._selection.press_point = position
         self._selection.dragged = False
         self._dragging = point is not None
         self._drag_anchor_bounds = None
         self._drag_granularity = "char"
+        if extend:
+            if point is None:
+                self._selection.break_chain()
+                self._clear_selection()
+                self.update()
+                return
+            anchor = self._sel_anchor
+            if anchor is None:
+                anchor = self._sel_cursor if self._sel_cursor is not None else (0, 0)
+            self._selection.anchor = anchor
+            self._selection.extend_click(point, caret=anchor)
+            self._sel_anchor = self._selection.anchor
+            self._sel_cursor = self._selection.focus
+            self._sync_selection_claim()
+            self.update()
+            return
+        count = self._selection.press_chain(position)
         if point is None:
             self._clear_selection()
             self.update()

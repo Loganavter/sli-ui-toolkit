@@ -92,6 +92,7 @@ class HelpDocumentBodyCore(QWidget):
         #: document mode): offset anchor/focus, multi-click chain (double =
         #: word, triple = paragraph), drag threshold, word/paragraph extend.
         self._selection = DocumentSelection()
+        self._press_shift = False
         self._anchor_markers: dict[str, _AnchorMarker] = {}
         self._last_layout_width: int = 0
         self._tab_stop_px: float = PARAGRAPH_TAB_STOP_PX
@@ -256,7 +257,14 @@ class HelpDocumentBodyCore(QWidget):
         paragraph."""
         pos = QPointF(event.position())
         offset = hit_test_text_offset(self._layout, pos)
-        self._selection.press(offset, pos.toPoint())
+        shift = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+        self._selection.press(
+            offset,
+            pos.toPoint(),
+            extend=shift,
+            caret=self._selection.caret(),
+        )
+        self._press_shift = shift
         self.update()
         self.setFocus()
         event.accept()
@@ -295,7 +303,7 @@ class HelpDocumentBodyCore(QWidget):
         pos = QPointF(event.position())
         self._update_hover_cursor(pos)
         sel = self._selection
-        if not sel.dragged:
+        if not self._press_shift and not sel.dragged:
             href = hit_test_link(self._layout, pos)
             if href:
                 self.linkActivated.emit(href)

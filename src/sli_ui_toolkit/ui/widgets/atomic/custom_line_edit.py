@@ -1071,6 +1071,15 @@ class CustomLineEdit(QWidget, TokenOverrideMixin):
         self._drag_happened = False
         return self._click_count
 
+    def _break_click_chain(self) -> None:
+        """Drop the multi-click chain: a Shift-modified click never arms word/all mode."""
+        self._click_count = 0
+        self._last_click_time = 0.0
+        self._last_click_x = 0.0
+        self._last_click_y = 0.0
+        self._last_click_button = None
+        self._drag_happened = False
+
     def _set_drag_mode(self, chain: int) -> None:
         """Record the granularity a drag out of this press carries.
 
@@ -1292,6 +1301,15 @@ class CustomLineEdit(QWidget, TokenOverrideMixin):
         self.setFocus(Qt.FocusReason.MouseFocusReason)
         point = event.position()
         pos = self._index_at(point.x())
+        if event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+            self._break_click_chain()
+            self._press_pos = point
+            self._dragging = False
+            self._set_drag_mode(1)
+            self._set_caret(pos, extend=True)
+            self.update()
+            event.accept()
+            return
         chain = self._press_chain(point.x(), point.y(), event.button())
         self._press_pos = point
         self._dragging = False
@@ -1302,8 +1320,6 @@ class CustomLineEdit(QWidget, TokenOverrideMixin):
             rng = self._word_range(pos)
             self._drag_word_anchor = rng
             self._set_selection(rng[0], rng[1])
-        elif event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
-            self._set_caret(pos, extend=True)
         elif (
             event.modifiers() & Qt.KeyboardModifier.ControlModifier
             and self._selection_bounds() is not None
@@ -1362,6 +1378,14 @@ class CustomLineEdit(QWidget, TokenOverrideMixin):
         if event.button() == Qt.MouseButton.LeftButton:
             point = event.position()
             pos = self._index_at(point.x())
+            if event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+                self._break_click_chain()
+                self._press_pos = point
+                self._dragging = False
+                self._set_drag_mode(1)
+                self._set_caret(pos, extend=True)
+                event.accept()
+                return
             chain = self._press_chain(point.x(), point.y(), event.button())
             # Qt turns the second press of a sequence into this event, so it has to arm the drag itself — otherwise a
             # drag that follows the double click never starts (and could not keep the word granularity).

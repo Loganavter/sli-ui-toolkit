@@ -825,16 +825,18 @@ class Text(QWidget):
     def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         if self._selectable and event.button() == Qt.MouseButton.LeftButton:
             position = self._hit(event.position())
-            count = self._text_chain.press_chain(event.position())
-            if count >= 3:
-                # A third click is the paragraph, as in a browser - the VISUAL line this label wraps to. The plain
-                # label had no chain at all before: its second click selected a word and a third re-selected the same
-                # word, so "the paragraph" was unreachable (measured 2026-12-08).
-                self._set_selection_range(*self._paragraph_bounds(position))
-            elif event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+            if event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+                self._text_chain.break_chain()
                 self._extend_selection_to(position)
             else:
-                self._set_selection_range(position, position)
+                count = self._text_chain.press_chain(event.position())
+                if count >= 3:
+                    # A third click is the paragraph, as in a browser - the VISUAL line this label wraps to. The plain
+                    # label had no chain at all before: its second click selected a word and a third re-selected the same
+                    # word, so "the paragraph" was unreachable (measured 2026-12-08).
+                    self._set_selection_range(*self._paragraph_bounds(position))
+                else:
+                    self._set_selection_range(position, position)
             self._dragging = True
             event.accept()
             return
@@ -878,6 +880,12 @@ class Text(QWidget):
 
     def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         if self._selectable and event.button() == Qt.MouseButton.LeftButton:
+            if event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+                self._text_chain.break_chain()
+                self._extend_selection_to(self._hit(event.position()))
+                self._dragging = True
+                event.accept()
+                return
             start, end = self._word_bounds(self._hit(event.position()))
             self._set_selection_range(start, end)
             event.accept()

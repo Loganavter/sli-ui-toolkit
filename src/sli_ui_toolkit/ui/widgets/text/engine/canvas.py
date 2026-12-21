@@ -556,8 +556,12 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
     def _document_mouse_press(self, event) -> None:
         """Press/double-click in document mode: one handler for both, the
         unified chain counter resolves double = word, triple = segment."""
+        shift = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
         self._doc_selection.press(
-            self._doc_offset_at(event), event.position().toPoint()
+            self._doc_offset_at(event),
+            event.position().toPoint(),
+            extend=shift,
+            caret=self._doc_selection.caret(),
         )
         if _textview_debug_enabled():
             _trace_click(
@@ -568,9 +572,16 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
         # between them (a real click jitters past the selection drag
         # threshold on Wayland - the release used to read as a drag and the
         # link died silently, reported 2026-12-13 on the home changelog).
+        # A Shift+click extends the selection and must never follow a link.
+        self._doc_press_shift = shift
         self._doc_press_href = (
-            hit_test_link(self._document_layout, self._doc_layout_pos(event.position().toPoint()))
-            if self._document_layout is not None else None
+            None if shift else (
+                hit_test_link(
+                    self._document_layout,
+                    self._doc_layout_pos(event.position().toPoint()),
+                )
+                if self._document_layout is not None else None
+            )
         )
         self.setFocus()
         self.update()
@@ -619,6 +630,9 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
                 f"press_href={getattr(self, '_doc_press_href', None)} "
                 f"caret={self._doc_selection.caret()}")
         if self._document_layout is None:
+            sel.end_gesture()
+            return
+        if getattr(self, "_doc_press_shift", False):
             sel.end_gesture()
             return
         pos = self._doc_layout_pos(event.position().toPoint())
