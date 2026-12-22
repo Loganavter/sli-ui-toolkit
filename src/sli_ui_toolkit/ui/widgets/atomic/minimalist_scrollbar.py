@@ -4,7 +4,8 @@ import logging
 from dataclasses import dataclass
 from typing import Any
 
-from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, Qt, QTimer
+from PySide6.QtCore import (QAbstractAnimation, QEasingCurve, QEvent, QPoint,
+                           QRect, QRectF, Qt, QTimer, QVariantAnimation)
 from PySide6.QtGui import (QColor, QImage, QPainter, QPainterPath, QPixmap,
                            QWheelEvent)
 from PySide6.QtWidgets import QApplication, QScrollArea, QScrollBar, QWidget
@@ -12,7 +13,11 @@ from PySide6.QtWidgets import QApplication, QScrollArea, QScrollBar, QWidget
 from sli_ui_toolkit.core.debug_flags import any_flag
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_SCALE, connect_ui_metrics
-from sli_ui_toolkit.ui.widgets.helpers import register_hover_widget
+from sli_ui_toolkit.ui.widgets.helpers import (
+    TokenOverrideMixin,
+    register_hover_widget,
+    resolve_token,
+)
 from sli_ui_toolkit.ui.widgets.helpers.scrollbar_policy import (
     FADE_DEFAULT,
     ScrollbarPolicy,
@@ -64,6 +69,10 @@ MINIMAL_SCROLLBAR_WIDTH = 10
 _MINIMAL_SCROLLBAR_GAP = 0
 _OVERLAY_INSET_MARGIN = 4
 
+# Mapped hide paths (idle timeout / hover leave) fade opacity out; thickness
+# still switches instantly.
+_SCROLLBAR_FADE_OUT_MS = 180
+
 # Sentinel distinguishing "kwarg not passed" from an explicit ``None``
 # (``None`` is a meaningful policy value: a persistent, never-hiding bar).
 _UNSET: Any = object()
@@ -112,7 +121,7 @@ _MINIMAL_SCROLLBAR_HANDLE_PADDING = 8
 # false promise: a 4 px ramp says "4 px are hidden", not "24 px are hidden".
 _EDGE_FADE_MIN_OVERFLOW = EDGE_FADE_MIN_OVERFLOW
 
-class MinimalistScrollBar(QScrollBar):
+class MinimalistScrollBar(TokenOverrideMixin, QScrollBar):
     def __init__(self, orientation=Qt.Orientation.Vertical, parent=None) -> None:
         super().__init__(orientation, parent)
         self.theme_manager = ThemeManager.get_instance()
@@ -123,15 +132,21 @@ class MinimalistScrollBar(QScrollBar):
         self._drag_thickness = _MINIMAL_SCROLLBAR_THICKNESS_DRAG
         self._minimum_handle_length = 32
         self._hovered = False
-        self._idle_color = QColor()
-        self._hover_color = QColor()
-        # Bar visuals switch instantly (no interpolation): thickness and
-        # visibility snap to their state targets on hover/drag/idle.
+        # Thickness switches instantly on hover/drag/idle; opacity fades out
+        # only on the mapped hide paths and snaps back to 1.0 on show.
         self._anim_thickness = float(self._idle_thickness)
         self._anim_alpha = 1.0
+        self._fade_anim = QVariantAnimation(self)
+        self._fade_anim.setDuration(_SCROLLBAR_FADE_OUT_MS)
+        self._fade_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._fade_anim.setStartValue(1.0)
+        self._fade_anim.setEndValue(0.0)
+        self._fade_anim.valueChanged.connect(self._on_fade_step)
+        self._fade_anim.finished.connect(self._on_fade_finished)
+        self._fade_running = False
         # Idle auto-hide (opt-in): after `_auto_hide_seconds` without scroll
-        # activity the bar hides instantly; any value change / hover / drag
-        # brings it back. None keeps the bar always visible.
+        # activity the bar fades out; any value change / hover / drag brings
+        # it back immediately. None keeps the bar always visible.
         self._auto_hide_seconds: float | None = None
         # Owner-suppressed bar (see ``set_suppressed``): scroll activity and a
         # persistent auto-hide policy must not bring it back while the host
@@ -165,23 +180,15 @@ class MinimalistScrollBar(QScrollBar):
         register_hover_widget(self)
 
     def _update_colors(self):
-        """The palette states the handle (`scrollbar.handle` / `.hover`); the literals stay as the last resort.
-
-        The two alphas used to live here, which made the scroll bar the one control whose colour no table could
-        restyle - the same defect as a plate with no token, one sliver wide (2026-12-09).
-        """
-        idle = self.theme_manager.try_get_color("scrollbar.handle")
-        hover = self.theme_manager.try_get_color("scrollbar.handle.hover")
-        if idle is not None and hover is not None:
-            self._idle_color = QColor(idle)
-            self._hover_color = QColor(hover)
-        elif self.theme_manager.is_dark():
-            self._idle_color = QColor(255, 255, 255, 60)
-            self._hover_color = QColor(255, 255, 255, 90)
-        else:
-            self._idle_color = QColor(0, 0, 0, 70)
-            self._hover_color = QColor(0, 0, 0, 100)
+        """Repaint when the palette changes; the handle tokens resolve per paint."""
         self.update()
+
+    def _on_token_overrides_changed(self) -> None:
+        self._update_colors()
+
+    def hideEvent(self, event):  # noqa: N802 - Qt API
+        self._stop_fade()
+        super().hideEvent(event)
 
     def paintEvent(self, event):
         if self.minimum() == self.maximum():
@@ -194,11 +201,11 @@ class MinimalistScrollBar(QScrollBar):
         if handle_rect.isEmpty():
             return
         if self._is_dragging:
-            current_color = QColor(self.theme_manager.get_color("accent"))
+            current_color = QColor(resolve_token(self, "accent"))
         elif self._hovered:
-            current_color = QColor(self._hover_color)
+            current_color = QColor(resolve_token(self, "scrollbar.handle.hover"))
         else:
-            current_color = QColor(self._idle_color)
+            current_color = QColor(resolve_token(self, "scrollbar.handle"))
         current_color.setAlpha(int(current_color.alpha() * self._anim_alpha))
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(current_color)
@@ -450,7 +457,7 @@ class MinimalistScrollBar(QScrollBar):
         super().hide()
         self._notify_visibility_changed(policy)
 
-    # -------- instant visuals / auto-hide --------
+    # -------- instant thickness / fade-out hide / auto-hide --------
 
     def _update_state_targets(self) -> None:
         if self._is_dragging:
@@ -574,8 +581,51 @@ class MinimalistScrollBar(QScrollBar):
         finally:
             self._notifying_visibility = False
 
+    def _stop_fade(self) -> None:
+        self._fade_running = False
+        anim = getattr(self, "_fade_anim", None)
+        if anim is not None and anim.state() != QAbstractAnimation.State.Stopped:
+            anim.stop()
+
+    def _on_fade_step(self, value: Any) -> None:
+        if not self._fade_running:
+            return
+        alpha = max(0.0, min(1.0, float(value)))
+        if alpha == self._anim_alpha:
+            return
+        self._anim_alpha = alpha
+        self.update()
+
+    def _on_fade_finished(self) -> None:
+        if not self._fade_running:
+            return
+        self._fade_running = False
+        if self._anim_alpha != 0.0:
+            self._anim_alpha = 0.0
+            self.update()
+        self._notify_visibility_changed()
+
+    def _start_fade_out(self) -> None:
+        if self._anim_alpha <= 0.0:
+            self._anim_alpha = 0.0
+            self._stop_fade()
+            self._notify_visibility_changed()
+            return
+        if not self.isVisible():
+            self._stop_fade()
+            self._anim_alpha = 0.0
+            self.update()
+            self._notify_visibility_changed()
+            return
+        self._fade_anim.stop()
+        self._fade_anim.setStartValue(float(self._anim_alpha))
+        self._fade_anim.setEndValue(0.0)
+        self._fade_running = True
+        self._fade_anim.start()
+
     def _force_hidden(self) -> None:
         self._idle_timer.stop()
+        self._stop_fade()
         self._anim_alpha = 0.0
         try:
             super().setVisible(False)
@@ -598,6 +648,7 @@ class MinimalistScrollBar(QScrollBar):
                 super().setVisible(True)
             except RuntimeError:
                 return
+        self._stop_fade()
         self._anim_alpha = 1.0
         self.update()
         if restart_timer:
@@ -609,10 +660,7 @@ class MinimalistScrollBar(QScrollBar):
     def _fade_out_now(self) -> None:
         self._idle_timer.stop()
         self._activity_seen = False
-        if self._anim_alpha != 0.0:
-            self._anim_alpha = 0.0
-            self.update()
-        self._notify_visibility_changed()
+        self._start_fade_out()
 
     def _on_range_changed_behavior(self, *_args) -> None:
         if self._suppressed:
@@ -701,11 +749,9 @@ class MinimalistScrollBar(QScrollBar):
             return
         # FADE OUT, do not unmap. A hidden widget cannot be hovered, and the gutter is exactly where a reader reaches
         # for after the bar has gone - measured: with the bar unmapped, entering the strip that should hold it did
-        # nothing, because `enterEvent` never arrived (owner decision 2026-12-04). The bar stays mapped, paints nothing
-        # at alpha 0, and its own `enterEvent` pokes it back.
-        self._anim_alpha = 0.0
-        self.update()
-        self._notify_visibility_changed(policy)
+        # nothing, because `enterEvent` never arrived (owner decision 2026-12-04). The bar stays mapped, fades to
+        # alpha 0, and its own `enterEvent` pokes it back immediately.
+        self._start_fade_out()
 
     def _on_activity(self, *_args) -> None:
         self._activity_seen = True
@@ -873,6 +919,7 @@ class MinimalistScrollBar(QScrollBar):
                 return
             if not self.isVisible():
                 super().setVisible(True)
+            self._stop_fade()
             self._anim_alpha = 1.0
             self.update()
             self._restart_idle_timer(policy)
@@ -880,6 +927,7 @@ class MinimalistScrollBar(QScrollBar):
         else:
             if not self.isVisible():
                 return
+            self._stop_fade()
             self._anim_alpha = 0.0
             super().setVisible(False)
             self.update()
