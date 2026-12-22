@@ -161,6 +161,12 @@ class MinimalistScrollBar(TokenOverrideMixin, QScrollBar):
         #: bar stays shown for the whole hover, not only for `auto_hide_seconds` after the last mouse move.
         self._wake_hold = False
         self._policy_override: ScrollbarPolicy | None = None
+        # Non-hold triggers that already opened the bar during their current
+        # active state. State-refresh calls (layout/range/available syncs)
+        # must not re-show a faded bar or restart its idle timer until a new
+        # user edge re-arms the trigger.
+        self._consumed_triggers: set[ScrollbarTrigger] = set()
+        self._last_policy: ScrollbarPolicy | None = None
         self._reported_visible: bool = False
         self._notifying_visibility: bool = False
         self._idle_timer = QTimer(self)
@@ -311,6 +317,7 @@ class MinimalistScrollBar(TokenOverrideMixin, QScrollBar):
         )
         if event.button() == Qt.MouseButton.LeftButton:
             self._is_dragging = False
+            self._consumed_triggers.discard(ScrollbarTrigger.DRAG)
             self._update_state_targets()
             self._poke()
             self.update()
@@ -353,6 +360,7 @@ class MinimalistScrollBar(TokenOverrideMixin, QScrollBar):
         if self._hovered == active:
             return
         self._hovered = active
+        self._consumed_triggers.discard(ScrollbarTrigger.HOVER_BAR)
         self._update_state_targets()
         if policy.hidden:
             self._force_hidden()
@@ -653,6 +661,9 @@ class MinimalistScrollBar(TokenOverrideMixin, QScrollBar):
         self.update()
         if restart_timer:
             self._restart_idle_timer(active)
+            self._consumed_triggers.update(
+                self._active_triggers(active) - active.holds
+            )
         else:
             self._idle_timer.stop()
         self._notify_visibility_changed(active)
@@ -683,6 +694,14 @@ class MinimalistScrollBar(TokenOverrideMixin, QScrollBar):
 
     def _apply_scrollbar_policy(self) -> None:
         policy = self.policy()
+        if policy is not self._last_policy:
+            # A live policy swap is a real state change: re-arm triggers so
+            # the new policy can reveal the bar even while a hover persists.
+            self._consumed_triggers.clear()
+            self._last_policy = policy
+        self._consumed_triggers.intersection_update(
+            self._active_triggers(policy)
+        )
         verdict = self._predicate_verdict(policy)
         if policy.hidden or self._suppressed:
             self._force_hidden()
@@ -706,6 +725,11 @@ class MinimalistScrollBar(TokenOverrideMixin, QScrollBar):
             return
         if active & policy.holds:
             self._show_bar(restart_timer=False, policy=policy)
+            return
+        if not (active - self._consumed_triggers):
+            # The active trigger already opened this bar and was consumed by
+            # its idle fade; a layout/range/availability refresh is not a new
+            # hover/scroll edge, so leave the bar (and its running fade) alone.
             return
         self._show_bar(restart_timer=True, policy=policy)
 
@@ -755,6 +779,7 @@ class MinimalistScrollBar(TokenOverrideMixin, QScrollBar):
 
     def _on_activity(self, *_args) -> None:
         self._activity_seen = True
+        self._consumed_triggers.discard(ScrollbarTrigger.SCROLL)
         if self._suppressed:
             return
         self._apply_scrollbar_policy()
@@ -793,6 +818,7 @@ class MinimalistScrollBar(TokenOverrideMixin, QScrollBar):
         if held == self._wake_hold:
             return
         self._wake_hold = held
+        self._consumed_triggers.discard(ScrollbarTrigger.HOVER_WIDGET)
         policy = self.policy()
         if policy.hidden:
             self._force_hidden()
@@ -841,6 +867,8 @@ class MinimalistScrollBar(TokenOverrideMixin, QScrollBar):
 
     def _poke(self) -> None:
         self._activity_seen = True
+        self._consumed_triggers.discard(ScrollbarTrigger.SCROLL)
+        self._consumed_triggers.discard(ScrollbarTrigger.DRAG)
         if self._suppressed:
             return
         self._apply_scrollbar_policy()
@@ -901,6 +929,7 @@ class MinimalistScrollBar(TokenOverrideMixin, QScrollBar):
             self._apply_scrollbar_policy()
             return
         self._activity_seen = True
+        self._consumed_triggers.discard(ScrollbarTrigger.SCROLL)
         self._apply_scrollbar_policy()
 
     def set_animated_visible(self, visible: bool) -> None:

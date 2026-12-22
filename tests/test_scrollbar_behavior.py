@@ -1021,6 +1021,74 @@ def test_hidden_policy_beats_triggers_and_predicate(qtbot):
     assert bar.value() == 42
 
 
+def test_layout_and_state_refresh_do_not_resurrect_faded_bar_while_hovered(qtbot):
+    """RVE-like policy: content hover reveals once and fades; a paint/layout sync is not a new hover."""
+    from PySide6.QtCore import QEvent
+
+    policy = ScrollbarPolicy(
+        triggers=frozenset({
+            ScrollbarTrigger.SCROLL,
+            ScrollbarTrigger.HOVER_WIDGET,
+            ScrollbarTrigger.HOVER_BAR,
+            ScrollbarTrigger.DRAG,
+        }),
+        holds=frozenset({ScrollbarTrigger.HOVER_BAR, ScrollbarTrigger.DRAG}),
+        fade_seconds=FADE_DEFAULT,
+    )
+    set_scrollbar_policy(policy)
+    area, content = _make_area(qtbot, auto_hide=0.15)
+    bar = area.custom_v_scrollbar
+    area.setHoverActive(True)
+    assert bar._anim_alpha == 1.0
+    qtbot.waitUntil(lambda: bar._anim_alpha == 0.0, timeout=1500)
+
+    for _ in range(3):
+        QApplication.sendEvent(content, QEvent(QEvent.Type.LayoutRequest))
+        QApplication.sendEvent(area.viewport(), QEvent(QEvent.Type.LayoutRequest))
+        area._update_scrollbar_visibility()
+        bar.set_available(True)
+        QApplication.processEvents()
+        assert bar._anim_alpha == 0.0, "layout/state refresh re-showed the faded bar"
+
+    # New user edges still reveal it.
+    bar.setValue(20)
+    assert bar._anim_alpha == 1.0
+    qtbot.waitUntil(lambda: bar._anim_alpha == 0.0, timeout=1500)
+    area.setHoverActive(False)
+    area.setHoverActive(True)
+    assert bar._anim_alpha == 1.0
+
+
+def test_state_refresh_does_not_extend_the_idle_timer(qtbot):
+    from PySide6.QtCore import QEvent
+
+    policy = ScrollbarPolicy(
+        triggers=frozenset({
+            ScrollbarTrigger.SCROLL,
+            ScrollbarTrigger.HOVER_WIDGET,
+            ScrollbarTrigger.HOVER_BAR,
+            ScrollbarTrigger.DRAG,
+        }),
+        holds=frozenset({ScrollbarTrigger.HOVER_BAR, ScrollbarTrigger.DRAG}),
+        fade_seconds=FADE_DEFAULT,
+    )
+    set_scrollbar_policy(policy)
+    area, content = _make_area(qtbot, auto_hide=0.5)
+    bar = area.custom_v_scrollbar
+    area.setHoverActive(True)
+    assert bar._anim_alpha == 1.0 and bar._idle_timer.isActive()
+    qtbot.wait(200)
+    remaining = bar._idle_timer.remainingTime()
+    assert 0 < remaining < 420, remaining
+    QApplication.sendEvent(content, QEvent(QEvent.Type.LayoutRequest))
+    QApplication.sendEvent(area.viewport(), QEvent(QEvent.Type.LayoutRequest))
+    area._update_scrollbar_visibility()
+    QApplication.processEvents()
+    assert bar._idle_timer.remainingTime() <= remaining + 20, (
+        "a layout/availability sync restarted the idle timer"
+    )
+
+
 def test_on_visibility_changed_fires_and_is_guarded(qtbot):
     events: list[bool] = []
     policy = ScrollbarPolicy(
