@@ -270,7 +270,8 @@ combo.clear_token_overrides("input.background")  # back to the family token
   therefore `SpinBox` / `TimeLineEdit`, which inherit its paint path —
   `CheckBox` (outline, label, hover/pressed plate, checked fill, check glyph),
   `Switch` (track, hover wash, knobs, label), `Slider` (groove, value fill,
-  thumb) and `ProgressBar` (track and fill). Other families adopt the mixin
+  thumb), `ProgressBar` (track and fill) and `MinimalistScrollBar`
+  (`scrollbar.handle` / `scrollbar.handle.hover`). Other families adopt the mixin
   when they are touched; `resolve_token` also works on a widget without the
   mixin (it simply has no overrides).
 - **Writing a widget:** an adopting family's painters MUST resolve colours
@@ -515,8 +516,12 @@ through the same per-axis step; an area with no scroll range on either axis
 ignores the event. The floating overlay bars route their wheel events through
 `OverlayScrollArea.wheelEvent`, so a notch over a bar moves exactly as far as
 one over the viewport. Thumb/value sync and the auto-hide activity poke are
-unchanged. `MinimalistScrollBar` thumb thickness and opacity snap between
-idle/hover/drag states (no interpolation).
+unchanged. `MinimalistScrollBar` thumb thickness snaps between idle/hover/drag
+states (no interpolation); showing snaps opacity back to full immediately,
+while an idle timeout or hover-leave fades a still-mapped bar smoothly out
+(~180 ms, ease-out) to alpha 0. Both handle tokens (`scrollbar.handle`,
+`scrollbar.handle.hover`) resolve through `resolve_token`, so
+`set_token_overrides({...})` recolours one bar without touching its siblings.
 
 ### Scrollbar visibility policy
 
@@ -538,7 +543,8 @@ Primitive fields:
   `None` (no fade; persistent while overflowing) or a positive float
   (fixed override).
 - `hide_on_leave: bool = False` — pointer leaving the scrollable widget
-  (or hover trigger) hides immediately once the fade is enabled.
+  (or hover trigger) starts the fade-out once the fade is enabled; the bar
+  stays mapped at alpha 0 so the hover strip remains reachable.
 - `hidden: bool = False` — never show regardless of triggers/predicate.
 - `visible_when: Callable[[ScrollbarPolicyContext], bool | None] | None` —
   predicate called on relevant state changes (not in `paintEvent`):
@@ -614,8 +620,8 @@ onto the matching presets (`browser`, `always_visible`, `always_hidden`,
 | `always_visible()` | triggers/holds `ALWAYS`; `fade_seconds=None`. Visible whenever the axis overflows, hidden when it fits; hover/thickness/drag still work. |
 | `always_hidden()` | `hidden=True`. Never mapped/painted; scrolling (wheel, keyboard, programmatic) still works. |
 | `scroll_only()` | triggers `SCROLL`, `DRAG`; holds `DRAG`. Hover never reveals/holds; dragging holds; fades after idle even while hovered. |
-| `hover_fade()` | triggers all four rolling triggers; holds `DRAG`; `hide_on_leave=True`. Hover shows then fades despite the pointer; leaving hides immediately once fade is enabled. |
-| `hover_hold()` | triggers all four rolling triggers; holds `HOVER_WIDGET`, `HOVER_BAR`, `DRAG`; `hide_on_leave=True`. Hover holds; leaving hides immediately once fade is enabled; outside hover scroll activity fades after idle. |
+| `hover_fade()` | triggers all four rolling triggers; holds `DRAG`; `hide_on_leave=True`. Hover shows then fades despite the pointer; leaving fades out once fade is enabled, keeping the bar mapped for hover. |
+| `hover_hold()` | triggers all four rolling triggers; holds `HOVER_WIDGET`, `HOVER_BAR`, `DRAG`; `hide_on_leave=True`. Hover holds; leaving fades out once fade is enabled, keeping the bar mapped for hover; outside hover scroll activity fades after idle. |
 
 Precedence and existing-behavior guarantees:
 
