@@ -33,8 +33,13 @@ from sli_ui_toolkit.ui.managers.navigation_sections import ToolbarRowsSection
 from sli_ui_toolkit.ui.managers.ui_scale import UiScale
 
 _TOKEN_RE = re.compile(
-    r"(?:get_color|try_get_color|set_color|set_surface_token|surface_token)"
+    r"(?:get_color|try_get_color|set_color|set_surface_token|surface_token|resolve_titlebar_color)"
     r"\(\s*[\"']([^\"']+)[\"']"
+)
+# Painters resolve per-instance tokens through ``resolve_token(widget, "key")``
+# / ``resolve_optional_token(widget, "key")`` — the key is the second argument.
+_RESOLVE_TOKEN_RE = re.compile(
+    r"(?:resolve_token|resolve_optional_token)\(\s*[^,)]+,\s*[\"']([^\"']+)[\"']"
 )
 
 
@@ -46,7 +51,9 @@ def _used_tokens() -> set[str]:
         # explicit encoding this read decoded with cp1251 on a Russian Windows
         # and died on the first non-ASCII char in a docstring (measured
         # 2026-12-11, Windows 11 / Python 3.13).
-        used.update(_TOKEN_RE.findall(path.read_text(encoding="utf-8")))
+        source = path.read_text(encoding="utf-8")
+        used.update(_TOKEN_RE.findall(source))
+        used.update(_RESOLVE_TOKEN_RE.findall(source))
     return used
 
 
