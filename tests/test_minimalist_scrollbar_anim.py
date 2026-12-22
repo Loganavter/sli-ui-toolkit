@@ -1,8 +1,8 @@
-"""MinimalistScrollBar instant visual tests.
+"""MinimalistScrollBar visual tests.
 
-Thickness (idle/hover/drag) and visibility switch instantly instead of
-easing; idle auto-hide hides the bar after inactivity and re-shows it on
-scroll activity.
+Thickness (idle/hover/drag) switches instantly; idle auto-hide and
+hover-leave fade the bar's opacity out smoothly while keeping it mapped for
+hover, and any show activity restores full alpha immediately.
 """
 
 from __future__ import annotations
@@ -11,11 +11,23 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, Qt
+from PySide6.QtCore import (
+    QAbstractAnimation,
+    QCoreApplication,
+    QEvent,
+    QPoint,
+    QPointF,
+    Qt,
+)
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import QWidget
 
-from sli_ui_toolkit.widgets import MinimalistScrollBar, OverlayScrollArea
+from sli_ui_toolkit.widgets import (
+    MinimalistScrollBar,
+    OverlayScrollArea,
+    ScrollbarPolicy,
+    ScrollbarTrigger,
+)
 
 
 def _make_bar(qtbot):
@@ -219,3 +231,101 @@ def test_a_real_mouse_move_over_a_child_wakes_the_area_bar_through_the_app_filte
     qtbot.wait(50)
     assert bar.isVisible() and bar._anim_alpha == 1.0
     assert bar._wake_hold is True
+
+
+def test_idle_timeout_fades_out_through_intermediate_alpha(qtbot):
+    bar = _make_bar(qtbot)
+    bar.set_auto_hide(0.05)
+    bar._poke()
+    assert bar.isVisible() and bar._anim_alpha == 1.0
+    qtbot.waitUntil(lambda: 0.0 < bar._anim_alpha < 1.0, timeout=1500)
+    assert bar.isVisible(), "fade-out keeps the bar mapped"
+    assert bar._fade_anim.state() == QAbstractAnimation.State.Running
+    qtbot.waitUntil(lambda: bar._anim_alpha == 0.0, timeout=1500)
+    assert bar.isVisible(), "a finished fade keeps the bar mapped for hover"
+    assert bar._fade_anim.state() == QAbstractAnimation.State.Stopped
+
+
+def test_hover_leave_fade_out_now_animates_to_zero(qtbot):
+    bar = _make_bar(qtbot)
+    bar.set_auto_hide(1.0)
+    bar.set_policy(ScrollbarPolicy.hover_hold())
+    bar.setHoverActive(True)
+    assert bar.isVisible() and bar._anim_alpha == 1.0
+    bar.setHoverActive(False)
+    qtbot.waitUntil(lambda: 0.0 < bar._anim_alpha < 1.0, timeout=1500)
+    assert bar.isVisible()
+    qtbot.waitUntil(lambda: bar._anim_alpha == 0.0, timeout=1500)
+    assert bar.isVisible()
+    assert bar._fade_anim.state() == QAbstractAnimation.State.Stopped
+
+
+def test_show_during_fade_cancels_and_restores_full_alpha(qtbot):
+    bar = _make_bar(qtbot)
+    bar.set_auto_hide(0.2)
+    bar._poke()
+    qtbot.waitUntil(lambda: 0.0 < bar._anim_alpha < 1.0, timeout=1500)
+    bar.setValue(20)
+    assert bar._anim_alpha == 1.0
+    assert bar._fade_anim.state() == QAbstractAnimation.State.Stopped
+    qtbot.wait(100)
+    assert bar._anim_alpha == 1.0
+
+
+def test_hover_reentry_during_fade_cancels_and_restores_full_alpha(qtbot):
+    bar = _make_bar(qtbot)
+    bar.set_auto_hide(0.05)
+    bar.set_policy(ScrollbarPolicy.browser())
+    bar._poke()
+    qtbot.waitUntil(lambda: 0.0 < bar._anim_alpha < 1.0, timeout=1500)
+    bar.setHoverActive(True)
+    assert bar._anim_alpha == 1.0
+    assert bar._fade_anim.state() == QAbstractAnimation.State.Stopped
+
+
+def test_hide_during_fade_stops_animation(qtbot):
+    bar = _make_bar(qtbot)
+    bar.set_auto_hide(0.05)
+    bar._poke()
+    qtbot.waitUntil(lambda: 0.0 < bar._anim_alpha < 1.0, timeout=1500)
+    bar.hide()
+    assert bar._fade_anim.state() == QAbstractAnimation.State.Stopped
+    stopped_alpha = bar._anim_alpha
+    qtbot.wait(80)
+    assert bar._anim_alpha == stopped_alpha
+
+
+def test_policy_switch_during_fade_cancels_and_restores_full_alpha(qtbot):
+    bar = _make_bar(qtbot)
+    bar.set_auto_hide(0.05)
+    bar._poke()
+    qtbot.waitUntil(lambda: 0.0 < bar._anim_alpha < 1.0, timeout=1500)
+    bar.set_policy(ScrollbarPolicy.always_visible())
+    assert bar.isVisible() and bar._anim_alpha == 1.0
+    assert bar._fade_anim.state() == QAbstractAnimation.State.Stopped
+
+
+def test_no_overflow_and_hidden_stay_instant_even_mid_fade(qtbot):
+    policy = ScrollbarPolicy(
+        triggers=frozenset({ScrollbarTrigger.SCROLL}),
+        holds=frozenset(),
+        fade_seconds=0.05,
+    )
+    bar = _make_bar(qtbot)
+    bar.set_auto_hide(0.05)
+    bar.set_policy(policy)
+    bar._poke()
+    qtbot.waitUntil(lambda: 0.0 < bar._anim_alpha < 1.0, timeout=1500)
+    bar.setRange(0, 0)
+    assert not bar.isVisible()
+    assert bar._anim_alpha == 0.0
+    assert bar._fade_anim.state() == QAbstractAnimation.State.Stopped
+
+    hidden = _make_bar(qtbot)
+    hidden.set_auto_hide(0.05)
+    hidden._poke()
+    qtbot.waitUntil(lambda: 0.0 < hidden._anim_alpha < 1.0, timeout=1500)
+    hidden.set_policy(ScrollbarPolicy.always_hidden())
+    assert not hidden.isVisible()
+    assert hidden._anim_alpha == 0.0
+    assert hidden._fade_anim.state() == QAbstractAnimation.State.Stopped

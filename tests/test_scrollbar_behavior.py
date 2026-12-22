@@ -266,7 +266,8 @@ def test_bare_bar_hover_fade_fades_while_pointer_stays_and_hides_on_leave(qtbot)
     bar.setHoverActive(True)
     assert bar._anim_alpha == 1.0
     bar.setHoverActive(False)
-    assert bar._anim_alpha == 0.0, "leaving hides immediately in hover_fade"
+    qtbot.waitUntil(lambda: bar._anim_alpha == 0.0, timeout=1500)
+    assert bar.isVisible(), "leaving fades out but keeps the bar mapped in hover_fade"
 
 
 def test_bare_bar_hover_hold_holds_and_hides_on_leave(qtbot):
@@ -283,7 +284,8 @@ def test_bare_bar_hover_hold_holds_and_hides_on_leave(qtbot):
     qtbot.wait(200)
     assert bar._anim_alpha == 1.0
     bar.setHoverActive(False)
-    assert bar._anim_alpha == 0.0, "leaving hides immediately in hover_hold"
+    qtbot.waitUntil(lambda: bar._anim_alpha == 0.0, timeout=1500)
+    assert bar.isVisible(), "leaving fades out but keeps the bar mapped in hover_hold"
 
     bar.setValue(30)
     assert bar._anim_alpha == 1.0
@@ -501,7 +503,8 @@ def test_area_hover_fade_hover_shows_then_fades_and_leave_hides(qtbot, cls):
     _hover_area(area)
     assert bar._anim_alpha == 1.0
     _leave_everything()
-    assert bar._anim_alpha == 0.0, "leaving hides immediately in hover_fade"
+    qtbot.waitUntil(lambda: bar._anim_alpha == 0.0, timeout=1500)
+    assert bar.isVisible(), "leaving fades out but keeps the bar mapped in hover_fade"
 
 
 @pytest.mark.parametrize("cls", AREA_CLASSES)
@@ -521,7 +524,8 @@ def test_area_hover_hold_holds_over_hover_and_hides_on_leave(qtbot, cls):
     assert bar._anim_alpha == 1.0
 
     _leave_everything()
-    assert bar._anim_alpha == 0.0, "leaving hides immediately in hover_hold"
+    qtbot.waitUntil(lambda: bar._anim_alpha == 0.0, timeout=1500)
+    assert bar.isVisible(), "leaving fades out but keeps the bar mapped in hover_hold"
 
     QApplication.sendEvent(area.viewport(), _wheel())
     assert area.verticalScrollBar().value() == 120
@@ -553,7 +557,7 @@ def test_live_mode_switch_on_existing_and_new_area(qtbot, cls):
     _hover_area(area)
     assert bar.isVisible() and bar._anim_alpha == 1.0
     _leave_everything()
-    assert bar._anim_alpha == 0.0
+    qtbot.waitUntil(lambda: bar._anim_alpha == 0.0, timeout=1500)
 
     set_scrollbar_behavior("always_visible")
     fresh, _fresh_content = _make_area(qtbot, cls, auto_hide=0.15)
@@ -802,14 +806,14 @@ def test_each_preset_drives_a_bare_bar_through_the_composable_api(qtbot, preset)
         bar.setHoverActive(False)
         bar.setHoverActive(True)
         bar.setHoverActive(False)
-        assert bar._anim_alpha == 0.0
+        qtbot.waitUntil(lambda: bar._anim_alpha == 0.0, timeout=1500)
     elif preset.__name__ == "hover_hold":
         bar.setHoverActive(True)
         assert bar._anim_alpha == 1.0
         qtbot.wait(350)
         assert bar._anim_alpha == 1.0
         bar.setHoverActive(False)
-        assert bar._anim_alpha == 0.0
+        qtbot.waitUntil(lambda: bar._anim_alpha == 0.0, timeout=1500)
     else:
         bar._poke()
         assert bar._anim_alpha == 1.0
@@ -981,7 +985,8 @@ def test_hide_on_leave_and_persistent_no_fade(qtbot):
     qtbot.wait(250)
     assert bar._anim_alpha == 1.0
     bar.set_wake_hold(False)
-    assert bar._anim_alpha == 0.0, "hide_on_leave hides immediately"
+    qtbot.waitUntil(lambda: bar._anim_alpha == 0.0, timeout=1500)
+    assert bar.isVisible(), "hide_on_leave fades out while keeping the bar mapped"
 
     wait_fade = replace(leave_now, hide_on_leave=False)
     bar.set_policy(wait_fade)
