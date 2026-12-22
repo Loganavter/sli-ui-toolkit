@@ -336,6 +336,7 @@ def draw(ctx, tm):
 @pytest.mark.parametrize(
     "path",
     [
+        "src/sli_ui_toolkit/ui/widgets/atomic/minimalist_scrollbar.py",
         "src/sli_ui_toolkit/ui/widgets/atomic/custom_group_widget.py",
         "src/sli_ui_toolkit/ui/widgets/atomic/image_label.py",
         "src/sli_ui_toolkit/ui/widgets/atomic/loading_spinner.py",
@@ -381,7 +382,6 @@ def test_the_audit_inventory_covers_every_get_color_site_under_ui() -> None:
     """Every painter file under ui/ with a get_color call is gated or a documented helper."""
     documented_helpers = (
         "ui/inspector/",
-        "ui/widgets/atomic/minimalist_scrollbar.py",  # parallel scrollbar lane
         "ui/widgets/buttons/variants.py",  # widget-less variant table; painter passes a token proxy
     )
     from sli_ui_toolkit.gates.rules import PAINTER_TOKEN_PATHS

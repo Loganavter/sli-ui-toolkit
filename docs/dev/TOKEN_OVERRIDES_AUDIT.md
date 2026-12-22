@@ -30,7 +30,7 @@ non-painting composition helper).
 | `widgets/atomic/drop_zone_label.py` — `DropZoneLabel` | painter-missing-mixin | fixed: inherits `Label` mixin; border/background via `resolve_token` / optional resolver, focus ring inherited. |
 | `widgets/atomic/tooltips.py` — `_TooltipBubble` | painter-missing-mixin | fixed: adopted mixin; `surface.background` and `tooltip.border` via `resolve_token`. `PathTooltip` is a QObject manager. |
 | `widgets/atomic/focus_ring.py` — `paint_focus_ring` | adopted-but-direct-read | fixed: widget-aware optional `focus.ring`, fallback `resolve_token(widget, "accent")`. |
-| `widgets/atomic/minimalist_scrollbar.py` — `MinimalistScrollBar`, `SurfaceScrollArea` | painter-missing-mixin (owner report, parallel lane) | not edited on this branch (owned by the scrollbar lane); remains the tracked gap in the inventory gate exception. |
+| `widgets/atomic/minimalist_scrollbar.py` — `MinimalistScrollBar`, `SurfaceScrollArea` | painter-missing-mixin | fixed: `MinimalistScrollBar` adopted the mixin in #234 (`resolve_token` for idle/hover handle and drag accent); `SurfaceScrollArea` adopted it in the audit follow-up (`surface_token` resolved through `resolve_token`, hook re-applies the stylesheet and edge fade). Both are now inside `painter-token-resolve`. |
 | `widgets/buttons/button.py` — `Button` family | adopted-correct | `Button(QWidget, ..., TokenOverrideMixin, ...)`; layers/content use `resolve_token`. |
 | `widgets/buttons/layers/*.py` | adopted-but-direct-read | fixed: background/divider fallback and proxy path; button painters now pass a `WidgetTokenTheme` proxy so variant resolvers (`top_tab`, `sidebar_nav`) also see per-instance overrides. |
 | `widgets/buttons/variants.py` — `default_resolve_bg`, `_ghost_resolve` | helper-no-widget | variant table/resolvers take `(states, ThemeManager)` with no widget; the painter hands them a `WidgetTokenTheme(widget)` proxy in `BackgroundLayer._resolve`. Gate/test exempt as table helper. |
@@ -78,5 +78,8 @@ non-painting composition helper).
 | `inspector/rendering.py`, `inspector/colors.py`, `inspector/tree.py`, `inspector/code/preview.py` | helper-no-widget / out of scope | developer inspector tooling, outside the widget/dialog/window painter scope edited by this task; left unchanged and reported. |
 
 Known non-widget/helper reads kept: `ui/managers/theme_manager.py` (theme
-store), `ui/inspector/*` (developer tooling), and the parallel-lane scrollbar
-file above.
+store), `ui/inspector/*` (developer tooling), and the widget-less
+`widgets/buttons/variants.py` table (painters pass a `WidgetTokenTheme` proxy).
+Every painter family under `ui/` is covered by `painter-token-resolve`;
+`test_the_audit_inventory_covers_every_get_color_site_under_ui` fails a new
+`get_color` site that is neither gated nor listed as a documented helper.

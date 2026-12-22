@@ -1079,6 +1079,7 @@ PAINTER_TOKEN_PATHS: tuple[str, ...] = (
     "atomic/_step_buttons.py",
     "atomic/progress_bar.py",
     "atomic/stepper.py",
+    "atomic/minimalist_scrollbar.py",
     "atomic/custom_group_widget.py",
     "atomic/image_label.py",
     "atomic/loading_spinner.py",

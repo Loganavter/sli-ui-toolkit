@@ -19,7 +19,7 @@ from PySide6.QtWidgets import QWidget
 
 from sli_ui_toolkit import FLUENT_DARK, FLUENT_LIGHT, ThemeManager
 from sli_ui_toolkit.ui.widgets.helpers import resolve_token
-from sli_ui_toolkit.widgets import MinimalistScrollBar
+from sli_ui_toolkit.widgets import MinimalistScrollBar, SurfaceScrollArea
 
 OVERRIDE = QColor("#ff8800")
 HOVER_OVERRIDE = QColor("#0088ff")
@@ -122,6 +122,37 @@ def test_override_survives_theme_switch_while_sibling_follows_palette(qtbot, qap
         assert _rgb(_handle_pixel(sibling)) == _rgb(
             QColor(resolve_token(sibling, "scrollbar.handle"))
         )
+
+
+def _surface_area(qtbot) -> tuple[QWidget, SurfaceScrollArea]:
+    host = QWidget()
+    qtbot.addWidget(host)
+    host.resize(220, 160)
+    area = SurfaceScrollArea(host, surface_token="surface.background")
+    area.setGeometry(0, 0, 220, 160)
+    area.setWidget(QWidget())
+    host.show()
+    qtbot.waitExposed(host)
+    return host, area
+
+
+def test_surface_scroll_area_override_recolours_surface_without_touching_sibling(qtbot):
+    host_a, sibling = _surface_area(qtbot)
+    host_b, over = _surface_area(qtbot)
+    token = QColor(resolve_token(sibling, "surface.background"))
+    assert f"background-color: {token.name()};" in sibling.styleSheet()
+    assert f"background-color: {token.name()};" in over.styleSheet()
+
+    over.set_token_overrides({"surface.background": OVERRIDE})
+    assert f"background-color: {OVERRIDE.name()};" in over.styleSheet()
+    assert f"background-color: {token.name()};" in sibling.styleSheet()
+    rendered = _render(over)
+    assert _rgb(rendered.pixelColor(2, 2)) == _rgb(OVERRIDE)
+    assert _rgb(_render(sibling).pixelColor(2, 2)) == _rgb(token)
+
+    over.clear_token_overrides()
+    assert f"background-color: {token.name()};" in over.styleSheet()
+    assert _rgb(_render(over).pixelColor(2, 2)) == _rgb(token)
 
 
 def test_fade_out_still_animates_and_clears_painted_handle_with_override(qtbot):

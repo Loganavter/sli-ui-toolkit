@@ -24,15 +24,18 @@ The map is repaint-only: it never touches ``ThemeManager`` palettes, so two
 instances of the same widget can differ (the overridden one samples the
 override, its sibling the family token) and a theme switch keeps the override.
 
-Adoption is per widget: ``Button`` (its ``background_color`` routes through the
-map under ``BACKGROUND_TOKEN``; ``ComboBox``/``ScrollableComboBox`` field layers
-and ``RadioButton`` resolve through the same map), ``CustomLineEdit``,
-``CheckBox``, ``Switch``, ``Slider`` and ``ProgressBar`` today; the other
-families adopt the mixin when they are touched. Painters of an adopting family
-MUST resolve through :func:`resolve_token` — a direct palette read bypasses
+Adoption is toolkit-wide: every painter family under ``ui/widgets``,
+``ui/dialogs`` and ``ui/windows`` carries the mixin (``Button`` and therefore
+``ComboBox``/``ScrollableComboBox``/``RadioButton``, ``CustomLineEdit``,
+``CheckBox``, ``Switch``, ``Slider``, ``ProgressBar``, ``MinimalistScrollBar``,
+``SurfaceScrollArea``, the composite widget families, ``Text`` and its engine,
+dialogs and title-bar chrome) — the per-family inventory lives in
+``docs/dev/TOKEN_OVERRIDES_AUDIT.md``. Painters of an adopting family MUST
+resolve through :func:`resolve_token` (or :func:`resolve_optional_token`
+where the paint branches on an optional token) — a direct palette read bypasses
 this map, and the ``painter-token-resolve`` gate (`sli_ui_toolkit.gates`)
-fails it. ``try_get_color`` probes stay legitimate where the paint branches
-on an optional token.
+fails it. Widget-less helpers receive a :class:`WidgetTokenTheme` proxy from
+the owning painter instead of reading the palette directly.
 """
 
 from __future__ import annotations
