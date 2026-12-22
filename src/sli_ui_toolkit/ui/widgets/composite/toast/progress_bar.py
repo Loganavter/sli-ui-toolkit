@@ -13,9 +13,14 @@ from PySide6.QtGui import QBrush, QColor, QPainter
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
+from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
+    TokenOverrideMixin,
+    resolve_optional_token,
+    resolve_token,
+)
 
 
-class ToastProgressBar(QWidget):
+class ToastProgressBar(QWidget, TokenOverrideMixin):
     """Painted toast progress track — accent fill, rounded ends, track background.
 
     Painted by the toolkit because Qt stylesheets cannot reliably round the
@@ -72,19 +77,19 @@ class ToastProgressBar(QWidget):
         return self._maximum
 
     def _track_color(self) -> QColor:
-        color = self._theme.try_get_color(self._track_token)
+        color = resolve_optional_token(self, self._track_token)
         if color is not None and color.isValid():
             return QColor(color)
         # Fallback when host palette omits the token.
-        base = QColor(self._theme.get_color("toast.text"))
+        base = QColor(resolve_token(self, "toast.text"))
         base.setAlpha(36 if not self._theme.is_dark() else 64)
         return base
 
     def _fill_color(self) -> QColor:
-        color = self._theme.try_get_color(self._fill_token)
+        color = resolve_optional_token(self, self._fill_token)
         if color is not None and color.isValid():
             return QColor(color)
-        accent = self._theme.try_get_color("accent")
+        accent = resolve_optional_token(self, "accent")
         if accent is not None and accent.isValid():
             return QColor(accent)
         return QColor("#0078D4")

@@ -49,6 +49,7 @@ from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
     NEUTRAL_TOKEN_FALLBACK,
     TokenOverrideMixin,
     reset_miss_warning,
+    resolve_optional_token,
     resolve_token,
 )
 from sli_ui_toolkit.ui.widgets.helpers.underline_painter import (
@@ -116,6 +117,7 @@ __all__ = [
     "register_widget_policy",
     "register_hover_widget",
     "reset_miss_warning",
+    "resolve_optional_token",
     "resolve_token",
     "rounded_rect_path",
     "scaled_corner_radii",

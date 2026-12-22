@@ -30,6 +30,10 @@ def _help_debug(message: str, *args) -> None:
 
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_FONT, AXIS_SCALE, connect_ui_metrics
+from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
+    TokenOverrideMixin,
+    WidgetTokenTheme,
+)
 from sli_ui_toolkit.ui.widgets.text.engine.markdown import HelpBlock
 from sli_ui_toolkit.ui.widgets.text.engine.markdown_copy import markdown_for_range
 from sli_ui_toolkit.ui.widgets.text.engine.layout.builder import (
@@ -67,7 +71,7 @@ class _AnchorMarker(QWidget):
         self.setMaximumWidth(1)
 
 
-class HelpDocumentBodyCore(QWidget):
+class HelpDocumentBodyCore(QWidget, TokenOverrideMixin):
     """Painted help body with unified text selection."""
 
     linkActivated = Signal(str)
@@ -108,6 +112,12 @@ class HelpDocumentBodyCore(QWidget):
             self, self._relayout, axes=frozenset({AXIS_FONT, AXIS_SCALE})
         )
         self.customContextMenuRequested.connect(self._emit_context_menu)
+
+    def _layout_theme(self):
+        return WidgetTokenTheme(self)
+
+    def _on_token_overrides_changed(self) -> None:
+        self._relayout()
 
     def set_asset_resolver(self, resolver: AssetResolver | None) -> None:
         self._resolve_asset = resolver
@@ -243,7 +253,7 @@ class HelpDocumentBodyCore(QWidget):
             self._layout,
             selection_start=start,
             selection_end=end,
-            theme=self._theme,
+            theme=self._layout_theme(),  # type: ignore[arg-type]  # WidgetTokenTheme mirrors ThemeManager's token API
         )
 
     def clear_selection(self) -> None:
@@ -440,7 +450,7 @@ class HelpDocumentBodyCore(QWidget):
             self._blocks,
             self._text_index,
             float(width),
-            self._theme,
+            self._layout_theme(),  # type: ignore[arg-type]  # WidgetTokenTheme mirrors ThemeManager's token API
             self._resolve_asset,
             tab_stop_px=self._tab_stop_px,
         )

@@ -34,6 +34,10 @@ from sli_ui_toolkit.ui.widgets.atomic.minimalist_scrollbar import (
 )
 from sli_ui_toolkit.ui.widgets.atomic.tooltips import PathTooltip
 from sli_ui_toolkit.ui.widgets.helpers.multi_move import payload_indices
+from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
+    TokenOverrideMixin,
+    resolve_token,
+)
 from sli_ui_toolkit.ui.widgets.overlays.marquee_state import (
     MarqueeBandWidget,
     MarqueeState,
@@ -56,7 +60,7 @@ from .sizing import constrained_height, deferred_scrollbar_sync, recalculate_and
 from .style import apply_style
 
 
-class ListPanel(QWidget):
+class ListPanel(QWidget, TokenOverrideMixin):
     """Scrollable list panel: marquee selection, drag&drop, host-built rows.
 
     The panel renders whatever widgets ``row_factory`` returns for each
@@ -252,6 +256,11 @@ class ListPanel(QWidget):
     def _apply_style(self):
         apply_style(self)
 
+    def _on_token_overrides_changed(self) -> None:
+        self._apply_style()
+        self._apply_marquee_accent()
+        self.update()
+
     # -------- row building / list content --------
 
     def _row_pitch(self) -> int:
@@ -444,7 +453,7 @@ class ListPanel(QWidget):
 
     def painted_surface_colour(self) -> QColor:
         """The exact colour the panel's surface filter fills it with."""
-        return QColor(self.theme_manager.get_color("surface.background"))
+        return QColor(resolve_token(self, "surface.background"))
 
     # -------- sizing --------
 
@@ -581,6 +590,20 @@ class ListPanel(QWidget):
 
     # -------- marquee selection --------
 
+    def _apply_marquee_accent(self) -> None:
+        if self._marquee_state is None:
+            return
+        accent = resolve_token(self, "accent")
+        base = resolve_token(self, "surface.background")
+        pastel = QColor(
+            int(round(accent.red() * 0.38 + base.red() * 0.62)),
+            int(round(accent.green() * 0.38 + base.green() * 0.62)),
+            int(round(accent.blue() * 0.38 + base.blue() * 0.62)),
+        )
+        self._marquee_state.set_accent(pastel)
+        if self._marquee_band is not None:
+            self._marquee_band.set_accent(pastel)
+
     def _ensure_marquee_state(self):
         if self._marquee_state is None:
             self._marquee_state = MarqueeState(
@@ -590,19 +613,7 @@ class ListPanel(QWidget):
                 on_finish=self._on_marquee_rect_finish,
             )
             self._marquee_band = MarqueeBandWidget(self.scroll_area.viewport())
-            try:
-                accent = QColor(self.theme_manager.get_color("accent"))
-                base = QColor(self.theme_manager.get_color("surface.background"))
-                pastel = QColor(
-                    int(round(accent.red() * 0.38 + base.red() * 0.62)),
-                    int(round(accent.green() * 0.38 + base.green() * 0.62)),
-                    int(round(accent.blue() * 0.38 + base.blue() * 0.62)),
-                )
-                self._marquee_state.set_accent(pastel)
-                if self._marquee_band is not None:
-                    self._marquee_band.set_accent(pastel)
-            except Exception:
-                pass
+            self._apply_marquee_accent()
         else:
             # No-op on the state (the band lives in viewport coordinates and
             # needs no viewport clipping); kept so the refresh call site

@@ -20,11 +20,15 @@ from PySide6.QtWidgets import QWidget
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.widgets.helpers.paint_contract import scaled_radius
+from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
+    TokenOverrideMixin,
+    resolve_optional_token,
+)
 
 logger = logging.getLogger(__name__)
 
 
-class SurfacePanel(QWidget):
+class SurfacePanel(QWidget, TokenOverrideMixin):
     """Paints a token background; transparent when ``background_token`` is ``None``.
 
     ``radius`` rounds all four corners of the fill and the stroke together; ``border_token`` draws a 1 px stroke on the
@@ -96,8 +100,8 @@ class SurfacePanel(QWidget):
         if not token:
             return None
         # `get_color` never fails: an unknown token falls back to `surface.background`, which would silently paint the
-        # wrong colour. The panel asks `try_get_color` so a typo paints nothing and logs instead of lying.
-        colour = self._theme_manager.try_get_color(token)
+        # wrong colour. The panel resolves optionally so a typo paints nothing and logs instead of lying.
+        colour = resolve_optional_token(self, token)
         if colour is None:
             logger.warning("SurfacePanel: unknown theme token %r - painting nothing", token)
             return None

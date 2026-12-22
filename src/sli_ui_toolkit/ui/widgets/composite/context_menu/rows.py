@@ -26,6 +26,10 @@ from sli_ui_toolkit.ui.widgets.composite.context_menu.models import (
 )
 from sli_ui_toolkit.ui.widgets.helpers.icon_pixmap import normalized_icon_pixmap
 from sli_ui_toolkit.ui.widgets.helpers.paint_device import painter_dpr
+from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
+    TokenOverrideMixin,
+    resolve_token,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -43,7 +47,7 @@ def _row_debug(message: str, *args) -> None:
 
 
 
-class SeparatorRow(QWidget):
+class SeparatorRow(QWidget, TokenOverrideMixin):
     _H_INSET = 4
     # Design px — re-resolved at every scale change via ``refresh_metrics``
     # (the menu is cached across a live UiScale change).
@@ -60,7 +64,7 @@ class SeparatorRow(QWidget):
 
     def paintEvent(self, event):  # noqa: N802 - Qt API
         painter = QPainter(self)
-        color = ThemeManager.get_instance().get_color("separator.color")
+        color = resolve_token(self, "separator.color")
         y = self.height() // 2
         inset = scaled_px(self._H_INSET)
         painter.setPen(QPen(color, 1))
@@ -68,7 +72,7 @@ class SeparatorRow(QWidget):
         painter.end()
 
 
-class SectionTitleRow(QWidget):
+class SectionTitleRow(QWidget, TokenOverrideMixin):
     # Design px — re-resolved at every scale change via ``refresh_metrics``.
     DESIGN_HEIGHT = 24
     TITLE_PIXEL_SIZE = 11
@@ -87,7 +91,7 @@ class SectionTitleRow(QWidget):
     def paintEvent(self, event):  # noqa: N802 - Qt API
         painter = QPainter(self)
         # The section title sits on the menu card, so it reads the menu family's ink.
-        painter.setPen(QPen(ThemeManager.get_instance().get_color("menu.text")))
+        painter.setPen(QPen(resolve_token(self, "menu.text")))
         painter.setFont(ui_font(pixel_size=self.TITLE_PIXEL_SIZE, bold=True))
         painter.drawText(
             self.rect().adjusted(scaled_px(12), 0, -scaled_px(12), 0),
@@ -130,7 +134,7 @@ class _RowBgLayer(Layer):
         p.setPen(Qt.PenStyle.NoPen)
         # The menu family owns its own one-step hover plate (`menu.background.hover`, the value these rows used to
         # borrow from `list_item.background.hover`), so a host that restyles menus leaves list rows alone.
-        p.setBrush(QBrush(tm.get_color("menu.background.hover")))
+        p.setBrush(QBrush(resolve_token(widget, "menu.background.hover")))
         pos = getattr(widget, "position", "middle")
         inner_r = scaled_px(self.INNER_R)
         outer_r = scaled_px(self.OUTER_R)
@@ -153,7 +157,7 @@ class _CurrentIndicatorLayer(Layer):
 
     def draw(self, ctx, tm: ThemeManager) -> None:
         rect = ctx.rect.toRect()
-        pen = QPen(tm.get_color("accent"))
+        pen = QPen(resolve_token(ctx.widget, "accent"))
         pen.setWidth(scaled_px(3))
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         p = ctx.painter
@@ -182,9 +186,9 @@ class _RowContentLayer(Layer):
         elif disabled:
             # The menu family owns its disabled ink; the row chrome (icon, chevron) still fades through the layer
             # opacity, so a disabled row dims as one plate instead of a grey label on full-strength chrome.
-            text_color = tm.get_color("menu.text.disabled")
+            text_color = resolve_token(widget, "menu.text.disabled")
         else:
-            text_color = tm.get_color("menu.text")
+            text_color = resolve_token(widget, "menu.text")
 
         x = widget._check_gutter
         if widget._icon_source is not None:

@@ -23,6 +23,7 @@ from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from sli_ui_toolkit.ui.widgets.atomic.minimalist_scrollbar import OverlayScrollArea
 from sli_ui_toolkit.ui.widgets.overlays.marquee_state import MarqueeState, paint_marquee_band
 from sli_ui_toolkit.ui.widgets.atomic.surface_panel import SurfacePanel
+from sli_ui_toolkit.ui.widgets.helpers.token_overrides import resolve_token
 
 if TYPE_CHECKING:
     from sli_ui_toolkit.ui.widget_descriptor import WidgetDescriptor
@@ -173,6 +174,10 @@ class TextListWidget(SurfacePanel):
         layout.addWidget(self._scroll)
         # The rows' height depends on the viewport (see `rows_height`), so a resize of the list has to re-run it.
         self._scroll.viewport().installEventFilter(self)
+
+    def _on_token_overrides_changed(self) -> None:
+        self._rows.update()
+        self.update()
 
     def eventFilter(self, watched, event) -> bool:  # noqa: N802 - Qt API
         if event.type() == QEvent.Type.Resize and getattr(self, "_scroll", None) is not None:
@@ -553,7 +558,7 @@ class TextListWidget(SurfacePanel):
         """The colour the rows sit on (the list's own plate), or ``None`` when the host paints no plate."""
         token = self.background_token() or "surface.list"
         try:
-            colour = QColor(ThemeManager.get_instance().try_get_color(token))
+            colour = QColor(resolve_token(self, token))
         except Exception:
             colour = QColor()
         if colour.isValid():
@@ -562,8 +567,15 @@ class TextListWidget(SurfacePanel):
         return None
 
     def _token(self, name: str, fallback: str) -> QColor:
-        manager = ThemeManager.get_instance()
-        return QColor(manager.try_get_color(name) or fallback)
+        try:
+            from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
+                resolve_optional_token,
+            )
+
+            colour = resolve_optional_token(self, name)
+        except Exception:
+            colour = None
+        return QColor(colour or fallback)
 
     def paint_rows(self, target: QWidget) -> None:
         painter = QPainter(target)

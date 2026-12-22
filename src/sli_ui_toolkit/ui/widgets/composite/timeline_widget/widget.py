@@ -16,6 +16,7 @@ from sli_ui_toolkit.ui.managers import SettleGate
 from sli_ui_toolkit.ui.managers.navigation_debug import _key_name as _nav_key_name, nav_debug
 from sli_ui_toolkit.ui.managers.ui_scale import UiScale, scaled_px
 from sli_ui_toolkit.ui.widgets.atomic.minimalist_scrollbar import MinimalistScrollBar
+from sli_ui_toolkit.ui.widgets.helpers.token_overrides import TokenOverrideMixin
 
 from .models import TimelineCallbacks
 from .overlay import TimelineOverlay
@@ -33,7 +34,7 @@ def gutter_band_rect_for_scroll(widget, scroll: int) -> QRect:
     return timeline_viewport.gutter_band_rect(widget, scroll)
 
 
-class TimelineWidget(QWidget):
+class TimelineWidget(QWidget, TokenOverrideMixin):
     """Generic keyframe timeline with thumbnail strip, grouped tracks, and playhead.
 
     Thin owner: construction/wiring, instance state, and thin delegators.

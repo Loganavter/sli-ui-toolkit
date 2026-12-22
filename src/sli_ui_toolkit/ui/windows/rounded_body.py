@@ -15,6 +15,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QDialog, QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
+from sli_ui_toolkit.ui.widgets.helpers.token_overrides import resolve_optional_token
 
 DEFAULT_CORNER_RADIUS = 10
 # Flatten Bézier arcs to polygons at this scale before building QRegion masks.
@@ -267,9 +268,8 @@ def apply_top_trailing_rounded_mask(
 
 def resolve_window_bg_color(window: QWidget, bg_token: str = "surface.background") -> QColor:
     try:
-        tm = ThemeManager.get_instance()
-        color = tm.get_color(bg_token)
-        if color.isValid() and color.alpha() > 0:
+        color = resolve_optional_token(window, bg_token)
+        if color is not None and color.isValid() and color.alpha() > 0:
             return QColor(color)
     except Exception:
         pass

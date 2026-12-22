@@ -25,6 +25,11 @@ from PySide6.QtGui import QColor, QPainter, QPainterPath, QPalette, QPen
 from PySide6.QtWidgets import QFrame, QScrollArea, QSizePolicy, QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
+from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
+    TokenOverrideMixin,
+    resolve_optional_token,
+    resolve_token,
+)
 from sli_ui_toolkit.ui.widgets.atomic.minimalist_scrollbar import MinimalistScrollBar
 from sli_ui_toolkit.ui.widgets.text import Text
 from sli_ui_toolkit.ui.widgets.text.engine import constants as text_constants
@@ -46,7 +51,7 @@ class _FrameOverlay(QWidget):
         self._owner._paint_frame(self)
 
 
-class TextScrollArea(QScrollArea):
+class TextScrollArea(QScrollArea, TokenOverrideMixin):
     """Scroll host for one painted ``Text`` (code or rich mode).
 
     The rounded frame is an overlay glued to the visible viewport area and
@@ -301,6 +306,10 @@ class TextScrollArea(QScrollArea):
         # scrollbar must sit INSIDE the rounded frame, not outside it.
         self._overlay.setGeometry(self.rect())
 
+    def _on_token_overrides_changed(self) -> None:
+        self._overlay.update()
+        self.update()
+
     def _paint_frame(self, target: QWidget) -> None:
         """Rounded border only — a fill here would cover the text underneath,
         and the host background already reads as the surface."""
@@ -308,8 +317,7 @@ class TextScrollArea(QScrollArea):
             return
         painter = QPainter(target)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        tm = ThemeManager.get_instance()
-        border = tm.try_get_color("separator.color")
+        border = resolve_optional_token(self, "separator.color")
         if border is None or not border.isValid():
             return
         rect = target.rect().adjusted(0, 0, -1, -1)

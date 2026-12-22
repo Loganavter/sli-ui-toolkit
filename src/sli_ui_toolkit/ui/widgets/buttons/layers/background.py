@@ -10,6 +10,7 @@ from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from sli_ui_toolkit.theme import ThemeManager
 
 from sli_ui_toolkit.ui.widgets.helpers import resolve_token, rounded_rect_path
+from sli_ui_toolkit.ui.widgets.helpers.token_overrides import WidgetTokenTheme
 from sli_ui_toolkit.ui.widgets.helpers.paint_contract import (
     crisp_stroke_rect,
     ensure_antialiasing,
@@ -386,5 +387,5 @@ class BackgroundLayer(Layer):
                 widget_enabled=ctx.widget.isEnabled(),
                 widget=ctx.widget,
             ),
-            tm,
+            WidgetTokenTheme(ctx.widget),  # type: ignore[arg-type]  # token API proxy for per-instance overrides
         )

@@ -42,6 +42,10 @@ from sli_ui_toolkit.ui.widgets.helpers.marquee_text import (
     ensure_marquee_driver,
     text_overflows,
 )
+from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
+    TokenOverrideMixin,
+    resolve_optional_token,
+)
 from sli_ui_toolkit.ui.widgets.helpers.selection_coordinator import (
     claim_selection,
     release_selection,
@@ -128,7 +132,7 @@ def _require_mode(mode: str) -> None:
     raise ValueError(f'unknown Text mode {mode!r}; expected "plain", "rich" or "code"')
 
 
-class Text(QWidget):
+class Text(QWidget, TokenOverrideMixin):
     """Painted text display. Plain mode matches ``Label`` typography and behavior."""
 
     selectionChanged = Signal()
@@ -263,6 +267,7 @@ class Text(QWidget):
         fills this widget. Scrolling stays with the host."""
         engine = TextCanvasCore("" if mode == "rich" else text)
         engine.setParent(self)
+        engine.set_token_widget(self)
         self._engine = engine
         engine.changed.connect(self.textChanged)
         engine.linkActivated.connect(self._on_engine_link)
@@ -1073,15 +1078,21 @@ class Text(QWidget):
         if self._color_override is not None:
             return QColor(self._color_override)
         if self._color_token_override:
-            return self.theme_manager.try_get_color(self._color_token_override)
+            return resolve_optional_token(self, self._color_token_override)
         return None
 
     def _panel_color(self) -> QColor:
         """Theme surface behind the engine content (palette window fallback)."""
-        color = self.theme_manager.try_get_color("surface.background")
+        color = resolve_optional_token(self, "surface.background")
         if color is not None and color.isValid():
             return QColor(color)
         return QColor(self.palette().window().color())
+
+    def _on_token_overrides_changed(self) -> None:
+        if self._engine is not None:
+            self._engine._on_theme_changed()
+        self._apply_style()
+        self.update()
 
     def _apply_style(self) -> None:
         if self._engine is not None:
@@ -1136,12 +1147,11 @@ class Text(QWidget):
             return QColor(self._color_override)
 
         token = self._color_token_override or spec.color_token
-        color = self.theme_manager.try_get_color(token)
+        color = resolve_optional_token(self, token)
         if color is not None:
             return color
 
-        fallback = self.theme_manager.try_get_color("WindowText")
-        return fallback if fallback is not None else None
+        return resolve_optional_token(self, "WindowText")
 
     def _vertical_policy(self) -> QSizePolicy.Policy:
         if self._word_wrap:

@@ -6,6 +6,11 @@ import logging
 from sli_ui_toolkit.core.debug_flags import any_flag
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.ui_font import paint_font
+from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
+    TokenOverrideMixin,
+    resolve_optional_token,
+    resolve_token,
+)
 from sli_ui_toolkit.ui.widgets.overlays.in_window_overlay import TopLevelInWindowOverlay
 
 _dnd_logger = logging.getLogger("sli_ui_toolkit.dnd")
@@ -25,7 +30,7 @@ def _dnd_debug(message: str, *args) -> None:
         _dnd_logger.debug("[dnd-overlay] " + message, *args)
 
 
-class DragDropOverlay(TopLevelInWindowOverlay):
+class DragDropOverlay(TopLevelInWindowOverlay, TokenOverrideMixin):
     def __init__(self, parent=None):
         super().__init__(
             parent,
@@ -148,7 +153,7 @@ class DragDropOverlay(TopLevelInWindowOverlay):
             ]
 
         tm = ThemeManager.get_instance()
-        accent = QColor(tm.get_color("accent"))
+        accent = resolve_token(self, "accent")
         fill = QColor(accent)
         fill.setAlpha(153)
         # Text/border on accent must be light for contrast in both themes.
@@ -156,7 +161,7 @@ class DragDropOverlay(TopLevelInWindowOverlay):
         # guard below stays as a contrast guarantee for custom palettes.
         # Use explicit white.
         try:
-            cand = tm.try_get_color("HighlightedText")
+            cand = resolve_optional_token(self, "HighlightedText")
             if cand is not None and cand.isValid():
                 lum = (cand.red() * 299 + cand.green() * 587 + cand.blue() * 114) // 1000
                 if lum > 150:

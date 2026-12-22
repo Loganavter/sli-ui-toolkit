@@ -28,6 +28,7 @@ from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_FONT, AXIS_SCALE, connect
 from sli_ui_toolkit.ui.managers.ui_scale import UiScale, scaled_px
 from sli_ui_toolkit.ui.widgets.atomic.image_label import ImageLabel
 from sli_ui_toolkit.ui.widgets.buttons import Button
+from sli_ui_toolkit.ui.widgets.helpers.token_overrides import TokenOverrideMixin
 from sli_ui_toolkit.ui.widgets.text import Text
 from sli_ui_toolkit.ui.windows.window_controls import WindowControlsHandle
 
@@ -71,6 +72,7 @@ class CustomTitleBar(
     _TitleBarLayoutApi,
     _TitleBarDragApi,
     _TitleBarAppearanceApi,
+    TokenOverrideMixin,
     QWidget,
 ):
     """Window title bar. Mixins precede ``QWidget`` so their overrides

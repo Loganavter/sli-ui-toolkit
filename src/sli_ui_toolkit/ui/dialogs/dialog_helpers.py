@@ -7,9 +7,13 @@ from PySide6.QtWidgets import QDialog, QHBoxLayout, QVBoxLayout, QWidget
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.layout_settle import settle_layout
 from sli_ui_toolkit.ui.widgets.buttons import Button
+from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
+    TokenOverrideMixin,
+    resolve_token,
+)
 from sli_ui_toolkit.utils import resource_path
 
-class BaseDialog(QDialog):
+class BaseDialog(QDialog, TokenOverrideMixin):
     def __init__(self, parent=None, title="", min_width=0, min_height=0):
         super().__init__(parent)
         self.setObjectName(f"{self.__class__.__name__}")
@@ -30,12 +34,14 @@ class BaseDialog(QDialog):
         Window role as a last resort.
         """
         try:
-            color = QColor(
-                ThemeManager.get_instance().get_color("surface.background")
-            )
+            color = QColor(resolve_token(self, "surface.background"))
         except Exception:
             color = QColor(self.palette().window().color())
         self._surface_color = color
+
+    def _on_token_overrides_changed(self) -> None:
+        self._read_surface_color()
+        self.update()
 
     def paintEvent(self, event) -> None:  # noqa: N802
         """Fill the dialog surface with the ``dialog.background`` token.

@@ -21,6 +21,10 @@ from sli_ui_toolkit.ui.widgets.helpers.paint_contract import (
     rounded_rect_path as _rounded_rect_path,
     scaled_corner_radii,
 )
+from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
+    TokenOverrideMixin,
+    resolve_token,
+)
 
 if TYPE_CHECKING:
     from sli_ui_toolkit.ui.widget_descriptor import WidgetDescriptor
@@ -41,7 +45,7 @@ def _normalize_corner_radii(
     return (base, base, base, base)
 
 
-class CustomGroupWidget(QWidget):
+class CustomGroupWidget(QWidget, TokenOverrideMixin):
     """Draws a border + caption around arbitrary content — the one "group"
     widget for both jobs previously split across two classes:
 
@@ -198,7 +202,7 @@ class CustomGroupWidget(QWidget):
 
     def _paint_top_caption(self, painter: QPainter) -> None:
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        border_color = self.theme_manager.get_color("dialog.border")
+        border_color = resolve_token(self, "dialog.border")
         pen = QPen(border_color, self._border_width)
         painter.setPen(pen)
 
@@ -215,13 +219,13 @@ class CustomGroupWidget(QWidget):
             text_x_start = scaled_px(self._title_left_padding)
             text_padding = scaled_px(4)
             clear_rect = QRect(text_x_start, 0, title_w + (text_padding * 2), title_h)
-            bg_color = self.theme_manager.get_color("surface.background")
+            bg_color = resolve_token(self, "surface.background")
             painter.fillRect(clear_rect, bg_color)
 
             font = paint_font(self, bold=True)
             painter.setFont(font)
 
-            text_color = self.theme_manager.get_color("dialog.text")
+            text_color = resolve_token(self, "dialog.text")
             painter.setPen(text_color)
 
             draw_rect = QRect(text_x_start + text_padding, 0, title_w, title_h)
@@ -236,9 +240,9 @@ class CustomGroupWidget(QWidget):
         must stay pixel-identical, ``magnifier_settings_flyout.py`` mirrors
         this exact routine to dock flush underneath a group using it."""
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        border_color = self.theme_manager.get_color("dialog.border")
-        bg_color = self.theme_manager.get_color("surface.background")
-        text_color = self.theme_manager.get_color("WindowText")
+        border_color = resolve_token(self, "dialog.border")
+        bg_color = resolve_token(self, "surface.background")
+        text_color = resolve_token(self, "WindowText")
 
         rect = self.rect()
         factor = UiScale.get_instance().factor()

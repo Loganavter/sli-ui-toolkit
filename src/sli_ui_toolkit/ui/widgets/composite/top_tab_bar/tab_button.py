@@ -13,6 +13,7 @@ from sli_ui_toolkit.ui.managers.ui_font import paint_font
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from sli_ui_toolkit.ui.widgets.buttons import Button
 from sli_ui_toolkit.ui.widgets.buttons.content import Content, _text_color
+from sli_ui_toolkit.ui.widgets.helpers.token_overrides import resolve_optional_token
 from sli_ui_toolkit.ui.widgets.buttons.state import ButtonState
 from sli_ui_toolkit.ui.widgets.composite.top_tab_bar.constants import (
     DEFAULT_TAB_RADIUS,
@@ -60,7 +61,7 @@ class TopTabContent(Content):
             # No folder outline, no accent underline, no join cover.
             if selected:
                 token = getattr(self.style, "selected_token", "accent")
-                colour = tm.try_get_color(token)
+                colour = resolve_optional_token(widget, token)
                 if colour is not None and colour.isValid():
                     radius = 0
                     radii = getattr(widget, "_corner_radii_px", None)
@@ -78,7 +79,7 @@ class TopTabContent(Content):
             self._draw_folder_outline(ctx, tm)
 
         if selected:
-            accent = tm.try_get_color("accent")
+            accent = resolve_optional_token(widget, "accent")
             if accent is not None and accent.isValid():
                 p.setPen(QColor(accent))
             else:
@@ -101,7 +102,7 @@ class TopTabContent(Content):
         p.drawText(text_rect, Qt.AlignmentFlag.AlignCenter, text)
 
         if self.show_indicator and selected and not self.flat:
-            accent = tm.try_get_color("accent")
+            accent = resolve_optional_token(widget, "accent")
             if accent is None or not accent.isValid():
                 return
             p.fillRect(
@@ -110,10 +111,10 @@ class TopTabContent(Content):
             )
 
     def _draw_folder_outline(self, ctx, tm: ThemeManager) -> None:
-        border = tm.try_get_color("separator.color")
+        widget = ctx.widget
+        border = resolve_optional_token(widget, "separator.color")
         if border is None or not border.isValid():
             return
-        widget = ctx.widget
         p = ctx.painter
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         radii = getattr(widget, "_corner_radii_px", None)

@@ -21,6 +21,10 @@ from sli_ui_toolkit.ui.widgets.atomic.minimalist_scrollbar import (
     SurfaceScrollArea,
 )
 from sli_ui_toolkit.ui.widgets.composite.dialog_shell import SidebarDialogShell
+from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
+    TokenOverrideMixin,
+    resolve_token,
+)
 from sli_ui_toolkit.ui.widgets.text import Text
 from sli_ui_toolkit.ui.widgets.text.engine.markdown import (
     HeadingBlock,
@@ -148,7 +152,7 @@ class MarkdownHelpPageView(Text):
         widget-space y of ``anchor`` (``None`` when absent)."""
         return self.anchor_y(anchor)
 
-class MarkdownHelpDialog(QDialog):
+class MarkdownHelpDialog(QDialog, TokenOverrideMixin):
     def __init__(
         self,
         *,
@@ -387,12 +391,22 @@ class MarkdownHelpDialog(QDialog):
         resort.
         """
         try:
-            color = QColor(
-                ThemeManager.get_instance().get_color("surface.background")
-            )
+            color = QColor(resolve_token(self, "surface.background"))
         except Exception:
             color = QColor(self.palette().window().color())
         self._dialog_surface_color = color
+
+    def _on_token_overrides_changed(self) -> None:
+        self._read_dialog_surface_color()
+        override = self._token_override("surface.background")
+        shell = getattr(self, "shell", None)
+        if shell is not None:
+            for target in (shell.content_area, shell.sidebar):
+                if override is not None:
+                    target.set_token_overrides({"surface.background": override})
+                elif "surface.background" in target.token_overrides():
+                    target.clear_token_overrides("surface.background")
+        self.update()
 
     def painted_surface_colour(self) -> QColor:
         """The exact colour ``paintEvent`` fills the dialog surface with."""

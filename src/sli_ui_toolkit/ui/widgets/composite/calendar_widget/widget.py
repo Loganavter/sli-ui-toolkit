@@ -19,6 +19,11 @@ from sli_ui_toolkit.ui.managers.ui_scale import UiScale, scaled_px
 from sli_ui_toolkit.ui.widgets.composite.calendar_widget.models import (
     CalendarViewModel,
 )
+from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
+    TokenOverrideMixin,
+    resolve_optional_token,
+    resolve_token,
+)
 
 
 _THEME_KEYS = {
@@ -33,11 +38,14 @@ _THEME_KEYS = {
 }
 
 
-def _theme_color(theme_manager: ThemeManager, key: str, fallback: str) -> str:
+def _theme_color(theme_manager: ThemeManager, key: str, fallback: str, widget=None) -> str:
     try:
-        return theme_manager.get_color(key).name()
+        colour = resolve_optional_token(widget, key) if widget is not None else theme_manager.try_get_color(key)
+        if colour is not None and colour.isValid():
+            return colour.name()
     except Exception:
-        return fallback
+        pass
+    return fallback
 
 
 def _mix_colors(first: QColor, second: QColor, first_weight: float) -> QColor:
@@ -108,7 +116,7 @@ def _event_pos(event) -> QPoint:
     return event.pos()  # pragma: no cover - older Qt fallback
 
 
-class CalendarWidget(QWidget):
+class CalendarWidget(QWidget, TokenOverrideMixin):
     """Generic three-level calendar (days / months / years), painted in one surface.
 
     Feed data via ``update_view(CalendarViewModel)``. Every cell is a hit
@@ -214,17 +222,17 @@ class CalendarWidget(QWidget):
     def _resolve_palette(self) -> None:
         """Pull theme defaults; user overrides win."""
         tm = self._theme_manager
-        bg = QColor(_theme_color(tm, _THEME_KEYS["bg"], "#191919"))
-        text = QColor(_theme_color(tm, _THEME_KEYS["text"], "#F2F2F2"))
-        accent = QColor(_theme_color(tm, _THEME_KEYS["accent"], "#3A7AFE"))
+        bg = QColor(_theme_color(tm, _THEME_KEYS["bg"], "#191919", widget=self))
+        text = QColor(_theme_color(tm, _THEME_KEYS["text"], "#F2F2F2", widget=self))
+        accent = QColor(_theme_color(tm, _THEME_KEYS["accent"], "#3A7AFE", widget=self))
         checked = QColor(
-            _theme_color(tm, "calendar.background.data", "#C0C0C0")
+            _theme_color(tm, "calendar.background.data", "#C0C0C0", widget=self)
         )
         is_dark = bool(getattr(tm, "is_dark", lambda: False)())
 
         defaults = {
             "accent": accent.name(),
-            "hover": _theme_color(tm, _THEME_KEYS["hover"], "#3A3A3A"),
+            "hover": _theme_color(tm, _THEME_KEYS["hover"], "#3A3A3A", widget=self),
             "text": text.name(),
             "bg": bg.name(),
         }
@@ -280,6 +288,10 @@ class CalendarWidget(QWidget):
         self.update()
 
     def _on_theme_changed(self, *args, **kwargs) -> None:
+        self._resolve_palette()
+        self.update()
+
+    def _on_token_overrides_changed(self) -> None:
         self._resolve_palette()
         self.update()
 
@@ -686,8 +698,8 @@ class CalendarWidget(QWidget):
         ring = QRectF(rect).adjusted(inset, inset, -inset, -inset)
         if ring.width() <= 0 or ring.height() <= 0:
             return
-        token = self._theme_manager.try_get_color("focus.ring")
-        color = QColor(token if token is not None else self._accent)
+        token = resolve_optional_token(self, "focus.ring")
+        color = QColor(token if token is not None else resolve_token(self, "accent"))
         color.setAlpha(220)
         path = QPainterPath()
         # `_spacing_unit` already resolves through UiScale via `ui_font`;

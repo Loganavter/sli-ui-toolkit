@@ -22,14 +22,14 @@ _RULER_LABEL_EXTENT = 56.0
 #
 # Wave-G interim (flagged for wave A promotion into
 # ``theme._TIMELINE_ALPHA_DEFAULTS``): every wash strength the row painters
-def _wash_alpha(tm, token: str) -> int:
+def _wash_alpha(tm, token: str, widget=None) -> int:
     """Resolve a row-paint wash alpha through theme tokens.
 
     Thin alias over ``theme.timeline_alpha`` (the four wash tokens live in
     ``theme._TIMELINE_ALPHA_DEFAULTS`` since wave A with the exact
     pre-refactor per-theme defaults).
     """
-    return timeline_theme.timeline_alpha(tm, token)
+    return timeline_theme.timeline_alpha(tm, token, widget=widget)
 
 
 def _lookup_thumbnail(widget, rep_frame: int) -> QPixmap | None:
@@ -143,9 +143,9 @@ def draw_rows(widget, painter: QPainter, *, width: int, rows_top: int, rows_bott
     sep_row = timeline_theme.row_separator_color(widget)
     center_line = timeline_theme.row_center_line_color(widget)
     tm = widget.theme_manager
-    track_wash = _wash_alpha(tm, "timeline.group.wash.track.alpha")
-    first_wash = _wash_alpha(tm, "timeline.group.wash.first.alpha")
-    channel_wash = _wash_alpha(tm, "timeline.group.wash.channel.alpha")
+    track_wash = _wash_alpha(tm, "timeline.group.wash.track.alpha", widget=widget)
+    first_wash = _wash_alpha(tm, "timeline.group.wash.first.alpha", widget=widget)
+    channel_wash = _wash_alpha(tm, "timeline.group.wash.channel.alpha", widget=widget)
     # Per-paint hoist: pens / alpha colors are built once here, never per
     # row inside the loop below (hot-path allocation polish).
     sep_pen = timeline_primitives._pen_for(sep_row, 1)
@@ -254,7 +254,7 @@ def draw_footer_and_ruler(widget, painter: QPainter, *, width: int, content_star
     painter.setFont(ruler_font)
     # Per-paint hoist: tick/label pens built once, never per tick below.
     minor_tick_col = timeline_primitives._alpha_color(
-        grid_col, _wash_alpha(widget.theme_manager, "timeline.ruler.minor.tick.alpha")
+        grid_col, _wash_alpha(widget.theme_manager, "timeline.ruler.minor.tick.alpha", widget=widget)
     )
     minor_tick_pen = timeline_primitives._pen_for(minor_tick_col, 1)
     text_pen = timeline_primitives._pen_for(text_col, 1)
@@ -310,9 +310,9 @@ def draw_sticky_gutter_overlay(widget, painter: QPainter, *, rows_top: int, rows
     soft_fallback = sep_soft if sep_soft is not None else timeline_primitives._alpha_color(text_col, text_col.alpha())
     timeline_primitives.draw_gutter_background(widget, painter, QRectF(gx, 0, widget.LEFT_GUTTER, widget.height()), gutter_bg, soft_fallback)
     tm = widget.theme_manager
-    track_wash = _wash_alpha(tm, "timeline.group.wash.track.alpha")
-    first_wash = _wash_alpha(tm, "timeline.group.wash.first.alpha")
-    channel_wash = _wash_alpha(tm, "timeline.group.wash.channel.alpha")
+    track_wash = _wash_alpha(tm, "timeline.group.wash.track.alpha", widget=widget)
+    first_wash = _wash_alpha(tm, "timeline.group.wash.first.alpha", widget=widget)
+    channel_wash = _wash_alpha(tm, "timeline.group.wash.channel.alpha", widget=widget)
     # Per-paint hoist (same as draw_rows): channel alpha colors built
     # once, never per gutter row below.
     channel_col_first = timeline_primitives._alpha_color(text_col, 215)

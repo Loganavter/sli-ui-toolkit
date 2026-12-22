@@ -25,6 +25,11 @@ from sli_ui_toolkit.icons import resolve_icon
 from sli_ui_toolkit.ui.widgets.helpers.icon_pixmap import normalized_icon_pixmap
 from sli_ui_toolkit.ui.widgets.helpers.paint_contract import crisp_stroke_rect
 from sli_ui_toolkit.ui.widgets.helpers.paint_device import painter_dpr
+from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
+    TokenOverrideMixin,
+    resolve_optional_token,
+    resolve_token,
+)
 
 from .close_button import _PaintedCloseSlot
 
@@ -72,7 +77,7 @@ def _moved_index(index: int, from_index: int, to_index: int) -> int:
     return index
 
 
-class _AdaptiveTabBar(QWidget):
+class _AdaptiveTabBar(QWidget, TokenOverrideMixin):
     _RADIUS = 8.0
     # Bar-wide floor only: a single tab's floor is ``_min_tab_width`` (below),
     # never this value — a 10 px tab has no room for a close slot or a glyph.
@@ -1327,11 +1332,7 @@ class _AdaptiveTabBar(QWidget):
                 path.addRoundedRect(ring, radius, radius)
                 accent_raw = palette.get("accent")
                 if accent_raw is None:
-                    from sli_ui_toolkit.theme import ThemeManager as _TM
-
-                    tm2 = _TM.get_instance()
-                    accent_c = tm2.try_get_color("accent")
-                    accent_raw = accent_c.name() if accent_c is not None and accent_c.isValid() else tm2.get_color("accent").name()
+                    accent_raw = resolve_token(self, "accent").name()
                 color = QColor(accent_raw)
                 color.setAlpha(220)
                 painter.save()
@@ -1532,15 +1533,15 @@ class _AdaptiveTabBar(QWidget):
         theme = ThemeManager.get_instance()
 
         def color(token: str, fallback_token: str | None = None) -> str:
-            value = theme.try_get_color(token)
+            value = resolve_optional_token(self, token)
             if value is not None and value.isValid():
                 return value.name()
             # Fallback through palette defaults (theme-aware) instead of hard light hex
             fb = fallback_token or token
-            fallback_color = theme.try_get_color(fb)
+            fallback_color = resolve_optional_token(self, fb)
             if fallback_color is not None and fallback_color.isValid():
                 return fallback_color.name()
-            return theme.get_color(token).name()
+            return resolve_token(self, token).name()
 
         return {
             "strip": color("surface.list"),

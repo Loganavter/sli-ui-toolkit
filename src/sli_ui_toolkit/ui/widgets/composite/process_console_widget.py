@@ -12,13 +12,17 @@ from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.widgets.atomic.custom_line_edit import CustomLineEdit
 from sli_ui_toolkit.ui.widgets.buttons import Button
 from sli_ui_toolkit.ui.widgets.composite.console_view import ConsoleLine, ConsoleView
+from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
+    TokenOverrideMixin,
+    resolve_token,
+)
 
 
 def _qt_enum_value(value) -> int:
     return int(getattr(value, "value", value))
 
 
-class ProcessConsoleWidget(QWidget):
+class ProcessConsoleWidget(QWidget, TokenOverrideMixin):
     """Interactive process console backed by the painted :class:`ConsoleView`.
 
     Signals, the input row geometry, and the ``output`` semantics are
@@ -246,15 +250,19 @@ class ProcessConsoleWidget(QWidget):
     def _apply_styles(self) -> None:
         try:
             self._surface_color = QColor(
-                self.theme_manager.get_color("surface.background")
+                resolve_token(self, "surface.background")
             )
         except Exception:
             self._surface_color = QColor(self.palette().window().color())
-        self._info_color = QColor(self.theme_manager.get_color("dialog.text"))
+        self._info_color = QColor(resolve_token(self, "dialog.text"))
         self._error_color = QColor("#D70000" if self.theme_manager.is_dark() else "#FF0000")
         self._status_color = QColor("#9E9E9E")
-        self._command_color = QColor(self.theme_manager.get_color("accent"))
+        self._command_color = QColor(resolve_token(self, "accent"))
         self._rebuild()
+
+    def _on_token_overrides_changed(self) -> None:
+        self._apply_styles()
+        self.update()
 
     def painted_surface_colour(self) -> QColor:
         """The exact colour ``paintEvent`` fills this surface with."""

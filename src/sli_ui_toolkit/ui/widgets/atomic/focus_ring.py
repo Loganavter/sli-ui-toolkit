@@ -27,6 +27,10 @@ from sli_ui_toolkit.ui.widgets.helpers.paint_contract import (
     crisp_stroke_rect,
     ensure_antialiasing,
 )
+from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
+    resolve_optional_token,
+    resolve_token,
+)
 
 
 def paint_focus_ring(
@@ -58,8 +62,8 @@ def paint_focus_ring(
     # `focus.ring` first: a host may pin `accent` to its brand ink (RVE sets it white in the dark theme) and the ring
     # would then read as a white outline on a light card face. `accent` stays the fallback for a palette without the
     # token, so an existing host that never sets it keeps its look.
-    ring_token = theme.try_get_color("focus.ring")
-    color = QColor(ring_token if ring_token is not None else theme.get_color("accent"))
+    ring_token = resolve_optional_token(widget, "focus.ring")
+    color = QColor(ring_token if ring_token is not None else resolve_token(widget, "accent"))
     color.setAlpha(220)
     painter.save()
     try:

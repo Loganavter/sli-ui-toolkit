@@ -155,7 +155,25 @@ class TokenOverrideMixin:
         return None
 
 
-def resolve_token(widget: QWidget, key: str) -> QColor:
+def resolve_optional_token(widget: QWidget | None, key: str) -> QColor | None:
+    """Resolve *key* for *widget* without the neutral fallback: override, then ``None``.
+
+    Use this only where the paint genuinely branches on an absent optional
+    token (and falls back to another token or a palette role); a required token
+    paints through :func:`resolve_token`.
+    """
+    if isinstance(widget, TokenOverrideMixin):
+        override = widget._token_override(key)
+        if override is not None:
+            return override
+    theme = getattr(widget, "theme_manager", None)
+    if not isinstance(theme, ThemeManager):
+        theme = ThemeManager.get_instance()
+    colour = theme.try_get_color(key)
+    return QColor(colour) if colour is not None else None
+
+
+def resolve_token(widget: QWidget | None, key: str) -> QColor:
     """Resolve *key* for *widget*: instance override, then palette, then neutral.
 
     The single lookup the toolkit painters use, so one instance can differ from
@@ -172,21 +190,45 @@ def resolve_token(widget: QWidget, key: str) -> QColor:
         theme = ThemeManager.get_instance()
     colour = theme.try_get_color(key)
     if colour is not None:
-        return colour
+        return QColor(colour)
     if key not in _MISS_WARNED:
         _MISS_WARNED.add(key)
         _logger.warning(
             "unknown theme token %r read by %s — painting %s",
             key,
-            type(widget).__name__,
+            type(widget).__name__ if widget is not None else "<no widget>",
             NEUTRAL_TOKEN_FALLBACK,
         )
     return QColor(NEUTRAL_TOKEN_FALLBACK)
 
 
+class WidgetTokenTheme:
+    """``ThemeManager``-shaped view that resolves tokens through one widget.
+
+    Engine helpers take a theme object and call ``try_get_color`` / ``get_color``
+    without a widget argument. Passing this proxy lets a painted canvas honour
+    its owner's per-instance overrides while keeping the engine's API unchanged.
+    """
+
+    def __init__(self, widget: QWidget) -> None:
+        self.widget = widget
+
+    def try_get_color(self, key: str) -> QColor | None:
+        return resolve_optional_token(self.widget, key)
+
+    def get_color(self, key: str) -> QColor:
+        colour = resolve_optional_token(self.widget, key)
+        return colour if colour is not None else resolve_token(self.widget, key)
+
+    def __getattr__(self, name: str):
+        return getattr(ThemeManager.get_instance(), name)
+
+
 __all__ = [
     "NEUTRAL_TOKEN_FALLBACK",
     "TokenOverrideMixin",
+    "WidgetTokenTheme",
     "reset_miss_warning",
+    "resolve_optional_token",
     "resolve_token",
 ]

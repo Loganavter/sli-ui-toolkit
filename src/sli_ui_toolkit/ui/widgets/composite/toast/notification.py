@@ -20,6 +20,10 @@ from sli_ui_toolkit.ui.inspector.spec import InspectSpec, SpecField
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_FONT, AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from sli_ui_toolkit.ui.widgets.buttons import Button
+from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
+    TokenOverrideMixin,
+    resolve_token,
+)
 from sli_ui_toolkit.ui.widgets.text.text import Text
 
 from .progress_bar import ToastProgressBar
@@ -37,7 +41,7 @@ class ToastAction:
     variant: str = "surface"
 
 
-class ToastNotification(QWidget):
+class ToastNotification(QWidget, TokenOverrideMixin):
     # Inspector metadata assigned at module bottom.
     inspect_spec: ClassVar[InspectSpec]
     widget_descriptor: ClassVar[WidgetDescriptor]
@@ -156,6 +160,9 @@ class ToastNotification(QWidget):
         self._repolish_surface_widgets()
         self.progress_bar.update()
         self.adjustSize()
+
+    def _on_token_overrides_changed(self) -> None:
+        self.update()
 
     def _on_scale_changed(self, *_args: object) -> None:
         # Interface-scale resync: fonts re-resolve through UiFont, the design
@@ -447,8 +454,8 @@ class ToastNotification(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         rect = self.rect().adjusted(0, 0, -1, -1)
-        painter.setBrush(QBrush(self.theme_manager.get_color("surface.background")))
-        painter.setPen(QPen(self.theme_manager.get_color("toast.border"), 1))
+        painter.setBrush(QBrush(resolve_token(self, "surface.background")))
+        painter.setPen(QPen(resolve_token(self, "toast.border"), 1))
         radius = scaled_px(8)
         painter.drawRoundedRect(rect, radius, radius)
         painter.end()

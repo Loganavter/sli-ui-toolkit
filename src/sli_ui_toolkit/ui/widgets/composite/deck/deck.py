@@ -66,6 +66,10 @@ from sli_ui_toolkit.ui.widgets.atomic.focus_ring import paint_focus_ring
 from sli_ui_toolkit.ui.widgets.atomic.minimalist_scrollbar import OverlayScrollArea
 from sli_ui_toolkit.ui.widgets.helpers.icon_pixmap import normalized_icon_pixmap
 from sli_ui_toolkit.ui.widgets.helpers.paint_device import painter_dpr
+from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
+    TokenOverrideMixin,
+    resolve_optional_token,
+)
 
 if TYPE_CHECKING:
     from sli_ui_toolkit.ui.widgets.buttons import Button
@@ -341,7 +345,7 @@ def _set_shown(widget: QWidget | None, shown: bool) -> None:
     widget.setVisible(shown)
 
 
-class DeckTile(QWidget):
+class DeckTile(QWidget, TokenOverrideMixin):
     """ONE tile: a face that opens it, and the panel it opens into.
 
     The tile paints its own shell (surface, one 1 px stroke LAST, rounded) and its face (picture slot, bottom-centred
@@ -585,10 +589,7 @@ class DeckTile(QWidget):
         """
         if self._plate_colour is not None:
             return self._plate_colour
-        try:
-            colour = ThemeManager.get_instance().try_get_color("deck.plate")
-        except Exception:  # pragma: no cover - a manager without a theme
-            colour = None
+        colour = resolve_optional_token(self, "deck.plate")
         return QColor(colour) if colour is not None else QColor(self.PLATE)
 
     def set_panel(self, panel: QWidget | None) -> None:
@@ -1941,11 +1942,11 @@ class DeckTile(QWidget):
     # -- paint ---------------------------------------------------------------------------------------
 
     def _colour(self, token: str, fallback: str) -> QColor:
-        try:
-            colour = ThemeManager.get_instance().try_get_color(token)
-        except Exception:  # pragma: no cover - a manager without a theme
-            colour = None
+        colour = resolve_optional_token(self, token)
         return QColor(colour) if colour is not None else QColor(fallback)
+
+    def _on_token_overrides_changed(self) -> None:
+        self.update()
 
     def paintEvent(self, event) -> None:  # noqa: N802 - Qt API
         p = QPainter(self)

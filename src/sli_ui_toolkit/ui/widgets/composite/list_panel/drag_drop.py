@@ -14,6 +14,11 @@ from PySide6.QtGui import QColor, QLinearGradient, QPainter
 from PySide6.QtWidgets import QWidget
 
 from sli_ui_toolkit.ui.widgets.helpers.multi_move import payload_indices
+from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
+    TokenOverrideMixin,
+    resolve_optional_token,
+    resolve_token,
+)
 
 
 def drop_target_index(
@@ -52,25 +57,20 @@ def should_hide_indicator(payload, list_num: int, dest_index: int) -> bool:
     return lo <= dest_index <= hi + 1
 
 
-class _DropIndicator(QWidget):
+class _DropIndicator(QWidget, TokenOverrideMixin):
     def __init__(self, parent=None):
         super().__init__(parent)
-        from sli_ui_toolkit.theme import ThemeManager
-
-        tm = ThemeManager.get_instance()
-        accent = tm.try_get_color("accent")
-        self._color = QColor(accent) if accent is not None and accent.isValid() else QColor(tm.get_color("accent"))
+        self._color = QColor(resolve_token(self, "accent"))
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
         self.hide()
 
-    def set_color(self, color: QColor):
-        if color is None:
-            from sli_ui_toolkit.theme import ThemeManager
+    def _on_token_overrides_changed(self) -> None:
+        self.set_color(None)
 
-            tm = ThemeManager.get_instance()
-            accent = tm.try_get_color("accent")
-            color = QColor(accent) if accent is not None and accent.isValid() else QColor(tm.get_color("accent"))
+    def set_color(self, color: QColor | None):
+        if color is None:
+            color = resolve_token(self, "accent")
         self._color = QColor(color)
         self._color.setAlpha(200)
         self.update()

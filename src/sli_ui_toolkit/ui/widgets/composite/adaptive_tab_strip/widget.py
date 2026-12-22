@@ -19,12 +19,13 @@ from sli_ui_toolkit.ui.layout_settle import settle_layout
 from sli_ui_toolkit.ui.managers.ui_metrics import connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import UiScale, scaled_px
 from sli_ui_toolkit.ui.widgets.buttons import Button
+from sli_ui_toolkit.ui.widgets.helpers.token_overrides import TokenOverrideMixin
 
 from .close_button import CloseButtonPolicy, _PaintedCloseSlot
 from .tab_bar import ButtonPosition, _AdaptiveTabBar
 
 
-class AdaptiveTabStrip(QWidget):
+class AdaptiveTabStrip(QWidget, TokenOverrideMixin):
     # Inspector metadata assigned at module bottom.
     inspect_spec: ClassVar[InspectSpec]
     widget_descriptor: ClassVar[WidgetDescriptor]
@@ -94,6 +95,17 @@ class AdaptiveTabStrip(QWidget):
         # derives from the add button's hint, so it must be re-derived when
         # the UI font lands, not only on a scale change.
         connect_ui_metrics(self, self._on_metrics_changed)
+
+    def _on_token_overrides_changed(self) -> None:
+        overrides = dict(self.token_overrides())
+        for target in (getattr(self, "tab_bar", None), getattr(self, "add_button", None)):
+            if target is None:
+                continue
+            for key in list(target.token_overrides()):
+                if key not in overrides:
+                    target.clear_token_overrides(key)
+            if overrides:
+                target.set_token_overrides(overrides)
 
     def _apply_layout_metrics(self) -> None:
         layout = self.layout()
