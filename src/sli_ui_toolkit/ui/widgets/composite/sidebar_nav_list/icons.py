@@ -19,6 +19,7 @@ from sli_ui_toolkit.icons import resolve_icon
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from sli_ui_toolkit.ui.widgets.helpers.icon_pixmap import normalized_icon_pixmap
+from sli_ui_toolkit.ui.widgets.helpers.token_overrides import resolve_optional_token
 
 from .rows import SelectedIconMode, _RowSpec, _SELECTED_ICON_MODES
 
@@ -40,13 +41,12 @@ def normalize_selected_icon_mode(mode: str) -> SelectedIconMode:
     return cast(SelectedIconMode, normalized)
 
 
-def selected_icon_color() -> QColor:
+def selected_icon_color(widget=None) -> QColor:
     """Theme-resolved color for a selected row's icon/foreground."""
-    theme = ThemeManager.get_instance()
-    color = theme.try_get_color("list_item.icon.selected")
+    color = resolve_optional_token(widget, "list_item.icon.selected")
     if color is not None and color.isValid():
         return QColor(color)
-    color = theme.try_get_color("HighlightedText")
+    color = resolve_optional_token(widget, "HighlightedText")
     if color is None or not color.isValid():
         color = QColor("white")
     return color
@@ -88,7 +88,7 @@ def selected_pixmap_for(
         )
         return selected_pixmap if not selected_pixmap.isNull() else normal_pixmap
 
-    selected_pixmap = tinted_pixmap(normal_pixmap, selected_icon_color())
+    selected_pixmap = tinted_pixmap(normal_pixmap, selected_icon_color(row.button))
     return selected_pixmap if not selected_pixmap.isNull() else normal_pixmap
 
 
@@ -132,7 +132,7 @@ def update_row_fg(row: _RowSpec) -> None:
     if row.custom:
         return
     if row.button.isChecked():
-        row.button.setForegroundColor(selected_icon_color())
+        row.button.setForegroundColor(selected_icon_color(row.button))
     else:
         row.button.setForegroundColor(None)
     row.button.update()

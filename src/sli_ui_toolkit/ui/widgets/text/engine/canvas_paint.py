@@ -90,6 +90,8 @@ class _CanvasPaintApi:
     palette: Any
     _selection_bounds: Callable[[], tuple[Position, Position] | None]
     _text_color: QColor | None
+    _token_widget: Any
+    _token_theme: Callable[[], Any]
 
     def paintEvent(self, event) -> None:  # noqa: N802
         # Debug probe: use WARNING so it shows with default host log level.
@@ -112,31 +114,44 @@ class _CanvasPaintApi:
                 _logger.warning(msg)
             return
         painter = QPainter(self)  # type: ignore[call-overload] # self is the QWidget at runtime via the TextCanvas MRO
-        tm = ThemeManager.get_instance()
+        tm = self._token_theme()
         # Cached theme colors — cleared by TextCanvas._on_theme_changed;
         # the dark-flip comparison is a backstop, not the primary path.
         global _cached_foreground, _cached_span_colors, _cached_selection_color, _cached_theme_dark
         cur_dark = bool(tm.is_dark())
+        use_widget_cache = self._token_widget is not None
+        foreground: QColor
+        selection_color: QColor
         # Invalidate if theme dark flipped or cache empty; accent change is covered by span_colors cache key.
-        if _cached_foreground is None or _cached_span_colors is None or _cached_theme_dark != cur_dark:
+        if use_widget_cache or _cached_foreground is None or _cached_span_colors is None or _cached_theme_dark != cur_dark:
             fg = tm.try_get_color("WindowText")
             if fg is None or not fg.isValid():
                 fg = QColor(0, 0, 0)
-            _cached_foreground = fg
-            _cached_span_colors = python_span_colors(tm)
+            span_colors = python_span_colors(tm)
             sel = tm.try_get_color("accent")
             if sel is None or not sel.isValid():
                 sel = QColor("#007acc")
             else:
                 sel = QColor(sel)
             sel.setAlpha(70)
-            _cached_selection_color = sel
-            _cached_theme_dark = cur_dark
-        foreground = _cached_foreground
+            if use_widget_cache:
+                foreground = fg
+                colors = span_colors
+                selection_color = sel
+            else:
+                _cached_foreground = fg
+                _cached_span_colors = span_colors
+                _cached_selection_color = sel
+                _cached_theme_dark = cur_dark
+                foreground = _cached_foreground
+                colors = _cached_span_colors  # type: ignore[assignment]
+                selection_color = _cached_selection_color  # type: ignore[assignment]
+        else:
+            foreground = _cached_foreground
+            colors = _cached_span_colors
+            selection_color = _cached_selection_color  # type: ignore[assignment]
         if self._text_color is not None:
             foreground = self._text_color
-        colors = _cached_span_colors  # type: ignore[assignment]
-        selection_color = _cached_selection_color  # type: ignore[assignment]
         assert selection_color is not None  # set above when the cache fills
         # Prime painter font/pen for cross-line batching (draw_text_line seeds from current state)
         painter.setFont(self._font)
@@ -205,7 +220,7 @@ class _CanvasPaintApi:
             layout,
             selection_start=selection_start,
             selection_end=selection_end,
-            theme=ThemeManager.get_instance(),
+            theme=self._token_theme(),  # type: ignore[arg-type]  # WidgetTokenTheme mirrors ThemeManager's token API
         )
 
     def _visible_slice(self, exposed, top: int):

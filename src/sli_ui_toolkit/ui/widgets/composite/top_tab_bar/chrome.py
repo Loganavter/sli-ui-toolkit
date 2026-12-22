@@ -14,6 +14,7 @@ from PySide6.QtWidgets import QWidget
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.widgets.buttons.layers.background import rounded_rect_path
 from sli_ui_toolkit.ui.widgets.composite.top_tab_bar.constants import PANE_BORDER_WIDTH
+from sli_ui_toolkit.ui.widgets.helpers.token_overrides import resolve_optional_token
 
 
 def clear_stack_content_clip(stack: QWidget) -> None:
@@ -48,28 +49,32 @@ def selected_tab_cover_rect(
     )
 
 
-def _surface_color(tm: ThemeManager) -> QColor:
+def _surface_color(tm: ThemeManager, widget: QWidget | None = None) -> QColor:
     for key in ("surface.background", "Window", "window"):
-        color = tm.try_get_color(key)
+        color = resolve_optional_token(widget, key)
         if color is not None and color.isValid():
             return QColor(color)
     return QColor(240, 240, 240)
 
 
-def _pane_fill_color(tm: ThemeManager) -> QColor | None:
-    color = tm.try_get_color("surface.background")
+def _pane_fill_color(tm: ThemeManager, widget: QWidget | None = None) -> QColor | None:
+    color = resolve_optional_token(widget, "surface.background")
     if color is not None and color.isValid():
         return QColor(color)
-    window = tm.try_get_color("Window")
+    window = resolve_optional_token(widget, "Window")
     return QColor(window) if window is not None else None
 
 
-def pane_fill_colour(fill_token: str | None) -> QColor | None:
+def pane_fill_colour(fill_token: str | None, widget: QWidget | None = None) -> QColor | None:
     """The fill colour ``paint_pane_chrome`` uses for *fill_token*."""
     if fill_token is None:
         return None
     tm = ThemeManager.get_instance()
-    return QColor(tm.try_get_color(fill_token) or _pane_fill_color(tm) or QColor(0, 0, 0))
+    colour = resolve_optional_token(widget, fill_token)
+    if colour is not None and colour.isValid():
+        return QColor(colour)
+    fallback = _pane_fill_color(tm, widget)
+    return QColor(fallback) if fallback is not None else QColor(0, 0, 0)
 
 
 def paint_pane_chrome(
@@ -87,8 +92,8 @@ def paint_pane_chrome(
     stock build (page QSS on every widget) was uniform `#16191d` and the toolkit pane showed `#1f232a` underneath.
     """
     tm = ThemeManager.get_instance()
-    bg = pane_fill_colour(fill_token)
-    border_colour = tm.try_get_color("separator.color") if border else None
+    bg = pane_fill_colour(fill_token, widget=pane)
+    border_colour = resolve_optional_token(pane, "separator.color") if border else None
 
     painter = QPainter(pane)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -97,7 +102,7 @@ def paint_pane_chrome(
         # Opaque clear of the full rectangular pane first - kills neighbour garbage in the corner pixels outside the
         # rounded fill. Skipped when the host asked for no surface: the page behind must show through everywhere.
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(_surface_color(tm))
+        painter.setBrush(_surface_color(tm, pane))
         painter.drawRect(QRectF(pane.rect()))
 
     if bg is None and border_colour is None:
@@ -140,7 +145,7 @@ def paint_pane_chrome(
 def apply_stack_fill(stack: QWidget) -> None:
     """Keep the page stack opaque with the pane fill colour."""
     tm = ThemeManager.get_instance()
-    bg = _pane_fill_color(tm)
+    bg = _pane_fill_color(tm, stack)
     stack.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, False)
     stack.setAutoFillBackground(True)
     if bg is None:

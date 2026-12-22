@@ -30,6 +30,7 @@ import traceback
 from sli_ui_toolkit.core.debug_flags import any_flag
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_FONT, AXIS_SCALE, connect_ui_metrics
+from sli_ui_toolkit.ui.widgets.helpers.token_overrides import WidgetTokenTheme
 from . import constants
 from .document import build_text_index, layout_document, parse_help_blocks
 from .markdown_copy import markdown_for_range
@@ -174,6 +175,7 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
         self._body_family: str | None = None
         self._body_bold: bool = False
         self._text_color: QColor | None = None
+        self._token_widget: QWidget | None = None
         self._last_selection_key: tuple[Any, Any] = (None, None)
         self._sync_height()
         try:
@@ -189,6 +191,16 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
             )
         except Exception:
             pass
+
+    def set_token_widget(self, widget: QWidget | None) -> None:
+        """Resolve painted tokens through *widget*'s per-instance overrides."""
+        self._token_widget = widget
+        self.update()
+
+    def _token_theme(self):
+        if self._token_widget is not None:
+            return WidgetTokenTheme(self._token_widget)
+        return ThemeManager.get_instance()
 
     def _on_theme_changed(self, *_args) -> None:
         try:
@@ -679,7 +691,7 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
             self._document_blocks,
             self._document_index,
             width,
-            ThemeManager.get_instance(),
+            self._token_theme(),  # type: ignore[arg-type]  # WidgetTokenTheme mirrors ThemeManager's token API
             resolve_asset=self._document_asset_resolver,
             body_pixel_size=self._body_pixel_size,
             body_family=self._body_family,

@@ -11,6 +11,7 @@ from sli_ui_toolkit.ui.managers.ui_metrics import (
 )
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from sli_ui_toolkit.ui.widgets.buttons import Button
+from sli_ui_toolkit.ui.widgets.helpers.token_overrides import resolve_token
 from sli_ui_toolkit.theme import ThemeManager
 
 #: Design-px geometry for a calendar cell — resolved at USE time and
@@ -96,7 +97,7 @@ class CalendarDayButton(Button):
             self.set_bg_locked(True)
         elif self._checked:
             self.set_background_color(None)
-            self.set_override_bg_color(self._theme_manager.get_color("accent"))
+            self.set_override_bg_color(resolve_token(self, "accent"))
             self.set_bg_locked(True)
         elif self._is_weekend and self._weekend_color:
             self.set_override_bg_color(None)

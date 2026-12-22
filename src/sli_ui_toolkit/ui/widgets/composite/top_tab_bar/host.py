@@ -18,6 +18,7 @@ from sli_ui_toolkit.ui.widgets.composite.top_tab_bar.constants import (
     content_inset_for_radii,
 )
 from sli_ui_toolkit.ui.widgets.composite.top_tab_bar.pane import TopTabPane
+from sli_ui_toolkit.ui.widgets.helpers.token_overrides import TokenOverrideMixin
 
 
 def _normalize_pane_radii(
@@ -34,7 +35,7 @@ def _normalize_pane_radii(
     return (r, r, r, r)
 
 
-class TopTabHost(QWidget):
+class TopTabHost(QWidget, TokenOverrideMixin):
     """Folder-tab host: ``TopTabBar`` + bordered content stack."""
 
     currentChanged = Signal(int)
@@ -242,6 +243,18 @@ class TopTabHost(QWidget):
             current_index=self.currentIndex(),
             content_inset=self._content_inset,
         )
+
+    def _on_token_overrides_changed(self) -> None:
+        overrides = dict(self.token_overrides())
+        targets = [getattr(self, "tab_bar", None), *self.findChildren(TopTabPane)]
+        for target in targets:
+            if target is None:
+                continue
+            for key in list(target.token_overrides()):
+                if key not in overrides:
+                    target.clear_token_overrides(key)
+            if overrides:
+                target.set_token_overrides(overrides)
 
     def addTab(self, widget: QWidget, label: str) -> int:
         widget.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, False)

@@ -70,6 +70,10 @@ from sli_ui_toolkit.ui.widgets.helpers.selection_coordinator import (
     claim_selection,
     release_selection,
 )
+from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
+    TokenOverrideMixin,
+    resolve_token,
+)
 
 if TYPE_CHECKING:
     from sli_ui_toolkit.ui.widgets.composite.context_menu.models import (
@@ -215,7 +219,7 @@ def _build_console_menu(
     return entries, on_triggered
 
 
-class ConsoleView(ContextMenuMixin, QWidget):
+class ConsoleView(ContextMenuMixin, QWidget, TokenOverrideMixin):
     """Painted, read-only console surface (no stock text widget)."""
 
     def __init__(self, parent: QWidget | None = None, *, max_lines: int | None = None,
@@ -1079,7 +1083,7 @@ class ConsoleView(ContextMenuMixin, QWidget):
 
     def _selection_wash(self) -> QColor:
         """The console's own selection wash (accent at its own alpha)."""
-        accent = QColor(self.theme_manager.get_color("accent"))
+        accent = QColor(resolve_token(self, "accent"))
         accent.setAlpha(_SELECTION_ALPHA)
         return accent
 
@@ -1603,9 +1607,9 @@ class ConsoleView(ContextMenuMixin, QWidget):
 
     def _refresh_theme(self) -> None:
         try:
-            self._bg_color = QColor(self.theme_manager.get_color(self._surface_token or "surface.background"))
-            self._border_color = QColor(self.theme_manager.get_color("input.border.thin"))
-            self._text_color = QColor(self.theme_manager.get_color("dialog.text"))
+            self._bg_color = QColor(resolve_token(self, self._surface_token or "surface.background"))
+            self._border_color = QColor(resolve_token(self, "input.border.thin"))
+            self._text_color = QColor(resolve_token(self, "dialog.text"))
         except Exception:
             self._bg_color = QColor(self.palette().base().color())
             self._border_color = QColor(self.palette().mid().color())
@@ -1613,6 +1617,11 @@ class ConsoleView(ContextMenuMixin, QWidget):
         # The default ink as an int: a layout pass resolves it once per row and
         # `QColor.rgba()` is a bound-method call into C++.
         self._text_ink = self._text_color.rgba()
+
+    def _on_token_overrides_changed(self) -> None:
+        self._refresh_theme()
+        self._reset_layout_cache()
+        self.update()
 
     def _on_theme_changed(self, *_args) -> None:
         self._refresh_theme()

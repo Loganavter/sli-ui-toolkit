@@ -18,9 +18,13 @@ from sli_ui_toolkit.ui.widgets.composite.sunburst_chart.segment_item import (
     is_valid_segment,
 )
 from sli_ui_toolkit.theme import ThemeManager
+from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
+    TokenOverrideMixin,
+    resolve_optional_token,
+)
 
 
-class SunburstChartWidget(QWidget):
+class SunburstChartWidget(QWidget, TokenOverrideMixin):
     """Generic sunburst/donut chart widget.
 
     Feed it a list of ``SunburstSegmentData`` via ``set_segments()``.
@@ -96,21 +100,19 @@ class SunburstChartWidget(QWidget):
         except Exception:
             pass
 
-    @staticmethod
-    def _default_background() -> QColor:
+    def _default_background(self) -> QColor:
         """Theme-following default scene fill (pre-customization fallback)."""
         try:
-            color = ThemeManager.get_instance().try_get_color("dialog.background")
+            color = resolve_optional_token(self, "dialog.background")
             if color is not None and color.isValid():
                 return QColor(color)
         except Exception:
             pass
         return QColor(30, 30, 30)
 
-    @staticmethod
-    def _theme_color(key: str, fallback: QColor) -> QColor:
+    def _theme_color(self, key: str, fallback: QColor) -> QColor:
         try:
-            color = ThemeManager.get_instance().try_get_color(key)
+            color = resolve_optional_token(self, key)
             if color is not None and color.isValid():
                 return QColor(color)
         except Exception:
@@ -122,6 +124,9 @@ class SunburstChartWidget(QWidget):
         return QColor(self._gap_color) if self._gap_color is not None else QColor(self._bg_color)
 
     def _on_theme_changed(self, *_args) -> None:
+        self._sync_theme_following_colors()
+
+    def _sync_theme_following_colors(self) -> None:
         if not self._bg_custom:
             self._bg_color = self._default_background()
         self._center_main_item = None
@@ -131,6 +136,9 @@ class SunburstChartWidget(QWidget):
         else:
             self._view.setBackgroundBrush(QBrush(self._bg_color))
         self.update()
+
+    def _on_token_overrides_changed(self) -> None:
+        self._sync_theme_following_colors()
 
     def set_background_color(self, color: QColor) -> None:
         self._bg_color = QColor(color)
@@ -320,7 +328,7 @@ class SunburstChartWidget(QWidget):
     def _resolved_center_text_color(self) -> QColor:
         if self._center_text_color is not None:
             return QColor(self._center_text_color)
-        color = ThemeManager.get_instance().try_get_color("dialog.text")
+        color = resolve_optional_token(self, "dialog.text")
         if color is not None and color.isValid():
             return QColor(color)
         luminance = 0.2126 * self._bg_color.red() + 0.7152 * self._bg_color.green() + 0.0722 * self._bg_color.blue()

@@ -8,6 +8,10 @@ from PySide6.QtWidgets import QVBoxLayout, QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.widgets.composite.console_view import ConsoleLine, ConsoleView
+from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
+    TokenOverrideMixin,
+    resolve_token,
+)
 
 
 @dataclass(frozen=True)
@@ -21,7 +25,7 @@ class LogConsoleEntry:
     markdown: bool = False
 
 
-class LogConsoleWidget(QWidget):
+class LogConsoleWidget(QWidget, TokenOverrideMixin):
     """Level-colored log console backed by the painted :class:`ConsoleView`.
 
     ``output`` is a :class:`ConsoleView`; use its API (not a stock
@@ -167,7 +171,11 @@ class LogConsoleWidget(QWidget):
         return value or None
 
     def _apply_styles(self) -> None:
-        self._info_color = QColor(self.theme_manager.get_color("dialog.text"))
+        self._info_color = QColor(resolve_token(self, "dialog.text"))
         self._error_color = QColor("#D70000" if self.theme_manager.is_dark() else "#FF0000")
         self._status_color = QColor("#9E9E9E")
         self._rebuild()
+
+    def _on_token_overrides_changed(self) -> None:
+        self._apply_styles()
+        self.update()

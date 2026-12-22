@@ -11,6 +11,10 @@ from PySide6.QtGui import QColor, QLinearGradient, QPainterPath
 
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.ui_scale import UiScale
+from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
+    resolve_optional_token,
+    resolve_token,
+)
 
 # Physical height (design px) of the tip alpha-fade — fixed regardless of
 # ``thickness``/``tongue_reach`` so it stays a subtle taper instead of
@@ -175,19 +179,21 @@ def draw_bottom_underline(
     elif isinstance(cfg.color, QColor):
         colors = [cfg.color]
     else:
+        widget = painter.device()
+        if not (widget and hasattr(widget, "property")):
+            widget = None
         resolved = (
-            theme_manager.try_get_color(f"{token_prefix}.underline")
+            resolve_optional_token(widget, f"{token_prefix}.underline")
             if token_prefix
             else None
         )
         if resolved is None:
-            widget = painter.device()
-            if widget and hasattr(widget, "property"):
+            if widget is not None:
                 btn_class = str(widget.property("class") or "")
                 prefix = "button.primary" if btn_class == "primary" else "button.default"
             else:
                 prefix = "button.default"
-            resolved = theme_manager.get_color(f"{prefix}.bottom.edge")
+            resolved = resolve_token(widget, f"{prefix}.bottom.edge")
         colors = [QColor(resolved)]
 
     final_colors = []

@@ -28,6 +28,10 @@ from PySide6.QtWidgets import QSplitter, QSplitterHandle, QWidget
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.widgets.helpers.paint_contract import hairline_rect
 from sli_ui_toolkit.ui.widgets.helpers.paint_device import painter_dpr
+from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
+    TokenOverrideMixin,
+    resolve_optional_token,
+)
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 
@@ -42,7 +46,7 @@ DEFAULT_HANDLE_WIDTH = 6
 FooterRuleProvider = Callable[[], "int | None"]
 
 
-class SplitterHandle(QSplitterHandle):
+class SplitterHandle(QSplitterHandle, TokenOverrideMixin):
     """Splitter handle that paints the section divider itself.
 
     QStyle's ``CE_Splitter`` line is drawn in device pixels at the handle's
@@ -83,27 +87,37 @@ class SplitterHandle(QSplitterHandle):
         """The owning splitter (typed; the base class returns ``QSplitter``)."""
         return super().splitter()  # type: ignore[return-value]
 
-    def _refresh_colors(self) -> None:
-        surface = None
-        line = None
-        try:
-            theme = ThemeManager.get_instance()
-            surface = theme.try_get_color("surface.background")
-            line = theme.try_get_color("dialog.border")
-        except Exception:
-            surface = None
-            line = None
+    def _resolve_handle_colour(
+        self, key: str, fallback: QPalette.ColorRole
+    ) -> QColor:
+        colour = self._token_override(key)
+        if colour is None:
+            try:
+                owner = self.splitter()
+            except Exception:
+                owner = None
+            if isinstance(owner, TokenOverrideMixin):
+                colour = owner._token_override(key)
+        if colour is None:
+            colour = resolve_optional_token(self, key)
         palette = self.palette()
-        self._surface_color = (
-            QColor(surface)
-            if surface is not None and surface.isValid()
-            else palette.color(QPalette.ColorRole.Window)
+        return (
+            QColor(colour)
+            if colour is not None and colour.isValid()
+            else palette.color(fallback)
         )
-        self._line_color = (
-            QColor(line)
-            if line is not None and line.isValid()
-            else palette.color(QPalette.ColorRole.Mid)
+
+    def _refresh_colors(self) -> None:
+        self._surface_color = self._resolve_handle_colour(
+            "surface.background", QPalette.ColorRole.Window
         )
+        self._line_color = self._resolve_handle_colour(
+            "dialog.border", QPalette.ColorRole.Mid
+        )
+
+    def _on_token_overrides_changed(self) -> None:
+        self._refresh_colors()
+        self.update()
 
     def _on_theme_changed(self, *_args: object) -> None:
         try:
@@ -204,7 +218,7 @@ class SplitterHandle(QSplitterHandle):
             )
 
 
-class Splitter(QSplitter):
+class Splitter(QSplitter, TokenOverrideMixin):
     """QSplitter whose handles paint the toolkit's divider line.
 
     ``handle_width`` is design px (default :data:`DEFAULT_HANDLE_WIDTH`) and is
@@ -231,6 +245,14 @@ class Splitter(QSplitter):
         connect_ui_metrics(
             self, self._on_scale_changed, axes=frozenset({AXIS_SCALE})
         )
+
+    def _on_token_overrides_changed(self) -> None:
+        for index in range(self.count()):
+            handle = self.handle(index)
+            if isinstance(handle, SplitterHandle):
+                handle._refresh_colors()
+                handle.update()
+        self.update()
 
     def createHandle(self) -> QSplitterHandle:  # noqa: N802
         handle = SplitterHandle(self.orientation(), self)

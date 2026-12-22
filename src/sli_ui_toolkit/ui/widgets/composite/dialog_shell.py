@@ -19,6 +19,11 @@ from sli_ui_toolkit.ui.widgets.composite.splitter import Splitter
 from sli_ui_toolkit.ui.widgets.composite.splitter import hairline_rect as _hairline_rect
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
+from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
+    TokenOverrideMixin,
+    resolve_optional_token,
+    resolve_token,
+)
 
 
 def _scaled_metric(value: int) -> int:
@@ -31,7 +36,7 @@ def _scaled_metric(value: int) -> int:
     return 0 if value <= 0 else scaled_px(value)
 
 
-class _DialogHairline(QWidget):
+class _DialogHairline(QWidget, TokenOverrideMixin):
     """One device-px rule in the dialog's own border colour.
 
     Same painting rule as :class:`SplitterHandle`: a 1-logical-px line at
@@ -56,12 +61,16 @@ class _DialogHairline(QWidget):
     def _refresh_color(self) -> None:
         color = None
         try:
-            color = ThemeManager.get_instance().try_get_color("dialog.border")
+            color = resolve_optional_token(self, "dialog.border")
         except Exception:
             color = None
         if color is None:
             color = self.palette().color(self.foregroundRole())
         self._line_color = QColor(color)
+
+    def _on_token_overrides_changed(self) -> None:
+        self._refresh_color()
+        self.update()
 
     def _on_theme_changed(self, *_args: object) -> None:
         self._refresh_color()
@@ -83,7 +92,7 @@ class _DialogHairline(QWidget):
             painter.end()
 
 
-class ScrollableDialogPage(QWidget):
+class ScrollableDialogPage(QWidget, TokenOverrideMixin):
     def __init__(
         self,
         *,
@@ -182,10 +191,14 @@ class ScrollableDialogPage(QWidget):
         on ``theme_changed``.
         """
         try:
-            color = QColor(ThemeManager.get_instance().get_color("surface.background"))
+            color = QColor(resolve_token(self, "surface.background"))
         except Exception:
             return
         self.scroll_area.setStyleSheet(f"background-color: {color.name()};")
+
+    def _on_token_overrides_changed(self) -> None:
+        self._apply_dialog_surface()
+        self.update()
 
     def _on_theme_changed(self, *_args) -> None:
         """Re-tint the scroll surface after a theme switch. Bound method, so
@@ -196,7 +209,7 @@ class ScrollableDialogPage(QWidget):
         except RuntimeError:
             pass
 
-class _SurfaceWidget(QWidget):
+class _SurfaceWidget(QWidget, TokenOverrideMixin):
     """Paints its own surface from the ``dialog.background`` token.
 
     Host QSS background rules do not paint on a parented plain QWidget
@@ -223,10 +236,14 @@ class _SurfaceWidget(QWidget):
     def _apply_dialog_surface(self) -> None:
         try:
             self._surface_color = QColor(
-                ThemeManager.get_instance().get_color("surface.background")
+                resolve_token(self, "surface.background")
             )
         except Exception:
             self._surface_color = QColor(self.palette().window().color())
+
+    def _on_token_overrides_changed(self) -> None:
+        self._apply_dialog_surface()
+        self.update()
 
     def _on_theme_changed(self, *_args) -> None:
         try:
@@ -245,7 +262,7 @@ class _SurfaceWidget(QWidget):
         painter.end()
 
 
-class SidebarDialogShell(QWidget):
+class SidebarDialogShell(QWidget, TokenOverrideMixin):
     def __init__(
         self,
         *,
@@ -364,6 +381,24 @@ class SidebarDialogShell(QWidget):
             self.main_layout.addWidget(sidebar_widget)
             self.main_layout.addWidget(self.content_area, 1)
         connect_ui_metrics(self, self._on_scale_changed, axes=frozenset({AXIS_SCALE}))
+
+    def _on_token_overrides_changed(self) -> None:
+        overrides = dict(self.token_overrides())
+        targets = [
+            getattr(self, "content_area", None),
+            getattr(self, "sidebar", None),
+            getattr(self, "footer_separator", None),
+            getattr(self, "splitter", None),
+        ]
+        for target in targets:
+            if target is None:
+                continue
+            for key in list(target.token_overrides()):
+                if key not in overrides:
+                    target.clear_token_overrides(key)
+            if overrides:
+                target.set_token_overrides(overrides)
+        self.update()
 
     def _apply_sidebar_width(self) -> None:
         if self.sidebar_column is not None:

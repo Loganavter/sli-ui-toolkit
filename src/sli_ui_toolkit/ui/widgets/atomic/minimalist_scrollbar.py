@@ -1831,7 +1831,7 @@ class OverlayScrollArea(QScrollArea):
         self._position_scrollbars()
 
 
-class SurfaceScrollArea(OverlayScrollArea):
+class SurfaceScrollArea(TokenOverrideMixin, OverlayScrollArea):
     """Scroll area that paints its surface from a theme token.
 
     Stock ``QScrollArea`` viewports and ``setWidget``-flipped content
@@ -1891,10 +1891,7 @@ class SurfaceScrollArea(OverlayScrollArea):
         if token is None:
             self.setStyleSheet("")
         else:
-            try:
-                color = QColor(ThemeManager.get_instance().get_color(token))
-            except Exception:
-                color = QColor(self.palette().window().color())
+            color = QColor(resolve_token(self, token))
             self.setStyleSheet(f"background-color: {color.name()};")
         # Pin AFTER the stylesheet change: applying a background rule makes
         # QStyleSheetStyle flip autoFillBackground on for the content
@@ -1933,6 +1930,15 @@ class SurfaceScrollArea(OverlayScrollArea):
     def _on_theme_changed(self, *_args) -> None:
         # Bound method, so the connection dies with the widget; a lambda
         # would survive the widget and raise on the deleted C++ view.
+        try:
+            self.set_surface_token(self._surface_token)
+            self._restate_fade_token()
+        except RuntimeError:
+            pass
+
+    def _on_token_overrides_changed(self) -> None:
+        # Re-apply the surface stylesheet so a per-instance override of the
+        # surface token takes effect; edge fade re-syncs against the painted plate.
         try:
             self.set_surface_token(self._surface_token)
             self._restate_fade_token()

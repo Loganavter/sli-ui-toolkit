@@ -15,6 +15,10 @@ from sli_ui_toolkit.ui.managers.ui_metrics import (
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from sli_ui_toolkit.ui.widgets.atomic.focus_ring import paint_focus_ring
 from sli_ui_toolkit.ui.widgets.helpers.paint_contract import scaled_radius
+from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
+    resolve_optional_token,
+    resolve_token,
+)
 from sli_ui_toolkit.ui.widgets.atomic.text_labels import Label
 
 #: Design-px floor for a drop area — scaled at USE time (and re-derived on the
@@ -102,10 +106,10 @@ class DropZoneLabel(Label):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
-        accent = self._theme_manager.get_color("accent")
-        border_normal = self._theme_manager.try_get_color("dialog.border")
+        accent = resolve_token(self, "accent")
+        border_normal = resolve_optional_token(self, "dialog.border")
         if border_normal is None or not border_normal.isValid():
-            border_normal = self._theme_manager.get_color("separator.color")
+            border_normal = resolve_token(self, "separator.color")
 
         if self._drag_active:
             border_color = QColor(accent)

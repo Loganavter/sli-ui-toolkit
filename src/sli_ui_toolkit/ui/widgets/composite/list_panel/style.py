@@ -21,6 +21,7 @@ from PySide6.QtCore import QEvent, QObject, Qt
 from PySide6.QtGui import QColor, QPainter, QPen
 
 from sli_ui_toolkit.ui.widgets.helpers.paint_contract import scaled_radius
+from sli_ui_toolkit.ui.widgets.helpers.token_overrides import resolve_token
 
 #: Panel corner radius, matching ``OverlayScrollArea``'s content mask.
 PANEL_RADIUS = 8
@@ -47,8 +48,8 @@ class _PanelSurfaceFilter(QObject):
     def _paint_surface(self) -> None:
         panel = self._panel
         try:
-            bg = QColor(panel.theme_manager.get_color("surface.background"))
-            border = QColor(panel.theme_manager.get_color("separator.color"))
+            bg = resolve_token(panel, "surface.background")
+            border = resolve_token(panel, "separator.color")
         except Exception:
             return
         if not bg.isValid():
@@ -95,10 +96,7 @@ def _pin_content_transparent(panel) -> None:
 
 
 def apply_style(panel) -> None:
-    accent = panel.theme_manager.try_get_color("accent")
-    if accent is None or not accent.isValid():
-        accent = panel.theme_manager.get_color("accent")
-    panel.drop_overlay.set_color(accent)
+    panel.drop_overlay.set_color(resolve_token(panel, "accent"))
 
     # Painter path: the surface filter resolves surface/border tokens live
     # at paint time, so theme switches only need a repaint — no stylesheet

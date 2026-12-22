@@ -27,21 +27,26 @@ from sli_ui_toolkit.ui.widgets.atomic.text_labels import (
 from sli_ui_toolkit.ui.widgets.buttons import Button
 from sli_ui_toolkit.ui.widgets.helpers.icon_pixmap import normalized_icon_pixmap
 from sli_ui_toolkit.ui.widgets.helpers.paint_device import widget_dpr
+from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
+    resolve_optional_token,
+    resolve_token,
+)
 
 TitleAlign = Literal["center", "leading"]
 TitleBarZone = Literal["leading", "trailing", "center"]
 
 
-def resolve_titlebar_color(token: str, *, fallback: str = "Window") -> QColor:
+def resolve_titlebar_color(
+    token: str, *, fallback: str = "Window", widget: QWidget | None = None
+) -> QColor:
     """Resolve a title-bar palette token with a safe fallback chain."""
-    tm = ThemeManager.get_instance()
-    color = tm.try_get_color(token)
+    color = resolve_optional_token(widget, token)
     if color is not None and color.isValid():
         return color
-    color = tm.try_get_color(fallback)
+    color = resolve_optional_token(widget, fallback)
     if color is not None and color.isValid():
         return color
-    return tm.get_color("WindowText" if token.endswith(".text") else "Window")
+    return resolve_token(widget, "WindowText" if token.endswith(".text") else "Window")
 
 
 def _ensure_titlebar_label_variant() -> None:

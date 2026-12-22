@@ -6,6 +6,7 @@ from PySide6.QtCore import QLineF
 from PySide6.QtGui import QColor, QPen
 
 from sli_ui_toolkit.theme import ThemeManager
+from sli_ui_toolkit.ui.widgets.helpers.token_overrides import resolve_optional_token
 
 from ..context import DrawContext
 from ._base import Layer
@@ -31,12 +32,11 @@ class DividerLayer(Layer):
         )
         if divider is None or split is None or len(rects) < 2:
             return
-        override = getattr(ctx.widget, "_token_override", None)
-        color = override(divider.color_token) if callable(override) else None
+        color = resolve_optional_token(ctx.widget, divider.color_token)
         if color is None:
-            color = tm.try_get_color(divider.color_token)
-        if color is None:
-            color = tm.get_color(divider.fallback_token)
+            from sli_ui_toolkit.ui.widgets.helpers.token_overrides import resolve_token
+
+            color = resolve_token(ctx.widget, divider.fallback_token)
         p = ctx.painter
         p.save()
         p.setPen(QPen(QColor(color), float(divider.thickness)))

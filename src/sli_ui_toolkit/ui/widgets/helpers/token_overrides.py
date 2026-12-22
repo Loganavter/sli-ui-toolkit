@@ -24,15 +24,18 @@ The map is repaint-only: it never touches ``ThemeManager`` palettes, so two
 instances of the same widget can differ (the overridden one samples the
 override, its sibling the family token) and a theme switch keeps the override.
 
-Adoption is per widget: ``Button`` (its ``background_color`` routes through the
-map under ``BACKGROUND_TOKEN``; ``ComboBox``/``ScrollableComboBox`` field layers
-and ``RadioButton`` resolve through the same map), ``CustomLineEdit``,
-``CheckBox``, ``Switch``, ``Slider`` and ``ProgressBar`` today; the other
-families adopt the mixin when they are touched. Painters of an adopting family
-MUST resolve through :func:`resolve_token` — a direct palette read bypasses
+Adoption is toolkit-wide: every painter family under ``ui/widgets``,
+``ui/dialogs`` and ``ui/windows`` carries the mixin (``Button`` and therefore
+``ComboBox``/``ScrollableComboBox``/``RadioButton``, ``CustomLineEdit``,
+``CheckBox``, ``Switch``, ``Slider``, ``ProgressBar``, ``MinimalistScrollBar``,
+``SurfaceScrollArea``, the composite widget families, ``Text`` and its engine,
+dialogs and title-bar chrome) — the per-family inventory lives in
+``docs/dev/TOKEN_OVERRIDES_AUDIT.md``. Painters of an adopting family MUST
+resolve through :func:`resolve_token` (or :func:`resolve_optional_token`
+where the paint branches on an optional token) — a direct palette read bypasses
 this map, and the ``painter-token-resolve`` gate (`sli_ui_toolkit.gates`)
-fails it. ``try_get_color`` probes stay legitimate where the paint branches
-on an optional token.
+fails it. Widget-less helpers receive a :class:`WidgetTokenTheme` proxy from
+the owning painter instead of reading the palette directly.
 """
 
 from __future__ import annotations
@@ -155,7 +158,25 @@ class TokenOverrideMixin:
         return None
 
 
-def resolve_token(widget: QWidget, key: str) -> QColor:
+def resolve_optional_token(widget: QWidget | None, key: str) -> QColor | None:
+    """Resolve *key* for *widget* without the neutral fallback: override, then ``None``.
+
+    Use this only where the paint genuinely branches on an absent optional
+    token (and falls back to another token or a palette role); a required token
+    paints through :func:`resolve_token`.
+    """
+    if isinstance(widget, TokenOverrideMixin):
+        override = widget._token_override(key)
+        if override is not None:
+            return override
+    theme = getattr(widget, "theme_manager", None)
+    if not isinstance(theme, ThemeManager):
+        theme = ThemeManager.get_instance()
+    colour = theme.try_get_color(key)
+    return QColor(colour) if colour is not None else None
+
+
+def resolve_token(widget: QWidget | None, key: str) -> QColor:
     """Resolve *key* for *widget*: instance override, then palette, then neutral.
 
     The single lookup the toolkit painters use, so one instance can differ from
@@ -172,21 +193,45 @@ def resolve_token(widget: QWidget, key: str) -> QColor:
         theme = ThemeManager.get_instance()
     colour = theme.try_get_color(key)
     if colour is not None:
-        return colour
+        return QColor(colour)
     if key not in _MISS_WARNED:
         _MISS_WARNED.add(key)
         _logger.warning(
             "unknown theme token %r read by %s — painting %s",
             key,
-            type(widget).__name__,
+            type(widget).__name__ if widget is not None else "<no widget>",
             NEUTRAL_TOKEN_FALLBACK,
         )
     return QColor(NEUTRAL_TOKEN_FALLBACK)
 
 
+class WidgetTokenTheme:
+    """``ThemeManager``-shaped view that resolves tokens through one widget.
+
+    Engine helpers take a theme object and call ``try_get_color`` / ``get_color``
+    without a widget argument. Passing this proxy lets a painted canvas honour
+    its owner's per-instance overrides while keeping the engine's API unchanged.
+    """
+
+    def __init__(self, widget: QWidget) -> None:
+        self.widget = widget
+
+    def try_get_color(self, key: str) -> QColor | None:
+        return resolve_optional_token(self.widget, key)
+
+    def get_color(self, key: str) -> QColor:
+        colour = resolve_optional_token(self.widget, key)
+        return colour if colour is not None else resolve_token(self.widget, key)
+
+    def __getattr__(self, name: str):
+        return getattr(ThemeManager.get_instance(), name)
+
+
 __all__ = [
     "NEUTRAL_TOKEN_FALLBACK",
     "TokenOverrideMixin",
+    "WidgetTokenTheme",
     "reset_miss_warning",
+    "resolve_optional_token",
     "resolve_token",
 ]

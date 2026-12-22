@@ -46,7 +46,11 @@ from sli_ui_toolkit.ui.widgets.composite.context_menu.models import (
     ContextMenuEntry,
     ContextMenuSection,
 )
-from sli_ui_toolkit.ui.widgets.helpers import resolve_token
+from sli_ui_toolkit.ui.widgets.helpers import (
+    TokenOverrideMixin,
+    resolve_optional_token,
+    resolve_token,
+)
 from sli_ui_toolkit.ui.widgets.helpers.icon_pixmap import normalized_icon_pixmap
 from sli_ui_toolkit.ui.widgets.helpers.paint_device import painter_dpr
 
@@ -106,7 +110,7 @@ def _action_in_entries(entries: Sequence[ContextMenuEntry], action_id: str) -> b
     return False
 
 
-class MenuStrip(QWidget):
+class MenuStrip(QWidget, TokenOverrideMixin):
     """A painted row of menu triggers, each opening a ``ContextMenu`` below itself.
 
     Usage::
@@ -612,9 +616,8 @@ class MenuStrip(QWidget):
         finally:
             painter.restore()
 
-    @staticmethod
     def _paint_region_ring(
-        painter: QPainter, theme: ThemeManager, rect: QRectF, thickness: float
+        self, painter: QPainter, theme: ThemeManager, rect: QRectF, thickness: float
     ) -> None:
         """Keyboard ring around ONE trigger region, not the whole bar.
 
@@ -623,8 +626,8 @@ class MenuStrip(QWidget):
         thickness mirror that helper so a painted region reads like any other
         toolkit control; only the rect it wraps differs.
         """
-        ring = theme.try_get_color("focus.ring")
-        color = QColor(ring if ring is not None else theme.get_color("accent"))
+        ring = resolve_optional_token(self, "focus.ring")
+        color = QColor(ring if ring is not None else resolve_token(self, "accent"))
         color.setAlpha(220)
         pen = QPen(color)
         pen.setWidthF(thickness)

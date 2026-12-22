@@ -83,7 +83,7 @@ def paint_layout(
             painter.drawPixmap(pix.rect.topLeft().toPoint(), pix.pixmap)
         else:
             painter.save()
-            painter.setPen(theme.get_color("dialog.text"))
+            painter.setPen(theme.try_get_color("dialog.text") or QColor("#000000"))
             # Scale-resolve the fallback alt text (plain drawText would use
             # the raw painter font, i.e. the unscaled design size).
             font = ui_font(pixel_size=BODY_FONT_PX)
@@ -127,7 +127,7 @@ def _paint_code_boxes(
     code_radius = 0 if CODE_RADIUS <= 0 else _scaled_px(CODE_RADIUS)
     for key in box_language:
         painter.drawRoundedRect(QRectF(*key), code_radius, code_radius)
-    label_color = QColor(theme.get_color("dialog.text"))
+    label_color = QColor(theme.try_get_color("dialog.text") or QColor("#000000"))
     label_color.setAlpha(150)
     painter.setPen(label_color)
     painter.setFont(ui_font(pixel_size=CODE_LABEL_FONT_PX))

@@ -28,7 +28,7 @@ from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.ui_font import ui_font
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_FONT, AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
-from sli_ui_toolkit.ui.widgets.helpers import resolve_token
+from sli_ui_toolkit.ui.widgets.helpers import TokenOverrideMixin, resolve_token
 from sli_ui_toolkit.ui.widgets.text import Text
 from sli_ui_toolkit.ui.widgets.text.elide import elide_to_width
 from sli_ui_toolkit.ui.widgets.text.variants import get_text_variant
@@ -72,7 +72,7 @@ class _PaintedPart:
         return self._row._part_text_size(self._name)
 
 
-class ControlRow(QWidget):
+class ControlRow(QWidget, TokenOverrideMixin):
     """A control with a title above (or left of) it, plus hint and units.
 
     ``ControlRow(control, label="Resolution", hint="…", units="px",

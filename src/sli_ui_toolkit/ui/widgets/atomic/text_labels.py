@@ -30,6 +30,10 @@ from sli_ui_toolkit.ui.widgets.helpers.marquee_text import (
     ensure_marquee_driver,
     text_overflows,
 )
+from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
+    TokenOverrideMixin,
+    resolve_optional_token,
+)
 
 from sli_ui_toolkit.ui.widgets.text.elide import elide_to_width
 
@@ -80,7 +84,7 @@ def get_label_variant(name: str | None) -> LabelVariantSpec:
     return get_text_variant(name)
 
 
-class Label(QLabel):
+class Label(QLabel, TokenOverrideMixin):
     """Unified themed text label.
 
     Use direct keyword arguments for one-off typography and behavior, or
@@ -476,17 +480,19 @@ class Label(QLabel):
         finally:
             self._applying_style = False
 
+    def _on_token_overrides_changed(self) -> None:
+        self._apply_style()
+
     def _resolve_color(self, spec: LabelVariantSpec) -> QColor | None:
         if self._color_override is not None:
             return QColor(self._color_override)
 
         token = self._color_token_override or spec.color_token
-        color = self.theme_manager.try_get_color(token)
+        color = resolve_optional_token(self, token)
         if color is not None:
             return color
 
-        fallback = self.theme_manager.try_get_color("WindowText")
-        return fallback if fallback is not None else None
+        return resolve_optional_token(self, "WindowText")
 
     def setWordWrap(self, on: bool) -> None:
         super().setWordWrap(bool(on))

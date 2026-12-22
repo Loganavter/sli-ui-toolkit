@@ -33,6 +33,7 @@ from PySide6.QtWidgets import QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
+from sli_ui_toolkit.ui.widgets.helpers.token_overrides import resolve_optional_token
 
 #: Design-px cap for the ramp. The ramp covers about a line and a half of
 #: the content at the current scale/metrics; the cap keeps a huge font or
@@ -57,11 +58,11 @@ def _valid_colour(value: Any) -> QColor | None:
     return colour if colour.isValid() else None
 
 
-def _token_colour(token: Any) -> QColor | None:
+def _token_colour(token: Any, widget: QWidget | None = None) -> QColor | None:
     if not token or not isinstance(token, str):
         return None
     try:
-        colour = ThemeManager.get_instance().try_get_color(token)
+        colour = resolve_optional_token(widget, token)
     except Exception:
         colour = None
     return _valid_colour(colour)
@@ -208,13 +209,13 @@ def resolve_edge_fade_colour(
     colour = _valid_colour(override)
     if colour is not None:
         return colour
-    colour = _token_colour(token)
+    colour = _token_colour(token, host)
     if colour is not None:
         return colour
     colour = _call_painted_colour(host)
     if colour is not None:
         return colour
-    colour = _token_colour(_own_surface_token(host))
+    colour = _token_colour(_own_surface_token(host), host)
     if colour is not None:
         return colour
 
@@ -223,7 +224,7 @@ def resolve_edge_fade_colour(
         colour = _call_painted_colour(parent)
         if colour is not None:
             return colour
-        colour = _token_colour(_own_surface_token(parent))
+        colour = _token_colour(_own_surface_token(parent), parent)
         if colour is not None:
             return colour
         colour = _panel_fill_colour(parent)
@@ -251,7 +252,7 @@ def resolve_edge_fade_colour(
             node = node.parentWidget()
         if first_colour is not None:
             return first_colour
-    colour = _token_colour("surface.background")
+    colour = _token_colour("surface.background", host)
     if colour is not None:
         return colour
     return QColor("#000000")
@@ -318,7 +319,7 @@ def enable_edge_fade(
         else:
             set_colour = getattr(widget, "set_edge_fade_colour", None)
             if callable(set_colour):
-                set_colour(_token_colour(token))
+                set_colour(_token_colour(token, widget))
     if colour is not None:
         set_colour = getattr(widget, "set_edge_fade_colour", None)
         if callable(set_colour):

@@ -18,6 +18,7 @@ from PySide6.QtWidgets import QWidget
 from sli_ui_toolkit.ui.in_window_surface import paint_shadowed_surface
 from sli_ui_toolkit.ui.widgets.buttons.layers.background import rounded_rect_path
 from sli_ui_toolkit.ui.widgets.helpers.paint_contract import crisp_stroke_rect
+from sli_ui_toolkit.ui.widgets.helpers.token_overrides import resolve_token
 
 
 class _FlyoutStyleApi:
@@ -125,11 +126,9 @@ class _FlyoutStyleApi:
         r = radius
         path = rounded_rect_path(stroke_rect, (r, r, r, r))
         background = self._background_brush or QBrush(
-            self.theme_manager.get_color("surface.background")
+            resolve_token(self, "surface.background")
         )
-        border = self._border_color_override or self.theme_manager.get_color(
-            "flyout.border"
-        )
+        border = self._border_color_override or resolve_token(self, "flyout.border")
         # A visible _gpu_fill already painted this frame's solid fill via its
         # own QRhi pass (see set_background_brush) -- painting it again here
         # would just be redundant CPU work under the same rounded clip.

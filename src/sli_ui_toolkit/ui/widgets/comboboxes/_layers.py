@@ -18,7 +18,10 @@ from sli_ui_toolkit.ui.managers.ui_font import paint_font
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from sli_ui_toolkit.ui.widgets.buttons.layers._base import Layer
 from sli_ui_toolkit.ui.widgets.buttons.state import ButtonState
-from sli_ui_toolkit.ui.widgets.helpers.token_overrides import resolve_token
+from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
+    resolve_optional_token,
+    resolve_token,
+)
 from sli_ui_toolkit.ui.widgets.text.elide import elide_to_width
 
 
@@ -77,7 +80,7 @@ class _ComboFieldContentLayer(Layer):
         is_disabled = ButtonState.DISABLED in ctx.effective_states
         if is_disabled:
             # "Not editable" is the family's disabled-text token, not a fade of the enabled ink.
-            disabled = tm.try_get_color("input.text.disabled")
+            disabled = resolve_optional_token(widget, "input.text.disabled")
             if disabled is not None:
                 text_color = QColor(disabled)
             else:

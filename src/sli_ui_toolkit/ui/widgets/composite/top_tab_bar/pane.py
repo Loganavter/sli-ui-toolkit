@@ -9,12 +9,13 @@ from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QFrame
 
 from sli_ui_toolkit.ui.widgets.composite.top_tab_bar import chrome as pane_chrome
+from sli_ui_toolkit.ui.widgets.helpers.token_overrides import TokenOverrideMixin
 
 if TYPE_CHECKING:
     from sli_ui_toolkit.ui.widgets.composite.top_tab_bar.host import TopTabHost
 
 
-class TopTabPane(QFrame):
+class TopTabPane(QFrame, TokenOverrideMixin):
     """Content frame that owns folder-tab chrome (fill + stroke).
 
     ``paintEvent`` first clears the full rectangle with the dialog surface
@@ -49,7 +50,7 @@ class TopTabPane(QFrame):
     def painted_surface_colour(self) -> QColor | None:
         """The pane's token fill, or ``None`` when the pane paints transparently."""
         return pane_chrome.pane_fill_colour(
-            getattr(self._host, "_pane_fill_token", None)
+            getattr(self._host, "_pane_fill_token", None), widget=self
         )
 
     def resizeEvent(self, event) -> None:  # noqa: N802

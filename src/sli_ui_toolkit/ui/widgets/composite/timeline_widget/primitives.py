@@ -56,15 +56,15 @@ def draw_gutter_background(widget, painter: QPainter, rect: QRectF, gutter_bg: Q
     tm = widget.theme_manager
     accent = resolve_accent_color(widget)
     wash = QLinearGradient(rect.topLeft(), rect.bottomLeft())
-    top = _alpha_color(accent, timeline_alpha(tm, "timeline.gutter.wash.top.alpha"))
-    bottom = _alpha_color(accent, timeline_alpha(tm, "timeline.gutter.wash.bottom.alpha"))
+    top = _alpha_color(accent, timeline_alpha(tm, "timeline.gutter.wash.top.alpha", widget=widget))
+    bottom = _alpha_color(accent, timeline_alpha(tm, "timeline.gutter.wash.bottom.alpha", widget=widget))
     wash.setColorAt(0.0, top)
     wash.setColorAt(0.35, bottom)
     wash.setColorAt(1.0, _TRANSPARENT)
     painter.fillRect(rect, wash)
 
     edge = QLinearGradient(rect.topLeft(), rect.topRight())
-    glow = _alpha_color(accent, timeline_alpha(tm, "timeline.gutter.edge.alpha"))
+    glow = _alpha_color(accent, timeline_alpha(tm, "timeline.gutter.edge.alpha", widget=widget))
     edge.setColorAt(0.0, glow)
     edge.setColorAt(0.18, _TRANSPARENT)
     painter.fillRect(rect, edge)
@@ -84,8 +84,8 @@ def draw_group_header_label(widget, painter: QPainter, rect: QRectF, group, labe
     accent = timeline_layout.group_accent_color(widget, group)
     collapsed = timeline_layout.is_group_collapsed(widget, group)
     gradient = QLinearGradient(rect.topLeft(), rect.topRight())
-    start = _alpha_color(accent, timeline_alpha(widget.theme_manager, "timeline.group.header.start.alpha"))
-    end = _alpha_color(accent, timeline_alpha(widget.theme_manager, "timeline.group.header.end.alpha"))
+    start = _alpha_color(accent, timeline_alpha(widget.theme_manager, "timeline.group.header.start.alpha", widget=widget))
+    end = _alpha_color(accent, timeline_alpha(widget.theme_manager, "timeline.group.header.end.alpha", widget=widget))
     gradient.setColorAt(0.0, start)
     gradient.setColorAt(0.6, end)
     gradient.setColorAt(1.0, _TRANSPARENT)
@@ -187,7 +187,7 @@ def draw_vertical_scrollbar_track(widget, painter: QPainter, bg_color: QColor) -
     rect = widget._v_scrollbar.geometry().adjusted(1, 6, -1, -6)
     if rect.isEmpty():
         return
-    track = _alpha_color(bg_color, timeline_alpha(widget.theme_manager, "timeline.scrollbar.track.alpha"))
+    track = _alpha_color(bg_color, timeline_alpha(widget.theme_manager, "timeline.scrollbar.track.alpha", widget=widget))
     painter.save()
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
     painter.setPen(Qt.PenStyle.NoPen)

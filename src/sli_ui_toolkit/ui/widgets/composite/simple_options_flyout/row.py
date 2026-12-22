@@ -93,7 +93,7 @@ class _RowBackgroundLayer(Layer):
         p = ctx.painter
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QBrush(tm.get_color(key)))
+        p.setBrush(QBrush(resolve_token(widget, key)))
         radius = scaled_px(5)
         p.drawRoundedRect(rect, radius, radius)
 
@@ -106,7 +106,7 @@ class _CurrentIndicatorLayer(Layer):
 
     def draw(self, ctx, tm: ThemeManager) -> None:
         rect = ctx.rect.toRect()
-        pen = QPen(tm.get_color("accent"))
+        pen = QPen(resolve_token(ctx.widget, "accent"))
         pen.setWidth(scaled_px(3))
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         p = ctx.painter

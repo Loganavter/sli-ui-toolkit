@@ -4,6 +4,11 @@ from typing import Any
 
 from PySide6.QtGui import QColor
 
+from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
+    resolve_optional_token,
+    resolve_token,
+)
+
 # Timeline token defaults: ``token -> (light, dark)`` fallback QColors.
 #
 # Every color the timeline paints is resolved through ``ThemeManager`` first
@@ -78,28 +83,40 @@ TIMELINE_TOKENS: tuple[str, ...] = tuple(_TIMELINE_TOKEN_DEFAULTS) + tuple(
 )
 
 
-def _timeline_color(tm, token: str) -> QColor:
-    """Resolve *token* via ``try_get_color`` with palette fallback.
+def _timeline_color(tm, token: str, widget=None) -> QColor:
+    """Resolve *token* with instance overrides, palette fallback, then defaults.
 
-    Chain: ``timeline.*`` token → legacy shared token (where mapped) →
-    per-theme hardcoded default from ``_TIMELINE_TOKEN_DEFAULTS``.
+    Chain: widget override / ``timeline.*`` token → legacy shared token (where
+    mapped) → per-theme default from ``_TIMELINE_TOKEN_DEFAULTS``.
     """
-    hit = tm.try_get_color(token)
+    hit = (
+        resolve_optional_token(widget, token)
+        if widget is not None
+        else tm.try_get_color(token)
+    )
     if hit is not None:
         return QColor(hit)
     fallback_token = _TIMELINE_TOKEN_FALLBACKS.get(token)
     if fallback_token is not None:
-        hit = tm.try_get_color(fallback_token)
+        hit = (
+            resolve_optional_token(widget, fallback_token)
+            if widget is not None
+            else tm.try_get_color(fallback_token)
+        )
         if hit is not None:
             return QColor(hit)
     light, dark = _TIMELINE_TOKEN_DEFAULTS[token]
     return QColor(dark) if tm.is_dark() else QColor(light)
 
 
-def timeline_alpha(tm, token: str) -> int:
+def timeline_alpha(tm, token: str, widget=None) -> int:
     """Resolve an accent-wash alpha token (see ``_TIMELINE_ALPHA_DEFAULTS``)."""
     light, dark = _TIMELINE_ALPHA_DEFAULTS[token]
-    hit = tm.try_get_color(token)
+    hit = (
+        resolve_optional_token(widget, token)
+        if widget is not None
+        else tm.try_get_color(token)
+    )
     if hit is not None:
         return max(0, min(255, hit.alpha()))
     return dark if tm.is_dark() else light
@@ -107,51 +124,51 @@ def timeline_alpha(tm, token: str) -> int:
 
 def keyframe_outline_color(widget) -> QColor:
     """Outline for keyframe dots (handoff helper for segments.py)."""
-    return _timeline_color(widget.theme_manager, "timeline.keyframe.outline")
+    return _timeline_color(widget.theme_manager, "timeline.keyframe.outline", widget=widget)
 
 
 def playhead_outline_color(widget) -> QColor:
     """Dark halo under the playhead line (handoff helper for primitives.py)."""
-    return _timeline_color(widget.theme_manager, "timeline.playhead.outline")
+    return _timeline_color(widget.theme_manager, "timeline.playhead.outline", widget=widget)
 
 
 def row_separator_color(widget) -> QColor:
     """Row bottom rule (integration helper for render.py draw_rows)."""
-    return _timeline_color(widget.theme_manager, "timeline.separator.row")
+    return _timeline_color(widget.theme_manager, "timeline.separator.row", widget=widget)
 
 
 def row_center_line_color(widget) -> QColor:
     """Lane center line (integration helper for render.py draw_rows)."""
-    return _timeline_color(widget.theme_manager, "timeline.center.line")
+    return _timeline_color(widget.theme_manager, "timeline.center.line", widget=widget)
 
 
 def scrollbar_idle_color(widget) -> QColor:
     """Scrollbar handle idle fill (integration helper for viewport.py)."""
-    return _timeline_color(widget.theme_manager, "timeline.scrollbar.idle")
+    return _timeline_color(widget.theme_manager, "timeline.scrollbar.idle", widget=widget)
 
 
 def scrollbar_hover_color(widget) -> QColor:
     """Scrollbar handle hover fill (integration helper for viewport.py)."""
-    return _timeline_color(widget.theme_manager, "timeline.scrollbar.hover")
+    return _timeline_color(widget.theme_manager, "timeline.scrollbar.hover", widget=widget)
 
 
 def build_theme_colors(widget) -> dict[str, Any]:
     tm = widget.theme_manager
     colors = {
         "is_dark": tm.is_dark(),
-        "accent": tm.get_color("accent"),
-        "text_col": tm.get_color("WindowText"),
-        "canvas_bg": tm.get_color("surface.background"),
-        "gutter_bg": _timeline_color(tm, "timeline.gutter.background"),
-        "group_bg": _timeline_color(tm, "timeline.group.background"),
-        "track_bg": _timeline_color(tm, "timeline.track.background"),
-        "lane_bg": _timeline_color(tm, "timeline.lane.background"),
-        "grid_col": _timeline_color(tm, "timeline.grid.color"),
-        "footer_bg": _timeline_color(tm, "timeline.footer.background"),
-        "sep_strong": _timeline_color(tm, "timeline.separator.strong"),
-        "sep_soft": _timeline_color(tm, "timeline.separator.soft"),
-        "sb_idle": _timeline_color(tm, "timeline.scrollbar.idle"),
-        "sb_hover": _timeline_color(tm, "timeline.scrollbar.hover"),
+        "accent": resolve_token(widget, "accent"),
+        "text_col": resolve_token(widget, "WindowText"),
+        "canvas_bg": resolve_token(widget, "surface.background"),
+        "gutter_bg": _timeline_color(tm, "timeline.gutter.background", widget=widget),
+        "group_bg": _timeline_color(tm, "timeline.group.background", widget=widget),
+        "track_bg": _timeline_color(tm, "timeline.track.background", widget=widget),
+        "lane_bg": _timeline_color(tm, "timeline.lane.background", widget=widget),
+        "grid_col": _timeline_color(tm, "timeline.grid.color", widget=widget),
+        "footer_bg": _timeline_color(tm, "timeline.footer.background", widget=widget),
+        "sep_strong": _timeline_color(tm, "timeline.separator.strong", widget=widget),
+        "sep_soft": _timeline_color(tm, "timeline.separator.soft", widget=widget),
+        "sb_idle": _timeline_color(tm, "timeline.scrollbar.idle", widget=widget),
+        "sb_hover": _timeline_color(tm, "timeline.scrollbar.hover", widget=widget),
     }
     overrides = getattr(widget, "_color_overrides", None)
     if overrides:
@@ -164,7 +181,7 @@ def resolve_accent_color(widget) -> QColor:
     override = getattr(widget, "_color_overrides", {}).get("accent")
     if override is not None:
         return QColor(override)
-    return QColor(widget.theme_manager.get_color("accent"))
+    return QColor(resolve_token(widget, "accent"))
 
 def _explicit_accent_color(*candidates) -> QColor | None:
     for candidate in candidates:
@@ -196,7 +213,7 @@ def track_color(
     kind = channel_kind if channel_kind in _TRACK_KIND_TOKENS else track_kind
     token = _TRACK_KIND_TOKENS.get(kind) if isinstance(kind, str) else None
     if token is not None:
-        return _timeline_color(widget.theme_manager, token)
+        return _timeline_color(widget.theme_manager, token, widget=widget)
     return resolve_accent_color(widget)
 
 def track_line_color(

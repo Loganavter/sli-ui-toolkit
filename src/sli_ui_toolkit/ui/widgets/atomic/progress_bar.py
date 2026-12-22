@@ -22,7 +22,11 @@ from PySide6.QtWidgets import QSizePolicy, QWidget
 from sli_ui_toolkit.ui.managers.ui_font import apply_ui_font
 from sli_ui_toolkit.ui.managers.ui_metrics import connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
-from sli_ui_toolkit.ui.widgets.helpers.token_overrides import TokenOverrideMixin
+from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
+    TokenOverrideMixin,
+    resolve_optional_token,
+    resolve_token,
+)
 from sli_ui_toolkit.ui.widgets.themed import ThemedWidget
 
 if TYPE_CHECKING:
@@ -205,15 +209,12 @@ class ProgressBar(ThemedWidget, QWidget, TokenOverrideMixin):
     # -- painting -------------------------------------------------------
 
     def _colour(self, token: str, fallback: str) -> QColor:
-        override = self._token_override(token)
-        if override is not None:
-            return override
-        colour = self._theme_manager.try_get_color(token)
+        colour = resolve_optional_token(self, token)
         if colour is not None and colour.isValid():
             return QColor(colour)
         # A host palette that omits the token still gets a usable bar: the trough falls back to the shared neutral
         # hairline rather than to the accent (which would make the empty part look like the filled one).
-        return QColor(self._theme_manager.get_color(fallback))
+        return resolve_token(self, fallback)
 
     def _track_rect(self) -> QRectF:
         # Half-pixel inset: a rounded fill drawn on the widget edge is otherwise clipped to half its stroke-free area.

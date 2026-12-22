@@ -19,6 +19,7 @@ from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.dialogs.action_bar import DialogActionBar
 from sli_ui_toolkit.ui.dialogs.dialog_helpers import BaseDialog, auto_size_dialog
 from sli_ui_toolkit.ui.widgets.atomic import CheckBox
+from sli_ui_toolkit.ui.widgets.helpers.token_overrides import resolve_token
 from sli_ui_toolkit.ui.widgets.text import Text
 
 #: Kinds a host may pass. The kind is semantic (a host may pick its own icon
@@ -102,7 +103,7 @@ class MessageDialog(BaseDialog):
         to follow — that is the token this dialog actually names.
         """
         try:
-            color = QColor(ThemeManager.get_instance().get_color("dialog.background"))
+            color = QColor(resolve_token(self, "dialog.background"))
         except Exception:
             color = QColor(self.palette().window().color())
         self._surface_color = color

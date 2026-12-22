@@ -35,8 +35,12 @@ from PySide6.QtGui import QPainter, QPixmap
 from PySide6.QtWidgets import QWidget
 
 from sli_ui_toolkit.ui.inspector.spec import InspectSpec, SpecField
-from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
+from sli_ui_toolkit.theme import ThemeManager
+from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
+    TokenOverrideMixin,
+    resolve_token,
+)
 
 if TYPE_CHECKING:
     from sli_ui_toolkit.ui.widget_descriptor import WidgetDescriptor
@@ -44,7 +48,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-class ImageLabel(QWidget):
+class ImageLabel(QWidget, TokenOverrideMixin):
     """Paints one ``QPixmap``; a drop-in for the pixmap half of ``QLabel``.
 
     The supported surface is what Designer-generated host code calls:
@@ -230,7 +234,7 @@ class ImageLabel(QWidget):
     def paintEvent(self, event) -> None:  # noqa: N802 - Qt API
         painter = QPainter(self)
         if self._background_token:
-            painter.fillRect(self.rect(), self._theme_manager.get_color(self._background_token))
+            painter.fillRect(self.rect(), resolve_token(self, self._background_token))
         if self._pixmap.isNull():
             return
         if self._scaled_contents:

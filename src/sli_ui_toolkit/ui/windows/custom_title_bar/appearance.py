@@ -61,7 +61,9 @@ class _TitleBarAppearanceApi:
             color = (
                 self._bg_color_override
                 if self._bg_color_override is not None
-                else resolve_titlebar_color("titlebar.background", fallback="Window")
+                else resolve_titlebar_color(
+                    "titlebar.background", fallback="Window", widget=self
+                )
             )
             window = self._target_window if self._target_window is not None else self.window()
             squared = bool(

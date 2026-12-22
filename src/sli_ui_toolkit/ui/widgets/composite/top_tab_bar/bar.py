@@ -18,6 +18,10 @@ from sli_ui_toolkit.ui.managers.ui_scale import UiScale, scaled_px
 from sli_ui_toolkit.ui.widgets.buttons import DrawContext, Layer
 from sli_ui_toolkit.ui.widgets.buttons.button import Button
 from sli_ui_toolkit.ui.widgets.buttons.layers.background import rounded_rect_path
+from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
+    TokenOverrideMixin,
+    resolve_optional_token,
+)
 from sli_ui_toolkit.ui.widgets.composite.adaptive_tab_strip import CloseButtonPolicy
 from sli_ui_toolkit.ui.widgets.composite.top_tab_bar.style import TabStyle
 from sli_ui_toolkit.ui.widgets.composite.top_tab_bar.constants import (
@@ -39,7 +43,7 @@ class _CloseXLayer(Layer):
 
     def draw(self, ctx: DrawContext, tm: ThemeManager) -> None:
         widget = ctx.widget
-        color = tm.try_get_color("dialog.text")
+        color = resolve_optional_token(widget, "dialog.text")
         if color is None or not color.isValid():
             color = QColor(0, 0, 0, 140)
         p = ctx.painter
@@ -220,7 +224,7 @@ class _PaintedTabHandle:
         pass
 
 
-class TopTabBar(QWidget):
+class TopTabBar(QWidget, TokenOverrideMixin):
     """Horizontal content-section tab strip (IconListWidget axis twin)."""
 
     currentChanged = Signal(int)
@@ -656,13 +660,13 @@ class TopTabBar(QWidget):
                 continue
             tm = ThemeManager.get_instance()
             if index == self.currentIndex():
-                color = tm.try_get_color("surface.background")
+                color = resolve_optional_token(self, "surface.background")
                 if color is None:
-                    color = tm.try_get_color("Window")
+                    color = resolve_optional_token(self, "Window")
             elif index == self._hover_index:
-                color = tm.try_get_color("button.toggle.background.hover")
+                color = resolve_optional_token(self, "button.toggle.background.hover")
                 if color is None:
-                    color = tm.try_get_color("list_item.background.hover")
+                    color = resolve_optional_token(self, "list_item.background.hover")
             else:
                 return None
             return QColor(color) if color is not None else None
@@ -943,26 +947,26 @@ class TopTabBar(QWidget):
         # checked plate (checked-hover while the pointer is over it) and an
         # inactive tab only lights its hover token while hovered/pressed.
         if selected and self._style.flat:
-            plate = tm.try_get_color(self._style.selected_token)
+            plate = resolve_optional_token(self, self._style.selected_token)
         elif selected:
             token = (
                 "button.toggle.background.checked.hover"
                 if hovered
                 else "surface.background"
             )
-            plate = tm.try_get_color(token)
+            plate = resolve_optional_token(self, token)
             if plate is None:
-                plate = tm.try_get_color("surface.background")
+                plate = resolve_optional_token(self, "surface.background")
         elif not selected and self._style.resting_token is not None:
             token = self._style.resting_token
             if active and self._style.hover_token is not None:
                 token = self._style.hover_token
-            plate = tm.try_get_color(token)
+            plate = resolve_optional_token(self, token)
         elif active:
             if hovered:
                 plate = self.close_slot_background_color_for(self._tabs[index].button)
             else:
-                plate = tm.try_get_color("button.toggle.background.hover")
+                plate = resolve_optional_token(self, "button.toggle.background.hover")
         else:
             plate = None
         if plate is not None and plate.isValid():
@@ -980,7 +984,7 @@ class TopTabBar(QWidget):
         if self._style.outline_token is not None:
             outline_theme = self._style.outline_theme
             if outline_theme is None or tm.get_current_theme() == outline_theme:
-                outline = tm.try_get_color(self._style.outline_token)
+                outline = resolve_optional_token(self, self._style.outline_token)
                 if outline is not None and outline.isValid():
                     painter.setPen(QPen(QColor(outline), 1.0))
                     painter.setBrush(Qt.BrushStyle.NoBrush)
@@ -1004,7 +1008,7 @@ class TopTabBar(QWidget):
             and selected
             and not self._show_indicator
         ):
-            border = tm.try_get_color("separator.color")
+            border = resolve_optional_token(self, "separator.color")
             if border is not None and border.isValid():
                 painter.setPen(QPen(QColor(border), 1.0))
                 painter.setBrush(Qt.BrushStyle.NoBrush)
@@ -1018,7 +1022,7 @@ class TopTabBar(QWidget):
 
         indicator = scaled_px(INDICATOR_H)
         if selected and self._show_indicator and not self._style.flat:
-            accent = tm.try_get_color("accent")
+            accent = resolve_optional_token(self, "accent")
             if accent is not None and accent.isValid():
                 painter.fillRect(
                     QRect(rect.left(), rect.bottom() - indicator, rect.width(), max(1, indicator)),
@@ -1028,7 +1032,7 @@ class TopTabBar(QWidget):
         font = paint_font(self)
         text_color = None
         if selected:
-            preferred = tm.try_get_color(self._style.selected_text_token)
+            preferred = resolve_optional_token(self, self._style.selected_text_token)
             if preferred is not None and preferred.isValid():
                 chosen = QColor(preferred)
                 min_contrast = float(self._style.selected_text_contrast)
@@ -1036,12 +1040,12 @@ class TopTabBar(QWidget):
                         and _contrast_ratio(QColor(plate), chosen) < min_contrast):
                     fallback_token = (self._style.selected_text_fallback_token
                                       or self._style.text_token)
-                    fallback = tm.try_get_color(fallback_token)
+                    fallback = resolve_optional_token(self, fallback_token)
                     if fallback is not None and fallback.isValid():
                         chosen = QColor(fallback)
                 text_color = chosen
         if text_color is None:
-            text_color = tm.try_get_color(self._style.text_token)
+            text_color = resolve_optional_token(self, self._style.text_token)
         if text_color is None or not text_color.isValid():
             text_color = QColor(0, 0, 0)
         painter.setPen(QColor(text_color))
@@ -1083,7 +1087,7 @@ class TopTabBar(QWidget):
                         slot_radius = scaled_px(5)
                         painter.drawRoundedRect(slot, slot_radius, slot_radius)
                         painter.setBrush(Qt.BrushStyle.NoBrush)
-                close_ink = tm.try_get_color("dialog.text")
+                close_ink = resolve_optional_token(self, "dialog.text")
                 if close_ink is None or not close_ink.isValid():
                     close_ink = text_color
                 painter.setPen(QPen(QColor(close_ink), 1.5))
@@ -1107,9 +1111,9 @@ class TopTabBar(QWidget):
                 ring_radius = max(0.0, float(radius) - inset)
                 ring_path = QPainterPath()
                 ring_path.addRoundedRect(ring, ring_radius, ring_radius)
-                ring_color = tm.try_get_color("focus.ring")
+                ring_color = resolve_optional_token(self, "focus.ring")
                 if ring_color is None or not ring_color.isValid():
-                    ring_color = tm.try_get_color("accent")
+                    ring_color = resolve_optional_token(self, "accent")
                 if ring_color is not None and ring_color.isValid():
                     colour = QColor(ring_color)
                     colour.setAlpha(220)
@@ -1353,7 +1357,7 @@ class TopTabBar(QWidget):
         tm = ThemeManager.get_instance()
         tab.button.setBorderColor(None)
         if selected:
-            accent = tm.try_get_color("accent")
+            accent = resolve_optional_token(self, "accent")
             tab.button.setForegroundColor(
                 QColor(accent) if accent is not None else None
             )

@@ -14,9 +14,13 @@ from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.ui_font import ui_font
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from sli_ui_toolkit.ui.widgets.helpers.paint_contract import scaled_radius
+from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
+    TokenOverrideMixin,
+    resolve_token,
+)
 from ..helpers import draw_rounded_shadow
 
-class _TooltipBubble(QWidget):
+class _TooltipBubble(QWidget, TokenOverrideMixin):
     SHADOW_RADIUS = 8
     CONTENT_RADIUS = 5
     #: Widest a tooltip's text column ever gets, DESIGN px. Without a cap a long paragraph
@@ -110,9 +114,8 @@ class _TooltipBubble(QWidget):
             steps=self.SHADOW_RADIUS,
             radius=radius,
         )
-        tm = ThemeManager.get_instance()
-        painter.setBrush(tm.get_color("surface.background"))
-        painter.setPen(QPen(tm.get_color("tooltip.border"), 1))
+        painter.setBrush(resolve_token(self, "surface.background"))
+        painter.setPen(QPen(resolve_token(self, "tooltip.border"), 1))
         painter.drawRoundedRect(geo, radius, radius)
         painter.end()
 

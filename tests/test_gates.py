@@ -320,7 +320,7 @@ def draw(tm):
 """
     assert findings_for(
         source, "painter-token-resolve",
-        path="src/sli_ui_toolkit/ui/widgets/composite/timeline_widget/theme.py") == []
+        path="src/sli_ui_toolkit/ui/widgets/composite/gpu_fill/widget.py") == []
 
 
 def test_painter_token_resolve_allows_the_documented_fallback_arms() -> None:
@@ -331,6 +331,72 @@ def draw(ctx, tm):
     assert findings_for(
         source, "painter-token-resolve",
         path="src/sli_ui_toolkit/ui/widgets/buttons/layers/divider.py") == []
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "src/sli_ui_toolkit/ui/widgets/atomic/minimalist_scrollbar.py",
+        "src/sli_ui_toolkit/ui/widgets/atomic/custom_group_widget.py",
+        "src/sli_ui_toolkit/ui/widgets/atomic/image_label.py",
+        "src/sli_ui_toolkit/ui/widgets/atomic/loading_spinner.py",
+        "src/sli_ui_toolkit/ui/widgets/atomic/surface_panel.py",
+        "src/sli_ui_toolkit/ui/widgets/atomic/text_labels.py",
+        "src/sli_ui_toolkit/ui/widgets/composite/control_row.py",
+        "src/sli_ui_toolkit/ui/widgets/composite/menustrip/widget.py",
+        "src/sli_ui_toolkit/ui/widgets/composite/base_flyout/style.py",
+        "src/sli_ui_toolkit/ui/widgets/composite/splitter.py",
+        "src/sli_ui_toolkit/ui/widgets/composite/list_panel/style.py",
+        "src/sli_ui_toolkit/ui/widgets/composite/sidebar_nav_list/widget.py",
+        "src/sli_ui_toolkit/ui/widgets/composite/text_list_widget.py",
+        "src/sli_ui_toolkit/ui/widgets/composite/console_view.py",
+        "src/sli_ui_toolkit/ui/widgets/composite/calendar_widget/widget.py",
+        "src/sli_ui_toolkit/ui/widgets/composite/toast/notification.py",
+        "src/sli_ui_toolkit/ui/widgets/composite/dialog_shell.py",
+        "src/sli_ui_toolkit/ui/widgets/composite/markdown_help_dialog.py",
+        "src/sli_ui_toolkit/ui/widgets/composite/top_tab_bar/bar.py",
+        "src/sli_ui_toolkit/ui/widgets/composite/adaptive_tab_strip/tab_bar.py",
+        "src/sli_ui_toolkit/ui/widgets/composite/deck/deck.py",
+        "src/sli_ui_toolkit/ui/widgets/composite/sunburst_chart/chart_widget.py",
+        "src/sli_ui_toolkit/ui/widgets/composite/timeline_widget/theme.py",
+        "src/sli_ui_toolkit/ui/widgets/overlays/drag_drop_overlay.py",
+        "src/sli_ui_toolkit/ui/widgets/composite/text_scroll.py",
+        "src/sli_ui_toolkit/ui/widgets/text/text.py",
+        "src/sli_ui_toolkit/ui/widgets/text/engine/layout/paint.py",
+        "src/sli_ui_toolkit/ui/widgets/helpers/edge_fade.py",
+        "src/sli_ui_toolkit/ui/widgets/helpers/underline_painter.py",
+        "src/sli_ui_toolkit/ui/dialogs/message_dialog.py",
+        "src/sli_ui_toolkit/ui/widgets/composite/base_flyout/widget.py",
+        "src/sli_ui_toolkit/ui/windows/custom_title_bar/zones.py",
+        "src/sli_ui_toolkit/ui/windows/rounded_body.py",
+    ],
+)
+def test_painter_token_resolve_covers_every_adopting_painter_family(path: str) -> None:
+    """A direct get_color in any adopting painter family fails the gate."""
+    source = 'def draw(self, tm):\n    return tm.get_color("accent")\n'
+    findings = findings_for(source, "painter-token-resolve", path=path)
+    assert findings, f"{path} is not covered by painter-token-resolve"
+
+
+def test_the_audit_inventory_covers_every_get_color_site_under_ui() -> None:
+    """Every painter file under ui/ with a get_color call is gated or a documented helper."""
+    documented_helpers = (
+        "ui/inspector/",
+        "ui/widgets/buttons/variants.py",  # widget-less variant table; painter passes a token proxy
+    )
+    from sli_ui_toolkit.gates.rules import PAINTER_TOKEN_PATHS
+
+    uncovered: list[str] = []
+    for path in (SRC / "sli_ui_toolkit" / "ui").rglob("*.py"):
+        source = path.read_text(encoding="utf-8")
+        if ".get_color(" not in source:
+            continue
+        normalised = path.as_posix()
+        if any(fragment in normalised for fragment in documented_helpers):
+            continue
+        if not any(fragment in normalised for fragment in PAINTER_TOKEN_PATHS):
+            uncovered.append(normalised)
+    assert uncovered == [], f"get_color sites outside the adopting-painter gate: {uncovered}"
 
 
 def test_finding_format_is_path_line_rule_message() -> None:

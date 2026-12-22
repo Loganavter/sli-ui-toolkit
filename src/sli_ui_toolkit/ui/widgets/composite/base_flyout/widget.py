@@ -46,6 +46,10 @@ from sli_ui_toolkit.ui.managers.nav_rows import accepts_keyboard_focus, group_vi
 from sli_ui_toolkit.ui.widgets.composite.gpu_fill.widget import FlyoutGpuFillWidget
 from sli_ui_toolkit.ui.widgets.helpers.paint_contract import crisp_stroke_rect
 from sli_ui_toolkit.ui.widgets.helpers.rounded_clip import RoundedClipEffect
+from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
+    TokenOverrideMixin,
+    resolve_token,
+)
 
 from .animation import FlyoutFadeController
 from .builder import _FlyoutBuilderApi
@@ -62,6 +66,7 @@ class BaseFlyout(
     _FlyoutPlacementApi,
     _FlyoutLifecycleApi,
     _FlyoutManagerApi,
+    TokenOverrideMixin,
     QWidget,
 ):
     """In-window flyout shell. Mixins precede ``QWidget`` so their overrides
@@ -300,17 +305,10 @@ class BaseFlyout(
                         raise ValueError("invalid override color")
                 except Exception:
                     logger.warning("BaseFlyout: invalid focus ring override color", exc_info=True)
-                    tm = ThemeManager.get_instance()
-                    accent = tm.try_get_color("accent")
-                    c = QColor(accent) if accent is not None and accent.isValid() else QColor(tm.get_color("accent"))
+                    c = QColor(resolve_token(self, "accent"))
             else:
                 # Сверь с Button FocusLayer — accent с alpha 220
-                tm = ThemeManager.get_instance()
-                accent = tm.try_get_color("accent")
-                if accent is not None and accent.isValid():
-                    c = QColor(accent)
-                else:
-                    c = QColor(tm.get_color("accent"))
+                c = QColor(resolve_token(self, "accent"))
                 try:
                     c.setAlpha(220)
                 except Exception:

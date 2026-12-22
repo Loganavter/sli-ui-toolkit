@@ -8,11 +8,15 @@ from PySide6.QtWidgets import QWidget
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
+from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
+    TokenOverrideMixin,
+    resolve_token,
+)
 
 if TYPE_CHECKING:
     from sli_ui_toolkit.ui.widget_descriptor import WidgetDescriptor
 
-class LoadingSpinner(QWidget):
+class LoadingSpinner(QWidget, TokenOverrideMixin):
     inspect_spec: ClassVar[InspectSpec]
     widget_descriptor: ClassVar["WidgetDescriptor"]
 
@@ -93,7 +97,7 @@ class LoadingSpinner(QWidget):
 
         gradient = QConicalGradient(center, float(-self._angle))
 
-        accent_color = self.theme_manager.get_color("accent")
+        accent_color = resolve_token(self, "accent")
         transparent_color = QColor(accent_color)
         transparent_color.setAlpha(0)
 

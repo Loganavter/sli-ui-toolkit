@@ -24,6 +24,11 @@ from sli_ui_toolkit.ui.widgets.comboboxes._search import (
     match_score_normalized,
     normalize_for_search,
 )
+from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
+    TokenOverrideMixin,
+    resolve_optional_token,
+    resolve_token,
+)
 
 from .debug import schedule_layout_debug
 from .icons import (
@@ -63,7 +68,7 @@ from .rows import (
 )
 
 
-class IconListWidget(QWidget):
+class IconListWidget(QWidget, TokenOverrideMixin):
     # Inspector metadata assigned at module bottom.
     inspect_spec: ClassVar[InspectSpec]
     widget_descriptor: ClassVar[WidgetDescriptor]
@@ -165,10 +170,24 @@ class IconListWidget(QWidget):
         palette Window role as a last resort.
         """
         try:
-            color = QColor(ThemeManager.get_instance().get_color("surface.background"))
+            color = resolve_token(self, "surface.background")
         except Exception:
             color = QColor(self.palette().window().color())
         self._surface_color = color
+
+    def _on_token_overrides_changed(self) -> None:
+        self._read_surface_color()
+        overrides = dict(self.token_overrides())
+        row_buttons = [row.button for row in self._rows]
+        if self._no_results_row is not None:
+            row_buttons.append(self._no_results_row.button)
+        for button in row_buttons:
+            for key in list(button.token_overrides()):
+                if key not in overrides:
+                    button.clear_token_overrides(key)
+            if overrides:
+                button.set_token_overrides(overrides)
+        self.update()
 
     def _on_theme_changed(self, *_args) -> None:
         """Re-tint the surface and refresh row icons after a theme switch.
