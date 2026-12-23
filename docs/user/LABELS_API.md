@@ -49,6 +49,8 @@ custom = Text(
 | `minimum_width` | Minimum width used by size hints. |
 | `expanding` | Use an expanding horizontal size policy. |
 | `word_wrap` | Enable wrapped multiline text. |
+| `wrap_anywhere` | With `word_wrap=True`, break long unspaced words too (`setWrapAnywhere`). |
+| `reserve_lines` | With `word_wrap=True`, reserve at least this many lines of height (`setReserveLines`). |
 | `selectable` | Enable mouse/keyboard text selection. |
 | `editable` | Editable buffer (`mode="code"`). |
 | `resolve_asset` | Document-mode image resolver (callable). |
@@ -188,6 +190,14 @@ note = Text(config=TextConfig(text="Pinned", bold=True, selectable=True))
   floored at zero), so text does not reserve an asymmetric blank bottom band;
   interior gaps between blocks remain. Hosts own outer padding (`set_doc_inset`).
   `tests/test_tooltip_height.py`, `tests/test_rich_text_view.py`.
+- Plain mode wrapped layout: `wrap_anywhere=True` (setter `setWrapAnywhere`)
+  selects `QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere`, so a single long
+  word breaks onto multiple lines. `reserve_lines=N` (setter `setReserveLines`)
+  makes `heightForWidth` and the size hints report
+  `max(wrapped_lines, N) × lineSpacing` and paints the first line at the top of
+  the reserved block, leaving the remaining lines blank. Both share
+  `ui/widgets/text/plain.py` with `ButtonRow`; defaults (`False`, `0`) keep the
+  historic `Label` geometry and paint exactly.
 - Plain mode hover: I-beam only over glyphs, Arrow over empty space (for
   `selectable=True`).
 - `selectable=True` adds mouse drag, double-click word selection, `Ctrl+A`,

@@ -552,3 +552,131 @@ def test_mode_guards_reject_wrong_mode_calls(qapp):
     with pytest.raises(RuntimeError, match='mode="rich"'):
         Text("plain").anchor_y("title")
     assert Text(_DOC, mode="rich").anchor_y("no-such-anchor") is None
+
+
+def _text_ink_bands(widget) -> list[tuple[int, int]]:
+    """Y-ranges where ``widget``'s rendered text differs from an empty Text."""
+    widget.show()
+    blank = Text("", mode="plain", variant=widget.variant())
+    blank.setFont(widget.font())
+    blank.setPalette(widget.palette())
+    blank.resize(widget.size())
+    blank.show()
+    QApplication.processEvents()
+    painted = _grab(widget)
+    empty = _grab(blank)
+    ranges: list[tuple[int, int]] = []
+    start: int | None = None
+    for y in range(painted.height()):
+        differs = any(
+            painted.pixelColor(x, y) != empty.pixelColor(x, y)
+            for x in range(painted.width())
+        )
+        if differs and start is None:
+            start = y
+        elif not differs and start is not None:
+            ranges.append((start, y - 1))
+            start = None
+    if start is not None:
+        ranges.append((start, painted.height() - 1))
+    blank.close()
+    return ranges
+
+
+_WORD = "Шумоподавление"
+
+
+def test_plain_wrap_anywhere_options_and_config(qapp):
+    del qapp
+    plain = Text(_WORD, word_wrap=True)
+    assert plain.wrapAnywhere() is False
+    assert plain.reserveLines() == 0
+    anywhere = Text(
+        config=TextConfig(
+            text=_WORD, word_wrap=True, wrap_anywhere=True, reserve_lines=2
+        )
+    )
+    assert anywhere.wrapAnywhere() is True
+    assert anywhere.reserveLines() == 2
+    plain.setWrapAnywhere(True)
+    plain.setReserveLines(3)
+    assert plain.wrapAnywhere() is True
+    assert plain.reserveLines() == 3
+    assert TextConfig().to_kwargs()["wrap_anywhere"] is False
+    assert TextConfig().to_kwargs()["reserve_lines"] == 0
+
+
+def test_plain_wrap_anywhere_height_and_painted_ink(qapp):
+    del qapp
+    from PySide6.QtGui import QFontMetrics
+
+    ordinary = Text(_WORD, word_wrap=True, pixel_size=12)
+    anywhere = Text(_WORD, word_wrap=True, wrap_anywhere=True, pixel_size=12)
+    line_h = QFontMetrics(ordinary.font()).lineSpacing()
+    assert ordinary.heightForWidth(80) == line_h
+    assert anywhere.heightForWidth(80) == 2 * line_h
+    ordinary.resize(80, 4 * line_h)
+    anywhere.resize(80, 4 * line_h)
+    assert len(_text_ink_bands(ordinary)) == 1
+    assert len(_text_ink_bands(anywhere)) == 2
+    ordinary.close()
+    anywhere.close()
+
+
+def test_plain_reserve_lines_sizes_and_top_aligns_paint(qapp):
+    del qapp
+    from PySide6.QtGui import QFontMetrics
+
+    one = Text("Short", word_wrap=True, reserve_lines=2, pixel_size=12)
+    two = Text("Two short lines here", word_wrap=True, reserve_lines=2, pixel_size=12)
+    line_h = QFontMetrics(one.font()).lineSpacing()
+    assert one.heightForWidth(80) == 2 * line_h
+    assert two.heightForWidth(80) == 2 * line_h
+    assert one.minimumSizeHint().height() == 2 * line_h
+    assert one.sizeHint().height() == 2 * line_h
+    one.resize(80, 2 * line_h)
+    two.resize(80, 2 * line_h)
+    bands = _text_ink_bands(one)
+    assert bands and max(y1 for _y0, y1 in bands) < line_h
+    assert len(_text_ink_bands(two)) == 2
+    one.close()
+    two.close()
+
+
+def test_plain_wrap_anywhere_hit_test_uses_same_layout(qapp):
+    del qapp
+    from PySide6.QtGui import QFontMetrics
+
+    widget = Text(_WORD, word_wrap=True, wrap_anywhere=True, selectable=True, pixel_size=12)
+    line_h = QFontMetrics(widget.font()).lineSpacing()
+    widget.resize(80, 2 * line_h)
+    widget.show()
+    QApplication.processEvents()
+    _press(widget, 10, line_h + 4)
+    _release(widget, 10, line_h + 4)
+    assert widget.selectedText() == ""
+    _press(widget, 10, line_h + 4)
+    _drag(widget, 70, line_h + 4)
+    _release(widget, 70, line_h + 4)
+    assert len(widget.selectedText()) >= 2
+    assert _WORD.endswith(widget.selectedText())
+    widget.close()
+
+
+def test_paint_plain_block_returns_drawn_lines(qapp):
+    del qapp
+    from PySide6.QtCore import QRect
+    from PySide6.QtGui import QImage, QPainter
+
+    from sli_ui_toolkit.ui.managers.ui_font import ui_font
+    from sli_ui_toolkit.ui.widgets.text.plain import paint_plain_block
+
+    image = QImage(80, 80, QImage.Format.Format_ARGB32)
+    image.fill(_WHITE)
+    p = QPainter(image)
+    font = ui_font(pixel_size=12)
+    assert paint_plain_block(
+        p, QRect(0, 0, 80, 80), font, _WORD, Qt.AlignmentFlag.AlignLeft,
+        wrap=True, wrap_anywhere=True,
+    ) == 2
+    p.end()

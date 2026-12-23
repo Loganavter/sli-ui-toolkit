@@ -67,28 +67,6 @@ def _cache_scaled(key: tuple, build) -> QPixmap:
     return value
 
 
-def wrapped_line_count(font: QFont, text: str, max_width: int) -> int:
-    """Number of word-wrapped lines ``text`` takes at ``max_width`` pixels.
-
-    Reuses the toolkit's plain-text layout engine (``build_layout``, the same
-    ``QTextLayout``/``WordWrap`` path the ``Text`` widget uses) instead of
-    re-implementing word breaking, so the measured count matches what Qt
-    paints for a row drawn with ``Qt.TextFlag.TextWordWrap``. Returns 1 for
-    empty text or a non-positive width.
-
-    The import is function-local: ``text`` transitively imports the buttons
-    package, so importing it at module scope here would deadlock the cycle.
-    """
-    if not text:
-        return 1
-    from sli_ui_toolkit.ui.widgets.text.plain import build_layout
-
-    layout = build_layout(
-        text, font, max(1, int(max_width)), True, Qt.AlignmentFlag.AlignLeft
-    )
-    return max(1, layout.lineCount())
-
-
 def normalize_image_fill(value: str | None) -> ImageFill:
     fill = str(value or "cover").strip().lower()
     return fill if fill in _IMAGE_FILLS else "cover"  # type: ignore[return-value]
@@ -348,6 +326,10 @@ class ButtonRow:
     #: math reads; painting resolves the rich spans through the toolkit HTML adapter. Keyword-only so
     #: positional ``ButtonRow(text, size, weight, ...)`` callers keep their meaning.
     html: str | None = field(default=None, kw_only=True)
+    #: Break long unspaced words too through the shared plain-text layout.
+    wrap_anywhere: bool = field(default=False, kw_only=True)
+    #: Minimum line count reserved for a wrapping row (extra lines stay blank).
+    reserve_lines: int = field(default=0, kw_only=True)
 
 
 @dataclass
@@ -625,12 +607,20 @@ class RowsContent(Content):
         heights; otherwise the historic ratio distribution is kept verbatim.
         """
         if self.compact or self.has_wrap:
+            from sli_ui_toolkit.ui.widgets.text.plain import wrapped_line_count
+
             heights = []
             for row in self.rows:
                 f = ui_font(pixel_size=row.size, bold=(row.weight == "bold"), family=row.family)
                 fm = QFontMetrics(f)
                 if getattr(row, "wrap", False):
-                    lines = wrapped_line_count(f, row.text or "", padded.width())
+                    lines = wrapped_line_count(
+                        f,
+                        row.text or "",
+                        padded.width(),
+                        wrap_anywhere=getattr(row, "wrap_anywhere", False),
+                        reserve_lines=getattr(row, "reserve_lines", 0),
+                    )
                 else:
                     lines = 1
                 heights.append(lines * fm.lineSpacing())
@@ -660,12 +650,20 @@ class RowsContent(Content):
         line. Row gaps included. ``Button`` uses this (via its size hints) to
         grow the region so wrapped text is never clipped.
         """
+        from sli_ui_toolkit.ui.widgets.text.plain import wrapped_line_count
+
         total = 0
         for row in self.rows:
             f = ui_font(pixel_size=row.size, bold=(row.weight == "bold"), family=row.family)
             fm = QFontMetrics(f)
             if getattr(row, "wrap", False):
-                lines = wrapped_line_count(f, row.text or "", width)
+                lines = wrapped_line_count(
+                    f,
+                    row.text or "",
+                    width,
+                    wrap_anywhere=getattr(row, "wrap_anywhere", False),
+                    reserve_lines=getattr(row, "reserve_lines", 0),
+                )
             else:
                 lines = 1
             total += lines * fm.lineSpacing()
@@ -749,15 +747,18 @@ class RowsContent(Content):
         if html and _paint_inline_html(p, resolved, str(html)):
             return
         if bool(getattr(row, "wrap", False)):
-            # Qt-native word wrap: breaks at word boundaries within the row
-            # rect and vertically centers the wrapped block. The row height
-            # is reserved by ``_row_layout``/``measure_height``.
-            flags = (
-                int(resolved.h_align)
-                | int(Qt.AlignmentFlag.AlignVCenter)
-                | int(Qt.TextFlag.TextWordWrap)
+            from sli_ui_toolkit.ui.widgets.text.plain import paint_plain_block
+
+            paint_plain_block(
+                p,
+                resolved.rect,
+                resolved.font,
+                text,
+                resolved.h_align | Qt.AlignmentFlag.AlignVCenter,
+                wrap=True,
+                wrap_anywhere=getattr(row, "wrap_anywhere", False),
+                reserve_lines=getattr(row, "reserve_lines", 0),
             )
-            p.drawText(resolved.rect, flags, text)
             return
         if bool(getattr(row, "elide", False)):
             text = p.fontMetrics().elidedText(

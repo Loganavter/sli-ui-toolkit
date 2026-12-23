@@ -1,18 +1,18 @@
-"""Plain-mode geometry: line layout, hit-testing and selection rects.
+"""Plain-mode geometry: line layout, painting, hit-testing and selection rects.
 
-Glyphs are painted by ``QStyle.drawItemText`` (the same call ``QLabel`` makes),
-so unselected text is pixel-identical to ``Label``. ``QTextLayout`` only answers
-geometry questions (where a character sits, which character a point hits).
-Its glyph placement differs by a pixel from ``drawItemText``, so it is never
-used for painting.
+Single-line default paint goes through ``QStyle.drawItemText`` (the same call
+``QLabel`` makes), so unselected text is pixel-identical to ``Label``.
+Opt-in wrap-anywhere / reserved-lines paint uses the shared ``QTextLayout``
+built here; its glyph placement differs by a pixel from ``drawItemText``, so
+the default path is never switched over.
 """
 
 from __future__ import annotations
 
 from typing import cast
 
-from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QFont, QTextLayout, QTextLine, QTextOption
+from PySide6.QtCore import QPointF, QRect, QRectF, Qt
+from PySide6.QtGui import QFont, QFontMetrics, QPainter, QTextLayout, QTextLine, QTextOption
 
 _LINE_SEPARATOR = "\u2028"
 
@@ -34,23 +34,97 @@ def build_layout(
     width: int,
     wrap: bool,
     alignment: Qt.AlignmentFlag,
+    *,
+    wrap_anywhere: bool = False,
 ) -> QTextLayout:
+    """Lay out ``text`` at ``width``; ``wrap_anywhere`` breaks long words too."""
     # Same length as ``text`` so cursor offsets map 1:1 onto the display text.
     layout = QTextLayout(text.replace("\n", _LINE_SEPARATOR), font)
     option = QTextOption(horizontal_option(alignment))
-    option.setWrapMode(
-        QTextOption.WrapMode.WordWrap if wrap else QTextOption.WrapMode.NoWrap
-    )
+    if not wrap:
+        mode = QTextOption.WrapMode.NoWrap
+    elif wrap_anywhere:
+        mode = QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere
+    else:
+        mode = QTextOption.WrapMode.WordWrap
+    option.setWrapMode(mode)
     layout.setTextOption(option)
     layout.beginLayout()
     line_width = max(1, int(width))
+    y = 0.0
     while True:
         line = layout.createLine()
         if not line.isValid():
             break
         line.setLineWidth(line_width)
+        line.setPosition(QPointF(line.x(), y))
+        y += line.height()
     layout.endLayout()
     return layout
+
+
+def wrapped_line_count(
+    font: QFont,
+    text: str,
+    max_width: int,
+    *,
+    wrap_anywhere: bool = False,
+    reserve_lines: int = 0,
+) -> int:
+    """Lines ``text`` occupies at ``max_width``, floored at ``reserve_lines``."""
+    reserved = max(0, int(reserve_lines))
+    if not text:
+        return max(1, reserved)
+    layout = build_layout(
+        text,
+        font,
+        max(1, int(max_width)),
+        True,
+        Qt.AlignmentFlag.AlignLeft,
+        wrap_anywhere=wrap_anywhere,
+    )
+    return max(1, layout.lineCount(), reserved)
+
+
+def block_top(
+    rect: QRect, lines: int, font: QFont, reserve_lines: int = 0
+) -> float:
+    """Y of the first line: at the top when reserved lines exceed actual lines."""
+    line_h = QFontMetrics(font).lineSpacing()
+    if reserve_lines > lines:
+        return float(rect.top())
+    return float(rect.top() + max(0, (rect.height() - lines * line_h) // 2))
+
+
+def paint_plain_block(
+    painter: QPainter,
+    rect: QRect,
+    font: QFont,
+    text: str,
+    alignment: Qt.AlignmentFlag,
+    *,
+    wrap: bool = True,
+    wrap_anywhere: bool = False,
+    reserve_lines: int = 0,
+) -> int:
+    """Paint a plain block into ``rect``; return the number of lines drawn."""
+    if not wrap and not wrap_anywhere and reserve_lines <= 0:
+        painter.drawText(
+            rect,
+            int(horizontal_option(alignment)) | int(Qt.AlignmentFlag.AlignVCenter),
+            text,
+        )
+        return 1
+    layout = build_layout(
+        text, font, rect.width(), wrap, alignment, wrap_anywhere=wrap_anywhere
+    )
+    lines = max(1, layout.lineCount())
+    top = block_top(rect, lines, font, reserve_lines)
+    painter.save()
+    painter.setFont(font)
+    layout.draw(painter, QPointF(rect.x(), top))
+    painter.restore()
+    return lines
 
 
 def hit_test(layout: QTextLayout, local: QPointF) -> int:
