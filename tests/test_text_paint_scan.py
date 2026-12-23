@@ -41,9 +41,6 @@ _PAINT_FONT_HELPERS = ("paint_font", "rebase_font")
 # already scale-resolved (apply_ui_font pinned in __init__) or the painter
 # font was set by the caller.
 _TEXT_WITHOUT_SET_FONT: dict[tuple[str, str], str] = {
-    ("ui/widgets/atomic/switch.py", "paintEvent"): (
-        "paints widget.font(); Switch.__init__ pins apply_ui_font(self)"
-    ),
     ("ui/widgets/helpers/marquee_text.py", "draw_marquee_text"): (
         "paints the caller-set font; callers do painter.setFont(label.font()) "
         "with a scale-resolved label font"
@@ -55,19 +52,6 @@ _TEXT_WITHOUT_SET_FONT: dict[tuple[str, str], str] = {
 # font is the *design-sized* application font — never on widgets whose font
 # is already scale-resolved.
 _PAINT_FONT_ALLOWED: dict[tuple[str, str], str] = {
-    ("ui/widgets/atomic/custom_group_widget.py", "_paint_top_caption"): (
-        "paints with paint_font(self) over the widget's design-sized font"
-    ),
-    ("ui/widgets/atomic/checkbox.py", "draw"): (
-        "CheckBox is now a Button subclass (rebased off QCheckBox, no more "
-        "apply_ui_font pin) -- paints with paint_font(widget) over the "
-        "design-sized font, same as the rest of the button pipeline"
-    ),
-    ("ui/widgets/atomic/radio.py", "draw"): (
-        "RadioButton is now a Button subclass (rebased off QRadioButton, no "
-        "more apply_ui_font pin) -- paints with paint_font(widget) over the "
-        "design-sized font, same as the rest of the button pipeline"
-    ),
     ("ui/widgets/buttons/content.py", "draw"): (
         "button text layers paint with paint_font(ctx.widget); buttons keep "
         "the design-sized app font (no apply_ui_font)"

@@ -10,7 +10,7 @@ from sli_ui_toolkit.ui.inspector.spec import InspectSpec, SpecField  # noqa: E40
 from typing import TYPE_CHECKING, ClassVar, Literal
 
 from PySide6.QtCore import QRect, QRectF, QSize, Qt
-from PySide6.QtGui import QFontMetrics, QPainter, QPen
+from PySide6.QtGui import QFont, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
@@ -25,12 +25,17 @@ from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
     TokenOverrideMixin,
     resolve_token,
 )
+from sli_ui_toolkit.ui.widgets.text.plain import paint_plain_block
 
 if TYPE_CHECKING:
     from sli_ui_toolkit.ui.widget_descriptor import WidgetDescriptor
 
 CaptionStyle = Literal["top", "bottom"]
 CornerRadii = tuple[int, int, int, int]
+
+
+def _metrics(font: QFont):
+    return QFontMetrics(font)
 
 
 def _normalize_corner_radii(
@@ -117,7 +122,7 @@ class CustomGroupWidget(QWidget, TokenOverrideMixin):
         if not self._title_text:
             return 0, 0
         font = paint_font(self, bold=True)
-        fm = QFontMetrics(font)
+        fm = _metrics(font)
         return fm.horizontalAdvance(self._title_text), fm.height()
 
     def set_title(self, title: str):
@@ -229,10 +234,13 @@ class CustomGroupWidget(QWidget, TokenOverrideMixin):
             painter.setPen(text_color)
 
             draw_rect = QRect(text_x_start + text_padding, 0, title_w, title_h)
-            painter.drawText(
+            paint_plain_block(
+                painter,
                 draw_rect,
-                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                font,
                 self._title_text,
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                wrap=False,
             )
 
     def _paint_bottom_caption(self, painter: QPainter) -> None:
@@ -248,7 +256,7 @@ class CustomGroupWidget(QWidget, TokenOverrideMixin):
         factor = UiScale.get_instance().factor()
         font = ui_font(point_size=max(8, ui_font().pointSizeF() / factor - 2))
         painter.setFont(font)
-        fm = QFontMetrics(font)
+        fm = _metrics(font)
         label_height = fm.height() if self._title_text else 0
 
         pen = QPen(border_color, self._border_width)
@@ -291,7 +299,10 @@ class CustomGroupWidget(QWidget, TokenOverrideMixin):
                 label_w, label_h,
             )
             painter.setPen(text_color)
-            painter.drawText(text_rect, Qt.AlignmentFlag.AlignCenter, self._title_text)
+            paint_plain_block(
+                painter, text_rect, font, self._title_text,
+                Qt.AlignmentFlag.AlignCenter, wrap=False,
+            )
 
 
 class ButtonGroup(CustomGroupWidget):
