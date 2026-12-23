@@ -12,6 +12,7 @@ from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
     resolve_token,
 )
 from sli_ui_toolkit.ui.widgets.overlays.in_window_overlay import TopLevelInWindowOverlay
+from sli_ui_toolkit.ui.widgets.text.plain import paint_plain_block
 
 _dnd_logger = logging.getLogger("sli_ui_toolkit.dnd")
 
@@ -194,9 +195,12 @@ class DragDropOverlay(TopLevelInWindowOverlay, TokenOverrideMixin):
             path.addRoundedRect(rect, radius, radius)
             painter.drawPath(path)
             painter.setPen(text_color)
-            painter.drawText(
-                rect.adjusted(15.0, 15.0, -15.0, -15.0),
-                Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap,
+            paint_plain_block(
+                painter,
+                rect.adjusted(15.0, 15.0, -15.0, -15.0).toRect(),
+                font,
                 text,
+                Qt.AlignmentFlag.AlignCenter,
+                wrap=True,
             )
             painter.setPen(pen)

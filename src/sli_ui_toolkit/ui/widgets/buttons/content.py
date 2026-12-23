@@ -32,6 +32,8 @@ from sli_ui_toolkit.ui.widgets.helpers.marquee_text import (
     text_overflows,
 )
 from sli_ui_toolkit.ui.widgets.style_bridge import read_widget_style
+from sli_ui_toolkit.ui.widgets.text.elide import elide_to_width
+from sli_ui_toolkit.ui.widgets.text.plain import paint_plain_block, wrapped_line_count
 
 from .context import DrawContext
 from .state import ButtonState
@@ -274,9 +276,13 @@ class TextContent(Content):
             start_y = rect.y() + (rect.height() - total_h) // 2
             for i, line in enumerate(lines):
                 r = QRect(rect.x(), start_y + i * line_h, rect.width(), line_h)
-                p.drawText(r, h_align | Qt.AlignmentFlag.AlignVCenter, line)
+                paint_plain_block(
+                    p, r, font, line, h_align | Qt.AlignmentFlag.AlignVCenter, wrap=False
+                )
         else:
-            p.drawText(rect, h_align | Qt.AlignmentFlag.AlignVCenter, self.text)
+            paint_plain_block(
+                p, rect, font, self.text, h_align | Qt.AlignmentFlag.AlignVCenter, wrap=False
+            )
 
 
 @dataclass
@@ -607,8 +613,6 @@ class RowsContent(Content):
         heights; otherwise the historic ratio distribution is kept verbatim.
         """
         if self.compact or self.has_wrap:
-            from sli_ui_toolkit.ui.widgets.text.plain import wrapped_line_count
-
             heights = []
             for row in self.rows:
                 f = ui_font(pixel_size=row.size, bold=(row.weight == "bold"), family=row.family)
@@ -650,8 +654,6 @@ class RowsContent(Content):
         line. Row gaps included. ``Button`` uses this (via its size hints) to
         grow the region so wrapped text is never clipped.
         """
-        from sli_ui_toolkit.ui.widgets.text.plain import wrapped_line_count
-
         total = 0
         for row in self.rows:
             f = ui_font(pixel_size=row.size, bold=(row.weight == "bold"), family=row.family)
@@ -747,8 +749,6 @@ class RowsContent(Content):
         if html and _paint_inline_html(p, resolved, str(html)):
             return
         if bool(getattr(row, "wrap", False)):
-            from sli_ui_toolkit.ui.widgets.text.plain import paint_plain_block
-
             paint_plain_block(
                 p,
                 resolved.rect,
@@ -761,13 +761,16 @@ class RowsContent(Content):
             )
             return
         if bool(getattr(row, "elide", False)):
-            text = p.fontMetrics().elidedText(
-                text, Qt.TextElideMode.ElideRight, max(0, resolved.rect.width())
+            text, _ = elide_to_width(
+                text, resolved.font, max(0, resolved.rect.width()), Qt.TextElideMode.ElideRight
             )
-        p.drawText(
+        paint_plain_block(
+            p,
             resolved.rect,
-            int(resolved.h_align) | int(Qt.AlignmentFlag.AlignVCenter),
+            resolved.font,
             text,
+            resolved.h_align | Qt.AlignmentFlag.AlignVCenter,
+            wrap=False,
         )
 
     @staticmethod
@@ -971,7 +974,9 @@ class IconTextContent(Content):
         p.setPen(_text_color(ctx, tm))
         text_x = start_x + icon_px + gap
         text_w = max(0, int(rect.right()) - text_x + 1)
-        elided = p.fontMetrics().elidedText(self.text, Qt.TextElideMode.ElideRight, text_w)
+        elided, _ = elide_to_width(
+            self.text, font, text_w, Qt.TextElideMode.ElideRight
+        )
         p.drawText(
             QRect(text_x, int(rect.y()), text_w, int(rect.height())),
             text_v | Qt.AlignmentFlag.AlignLeft,

@@ -44,9 +44,6 @@ _TEXT_WITHOUT_SET_FONT: dict[tuple[str, str], str] = {
     ("ui/widgets/atomic/switch.py", "paintEvent"): (
         "paints widget.font(); Switch.__init__ pins apply_ui_font(self)"
     ),
-    ("ui/widgets/composite/adaptive_tab_strip/tab_bar.py", "_paint_tab"): (
-        "paints self.font(); the tab strip pins apply_ui_font(self) in __init__"
-    ),
     ("ui/widgets/helpers/marquee_text.py", "draw_marquee_text"): (
         "paints the caller-set font; callers do painter.setFont(label.font()) "
         "with a scale-resolved label font"
@@ -75,26 +72,12 @@ _PAINT_FONT_ALLOWED: dict[tuple[str, str], str] = {
         "button text layers paint with paint_font(ctx.widget); buttons keep "
         "the design-sized app font (no apply_ui_font)"
     ),
-    ("ui/widgets/buttons/layers/badge.py", "draw"): (
-        "badge digits paint with the painter font of the button pipeline, "
-        "which is the design-sized app font"
-    ),
     ("ui/widgets/comboboxes/_overlay.py", "draw"): (
         "dropdown slot text paints with paint_font(widget) over the "
         "combobox's design-sized font"
     ),
     ("ui/widgets/comboboxes/_layers.py", "draw"): (
         "field text paints with paint_font(widget) over the design-sized font"
-    ),
-    ("ui/widgets/comboboxes/scrollable_combobox.py", "draw"): (
-        "slot text paints with widget.getItemFont() -> paint_font(self) over "
-        "the design-sized font"
-    ),
-    ("ui/widgets/composite/top_tab_bar/tab_button.py", "draw"): (
-        "tab text paints with paint_font(widget) over the design-sized font"
-    ),
-    ("ui/widgets/overlays/drag_drop_overlay.py", "paintEvent"): (
-        "paints with paint_font(self, pixel_size=20) over the design-sized font"
     ),
 }
 

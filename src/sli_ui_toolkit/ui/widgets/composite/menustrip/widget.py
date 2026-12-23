@@ -38,6 +38,7 @@ from sli_ui_toolkit.i18n import get_current_language, translator_for
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.navigation_sections import ToolbarRowsSection
 from sli_ui_toolkit.ui.managers.ui_font import ui_font
+from sli_ui_toolkit.ui.widgets.text.plain import paint_plain_block
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_FONT, AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import UiScale, scaled_px
 from sli_ui_toolkit.ui.widgets.composite.context_menu.menu import ContextMenu
@@ -608,10 +609,13 @@ class MenuStrip(QWidget, TokenOverrideMixin):
                     normalized_icon_pixmap(icon, size, dpr=painter_dpr(painter)),
                 )
                 text_rect.adjust(size + scaled_px(self.TRIGGER_ICON_GAP), 0, 0, 0)
-            painter.drawText(
+            paint_plain_block(
+                painter,
                 text_rect,
-                Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                ui_font(),
                 trigger.text,
+                Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                wrap=False,
             )
         finally:
             painter.restore()

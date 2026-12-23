@@ -15,7 +15,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QEvent, QPoint, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QSizePolicy, QVBoxLayout, QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
@@ -24,6 +24,8 @@ from sli_ui_toolkit.ui.widgets.atomic.minimalist_scrollbar import OverlayScrollA
 from sli_ui_toolkit.ui.widgets.overlays.marquee_state import MarqueeState, paint_marquee_band
 from sli_ui_toolkit.ui.widgets.atomic.surface_panel import SurfacePanel
 from sli_ui_toolkit.ui.widgets.helpers.token_overrides import resolve_token
+from sli_ui_toolkit.ui.widgets.text.elide import elide_to_width
+from sli_ui_toolkit.ui.widgets.text.plain import paint_plain_block
 
 if TYPE_CHECKING:
     from sli_ui_toolkit.ui.widget_descriptor import WidgetDescriptor
@@ -586,7 +588,7 @@ class TextListWidget(SurfacePanel):
         font = QFont(target.font())
         font.setPixelSize(self._text_pixel_size)
         painter.setFont(font)
-        metrics = QFontMetrics(font)
+        metrics = painter.fontMetrics()
         # Row states belong to the list family (DESIGN_LANGUAGE, "Control state ownership"): a host restyling its
         # queue changes `list_item.*`, not every dialog and button in the window.
         text_color = self._token("list_item.text.normal", "#ffffff")
@@ -609,10 +611,16 @@ class TextListWidget(SurfacePanel):
                 )
             else:
                 painter.setPen(selected_text_color if selected else text_color)
-                painter.drawText(
-                    QRectF(row.x(), row.y(), row.width(), row.height()),
-                    int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft),
-                    metrics.elidedText(text, Qt.TextElideMode.ElideMiddle, int(row.width())),
+                elided, _ = elide_to_width(
+                    text, font, int(row.width()), Qt.TextElideMode.ElideMiddle
+                )
+                paint_plain_block(
+                    painter,
+                    row.toRect(),
+                    font,
+                    elided,
+                    Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                    wrap=False,
                 )
         self._paint_band(painter, target)
         # ALWAYS end the painter: leaving it active makes Qt print "QBackingStore::endPaint() called with active painter"

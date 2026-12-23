@@ -66,6 +66,8 @@ from sli_ui_toolkit.ui.widgets.atomic.focus_ring import paint_focus_ring
 from sli_ui_toolkit.ui.widgets.atomic.minimalist_scrollbar import OverlayScrollArea
 from sli_ui_toolkit.ui.widgets.helpers.icon_pixmap import normalized_icon_pixmap
 from sli_ui_toolkit.ui.widgets.helpers.paint_device import painter_dpr
+from sli_ui_toolkit.ui.widgets.text.elide import elide_to_width
+from sli_ui_toolkit.ui.widgets.text.plain import paint_plain_block
 from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
     TokenOverrideMixin,
     resolve_optional_token,
@@ -2134,16 +2136,26 @@ class DeckTile(QWidget, TokenOverrideMixin):
             p.setOpacity(form.face * form.name)
             p.setFont(self._name_font)
             p.setPen(self._ink())
-            fm = QFontMetrics(self._name_font)
-            p.drawText(name_rect, int(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter),
-                       fm.elidedText(self._title, Qt.TextElideMode.ElideRight, name_rect.width()))
+            title, _ = elide_to_width(
+                self._title, self._name_font, name_rect.width(), Qt.TextElideMode.ElideRight
+            )
+            paint_plain_block(
+                p, name_rect, self._name_font, title,
+                Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter,
+                wrap=False,
+            )
             if self._detail and not detail_rect.isEmpty():
                 p.setFont(self._detail_font)
                 p.setPen(self._ink())
                 p.setOpacity(form.face * form.name * 0.65)      # the muted secondary line, from the neutral ink
-                dfm = QFontMetrics(self._detail_font)
-                p.drawText(detail_rect, int(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter),
-                           dfm.elidedText(self._detail, Qt.TextElideMode.ElideRight, detail_rect.width()))
+                detail, _ = elide_to_width(
+                    self._detail, self._detail_font, detail_rect.width(), Qt.TextElideMode.ElideRight
+                )
+                paint_plain_block(
+                    p, detail_rect, self._detail_font, detail,
+                    Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter,
+                    wrap=False,
+                )
         finally:
             p.restore()
 
@@ -2177,9 +2189,14 @@ class DeckTile(QWidget, TokenOverrideMixin):
             text_rect = QRect(text_x, rect.top(), text_right - text_x, height)
             p.setFont(self._header_font)
             p.setPen(self._ink())
-            fm = QFontMetrics(self._header_font)
-            p.drawText(text_rect, int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-                       fm.elidedText(self._title, Qt.TextElideMode.ElideRight, text_rect.width()))
+            title, _ = elide_to_width(
+                self._title, self._header_font, text_rect.width(), Qt.TextElideMode.ElideRight
+            )
+            paint_plain_block(
+                p, text_rect, self._header_font, title,
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                wrap=False,
+            )
         finally:
             p.restore()
 

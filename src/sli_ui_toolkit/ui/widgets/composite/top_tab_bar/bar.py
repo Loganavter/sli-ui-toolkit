@@ -35,6 +35,8 @@ from sli_ui_toolkit.ui.widgets.composite.top_tab_bar.constants import (
 )
 from sli_ui_toolkit.ui.widgets.composite.top_tab_bar.items import TabItem, TabSpec, TopTabItem
 from sli_ui_toolkit.ui.widgets.composite.top_tab_bar.tab_button import TopTabButton
+from sli_ui_toolkit.ui.widgets.text.elide import elide_to_width
+from sli_ui_toolkit.ui.widgets.text.plain import paint_plain_block
 
 
 
@@ -102,14 +104,11 @@ def _contrast_ratio(first: QColor, second: QColor) -> float:
 
 
 def _draw_centered_label(painter: QPainter, rect: QRect, text: str, font: QFont) -> None:
-    """Draw a label with an already-resolved font.
-
-    Keeping ``drawText`` here (with its own ``setFont``) leaves the caller free
-    to derive the font from ``paint_font`` without tripping the static scan
-    that only allows that helper on design-sized fonts.
-    """
+    """Draw a label with an already-resolved font through the shared plain helper."""
     painter.setFont(font)
-    painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)
+    paint_plain_block(
+        painter, rect, font, text, Qt.AlignmentFlag.AlignCenter, wrap=False
+    )
 
 
 class _PaintedTabHandle:
@@ -884,12 +883,13 @@ class TopTabBar(QWidget, TokenOverrideMixin):
             text_rect.adjust(0, 0, 0, -indicator)
         if close_zone:
             text_rect.adjust(0, 0, -close_zone, 0)
-        fm = QFontMetrics(paint_font(self))
-        return fm.elidedText(
+        shown, _ = elide_to_width(
             self._tabs[index].text,
-            Qt.TextElideMode.ElideRight,
+            paint_font(self),
             max(0, text_rect.width() - 4),
+            Qt.TextElideMode.ElideRight,
         )
+        return shown
 
     def _close_rect(self, index: int) -> QRect:
         rect = self._painted_tab_rect(index)

@@ -24,6 +24,8 @@ from sli_ui_toolkit.ui.widgets.composite.top_tab_bar.constants import (
 )
 from sli_ui_toolkit.ui.widgets.composite.top_tab_bar.variant import register_top_tab_variant
 from sli_ui_toolkit.ui.widgets.style_bridge import read_widget_style
+from sli_ui_toolkit.ui.widgets.text.elide import elide_to_width
+from sli_ui_toolkit.ui.widgets.text.plain import paint_plain_block
 
 if TYPE_CHECKING:
     from sli_ui_toolkit.ui.widgets.composite.top_tab_bar.style import TabStyle
@@ -94,12 +96,15 @@ class TopTabContent(Content):
             text_rect = text_rect.adjusted(0, 0, -self.close_zone, 0)
         # Button width already includes TAB_H_PAD; do not subtract it again
         # or long labels (e.g. "Ручной ввод CLI") get falsely elided.
-        text = p.fontMetrics().elidedText(
+        text, _ = elide_to_width(
             self.text,
-            Qt.TextElideMode.ElideRight,
+            font,
             max(0, text_rect.width() - 4),
+            Qt.TextElideMode.ElideRight,
         )
-        p.drawText(text_rect, Qt.AlignmentFlag.AlignCenter, text)
+        paint_plain_block(
+            p, text_rect, font, text, Qt.AlignmentFlag.AlignCenter, wrap=False
+        )
 
         if self.show_indicator and selected and not self.flat:
             accent = resolve_optional_token(widget, "accent")
