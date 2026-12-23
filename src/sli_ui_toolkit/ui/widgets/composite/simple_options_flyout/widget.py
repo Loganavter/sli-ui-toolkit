@@ -31,7 +31,12 @@ from sli_ui_toolkit.config import get_flyout_timings
 from sli_ui_toolkit.ui.layout_settle import settle_layout
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_FONT, AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
-from sli_ui_toolkit.ui.managers.ui_font import UiFont, rebase_font, ui_font
+from sli_ui_toolkit.ui.managers.ui_font import (
+    UiFont,
+    measure_text_width,
+    rebase_font,
+    ui_font,
+)
 from sli_ui_toolkit.ui.widgets.atomic.minimalist_scrollbar import MinimalistScrollBar
 from sli_ui_toolkit.ui.widgets.composite.base_flyout import (
     BaseFlyout,
@@ -289,7 +294,7 @@ class SimpleOptionsFlyout(BaseFlyout):
         if content_w <= 0:
             fm = QFontMetrics(self._item_font)
             text_w = max(
-                (fm.boundingRect(text).width() for text in self._options),
+                (measure_text_width(fm, text) for text in self._options),
                 default=0,
             )
             content_w = text_w + 16

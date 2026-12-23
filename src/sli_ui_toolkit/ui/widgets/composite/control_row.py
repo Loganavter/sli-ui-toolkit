@@ -25,7 +25,7 @@ from PySide6.QtGui import QFont, QFontMetrics, QPainter, QPalette, QResizeEvent
 from PySide6.QtWidgets import QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
-from sli_ui_toolkit.ui.managers.ui_font import ui_font
+from sli_ui_toolkit.ui.managers.ui_font import measure_text_width, ui_font
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_FONT, AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from sli_ui_toolkit.ui.widgets.helpers import TokenOverrideMixin, resolve_token
@@ -238,16 +238,14 @@ class ControlRow(QWidget, TokenOverrideMixin):
         font = self._font_for(variant)
         metrics = QFontMetrics(font)
         bounds = metrics.boundingRect(text)
-        width = bounds.width()
-        if spec.elide:
-            width = max(metrics.horizontalAdvance(text) + 10, spec.minimum_width)
-        elif spec.minimum_width:
+        width = measure_text_width(metrics, text)
+        if spec.minimum_width:
             width = max(width, spec.minimum_width)
         return QSize(width, bounds.height() or metrics.height())
 
     def _part_width(self, name: str, font: QFont) -> int:
         text = self._texts[name]
-        return QFontMetrics(font).boundingRect(text).width() if text else 0
+        return measure_text_width(QFontMetrics(font), text) if text else 0
 
     def _control_size_hint(self) -> QSize:
         """Effective size hint of the hosted control.

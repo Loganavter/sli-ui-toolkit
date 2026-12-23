@@ -172,6 +172,10 @@ class MinimalistScrollBar(TokenOverrideMixin, QScrollBar):
         self._idle_timer = QTimer(self)
         self._idle_timer.setSingleShot(True)
         self._idle_timer.timeout.connect(self._on_idle_timeout)
+        # A parentless bar is a stillborn top-level window until a host
+        # reparents it; policy syncs must not map it before an explicit show
+        # (on Wayland that flashes the compositor busy cursor).
+        self._show_requested = False
         self._update_colors()
         self.theme_manager.theme_changed.connect(self._update_colors)
         self.valueChanged.connect(self._on_activity)
@@ -388,7 +392,21 @@ class MinimalistScrollBar(TokenOverrideMixin, QScrollBar):
             self._notify_visibility_changed(policy)
         self.update()
 
+    def _may_map_window(self) -> bool:
+        """Whether policy-driven mapping is allowed for this bar's window state.
+
+        A never-shown top-level ``MinimalistScrollBar`` must stay hidden until
+        an explicit ``show()`` / ``setVisible(True)``; parented bars (and bars
+        already shown once) keep the existing policy visibility semantics.
+        """
+        return (
+            self._show_requested
+            or self.parentWidget() is not None
+            or not self.isWindow()
+        )
+
     def show(self) -> None:
+        self._show_requested = True
         policy = self.policy()
         if policy.hidden or self._suppressed:
             self._force_hidden()
@@ -412,6 +430,7 @@ class MinimalistScrollBar(TokenOverrideMixin, QScrollBar):
     def setVisible(self, visible: bool) -> None:
         policy = self.policy()
         if visible:
+            self._show_requested = True
             if policy.hidden or self._suppressed:
                 self._force_hidden()
                 return
@@ -652,6 +671,11 @@ class MinimalistScrollBar(TokenOverrideMixin, QScrollBar):
         if self._suppressed or active.hidden:
             return
         if not self.isVisible():
+            if not self._may_map_window():
+                self._stop_fade()
+                self._anim_alpha = 1.0
+                self.update()
+                return
             try:
                 super().setVisible(True)
             except RuntimeError:
@@ -935,6 +959,8 @@ class MinimalistScrollBar(TokenOverrideMixin, QScrollBar):
     def set_animated_visible(self, visible: bool) -> None:
         """Show/hide instantly (kept name for caller compatibility)."""
         policy = self.policy()
+        if visible:
+            self._show_requested = True
         if policy.hidden or self._suppressed:
             self._force_hidden()
             return
