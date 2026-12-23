@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import html
+import math
 import os
 import re
 import time
 
 import shiboken6
 from PySide6.QtCore import QEvent, QObject, QPoint, QRect, Qt, QTimer
-from PySide6.QtGui import QCursor, QFontMetrics, QPainter, QPen
+from PySide6.QtGui import QCursor, QFontMetricsF, QPainter, QPen
 from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
@@ -81,10 +82,23 @@ class _TooltipBubble(QWidget, TokenOverrideMixin):
         # markup goes to the rich path, a plain line is escaped with newlines as `<br>`.
         markup = body if body.lstrip().startswith("<") else html.escape(body).replace("\n", "<br>")
         self.label.set_html(markup)
-        metrics = QFontMetrics(ui_font())
+        metrics = QFontMetricsF(ui_font())
         flat = self.label.text()
+        # Fractional advance: integer QFontMetrics.horizontalAdvance reported 86 px for
+        # 12 px Fira Mono's "Меню очереди" while the layout needs 86.25, so a width
+        # pinned to 86 broke the line at the space inside a bubble sized for one line
+        # (measured 2026-12-23). boundingRect covers glyphs wider than their advance.
         natural = max(
-            (metrics.horizontalAdvance(line) for line in flat.split("\n")), default=0
+            (
+                math.ceil(
+                    max(
+                        metrics.horizontalAdvance(line),
+                        metrics.boundingRect(line).width(),
+                    )
+                )
+                for line in flat.split("\n")
+            ),
+            default=0,
         ) + 8  # the doc inset on both sides
         target = min(natural, limit) if limit > 0 else natural
         target = max(1, int(target))

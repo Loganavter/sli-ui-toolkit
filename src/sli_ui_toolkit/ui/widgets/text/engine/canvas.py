@@ -30,6 +30,7 @@ import traceback
 from sli_ui_toolkit.core.debug_flags import any_flag
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_FONT, AXIS_SCALE, connect_ui_metrics
+from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from sli_ui_toolkit.ui.widgets.helpers.token_overrides import WidgetTokenTheme
 from . import constants
 from .document import build_text_index, layout_document, parse_help_blocks
@@ -449,9 +450,10 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
             self._relayout_document()
 
     def set_body_style(self, *, pixel_size: int | None, family: str | None) -> None:
-        """Document mode: body text pixel size / family (``None`` keeps the
-        document's design size and UI family)."""
-        self._body_pixel_size = pixel_size
+        """Document mode: body text design pixel size / family (``None`` keeps the
+        document's design size and UI family). The stored size is resolved pixels,
+        matching `set_rich_font` and the layout's contract."""
+        self._body_pixel_size = scaled_px(pixel_size) if pixel_size else None
         self._body_family = family
         if self._document_blocks is not None:
             self._relayout_document()
