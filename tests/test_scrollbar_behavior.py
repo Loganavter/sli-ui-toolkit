@@ -158,6 +158,52 @@ def test_public_scrollbar_behavior_api_exports_and_coercion(qapp):
 # ---------------------------------------------------------------------------
 
 
+def test_parentless_construction_stays_hidden_until_explicitly_shown(qtbot):
+    """A stillborn top-level bar must not map during construction/policy setup."""
+    bar = MinimalistScrollBar(Qt.Orientation.Vertical)
+    qtbot.addWidget(bar)
+    QApplication.processEvents()
+    assert bar.parentWidget() is None
+    assert bar.isHidden()
+    assert not bar.isVisible()
+
+    bar.resize(10, 300)
+    bar.move(500, 500)
+    bar.setRange(0, 100)
+    bar.setPageStep(50)
+    bar.set_auto_hide(0.15)
+    bar.set_policy(ScrollbarPolicy.always_visible())
+    QApplication.processEvents()
+    assert bar.isHidden() and not bar.isVisible()
+
+    bar.setRange(0, 0)
+    QApplication.processEvents()
+    assert bar.isHidden() and not bar.isVisible()
+    bar.setRange(0, 100)
+    QApplication.processEvents()
+    assert bar.isHidden() and not bar.isVisible()
+
+    bar.show()
+    assert bar.isVisible() and not bar.isHidden()
+    bar.setRange(0, 0)
+    QApplication.processEvents()
+    assert not bar.isVisible()
+    bar.setRange(0, 100)
+    QApplication.processEvents()
+    assert bar.isVisible()
+
+    set_scrollbar_policy(ScrollbarPolicy.always_visible())
+    second = MinimalistScrollBar(Qt.Orientation.Vertical)
+    qtbot.addWidget(second)
+    second.resize(10, 300)
+    second.move(520, 500)
+    second.setRange(0, 100)
+    QApplication.processEvents()
+    assert second.isHidden() and not second.isVisible()
+    second.setVisible(True)
+    assert second.isVisible() and not second.isHidden()
+
+
 def test_bare_bar_browser_mode_activity_hover_and_idle(qtbot):
     set_scrollbar_behavior("browser")
     bar = _bare_bar(qtbot, auto_hide=0.15)

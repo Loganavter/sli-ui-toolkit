@@ -22,7 +22,7 @@ from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QBrush, QFont, QFontMetrics, QGuiApplication, QPainter, QPalette, QPen
 from PySide6.QtWidgets import QHBoxLayout, QWidget
 
-from sli_ui_toolkit.ui.managers.ui_font import ui_font
+from sli_ui_toolkit.ui.managers.ui_font import measure_text_width, ui_font
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_FONT, AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import UiScale, scaled_px
 from sli_ui_toolkit.theme import ThemeManager
@@ -178,8 +178,9 @@ class _PaintedLabel:
 
     def sizeHint(self) -> QSize:  # noqa: N802 - Qt spelling kept
         font = self._row._label_font()
-        width = QFontMetrics(font).boundingRect(self._row._text).width()
-        return QSize(width, QFontMetrics(font).height())
+        metrics = QFontMetrics(font)
+        width = measure_text_width(metrics, self._row._text)
+        return QSize(width, metrics.height())
 
 
 class _SimpleRow(Button):
