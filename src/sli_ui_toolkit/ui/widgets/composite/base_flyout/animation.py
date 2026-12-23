@@ -108,13 +108,18 @@ class FlyoutFadeController:
         the snapshot, so live children take over seamlessly).
         """
         hidden = self.opacity < 1.0
-        if hidden and self.hide_fade_in_progress:
+        if hidden:
             # Hiding a child that currently holds the keyboard focus makes Qt
             # fall back to the window's first tab-order widget (the CSD menu
             # trigger) for the rest of the fade — the focus-ring hop on every
-            # keyboard-driven close (measured live 2026-10-18). Hand focus to
-            # the flyout itself first: it is still visible and StrongFocus, and
-            # _finish_hide restores the anchor once the fade completes.
+            # keyboard-driven close (measured live 2026-10-18). The same
+            # fallback happens on a fade-IN: the show path hides the direct
+            # children behind the snapshot, Qt moves focus out of the flyout,
+            # and a host that closes transient UI on focus-left tears the
+            # flyout down while it is still opening. Hand focus to the flyout
+            # itself first: it is still visible and StrongFocus, and
+            # _finish_hide / the show-fade finish restore the real target
+            # afterwards.
             focused = QApplication.focusWidget()
             if focused is not None and flyout.isAncestorOf(focused):
                 flyout.setFocus(Qt.FocusReason.OtherFocusReason)

@@ -1,4 +1,4 @@
-"""A closing flyout must not lose its keyboard focus mid-fade.
+"""A flyout must not lose its keyboard focus mid-fade (opening or closing).
 
 Regression (measured live 2026-10-18, toolkit `FlyoutFadeController`):
 ``sync_container_visibility`` hides every direct child of the flyout while the
@@ -75,6 +75,60 @@ def test_fade_out_keeps_focus_inside_the_closing_flyout(qtbot, qapp):
     )
 
     flyout._fade.hide_fade_in_progress = False
+    for widget in (flyout, early, anchor, host):
+        try:
+            widget.deleteLater()
+        except RuntimeError:
+            pass
+
+
+def test_fade_in_keeps_focus_inside_the_opening_flyout(qtbot, qapp):
+    """The show fade hides direct children behind its snapshot too.
+
+    Without the focus handoff on the show side, Qt moves focus from the row to
+    the next focusable widget on the page for the duration of the fade. A host
+    that closes transient UI on focus-left then hides the flyout ~6 ms after it
+    opens, so the trigger appears dead after its first open/close cycle.
+    """
+    host = QWidget()
+    host.resize(400, 300)
+    host.show()
+    qtbot.waitExposed(host)
+    early = QWidget(host)
+    early.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+    early.setGeometry(5, 5, 60, 24)
+    early.show()
+    anchor = QWidget(host)
+    anchor.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+    anchor.setGeometry(90, 5, 60, 24)
+    anchor.show()
+
+    flyout = BaseFlyout(host)
+    row = QWidget(flyout)
+    row.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+    row.setGeometry(6, 6, 80, 22)
+    row.show()
+    host.activateWindow()
+    early.setFocus(Qt.FocusReason.OtherFocusReason)
+    qtbot.waitUntil(lambda: QApplication.focusWidget() is early, timeout=2000)
+    assert QApplication.focusWidget() is early, "precondition: page holds focus"
+
+    flyout.show_aligned(
+        anchor, "bottom-left", "top-left", offset=4,
+        animation="slide-fade", animation_duration_ms=FADE_MS,
+    )
+    focused = QApplication.focusWidget()
+    assert focused is not None and (focused is flyout or flyout.isAncestorOf(focused)), (
+        "focus left the opening flyout during the fade: "
+        f"{focused!r} (the window's first element is {early!r})"
+    )
+    assert focused is not early, "focus hopped to the page behind the flyout"
+
+    qtbot.wait(FADE_MS * 3)
+    assert QApplication.focusWidget() is row, (
+        "the focused row must regain focus once the show fade finishes"
+    )
+
     for widget in (flyout, early, anchor, host):
         try:
             widget.deleteLater()
