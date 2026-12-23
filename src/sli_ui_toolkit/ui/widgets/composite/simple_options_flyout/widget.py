@@ -18,7 +18,7 @@ from PySide6.QtCore import (
     QVariantAnimation,
     Signal,
 )
-from PySide6.QtGui import QFont, QFontMetrics, QGuiApplication
+from PySide6.QtGui import QFont, QGuiApplication
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
@@ -47,7 +47,7 @@ from sli_ui_toolkit.ui.widgets.composite.base_flyout import (
 
 from . import animation as _animation
 from . import geometry as _geometry
-from .row import _SimpleRow, _design_font
+from .row import _SimpleRow, _design_font, _metrics
 
 logger = logging.getLogger(__name__)
 
@@ -292,7 +292,7 @@ class SimpleOptionsFlyout(BaseFlyout):
             if hint.isValid():
                 content_w = max(content_w, hint.width())
         if content_w <= 0:
-            fm = QFontMetrics(self._item_font)
+            fm = _metrics(self._item_font)
             text_w = max(
                 (measure_text_width(fm, text) for text in self._options),
                 default=0,

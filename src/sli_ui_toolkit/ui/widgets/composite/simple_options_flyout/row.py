@@ -33,6 +33,7 @@ from sli_ui_toolkit.ui.widgets.buttons.layers._base import Layer
 from sli_ui_toolkit.ui.widgets.buttons.state import ButtonState
 from sli_ui_toolkit.ui.widgets.helpers import resolve_token
 from sli_ui_toolkit.ui.widgets.text.elide import elide_to_width
+from sli_ui_toolkit.ui.widgets.text.plain import paint_plain_block
 
 __all__ = [
     "_design_font",
@@ -41,6 +42,10 @@ __all__ = [
     "_CurrentIndicatorLayer",
     "_SimpleRow",
 ]
+
+
+def _metrics(font: QFont):
+    return QFontMetrics(font)
 
 
 def _design_font(source: QFont) -> QFont:
@@ -145,10 +150,13 @@ class _RowLabelLayer(Layer):
             )
         painter.setPen(color)
         shown, _ = elide_to_width(row._text, font, max(0, rect.width()))
-        painter.drawText(
+        paint_plain_block(
+            painter,
             rect,
-            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+            font,
             shown,
+            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+            wrap=False,
         )
 
 
@@ -178,7 +186,7 @@ class _PaintedLabel:
 
     def sizeHint(self) -> QSize:  # noqa: N802 - Qt spelling kept
         font = self._row._label_font()
-        metrics = QFontMetrics(font)
+        metrics = _metrics(font)
         width = measure_text_width(metrics, self._row._text)
         return QSize(width, metrics.height())
 

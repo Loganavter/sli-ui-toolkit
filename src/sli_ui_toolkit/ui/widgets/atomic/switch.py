@@ -3,7 +3,7 @@ from sli_ui_toolkit.ui.inspector.spec import InspectSpec, SpecField  # noqa: E40
 
 from typing import TYPE_CHECKING, ClassVar
 
-from PySide6.QtCore import QEasingCurve, QPropertyAnimation, QRectF, QSize, Qt, Property, Signal
+from PySide6.QtCore import QEasingCurve, QPropertyAnimation, QRect, QRectF, QSize, Qt, Property, Signal
 from PySide6.QtGui import QBrush, QColor, QCursor, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
@@ -18,9 +18,15 @@ from sli_ui_toolkit.ui.widgets.helpers import (
     resolve_token,
 )
 from sli_ui_toolkit.ui.widgets.helpers.paint_contract import crisp_stroke_rect
+from sli_ui_toolkit.ui.widgets.text.plain import paint_plain_block
 
 if TYPE_CHECKING:
     from sli_ui_toolkit.ui.widget_descriptor import WidgetDescriptor
+
+
+def _metrics(font):
+    return QFontMetrics(font)
+
 
 class Switch(QWidget, TokenOverrideMixin):
     inspect_spec: ClassVar[InspectSpec]
@@ -198,7 +204,7 @@ class Switch(QWidget, TokenOverrideMixin):
         base_w = scaled_px(self.TRACK_WIDTH) + gutter * 2
         base_h = scaled_px(self.TRACK_HEIGHT) + gutter * 2
         if self._show_text:
-            fm = QFontMetrics(self.font())
+            fm = _metrics(self.font())
             text_w = max(
                 fm.horizontalAdvance(self._on_text),
                 fm.horizontalAdvance(self._off_text),
@@ -300,7 +306,7 @@ class Switch(QWidget, TokenOverrideMixin):
         w = self.width()
         h = self.height()
 
-        fm = QFontMetrics(self.font())
+        fm = _metrics(self.font())
         text = self._on_text if self._checked else self._off_text
         text_w = fm.horizontalAdvance(text) if self._show_text else 0
         track_w = scaled_px(self.TRACK_WIDTH)
@@ -350,7 +356,16 @@ class Switch(QWidget, TokenOverrideMixin):
             painter.setPen(QPen(text_color))
             text_x = int(track_rect.right()) + scaled_px(self.TEXT_SPACING)
             text_y = int((h + fm.ascent() - fm.descent()) / 2)
-            painter.drawText(text_x, text_y, text)
+            text_rect = QRect(
+                text_x,
+                text_y - fm.ascent(),
+                max(0, w - text_x),
+                fm.height(),
+            )
+            paint_plain_block(
+                painter, text_rect, self.font(), text,
+                Qt.AlignmentFlag.AlignLeft, wrap=False,
+            )
 
         if self._keyboard_focus and self.hasFocus():
             # The switch had no focus indication at all before: it paints itself

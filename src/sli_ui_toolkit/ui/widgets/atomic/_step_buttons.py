@@ -71,6 +71,7 @@ from sli_ui_toolkit.ui.widgets.buttons.layers.ripple import (
 )
 from sli_ui_toolkit.ui.widgets.buttons.state import ButtonState
 from sli_ui_toolkit.ui.widgets.helpers import resolve_token
+from sli_ui_toolkit.ui.widgets.text.plain import paint_plain_block
 
 
 class StepButtonOverlayLayer(Layer):
@@ -490,10 +491,13 @@ class StepButtonsMixin(_StepMixinBase):
         font = QFont(self.font())
         font.setPixelSize(max(1, int(self.STEP_ARROW_SIZE)))
         painter.setFont(font)
-        painter.drawText(
+        paint_plain_block(
+            painter,
             rect,
-            Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter,
+            font,
             "▲" if delta == 1 else "▼",
+            Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter,
+            wrap=False,
         )
 
     def _paint_step_ripple(self, painter: QPainter, rect: QRect, delta: int) -> None:
