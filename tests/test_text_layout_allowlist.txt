@@ -1,14 +1,13 @@
-# Text-layout AST gate baseline (measured 2026-12-23; shrunk after W3+W4).
+# Text-layout AST gate baseline (measured 2026-12-24; shrunk after W3+W4+W5).
 # path<TAB>count<TAB>reason; W3-W5 only shrink counts and remove rows.
 src/sli_ui_toolkit/ui/inspector/overlay.py	3	devtools inspector painter debt W5
 src/sli_ui_toolkit/ui/inspector/tree.py	1	devtools inspector metrics debt W5
 src/sli_ui_toolkit/ui/managers/ui_font.py	2	shared ui_font measure_text_width metrics helper
 src/sli_ui_toolkit/ui/widgets/atomic/checkbox.py	3	remaining sizing QFontMetrics after W4 (paint uses shared helper)
 src/sli_ui_toolkit/ui/widgets/atomic/custom_group_widget.py	2	remaining caption sizing metrics after W4
-src/sli_ui_toolkit/ui/widgets/atomic/custom_line_edit.py	5	editable line-input (separate input category)
+src/sli_ui_toolkit/ui/widgets/atomic/custom_line_edit.py	2	point-baseline drawText for caret/selection/IME geometry (separate input category)
 src/sli_ui_toolkit/ui/widgets/atomic/radio.py	3	remaining sizing QFontMetrics after W4 (paint uses shared helper)
 src/sli_ui_toolkit/ui/widgets/atomic/switch.py	2	remaining sizing metrics after W4
-src/sli_ui_toolkit/ui/widgets/atomic/text_labels.py	3	legacy Label debt W3
 src/sli_ui_toolkit/ui/widgets/atomic/tooltips.py	2	tooltip natural-width QFontMetricsF
 src/sli_ui_toolkit/ui/widgets/buttons/content.py	10	rich HTML span layout + point-baseline drawText + sizing metrics after W3
 src/sli_ui_toolkit/ui/widgets/buttons/style_api.py	5	button text width budget metrics
@@ -16,7 +15,7 @@ src/sli_ui_toolkit/ui/widgets/comboboxes/_layers.py	1	combobox field layer remai
 src/sli_ui_toolkit/ui/widgets/comboboxes/_overlay.py	1	combobox overlay remaining metric
 src/sli_ui_toolkit/ui/widgets/comboboxes/combo_box.py	3	combobox width metrics
 src/sli_ui_toolkit/ui/widgets/comboboxes/scrollable_combobox.py	2	remaining sizing metrics after W3
-src/sli_ui_toolkit/ui/widgets/composite/calendar_widget/widget.py	3	calendar widget debt W5
+src/sli_ui_toolkit/ui/widgets/composite/calendar_widget/widget.py	2	font-unit QFontMetrics height for ui_font(pixel_size=12); cell text uses shared paint_plain_block
 src/sli_ui_toolkit/ui/widgets/composite/console_view.py	14	console QTextLayout canvas debt W5
 src/sli_ui_toolkit/ui/widgets/composite/context_menu/rows.py	4	remaining point-baseline/multi-line paint + metrics after W3
 src/sli_ui_toolkit/ui/widgets/composite/control_row.py	2	remaining sizing metrics after W4
@@ -24,10 +23,7 @@ src/sli_ui_toolkit/ui/widgets/composite/deck/deck.py	3	deck tab/row painter debt
 src/sli_ui_toolkit/ui/widgets/composite/markdown_help_dialog.py	2	help dialog metrics debt W5
 src/sli_ui_toolkit/ui/widgets/composite/menustrip/widget.py	2	menu strip painter debt W5
 src/sli_ui_toolkit/ui/widgets/composite/simple_options_flyout/row.py	2	remaining sizing metrics after W4
-src/sli_ui_toolkit/ui/widgets/composite/sunburst_chart/chart_widget.py	8	sunburst chart painter debt W5
-src/sli_ui_toolkit/ui/widgets/composite/sunburst_chart/segment_item.py	3	sunburst segment painter debt W5
-src/sli_ui_toolkit/ui/widgets/composite/timeline_widget/primitives.py	6	timeline primitives debt W5
-src/sli_ui_toolkit/ui/widgets/composite/timeline_widget/render.py	1	timeline render debt W5
+src/sli_ui_toolkit/ui/widgets/composite/sunburst_chart/chart_widget.py	2	fractional QFontMetricsF height/descent for QGraphicsTextItem centering; elision uses elide_to_width
 src/sli_ui_toolkit/ui/widgets/composite/toast/notification.py	2	toast metrics debt W5
 src/sli_ui_toolkit/ui/widgets/composite/top_tab_bar/bar.py	2	remaining sizing metrics after W3
 src/sli_ui_toolkit/ui/widgets/composite/top_tab_bar/tab_button.py	2	remaining sizing metrics after W3

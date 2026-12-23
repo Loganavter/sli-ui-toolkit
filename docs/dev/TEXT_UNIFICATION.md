@@ -180,7 +180,8 @@ The same gate pins `ui/widgets/text/plain.py` as the sole owner of
 `ButtonRow`.
 
 `tests/test_text_layout_allowlist.txt` holds the existing debt as
-`path<TAB>count<TAB>reason` rows (39 files / 181 occurrences on
+`path<TAB>count<TAB>reason` rows (28 files / 88 occurrences on
+2026-12-24 after W5; 32 files / 111 after W3+W4; 39 files / 181 on
 2026-12-23), keyed by repo-relative path and sorted. A module outside
 the allowlist with even one occurrence fails; an allowlisted module
 fails when its count grows above the frozen number. Smaller counts and
@@ -190,10 +191,23 @@ W3-W5 **only shrink** this allowlist: as each wave moves a widget onto
 the shared plain-text helpers, lower its count or remove its row in the
 same change, with no new rows. A genuinely new exception requires a
 reviewed change to the allowlist with a written reason, never an
-automatic baseline regeneration.
+automatic baseline regeneration. W5 removed all raw text sites from
+`timeline_widget/`, `sunburst_chart/segment_item.py` and
+`atomic/text_labels.py`; the remaining exceptions in the W5 families
+are: `custom_line_edit.py` (2 point-baseline `drawText` calls required
+by input caret/selection/IME geometry), `calendar_widget/widget.py` (2
+`QFontMetrics` sites for the `ui_font(pixel_size=12)` font-unit height),
+and `sunburst_chart/chart_widget.py` (2 `QFontMetricsF` sites for the
+fractional height/descent used to centre `QGraphicsTextItem`s).
 
 ## Progress log
 
+- 2026-12-24 — **W5 (specialized text paths)**: `timeline_widget`,
+  `sunburst_chart`, `calendar_widget`, `text_labels` and `custom_line_edit`
+  routed onto the shared plain-text helpers where the text is plain;
+  `Label` retains only its `DropZoneLabel` base and named gap role. AST gate
+  allowlist shrank from 32 files / 111 sites to 28 files / 88 sites; frozen
+  before/after pixel goldens (`tests/fixtures/w5`) matched at `UiScale` 1.0/1.5.
 - 2026-10-20 — **slice 3 (gallery domain, P3)**: 12 direct `Label(...)` sites
   migrated to `Text(..., mode="plain")` in `src/tabs/image_gallery/` (widget,
   stats_strip, clean_review, ask_ai, grid_view/series) via app PR #429.

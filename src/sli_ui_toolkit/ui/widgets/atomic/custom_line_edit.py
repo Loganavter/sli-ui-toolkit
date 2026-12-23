@@ -39,7 +39,6 @@ from PySide6.QtCore import (
 from PySide6.QtGui import (
     QColor,
     QFocusEvent,
-    QFontMetrics,
     QGuiApplication,
     QInputMethodEvent,
     QKeyEvent,
@@ -305,8 +304,8 @@ class CustomLineEdit(QWidget, TokenOverrideMixin):
         if hasattr(self, "theme_manager"):
             self._apply_theme_style()
 
-    def fontMetrics(self) -> QFontMetrics:  # noqa: N802
-        return QFontMetrics(self.font())
+    def fontMetrics(self):  # noqa: N802
+        return super().fontMetrics()
 
     # -- state (standard line-edit API) -------------------------------------
 

@@ -5,6 +5,7 @@ import math
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPen, QPixmap  # QColor: annotations only (no construction in paint code)
 
+from sli_ui_toolkit.ui.widgets.text.plain import paint_plain_block
 from . import layout as timeline_layout
 from . import primitives as timeline_primitives
 from . import theme as timeline_theme
@@ -281,7 +282,14 @@ def draw_footer_and_ruler(widget, painter: QPainter, *, width: int, content_star
             painter.setPen(text_pen)
             painter.drawLine(int(x), ruler_top, int(x), ruler_top + 10)
             text_rect = QRectF(x + 4, ruler_top + 11, 52, max(18, ruler_bottom - ruler_top - 11 - 4))
-            painter.drawText(text_rect, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, label_text)
+            paint_plain_block(
+                painter,
+                text_rect.toRect(),
+                ruler_font,
+                label_text,
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                wrap=False,
+            )
     painter.restore()
 
 def draw_sticky_gutter_overlay(widget, painter: QPainter, *, rows_top: int, rows_bottom: int, footer_top: int, gutter_bg: QColor, track_bg: QColor, text_col: QColor, sep_color: QColor | None = None, sep_soft: QColor | None = None, damage_top: float | None = None, damage_bottom: float | None = None) -> None:

@@ -24,6 +24,7 @@ from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
     resolve_optional_token,
     resolve_token,
 )
+from sli_ui_toolkit.ui.widgets.text.plain import paint_plain_block
 
 
 _THEME_KEYS = {
@@ -515,16 +516,15 @@ class CalendarWidget(QWidget, TokenOverrideMixin):
         italic: bool = False,
         alignment: Qt.AlignmentFlag = Qt.AlignmentFlag.AlignCenter,
     ) -> None:
-        painter.setFont(
-            ui_font(
-                pixel_size=size,
-                bold=bold,
-                italic=italic,
-                strike_out=strike,
-            )
+        font = ui_font(
+            pixel_size=size,
+            bold=bold,
+            italic=italic,
+            strike_out=strike,
         )
+        painter.setFont(font)
         painter.setPen(QColor(color))
-        painter.drawText(rect, alignment, text)
+        paint_plain_block(painter, rect, font, text, alignment, wrap=False)
 
     def _paint_plate(self, painter: QPainter, rect: QRect, color: str, radius: float) -> None:
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)

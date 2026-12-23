@@ -104,12 +104,17 @@ receive late theme flips after its C++ object is gone.
 `src/sli_ui_toolkit/ui/widgets/atomic/text_labels.py:79` as an internal, documented
 exception (`LabelConfig` at `src/sli_ui_toolkit/ui/widgets/atomic/text_labels.py:48`), for two reasons:
 
-- `DropZoneLabel` subclasses `Label` (`src/sli_ui_toolkit/ui/widgets/atomic/drop_zone_label.py:55`);
+- `DropZoneLabel` subclasses `Label` (`src/sli_ui_toolkit/ui/widgets/atomic/drop_zone_label.py:60`);
 - three capabilities `Text` does not cover yet — native text-interaction flags
   (`setTextInteractionFlags`), plain-mode rich text with clickable anchors, and
   inline pixmaps — each tracked as its own ticket.
 
-New host code imports `Text` and uses `mode="plain"`.
+There are no remaining internal `Label(...)` call sites: `DropZoneLabel` is the
+only subclass, and the three named gaps are the only other reason the class
+stays. Its own text metrics come from `QLabel.fontMetrics()` (no raw
+`QFontMetrics` construction) and its elision uses the shared `elide_to_width`,
+so it adds no raw text-layout sites to the AST gate. New host code imports
+`Text` and uses `mode="plain"`.
 
 ## Text (plain mode)
 
