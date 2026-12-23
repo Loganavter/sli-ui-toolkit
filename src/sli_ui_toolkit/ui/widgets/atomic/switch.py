@@ -4,7 +4,7 @@ from sli_ui_toolkit.ui.inspector.spec import InspectSpec, SpecField  # noqa: E40
 from typing import TYPE_CHECKING, ClassVar
 
 from PySide6.QtCore import QEasingCurve, QPropertyAnimation, QRect, QRectF, QSize, Qt, Property, Signal
-from PySide6.QtGui import QBrush, QColor, QCursor, QFontMetrics, QPainter, QPen
+from PySide6.QtGui import QBrush, QColor, QCursor, QPainter, QPen
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from sli_ui_toolkit.i18n import get_current_language, tr, translation_events
@@ -18,14 +18,10 @@ from sli_ui_toolkit.ui.widgets.helpers import (
     resolve_token,
 )
 from sli_ui_toolkit.ui.widgets.helpers.paint_contract import crisp_stroke_rect
-from sli_ui_toolkit.ui.widgets.text.plain import paint_plain_block
+from sli_ui_toolkit.ui.widgets.text.plain import line_box, line_height, paint_plain_block, text_advance
 
 if TYPE_CHECKING:
     from sli_ui_toolkit.ui.widget_descriptor import WidgetDescriptor
-
-
-def _metrics(font):
-    return QFontMetrics(font)
 
 
 class Switch(QWidget, TokenOverrideMixin):
@@ -204,14 +200,14 @@ class Switch(QWidget, TokenOverrideMixin):
         base_w = scaled_px(self.TRACK_WIDTH) + gutter * 2
         base_h = scaled_px(self.TRACK_HEIGHT) + gutter * 2
         if self._show_text:
-            fm = _metrics(self.font())
+            font = self.font()
             text_w = max(
-                fm.horizontalAdvance(self._on_text),
-                fm.horizontalAdvance(self._off_text),
+                text_advance(font, self._on_text),
+                text_advance(font, self._off_text),
             )
             base_w += scaled_px(self.TEXT_SPACING) + text_w
 
-            base_h = max(base_h, fm.height() + gutter * 2)
+            base_h = max(base_h, line_height(font) + gutter * 2)
         return QSize(base_w, base_h)
 
     def mousePressEvent(self, e):
@@ -306,9 +302,9 @@ class Switch(QWidget, TokenOverrideMixin):
         w = self.width()
         h = self.height()
 
-        fm = _metrics(self.font())
+        ascent, descent, height = line_box(self.font())
         text = self._on_text if self._checked else self._off_text
-        text_w = fm.horizontalAdvance(text) if self._show_text else 0
+        text_w = text_advance(self.font(), text) if self._show_text else 0
         track_w = scaled_px(self.TRACK_WIDTH)
         track_h = scaled_px(self.TRACK_HEIGHT)
         gutter = scaled_px(self.RING_GUTTER)
@@ -355,12 +351,12 @@ class Switch(QWidget, TokenOverrideMixin):
             )
             painter.setPen(QPen(text_color))
             text_x = int(track_rect.right()) + scaled_px(self.TEXT_SPACING)
-            text_y = int((h + fm.ascent() - fm.descent()) / 2)
+            text_y = int((h + ascent - descent) / 2)
             text_rect = QRect(
                 text_x,
-                text_y - fm.ascent(),
+                text_y - ascent,
                 max(0, w - text_x),
-                fm.height(),
+                height,
             )
             paint_plain_block(
                 painter, text_rect, self.font(), text,

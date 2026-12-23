@@ -1,10 +1,10 @@
-"""Plain-mode geometry: line layout, painting, hit-testing and selection rects.
+"""Plain-mode geometry: font measurement, line layout, painting and selection rects.
 
-Single-line default paint goes through ``QStyle.drawItemText`` (the same call
-``QLabel`` makes), so unselected text is pixel-identical to ``Label``.
-Opt-in wrap-anywhere / reserved-lines paint uses the shared ``QTextLayout``
-built here; its glyph placement differs by a pixel from ``drawItemText``, so
-the default path is never switched over.
+``paint_plain_block`` draws single-line unwrapped text with ``QPainter.drawText``
+using the painter's current font and ``AlignVCenter``. Wrap, ``wrap_anywhere``
+and ``reserve_lines`` go through the shared ``QTextLayout`` built here; its glyph
+placement differs by a pixel from ``drawText``, so the default path is never
+switched over.
 """
 
 from __future__ import annotations
@@ -12,9 +12,63 @@ from __future__ import annotations
 from typing import cast
 
 from PySide6.QtCore import QPointF, QRect, QRectF, Qt
-from PySide6.QtGui import QFont, QFontMetrics, QPainter, QTextLayout, QTextLine, QTextOption
+from PySide6.QtGui import (
+    QFont,
+    QFontMetrics,
+    QFontMetricsF,
+    QPainter,
+    QTextLayout,
+    QTextLine,
+    QTextOption,
+)
 
 _LINE_SEPARATOR = "\u2028"
+_TEXT_WIDTH_FUDGE = 8
+
+
+def line_height(font: QFont) -> int:
+    """Integer line height of ``font``."""
+    return QFontMetrics(font).height()
+
+
+def line_box(font: QFont) -> tuple[int, int, int]:
+    """``(ascent, descent, height)`` of ``font`` from one metrics object."""
+    metrics = QFontMetrics(font)
+    return metrics.ascent(), metrics.descent(), metrics.height()
+
+
+def text_advance(font: QFont, text: str) -> int:
+    """Horizontal advance of ``text``; 0 for empty text."""
+    if not text:
+        return 0
+    return QFontMetrics(font).horizontalAdvance(text)
+
+
+def measured_text_width(font: QFont, text: str) -> int:
+    """Layout-safe width matching ``ui_font.measure_text_width``; 0 for empty."""
+    if not text:
+        return 0
+    metrics = QFontMetrics(font)
+    return (
+        max(metrics.horizontalAdvance(text), metrics.boundingRect(text).width())
+        + _TEXT_WIDTH_FUDGE
+    )
+
+
+def measured_text_extents(font: QFont, text: str) -> tuple[int, int]:
+    """``(measured width, bounding height or line height)``; ``(0, 0)`` if empty."""
+    if not text:
+        return 0, 0
+    metrics = QFontMetrics(font)
+    bounds = metrics.boundingRect(text)
+    width = max(metrics.horizontalAdvance(text), bounds.width()) + _TEXT_WIDTH_FUDGE
+    return width, bounds.height() or metrics.height()
+
+
+def fractional_line_extents(font: QFont) -> tuple[float, float]:
+    """Fractional ``(height, descent)`` of ``font`` from one ``QFontMetricsF``."""
+    metrics = QFontMetricsF(font)
+    return metrics.height(), metrics.descent()
 
 
 def horizontal_option(alignment: Qt.AlignmentFlag) -> Qt.AlignmentFlag:

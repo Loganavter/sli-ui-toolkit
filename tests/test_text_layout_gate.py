@@ -7,6 +7,8 @@ The scanner uses only ``ast`` and ``pathlib``, so it needs no Qt to run.
 W3-W5 only shrink the allowlist (lower counts, then delete rows). A new
 exception requires a reviewed change to the allowlist with a reason, never an
 automatic update. Counts may shrink without editing the baseline.
+Identity wrappers around ``QFontMetrics`` / ``QFontMetricsF`` are forbidden
+outright: hiding the constructor behind a local helper does not share layout.
 """
 
 from __future__ import annotations
@@ -24,6 +26,8 @@ SRC = REPO_ROOT / "src" / "sli_ui_toolkit"
 ALLOWLIST = Path(__file__).resolve().parent / "test_text_layout_allowlist.txt"
 TEXT_MODULE_PREFIX = "ui/widgets/text/"
 ALLOWLIST_PREFIX = "src/sli_ui_toolkit/"
+PLAIN = "src/sli_ui_toolkit/ui/widgets/text/plain.py"
+METRICS_CLASSES = frozenset({"QFontMetrics", "QFontMetricsF"})
 
 FORBIDDEN_NAMES = frozenset(
     {
@@ -82,6 +86,86 @@ def _draw_text_aliases(tree: ast.AST) -> set[str]:
                 if isinstance(target, ast.Name):
                     names.add(target.id)
     return names
+
+
+def _is_docstring(stmt: ast.stmt) -> bool:
+    return isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant) and isinstance(stmt.value.value, str)
+
+
+def _is_simple_arg(node: ast.AST) -> bool:
+    if isinstance(node, ast.keyword):
+        return _is_simple_arg(node.value)
+    return isinstance(node, (ast.Name, ast.Attribute, ast.Constant))
+
+
+def passthrough_metrics_wrappers(source: str) -> list[str]:
+    """Names of functions that only construct or expose a forbidden Qt metrics class.
+
+    Catches both ``return QFontMetrics(font)`` and short proxies that bind one
+    metrics object and return its attributes, while leaving real layout
+    arithmetic (``max``, ``scaled_px``, ``QSize``, ...) to the allowlist gate.
+    """
+    tree = ast.parse(source)
+    aliases = _import_aliases(tree)
+    metrics_names = METRICS_CLASSES | {
+        local for local, original in aliases.items() if original in METRICS_CLASSES
+    }
+
+    def is_constructor(node: ast.AST) -> bool:
+        if not isinstance(node, ast.Call):
+            return False
+        func = node.func
+        name = func.id if isinstance(func, ast.Name) else (func.attr if isinstance(func, ast.Attribute) else "")
+        return name in metrics_names and all(
+            _is_simple_arg(arg) for arg in (*node.args, *node.keywords)
+        )
+
+    found: list[str] = []
+    for fn in ast.walk(tree):
+        if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        body = [stmt for stmt in fn.body if not _is_docstring(stmt)]
+        if not (1 <= len(body) <= 2) or not isinstance(body[-1], ast.Return):
+            continue
+        bound: set[str] = set()
+        uses_metrics = False
+        valid = True
+        for stmt in body:
+            if isinstance(stmt, ast.Assign):
+                if (
+                    len(stmt.targets) != 1
+                    or not isinstance(stmt.targets[0], ast.Name)
+                    or not is_constructor(stmt.value)
+                ):
+                    valid = False
+                    break
+                bound.add(stmt.targets[0].id)
+                uses_metrics = True
+                continue
+            if not isinstance(stmt, ast.Return) or stmt.value is None:
+                valid = False
+                break
+            for node in ast.walk(stmt.value):
+                if isinstance(node, ast.Call):
+                    if is_constructor(node):
+                        uses_metrics = True
+                    elif not (
+                        isinstance(node.func, ast.Attribute)
+                        and isinstance(node.func.value, ast.Name)
+                        and node.func.value.id in bound
+                    ):
+                        valid = False
+                        break
+                elif isinstance(node, ast.Name) and node.id in metrics_names:
+                    uses_metrics = True
+                elif not isinstance(node, (ast.Name, ast.Attribute, ast.Constant, ast.Tuple, ast.Load)):
+                    valid = False
+                    break
+            if not valid:
+                break
+        if valid and uses_metrics:
+            found.append(fn.name)
+    return found
 
 
 def scan_source(source: str, path: str = "<source>") -> list[Violation]:
@@ -230,6 +314,74 @@ def test_allowlist_is_well_formed() -> None:
 def test_source_tree_matches_frozen_allowlist() -> None:
     counts = {rel: len(items) for rel, items in scan_tree().items()}
     assert baseline_violations(counts, load_allowlist(ALLOWLIST)) == []
+
+
+# Verbatim wrapper definitions at base commit b7223c69 (red-before evidence).
+BASE_COMMIT_METRICS_WRAPPERS = {
+    "atomic/checkbox.py": (
+        "def _metrics(font):\n"
+        "    return QFontMetrics(font)\n"
+    ),
+    "atomic/radio.py": (
+        "def _metrics(font):\n"
+        "    return QFontMetrics(font)\n"
+    ),
+    "atomic/switch.py": (
+        "def _metrics(font):\n"
+        "    return QFontMetrics(font)\n"
+    ),
+    "atomic/custom_group_widget.py": (
+        "def _metrics(font: QFont):\n"
+        "    return QFontMetrics(font)\n"
+    ),
+    "composite/control_row.py": (
+        "def _metrics(font: QFont):\n"
+        "    return QFontMetrics(font)\n"
+    ),
+    "composite/simple_options_flyout/row.py": (
+        "def _metrics(font: QFont):\n"
+        "    return QFontMetrics(font)\n"
+    ),
+    "composite/sunburst_chart/chart_widget.py": (
+        "def _font_extents(font: QFont) -> tuple[float, float]:\n"
+        '    """Fractional ``(height, descent)`` used to centre the scene\'s text items."""\n'
+        "    metrics = QFontMetricsF(font)\n"
+        "    return metrics.height(), metrics.descent()\n"
+    ),
+}
+
+
+def test_no_passthrough_metrics_wrappers_outside_text() -> None:
+    violations: list[str] = []
+    for path in sorted(SRC.rglob("*.py")):
+        rel = path.resolve().relative_to(REPO_ROOT).as_posix()
+        if rel.removeprefix(ALLOWLIST_PREFIX).startswith(TEXT_MODULE_PREFIX):
+            continue
+        for name in passthrough_metrics_wrappers(path.read_text(encoding="utf-8")):
+            violations.append(f"{rel}::{name}")
+    assert violations == []
+
+
+def test_passthrough_wrapper_gate_catches_base_commit_wrappers() -> None:
+    for tail, source in BASE_COMMIT_METRICS_WRAPPERS.items():
+        assert scan_source(source), f"{tail}: AST ratchet missed the raw metrics site"
+        expected = ["_font_extents"] if tail.endswith("chart_widget.py") else ["_metrics"]
+        assert passthrough_metrics_wrappers(source) == expected, tail
+
+
+def test_passthrough_wrapper_gate_catches_aliased_and_bound_proxies() -> None:
+    aliased = (
+        "from PySide6.QtGui import QFontMetricsF as FM\n"
+        "def _extents(font):\n"
+        "    return FM(font)\n"
+    )
+    bound = (
+        "def _box(font):\n"
+        "    fm = QFontMetrics(font)\n"
+        "    return fm.ascent(), fm.descent(), fm.height()\n"
+    )
+    assert passthrough_metrics_wrappers(aliased) == ["_extents"]
+    assert passthrough_metrics_wrappers(bound) == ["_box"]
 
 
 BAD_SNIPPETS = {
@@ -382,7 +534,18 @@ def test_scanner_runs_without_pyside6() -> None:
 
 def test_plain_module_owns_the_shared_helpers_with_defaults() -> None:
     tree = parse_tree("ui/widgets/text/plain.py")
-    for name in ("build_layout", "wrapped_line_count", "paint_plain_block", "block_top"):
+    for name in (
+        "build_layout",
+        "wrapped_line_count",
+        "paint_plain_block",
+        "block_top",
+        "line_height",
+        "line_box",
+        "text_advance",
+        "measured_text_width",
+        "measured_text_extents",
+        "fractional_line_extents",
+    ):
         found = functions_named(tree, name)
         assert len(found) == 1, f"expected one {name} in plain.py"
     signatures = {fn.name: keyword_defaults(fn) for fn in tree.body if isinstance(fn, ast.FunctionDef)}
@@ -395,18 +558,24 @@ def test_plain_module_owns_the_shared_helpers_with_defaults() -> None:
 
 
 def test_only_plain_defines_the_shared_helpers() -> None:
-    owners = {name: set() for name in ("wrapped_line_count", "paint_plain_block")}
+    names = (
+        "wrapped_line_count",
+        "paint_plain_block",
+        "line_height",
+        "line_box",
+        "text_advance",
+        "measured_text_width",
+        "measured_text_extents",
+        "fractional_line_extents",
+    )
+    owners = {name: set() for name in names}
     for path in sorted(SRC.rglob("*.py")):
         rel = path.resolve().relative_to(REPO_ROOT).as_posix()
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for name in owners:
             if functions_named(tree, name):
                 owners[name].add(rel)
-    plain = "src/sli_ui_toolkit/ui/widgets/text/plain.py"
-    assert owners == {
-        "wrapped_line_count": {plain},
-        "paint_plain_block": {plain},
-    }
+    assert owners == {name: {PLAIN} for name in names}
 
 
 def test_button_content_has_no_local_copy_or_text_word_wrap() -> None:

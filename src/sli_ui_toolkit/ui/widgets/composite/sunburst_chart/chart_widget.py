@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, QTimer, Signal, QPointF
-from PySide6.QtGui import QBrush, QColor, QFont, QFontMetricsF, QPainter
+from PySide6.QtGui import QBrush, QColor, QFont, QPainter
 from PySide6.QtWidgets import (
     QGraphicsScene,
     QGraphicsTextItem,
@@ -23,12 +23,7 @@ from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
     resolve_optional_token,
 )
 from sli_ui_toolkit.ui.widgets.text.elide import elide_to_width
-
-
-def _font_extents(font: QFont) -> tuple[float, float]:
-    """Fractional ``(height, descent)`` used to centre the scene's text items."""
-    metrics = QFontMetricsF(font)
-    return metrics.height(), metrics.descent()
+from sli_ui_toolkit.ui.widgets.text.plain import fractional_line_extents
 
 
 class SunburstChartWidget(QWidget, TokenOverrideMixin):
@@ -277,7 +272,7 @@ class SunburstChartWidget(QWidget, TokenOverrideMixin):
             main_item = QGraphicsTextItem(shown)
             main_item.setFont(main_font)
             main_item.setDefaultTextColor(text_color)
-            main_extents = _font_extents(main_font)
+            main_extents = fractional_line_extents(main_font)
         if sub_text:
             sub_base = max(8, base_size - 3)
             sub_font = self._fit_font(sub_text, sub_base, bold=False, max_width=max_width)
@@ -285,7 +280,7 @@ class SunburstChartWidget(QWidget, TokenOverrideMixin):
             sub_item = QGraphicsTextItem(shown)
             sub_item.setFont(sub_font)
             sub_item.setDefaultTextColor(sub_text_color)
-            sub_extents = _font_extents(sub_font)
+            sub_extents = fractional_line_extents(sub_font)
 
         if main_item is None and sub_item is None:
             return

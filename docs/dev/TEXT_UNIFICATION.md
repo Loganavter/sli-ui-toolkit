@@ -175,17 +175,27 @@ rate-limited.
 and `.drawText(...)` / `.elidedText(...)` calls (any receiver, including
 local aliases). Comments and docstrings are ignored by construction.
 The same gate pins `ui/widgets/text/plain.py` as the sole owner of
-`wrapped_line_count` / `paint_plain_block` and checks the
-`wrap_anywhere` / `reserve_lines` contract on `Text`, `TextConfig` and
-`ButtonRow`.
+`wrapped_line_count` / `paint_plain_block`, the six shared measurement
+helpers (`line_height`, `line_box`, `text_advance`,
+`measured_text_width`, `measured_text_extents`,
+`fractional_line_extents`), and checks the `wrap_anywhere` /
+`reserve_lines` contract on `Text`, `TextConfig` and `ButtonRow`.
+A separate wrapper regression gate (`passthrough_metrics_wrappers`)
+fails any function/method outside `ui/widgets/text/` whose body only
+constructs or returns a `QFontMetrics` / `QFontMetricsF` object (directly,
+through an alias, or by returning attributes of a bound metrics object):
+hiding raw metrics behind a local identity wrapper does not share layout.
+Its red-before assertion keeps the seven base-commit wrappers
+(`_metrics` × 6, `_font_extents` × 1) as saved source strings.
 
 `tests/test_text_layout_allowlist.txt` holds the existing debt as
-`path<TAB>count<TAB>reason` rows (28 files / 88 occurrences on
-2026-12-24 after W5; 32 files / 111 after W3+W4; 39 files / 181 on
-2026-12-23), keyed by repo-relative path and sorted. A module outside
-the allowlist with even one occurrence fails; an allowlisted module
-fails when its count grows above the frozen number. Smaller counts and
-deleted rows pass without touching the file.
+`path<TAB>count<TAB>reason` rows (21 files / 72 occurrences on
+2026-12-24 after metrics-helper remediation; 28 files / 88 after W5;
+32 files / 111 after W3+W4; 39 files / 181 on 2026-12-23), keyed by
+repo-relative path and sorted. A module outside the allowlist with even
+one occurrence fails; an allowlisted module fails when its count grows
+above the frozen number. Smaller counts and deleted rows pass without
+touching the file.
 
 W3-W5 **only shrink** this allowlist: as each wave moves a widget onto
 the shared plain-text helpers, lower its count or remove its row in the
@@ -193,15 +203,35 @@ same change, with no new rows. A genuinely new exception requires a
 reviewed change to the allowlist with a written reason, never an
 automatic baseline regeneration. W5 removed all raw text sites from
 `timeline_widget/`, `sunburst_chart/segment_item.py` and
-`atomic/text_labels.py`; the remaining exceptions in the W5 families
-are: `custom_line_edit.py` (2 point-baseline `drawText` calls required
-by input caret/selection/IME geometry), `calendar_widget/widget.py` (2
-`QFontMetrics` sites for the `ui_font(pixel_size=12)` font-unit height),
-and `sunburst_chart/chart_widget.py` (2 `QFontMetricsF` sites for the
-fractional height/descent used to centre `QGraphicsTextItem`s).
+`atomic/text_labels.py`; the follow-up removed the gate-dodging
+identity wrappers from `checkbox.py`, `radio.py`, `switch.py`,
+`custom_group_widget.py`, `control_row.py`,
+`simple_options_flyout/row.py` (and its `widget.py` consumer) and
+`sunburst_chart/chart_widget.py`, replacing them with direct calls to
+the shared measurement helpers. All 7 files now have zero AST findings.
+The remaining exceptions in the W5 families are genuine direct site
+work: `custom_line_edit.py` (2 point-baseline `drawText` calls required
+by input caret/selection/IME geometry) and `calendar_widget/widget.py`
+(2 `QFontMetrics` sites for the `ui_font(pixel_size=12)` font-unit
+height); `sunburst_chart/chart_widget.py` now uses
+`fractional_line_extents` for its `QGraphicsTextItem` centring.
 
 ## Progress log
 
+- 2026-12-24 — **text metrics helpers (verifier remediation)**: added
+  `line_height`, `line_box`, `text_advance`, `measured_text_width`,
+  `measured_text_extents` and `fractional_line_extents` to
+  `ui/widgets/text/plain.py`; removed the seven identity wrappers
+  (`_metrics` × 6, `_font_extents` × 1) and all raw
+  `QFontMetrics`/`QFontMetricsF` from the 8 W4/W5 target widget files,
+  calling the shared helpers directly instead. AST gate allowlist shrank
+  from 28 files / 88 sites to 21 files / 72 sites; added
+  `passthrough_metrics_wrappers` to `tests/test_text_layout_gate.py`
+  (with red-before proof against the base-commit wrappers), pinned the
+  six new helpers in the ownership contract, and added
+  `tests/test_text_metrics_helpers.py` for helper values and atomic
+  widget geometry. Corrected the `plain.py` module docstring to state
+  the actual `QPainter.drawText` / `QTextLayout` paint paths.
 - 2026-12-24 — **W5 (specialized text paths)**: `timeline_widget`,
   `sunburst_chart`, `calendar_widget`, `text_labels` and `custom_line_edit`
   routed onto the shared plain-text helpers where the text is plain;

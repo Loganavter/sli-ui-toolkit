@@ -21,17 +21,22 @@ from __future__ import annotations
 # token-family: dialog — the row paints its title/hint/units with the shared
 # dialog.text colour; the hosted control keeps its own family.
 from PySide6.QtCore import QEvent, QRect, QSize, Qt
-from PySide6.QtGui import QFont, QFontMetrics, QPainter, QPalette, QResizeEvent
+from PySide6.QtGui import QFont, QPainter, QPalette, QResizeEvent
 from PySide6.QtWidgets import QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
-from sli_ui_toolkit.ui.managers.ui_font import measure_text_width, ui_font
+from sli_ui_toolkit.ui.managers.ui_font import ui_font
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_FONT, AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from sli_ui_toolkit.ui.widgets.helpers import TokenOverrideMixin, resolve_token
 from sli_ui_toolkit.ui.widgets.text import Text
 from sli_ui_toolkit.ui.widgets.text.elide import elide_to_width
-from sli_ui_toolkit.ui.widgets.text.plain import paint_plain_block
+from sli_ui_toolkit.ui.widgets.text.plain import (
+    line_height,
+    measured_text_extents,
+    measured_text_width,
+    paint_plain_block,
+)
 from sli_ui_toolkit.ui.widgets.text.variants import get_text_variant
 
 #: The two supported row shapes. ``horizontal`` puts the label in a fixed
@@ -39,10 +44,6 @@ from sli_ui_toolkit.ui.widgets.text.variants import get_text_variant
 ORIENTATIONS = ("vertical", "horizontal")
 
 _PART_NAMES = ("label", "hint", "units")
-
-
-def _metrics(font: QFont):
-    return QFontMetrics(font)
 
 
 class _PaintedPart:
@@ -241,16 +242,13 @@ class ControlRow(QWidget, TokenOverrideMixin):
         variant = self._part_variant(name)
         spec = get_text_variant(variant)
         font = self._font_for(variant)
-        metrics = _metrics(font)
-        bounds = metrics.boundingRect(text)
-        width = measure_text_width(metrics, text)
+        width, height = measured_text_extents(font, text)
         if spec.minimum_width:
             width = max(width, spec.minimum_width)
-        return QSize(width, bounds.height() or metrics.height())
+        return QSize(width, height)
 
     def _part_width(self, name: str, font: QFont) -> int:
-        text = self._texts[name]
-        return measure_text_width(_metrics(font), text) if text else 0
+        return measured_text_width(font, self._texts[name])
 
     def _control_size_hint(self) -> QSize:
         """Effective size hint of the hosted control.
@@ -271,8 +269,8 @@ class ControlRow(QWidget, TokenOverrideMixin):
         width, height = max(0, self.width()), max(0, self.height())
         label_font = self._font_for(self._label_variant)
         caption_font = self._font_for("caption")
-        label_h = _metrics(label_font).height() if self._texts["label"] else 0
-        hint_h = _metrics(caption_font).height() if self._texts["hint"] else 0
+        label_h = line_height(label_font) if self._texts["label"] else 0
+        hint_h = line_height(caption_font) if self._texts["hint"] else 0
         units_w = self._part_width("units", caption_font)
         gap = self.ROW_SPACING
 
@@ -354,9 +352,9 @@ class ControlRow(QWidget, TokenOverrideMixin):
         label_size = self._part_text_size("label")
         hint_size = self._part_text_size("hint")
         units_size = self._part_text_size("units")
-        label_h = _metrics(label_font).height() if self._texts["label"] else 0
-        hint_h = _metrics(caption_font).height() if self._texts["hint"] else 0
-        caption_h = _metrics(caption_font).height()
+        label_h = line_height(label_font) if self._texts["label"] else 0
+        hint_h = line_height(caption_font) if self._texts["hint"] else 0
+        caption_h = line_height(caption_font)
         gap = self.ROW_SPACING
         control = self._control_size_hint()
         units_w = units_size.width() if units_size.width() else 0

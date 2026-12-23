@@ -14,7 +14,7 @@ from PySide6.QtCore import (
     Property,
     Signal,
 )
-from PySide6.QtGui import QBrush, QColor, QFontMetrics, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QBrush, QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QSizePolicy
 
 from sli_ui_toolkit.ui.managers.ui_font import paint_font
@@ -26,14 +26,10 @@ from sli_ui_toolkit.ui.widgets.buttons.state import ButtonState
 from sli_ui_toolkit.ui.widgets.helpers import resolve_token
 from sli_ui_toolkit.ui.widgets.helpers.paint_contract import crisp_stroke_rect
 from sli_ui_toolkit.ui.widgets.text.elide import elide_to_width
-from sli_ui_toolkit.ui.widgets.text.plain import paint_plain_block
+from sli_ui_toolkit.ui.widgets.text.plain import line_height, paint_plain_block, text_advance
 
 if TYPE_CHECKING:
     from sli_ui_toolkit.ui.widget_descriptor import WidgetDescriptor
-
-
-def _metrics(font):
-    return QFontMetrics(font)
 
 
 class _CheckIndicatorLayer(Layer):
@@ -481,8 +477,8 @@ class CheckBox(Button):
         # miss, see test_checkbox_hover_hit_test_ignores_empty_widget_area).
         r = QRectF(self.rect())
         ind = self._indicator_rect(r)
-        fm = _metrics(paint_font(self))
-        tx = self._text_rect_content(r, ind, fm)
+        advance = text_advance(paint_font(self), self._text or "")
+        tx = self._text_rect_content(r, ind, advance)
         return ind.contains(pos) or tx.contains(pos)
 
     def setHoverActive(self, active: bool) -> None:
@@ -544,21 +540,20 @@ class CheckBox(Button):
         available_w = max(0.0, self.width() - text_left - scaled_px(self.PADDING_H))
         return QRectF(text_left, full_rect.y(), available_w, full_rect.height())
 
-    def _text_rect_content(self, full_rect: QRectF, indicator_rect: QRectF, fm: QFontMetrics) -> QRectF:
+    def _text_rect_content(self, full_rect: QRectF, indicator_rect: QRectF, advance: float) -> QRectF:
         avail = self._text_rect_available(full_rect, indicator_rect)
-        text = self._text or ""
-        content_w = min(avail.width(), float(fm.horizontalAdvance(text)))
+        content_w = min(avail.width(), float(advance))
         return QRectF(avail.left(), avail.top(), content_w, avail.height())
 
     def sizeHint(self) -> QSize:
-        fm = _metrics(paint_font(self))
+        font = paint_font(self)
         indicator = scaled_px(self.INDICATOR_SIZE)
         pad_v = scaled_px(self.PADDING_V)
         pad_h = scaled_px(self.PADDING_H)
         spacing = scaled_px(self.SPACING)
 
-        text_width = fm.horizontalAdvance(self._text) + 10 if self._text else 0
-        h = max(indicator + 2 * pad_v, fm.height() + 2 * pad_v)
+        text_width = text_advance(font, self._text) + 10 if self._text else 0
+        h = max(indicator + 2 * pad_v, line_height(font) + 2 * pad_v)
         w = (
             pad_h
             + indicator
