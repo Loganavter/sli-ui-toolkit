@@ -165,6 +165,33 @@ same options), falsification stories per new behavior (house rule),
 `mypy` clean (CI gate), local-green merge signal while GH CI is
 rate-limited.
 
+## 9. AST ratchet and allowlist (W1b, 2026-12-23)
+
+`tests/test_text_layout_gate.py` freezes the boundary around
+`ui/widgets/text/`: a pure-`ast` scan of every other module under
+`src/sli_ui_toolkit` fails on `QTextLayout`, `QTextOption`,
+`TextWordWrap` / `Qt.TextFlag.TextWordWrap`,
+`WrapAtWordBoundaryOrAnywhere`, `QFontMetrics(` / `QFontMetricsF(`,
+and `.drawText(...)` / `.elidedText(...)` calls (any receiver, including
+local aliases). Comments and docstrings are ignored by construction.
+The same gate pins `ui/widgets/text/plain.py` as the sole owner of
+`wrapped_line_count` / `paint_plain_block` and checks the
+`wrap_anywhere` / `reserve_lines` contract on `Text`, `TextConfig` and
+`ButtonRow`.
+
+`tests/test_text_layout_allowlist.txt` holds the existing debt as
+`path<TAB>count<TAB>reason` rows (39 files / 181 occurrences on
+2026-12-23), keyed by repo-relative path and sorted. A module outside
+the allowlist with even one occurrence fails; an allowlisted module
+fails when its count grows above the frozen number. Smaller counts and
+deleted rows pass without touching the file.
+
+W3-W5 **only shrink** this allowlist: as each wave moves a widget onto
+the shared plain-text helpers, lower its count or remove its row in the
+same change, with no new rows. A genuinely new exception requires a
+reviewed change to the allowlist with a written reason, never an
+automatic baseline regeneration.
+
 ## Progress log
 
 - 2026-10-20 — **slice 3 (gallery domain, P3)**: 12 direct `Label(...)` sites
