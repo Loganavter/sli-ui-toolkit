@@ -56,9 +56,12 @@ because widget geometry needs a minimum of 1 px, so radii go through
 Precedents:
 
 - `src/sli_ui_toolkit/ui/widgets/helpers/paint_contract.py:40,50`;
-- `src/sli_ui_toolkit/ui/widgets/buttons/button.py:789-799` and
-  `buttons/painter.py:43-54` (buttons resolve uniform and per-corner radii at
-  the paint boundary);
+- `src/sli_ui_toolkit/ui/widgets/buttons/button.py:790-795` and
+  `buttons/painter.py:44-56,116` (buttons resolve uniform, per-corner and
+  region radii at the paint boundary);
+- `src/sli_ui_toolkit/ui/widgets/comboboxes/_layers.py:57` and
+  `_overlay.py:626` (combo field plate and its dropdown card take the field's
+  scaled radius);
 - `src/sli_ui_toolkit/ui/widgets/atomic/checkbox.py:74` (indicator radius);
 - `src/sli_ui_toolkit/ui/widgets/atomic/custom_group_widget.py:211,262`
   (per-corner frame radii, including mixed square corners);

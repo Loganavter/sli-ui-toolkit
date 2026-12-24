@@ -26,6 +26,7 @@ from sli_ui_toolkit.ui.widgets.helpers import (
     field_row_offset,
     resolve_token,
 )
+from sli_ui_toolkit.ui.widgets.helpers.paint_contract import scaled_radius
 from sli_ui_toolkit.ui.widgets.text.elide import elide_to_width
 from sli_ui_toolkit.ui.widgets.virtual_list import RowPool, visible_window
 
@@ -613,15 +614,16 @@ class _DropdownOverlay(BaseFlyout):
         """Make the card's corners the FIELD's corners.
 
         ``BaseFlyout.CONTENT_RADIUS`` is a card-family constant in design px,
-        while the field's radius is the combo's own token scaled by
-        ``UiScale`` — two different numbers for the same visible corner. The
-        card's top corners sit ON the field's top corners (see ``_reposition``),
-        so a mismatch exposes the field's plate in the wedge between the two
-        arcs, and the size of that wedge follows the scale factor. The card
-        therefore takes the field's SCALED radius; the clip effect (which
-        rounds the rows) and the shadow follow the same value.
+        while the field's radius is the combo's own token scaled through
+        ``scaled_radius`` — two different numbers for the same visible corner.
+        The card's top corners sit ON the field's top corners (see
+        ``_reposition``), so a mismatch exposes the field's plate in the wedge
+        between the two arcs, and the size of that wedge follows the scale
+        factor. The card therefore takes the field's SCALED radius; the clip
+        effect (which rounds the rows) and the shadow follow the same value,
+        with an explicit 0 staying square.
         """
-        radius = scaled_px(self._owner.field_corner_radius())
+        radius = scaled_radius(self._owner.field_corner_radius())
         if getattr(self, "_content_radius_resolved", False) and radius == self.CONTENT_RADIUS:
             return
         self.CONTENT_RADIUS = radius

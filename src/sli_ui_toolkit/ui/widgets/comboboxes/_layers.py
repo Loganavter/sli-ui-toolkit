@@ -18,6 +18,7 @@ from sli_ui_toolkit.ui.managers.ui_font import paint_font
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from sli_ui_toolkit.ui.widgets.buttons.layers._base import Layer
 from sli_ui_toolkit.ui.widgets.buttons.state import ButtonState
+from sli_ui_toolkit.ui.widgets.helpers.paint_contract import scaled_radius
 from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
     resolve_optional_token,
     resolve_token,
@@ -27,8 +28,6 @@ from sli_ui_toolkit.ui.widgets.text.elide import elide_to_width
 
 class _ComboFieldBgLayer(Layer):
     def draw(self, ctx, tm: ThemeManager) -> None:
-        from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
-
         widget = ctx.widget
         states = ctx.effective_states
         p = ctx.painter
@@ -55,7 +54,7 @@ class _ComboFieldBgLayer(Layer):
             bg_color = resolve_token(widget, "input.background.hover")
         else:
             bg_color = resolve_token(widget, "input.background")
-        radius = scaled_px(widget.field_corner_radius())
+        radius = scaled_radius(widget.field_corner_radius())
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QBrush(bg_color))
         p.drawRoundedRect(rectf, radius, radius)
