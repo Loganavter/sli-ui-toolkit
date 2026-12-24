@@ -19,7 +19,10 @@ from PySide6.QtWidgets import QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_SCALE, connect_ui_metrics
-from sli_ui_toolkit.ui.widgets.helpers.paint_contract import scaled_radius
+from sli_ui_toolkit.ui.widgets.helpers.paint_contract import (
+    crisp_stroke_rect,
+    scaled_radius,
+)
 from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
     TokenOverrideMixin,
     resolve_optional_token,
@@ -121,7 +124,7 @@ class SurfacePanel(QWidget, TokenOverrideMixin):
             # alpha 63 instead of 255). A rounded fill needs it.
             painter.setRenderHint(QPainter.RenderHint.Antialiasing, bool(radius))
             # Half-pixel inset for the 1 px stroke: on the widget edge it is otherwise clipped to half its width.
-            rect = (QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+            rect = (crisp_stroke_rect(QRectF(self.rect()), 1.0)
                     if radius or border is not None else QRectF(self.rect()))
             if fill is not None:
                 painter.setPen(Qt.PenStyle.NoPen)

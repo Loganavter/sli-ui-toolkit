@@ -66,6 +66,11 @@ from sli_ui_toolkit.ui.widgets.helpers.edge_fade import (
     paint_edge_fade_ramps,
     resolve_edge_fade_colour,
 )
+from sli_ui_toolkit.ui.widgets.helpers.paint_contract import (
+    crisp_stroke_rect,
+    rounded_rect_path,
+    set_rounded_clip,
+)
 from sli_ui_toolkit.ui.widgets.helpers.selection_coordinator import (
     claim_selection,
     release_selection,
@@ -999,7 +1004,7 @@ class ConsoleView(ContextMenuMixin, QWidget, TokenOverrideMixin):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         rect = self.rect()
         radius = scaled_px(self._surface_radius if self._surface_radius is not None else _RADIUS)
-        rounded = QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5)
+        rounded = crisp_stroke_rect(QRectF(rect), 1.0)
         painter.setBrush(self._bg_color)
         painter.setPen(Qt.PenStyle.NoPen)
         painter.drawRoundedRect(rounded, radius, radius)
@@ -1009,10 +1014,9 @@ class ConsoleView(ContextMenuMixin, QWidget, TokenOverrideMixin):
         # painted over the rounded plate and past it into the page (measured 2026-12-09 on the Logs tab: the plate's
         # corner read the row's background where the page colour belongs). The border is painted after this block,
         # on the path itself, so it is not cut.
-        plate = QPainterPath()
-        plate.addRoundedRect(rounded, radius, radius)
+        plate = rounded_rect_path(rounded, (radius, radius, radius, radius))
         painter.save()
-        painter.setClipPath(plate)
+        set_rounded_clip(painter, plate)
         offset = self._vbar.value()
         start, end = self._selection_globals()
         if self._rows:
@@ -1035,8 +1039,7 @@ class ConsoleView(ContextMenuMixin, QWidget, TokenOverrideMixin):
         # left the outermost pixel row half covered, so the row cut by the edge showed at half strength while the ramp
         # below it was solid - the fade read as if it started a pixel below the boundary it is there to soften
         # (measured 2026-12-10 on the Logs tab: the clipped line's own top row painted its ink through).
-        outer = QPainterPath()
-        outer.addRoundedRect(QRectF(rect), radius, radius)
+        outer = rounded_rect_path(QRectF(rect), (radius, radius, radius, radius))
         self._paint_edge_fade(painter, outer)
         painter.restore()
 
@@ -1068,8 +1071,6 @@ class ConsoleView(ContextMenuMixin, QWidget, TokenOverrideMixin):
         if top_height <= 0 and bottom_height <= 0:
             return
         painter.save()
-        from sli_ui_toolkit.ui.widgets.helpers.paint_contract import set_rounded_clip
-
         set_rounded_clip(painter, clip)
         paint_edge_fade_ramps(
             painter,

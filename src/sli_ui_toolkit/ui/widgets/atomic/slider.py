@@ -5,7 +5,7 @@ import time
 from typing import TYPE_CHECKING, Callable, ClassVar
 
 from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QPointF, QPropertyAnimation, QRect, QRectF, QSize, Qt, Property
-from PySide6.QtGui import QBrush, QCursor, QKeyEvent, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QBrush, QCursor, QKeyEvent, QPainter, QPen
 from PySide6.QtWidgets import QSlider
 
 from sli_ui_toolkit.theme import ThemeManager
@@ -19,6 +19,7 @@ from sli_ui_toolkit.ui.widgets.helpers import (
 )
 from sli_ui_toolkit.ui.widgets.helpers.paint_contract import (
     crisp_stroke_rect,
+    rounded_rect_path,
     set_rounded_clip,
 )
 
@@ -497,8 +498,7 @@ class Slider(WheelScrollPolicyMixin, TokenOverrideMixin, QSlider):
         painter.setPen(Qt.PenStyle.NoPen)
         if self._track_painter is not None:
             painter.save()
-            clip_path = QPainterPath()
-            clip_path.addRoundedRect(rectf, corner, corner)
+            clip_path = rounded_rect_path(rectf, (corner, corner, corner, corner))
             set_rounded_clip(painter, clip_path)
             self._track_painter(painter, rectf)
             painter.restore()

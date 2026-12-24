@@ -53,7 +53,7 @@ from typing import TYPE_CHECKING, NamedTuple, cast
 
 from PySide6.QtCore import (Property, QEasingCurve, QEvent, QLineF, QPoint, QPointF, QPropertyAnimation, QRect, QRectF,
                             QSize, Qt, QTimer, Signal)
-from PySide6.QtGui import (QCursor, QColor, QFontMetrics, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap,
+from PySide6.QtGui import (QCursor, QColor, QFontMetrics, QIcon, QLinearGradient, QPainter, QPen, QPixmap,
                            QRegion)
 from PySide6.QtWidgets import QApplication, QGraphicsOpacityEffect, QStyle, QWidget
 
@@ -65,6 +65,10 @@ from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from sli_ui_toolkit.ui.widgets.atomic.focus_ring import paint_focus_ring
 from sli_ui_toolkit.ui.widgets.atomic.minimalist_scrollbar import OverlayScrollArea
 from sli_ui_toolkit.ui.widgets.helpers.icon_pixmap import normalized_icon_pixmap
+from sli_ui_toolkit.ui.widgets.helpers.paint_contract import (
+    rounded_rect_path,
+    set_rounded_clip,
+)
 from sli_ui_toolkit.ui.widgets.helpers.paint_device import painter_dpr
 from sli_ui_toolkit.ui.widgets.text.elide import elide_to_width
 from sli_ui_toolkit.ui.widgets.text.plain import paint_plain_block
@@ -864,8 +868,8 @@ class DeckTile(QWidget, TokenOverrideMixin):
             return QRegion()
         if radius <= 0:
             return QRegion(rect)
-        path = QPainterPath()
-        path.addRoundedRect(QRectF(rect), float(radius), float(radius))
+        r = float(radius)
+        path = rounded_rect_path(QRectF(rect), (r, r, r, r))
         return QRegion(path.toFillPolygon().toPolygon())
 
     def _clip_picture(self, widget: QWidget, radius: int) -> None:
@@ -1973,14 +1977,15 @@ class DeckTile(QWidget, TokenOverrideMixin):
         outer = QRectF(0.0, 0.0, max(0, width), max(0, height))
         inner = outer.adjusted(1.0, 1.0, -1.0, -1.0)
         inner_radius = max(0.0, radius - 1.0)
-        inner_path = QPainterPath()
-        inner_path.addRoundedRect(inner, inner_radius, inner_radius)
+        inner_path = rounded_rect_path(
+            inner, (inner_radius, inner_radius, inner_radius, inner_radius)
+        )
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(border)
         p.drawRoundedRect(outer, radius, radius)
 
         p.save()
-        p.setClipPath(inner_path)
+        set_rounded_clip(p, inner_path)
         p.setBrush(surface)
         p.drawRoundedRect(inner, inner_radius, inner_radius)
 
@@ -2055,11 +2060,9 @@ class DeckTile(QWidget, TokenOverrideMixin):
                       (source_logical.height() - crop_h) / 2.0, crop_w, crop_h)
         ratio = image.devicePixelRatio()
         source = QRectF(crop.x() * ratio, crop.y() * ratio, crop.width() * ratio, crop.height() * ratio)
-        path = QPainterPath()
-        path.addRoundedRect(QRectF(slot), float(radius), float(radius))
+        r = float(radius)
+        path = rounded_rect_path(QRectF(slot), (r, r, r, r))
         p.save()
-        from sli_ui_toolkit.ui.widgets.helpers.paint_contract import set_rounded_clip
-
         set_rounded_clip(p, path)
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
         p.drawPixmap(QRectF(slot), image, source)

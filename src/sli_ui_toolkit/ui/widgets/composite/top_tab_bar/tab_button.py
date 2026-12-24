@@ -13,6 +13,10 @@ from sli_ui_toolkit.ui.managers.ui_font import paint_font
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from sli_ui_toolkit.ui.widgets.buttons import Button
 from sli_ui_toolkit.ui.widgets.buttons.content import Content, _text_color
+from sli_ui_toolkit.ui.widgets.helpers.paint_contract import (
+    crisp_stroke_rect,
+    rounded_rect_path,
+)
 from sli_ui_toolkit.ui.widgets.helpers.token_overrides import resolve_optional_token
 from sli_ui_toolkit.ui.widgets.buttons.state import ButtonState
 from sli_ui_toolkit.ui.widgets.composite.top_tab_bar.constants import (
@@ -69,13 +73,13 @@ class TopTabContent(Content):
                     radii = getattr(widget, "_corner_radii_px", None)
                     if isinstance(radii, tuple) and radii:
                         radius = int(radii[0])
-                    path = QPainterPath()
                     rect = QRectF(widget.rect())
                     if rect.width() > 0 and rect.height() > 0:
-                        path.addRoundedRect(rect, float(radius), float(radius))
-                    p.setPen(Qt.PenStyle.NoPen)
-                    p.setBrush(QColor(colour))
-                    p.drawPath(path)
+                        r = float(radius)
+                        path = rounded_rect_path(rect, (r, r, r, r))
+                        p.setPen(Qt.PenStyle.NoPen)
+                        p.setBrush(QColor(colour))
+                        p.drawPath(path)
                     p.setBrush(Qt.BrushStyle.NoBrush)
         elif selected and not self.show_indicator:
             self._draw_folder_outline(ctx, tm)
@@ -133,7 +137,7 @@ class TopTabContent(Content):
                 )
             except Exception:
                 radius = float(DEFAULT_TAB_RADIUS)
-        rect = QRectF(0.5, 0.5, widget.width() - 1.0, widget.height() - 1.0)
+        rect = crisp_stroke_rect(QRectF(0.0, 0.0, widget.width(), widget.height()), 1.0)
         path = QPainterPath()
         path.moveTo(rect.left(), rect.bottom())
         path.lineTo(rect.left(), rect.top() + radius)

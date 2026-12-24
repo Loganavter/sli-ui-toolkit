@@ -6,7 +6,7 @@ from typing import Any
 
 from PySide6.QtCore import (QAbstractAnimation, QEasingCurve, QEvent, QPoint,
                            QRect, QRectF, Qt, QTimer, QVariantAnimation)
-from PySide6.QtGui import (QColor, QImage, QPainter, QPainterPath, QPixmap,
+from PySide6.QtGui import (QColor, QImage, QPainter, QPixmap,
                            QWheelEvent)
 from PySide6.QtWidgets import QApplication, QScrollArea, QScrollBar, QWidget
 
@@ -36,6 +36,7 @@ from sli_ui_toolkit.ui.widgets.helpers.edge_fade import (
     resolve_edge_fade_colour,
 )
 from sli_ui_toolkit.ui.widgets.helpers.paint_contract import (
+    rounded_rect_path,
     scaled_radius,
     set_rounded_clip,
 )
@@ -1102,11 +1103,9 @@ class _EdgeFade(QWidget):
             # The plate's own shape, not the widget's rect: the band's solid end would otherwise paint over the
             # rounded corners and square them.
             from PySide6.QtCore import QRectF
-            from PySide6.QtGui import QPainterPath
 
-            path = QPainterPath()
             radius = float(scaled_radius(self._radius))
-            path.addRoundedRect(QRectF(self.rect()), radius, radius)
+            path = rounded_rect_path(QRectF(self.rect()), (radius,) * 4)
             set_rounded_clip(painter, path)
         top_height, bottom_height = self.ramp_heights()
         paint_edge_fade_ramps(
@@ -1716,8 +1715,7 @@ class OverlayScrollArea(QScrollArea):
         if radius <= 0:
             viewport.clearMask()
             return
-        path = QPainterPath()
-        path.addRoundedRect(QRectF(viewport.rect()), radius, radius)
+        path = rounded_rect_path(QRectF(viewport.rect()), (float(radius),) * 4)
         from sli_ui_toolkit.ui.windows.rounded_body import mask_widget_to_rounded_path
 
         mask_widget_to_rounded_path(viewport, path)

@@ -11,6 +11,7 @@ from PySide6.QtGui import QColor, QLinearGradient, QPainterPath
 
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.ui_scale import UiScale
+from sli_ui_toolkit.ui.widgets.helpers.paint_contract import rounded_rect_path
 from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
     resolve_optional_token,
     resolve_token,
@@ -53,13 +54,6 @@ class UnderlineConfig:
     inset_x: float = 0.0
 
 
-def _rounded_rect_path(rect: QRectF, radius: float) -> QPainterPath:
-    path = QPainterPath()
-    if rect.width() > 0 and rect.height() > 0:
-        path.addRoundedRect(rect, radius, radius)
-    return path
-
-
 def _build_band_path(rect: QRectF, radius: float, thickness: float, reach: float, ring: bool) -> QPainterPath:
     """Filled path for the underline band.
 
@@ -70,7 +64,12 @@ def _build_band_path(rect: QRectF, radius: float, thickness: float, reach: float
     stroked circle that can overshoot it at large thickness.
     """
     left, top, right, bottom = rect.left(), rect.top(), rect.right(), rect.bottom()
-    outer_rect_path = _rounded_rect_path(rect, radius)
+    radii = (radius, radius, radius, radius)
+    outer_rect_path = (
+        rounded_rect_path(rect, radii)
+        if rect.width() > 0 and rect.height() > 0
+        else QPainterPath()
+    )
 
     if ring:
         outer_region = outer_rect_path
@@ -94,7 +93,11 @@ def _build_band_path(rect: QRectF, radius: float, thickness: float, reach: float
         max(0.0, (bottom - top) - thickness),
     )
     inner_radius = max(0.0, radius - thickness)
-    inner_path = _rounded_rect_path(inner_rect, inner_radius)
+    inner_path = (
+        rounded_rect_path(inner_rect, (inner_radius,) * 4)
+        if inner_rect.width() > 0 and inner_rect.height() > 0
+        else QPainterPath()
+    )
     if inner_path.isEmpty():
         return outer_region
     return outer_region.subtracted(inner_path)

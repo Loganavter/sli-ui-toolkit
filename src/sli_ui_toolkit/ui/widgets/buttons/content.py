@@ -846,15 +846,16 @@ class PixmapContent(Content):
         p.save()
         radii = ctx.region_corner_radii
         if radii is not None:
-            from PySide6.QtGui import QPainter as _QP
-            from .layers.background import rounded_rect_path
+            from sli_ui_toolkit.ui.widgets.helpers.paint_contract import (
+                rounded_rect_path,
+                set_rounded_clip,
+            )
 
             # Smooth clip: without AA the rounded clip leaves stair-step
             # fringe pixels in the corners (visible as dirt on thumbs).
-            p.setRenderHint(_QP.RenderHint.Antialiasing, True)
             clip = rounded_rect_path(QRectF(dest), radii)
             # Intersect, never replace: a clip_content region's path (ContentLayer) must survive into the blit.
-            p.setClipPath(clip, Qt.ClipOperation.IntersectClip)
+            set_rounded_clip(p, clip, operation=Qt.ClipOperation.IntersectClip)
         else:
             p.setClipRect(dest, Qt.ClipOperation.IntersectClip)
         p.drawPixmap(paint_rect, scaled)

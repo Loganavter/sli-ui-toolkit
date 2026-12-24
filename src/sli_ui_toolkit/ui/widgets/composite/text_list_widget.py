@@ -23,6 +23,10 @@ from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from sli_ui_toolkit.ui.widgets.atomic.minimalist_scrollbar import OverlayScrollArea
 from sli_ui_toolkit.ui.widgets.overlays.marquee_state import MarqueeState, paint_marquee_band
 from sli_ui_toolkit.ui.widgets.atomic.surface_panel import SurfacePanel
+from sli_ui_toolkit.ui.widgets.helpers.paint_contract import (
+    rounded_rect_path,
+    set_rounded_clip,
+)
 from sli_ui_toolkit.ui.widgets.helpers.token_overrides import resolve_token
 from sli_ui_toolkit.ui.widgets.text.elide import elide_to_width
 from sli_ui_toolkit.ui.widgets.text.plain import paint_plain_block
@@ -62,8 +66,7 @@ class _Rows(QWidget):
         # Clip to the plate's SHAPE, not just its rect: the list is a rounded panel, and a band that the pointer drags
         # outside it (the marquee keeps tracking past the widget by design) must not paint over the corners or past the
         # rounded edge - the owner saw the selector draw outside the visible list (2026-11-22).
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        painter.setClipPath(self._owner.panel_path(QRectF(self.rect())))
+        set_rounded_clip(painter, self._owner.panel_path(QRectF(self.rect())))
         fill = self._owner.fill_colour()
         if fill is not None:
             painter.fillRect(event.rect(), fill)
@@ -583,8 +586,7 @@ class TextListWidget(SurfacePanel):
         painter = QPainter(target)
         # Rows and the marquee band live under the same rounded plate: clip before anything is drawn, so neither the
         # selection fill nor the band can reach the rounded corners (owner, 2026-11-22).
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        painter.setClipPath(self.panel_path(QRectF(target.rect())))
+        set_rounded_clip(painter, self.panel_path(QRectF(target.rect())))
         font = QFont(target.font())
         font.setPixelSize(self._text_pixel_size)
         painter.setFont(font)
@@ -633,12 +635,11 @@ class TextListWidget(SurfacePanel):
 
     def panel_path(self, rect) -> QPainterPath:
         """The plate's outline as a path, so content can be clipped to it."""
-        path = QPainterPath()
         radius = self.panel_radius()
         if radius > 0:
-            path.addRoundedRect(rect, radius, radius)
-        else:
-            path.addRect(rect)
+            return rounded_rect_path(rect, (radius, radius, radius, radius))
+        path = QPainterPath()
+        path.addRect(rect)
         return path
 
     def _paint_band(self, painter: QPainter, target: QWidget) -> None:

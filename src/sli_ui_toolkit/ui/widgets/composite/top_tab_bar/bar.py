@@ -18,7 +18,10 @@ from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_FONT, AXIS_SCALE, connect
 from sli_ui_toolkit.ui.managers.ui_scale import UiScale, scaled_px
 from sli_ui_toolkit.ui.widgets.buttons import DrawContext, Layer
 from sli_ui_toolkit.ui.widgets.buttons.button import Button
-from sli_ui_toolkit.ui.widgets.buttons.layers.background import rounded_rect_path
+from sli_ui_toolkit.ui.widgets.helpers.paint_contract import (
+    crisp_stroke_rect,
+    rounded_rect_path,
+)
 from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
     TokenOverrideMixin,
     resolve_optional_token,
@@ -982,6 +985,7 @@ class TopTabBar(QWidget, TokenOverrideMixin):
             painter.setBrush(Qt.BrushStyle.NoBrush)
 
         outline_drawn = False
+        stroke_rect = crisp_stroke_rect(QRectF(rect), 1.0)
         if self._style.outline_token is not None:
             outline_theme = self._style.outline_theme
             if outline_theme is None or tm.get_current_theme() == outline_theme:
@@ -991,12 +995,10 @@ class TopTabBar(QWidget, TokenOverrideMixin):
                     painter.setBrush(Qt.BrushStyle.NoBrush)
                     if self._style.flat:
                         radii = (radius, radius, radius, radius)
-                        outline_path = rounded_rect_path(
-                            QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5), radii
-                        )
+                        outline_path = rounded_rect_path(stroke_rect, radii)
                     else:
                         outline_path = self._painted_tab_path(
-                            QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5),
+                            stroke_rect,
                             radius,
                             closed=False,
                         )
@@ -1015,7 +1017,7 @@ class TopTabBar(QWidget, TokenOverrideMixin):
                 painter.setBrush(Qt.BrushStyle.NoBrush)
                 painter.drawPath(
                     self._painted_tab_path(
-                        QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5),
+                        stroke_rect,
                         radius,
                         closed=False,
                     )

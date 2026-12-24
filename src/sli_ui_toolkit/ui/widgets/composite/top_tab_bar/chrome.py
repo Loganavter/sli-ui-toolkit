@@ -12,7 +12,10 @@ from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
-from sli_ui_toolkit.ui.widgets.buttons.layers.background import rounded_rect_path
+from sli_ui_toolkit.ui.widgets.helpers.paint_contract import (
+    crisp_stroke_rect,
+    rounded_rect_path,
+)
 from sli_ui_toolkit.ui.widgets.composite.top_tab_bar.constants import PANE_BORDER_WIDTH
 from sli_ui_toolkit.ui.widgets.helpers.token_overrides import resolve_optional_token
 
@@ -109,7 +112,7 @@ def paint_pane_chrome(
         painter.end()
         return
 
-    stroke_rect = QRectF(pane.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+    stroke_rect = crisp_stroke_rect(QRectF(pane.rect()), 1.0)
     stroke_path = rounded_rect_path(stroke_rect, pane_radii)
 
     if bg is not None:
