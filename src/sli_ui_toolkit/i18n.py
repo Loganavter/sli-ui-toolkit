@@ -423,6 +423,10 @@ def _bind_widget(
         if not state["connected"]:
             return
         state["connected"] = False
+        # At interpreter shutdown the event bus can be gone before the window's ``destroyed``
+        # cleanup runs; disconnecting from its dead C++ signal prints a PySide6 6.8 RuntimeWarning.
+        if not _object_alive(events):
+            return
         try:
             events.language_changed.disconnect(_on_lang)
         except (TypeError, RuntimeError, SystemError):
