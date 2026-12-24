@@ -11,6 +11,7 @@ from PySide6.QtGui import QColor, QCursor, QFont, QFontMetrics, QHelpEvent, QPai
 from PySide6.QtWidgets import QHBoxLayout, QSizePolicy, QToolTip, QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
+from sli_ui_toolkit.ui.widgets.atomic.focus_ring import paint_focus_ring_rect
 from sli_ui_toolkit.ui.widgets.atomic.minimalist_scrollbar import MinimalistScrollBar
 from sli_ui_toolkit.ui.managers.ui_font import paint_font
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_FONT, AXIS_SCALE, connect_ui_metrics
@@ -1103,23 +1104,13 @@ class TopTabBar(QWidget, TokenOverrideMixin):
                 )
 
         if self._keyboard_focus and self.hasFocus() and index == self._focused_index:
-            factor = UiScale.get_instance().factor()
-            thickness = max(1.0, 2.0 * factor)
-            inset = thickness * 0.5
-            ring = QRectF(rect).adjusted(inset, inset, -inset, -inset)
-            if ring.width() > 0 and ring.height() > 0:
-                ring_radius = max(0.0, float(radius) - inset)
-                ring_path = QPainterPath()
-                ring_path.addRoundedRect(ring, ring_radius, ring_radius)
-                ring_color = resolve_optional_token(self, "focus.ring")
-                if ring_color is None or not ring_color.isValid():
-                    ring_color = resolve_optional_token(self, "accent")
-                if ring_color is not None and ring_color.isValid():
-                    colour = QColor(ring_color)
-                    colour.setAlpha(220)
-                    painter.setPen(QPen(colour, thickness))
-                    painter.setBrush(Qt.BrushStyle.NoBrush)
-                    painter.drawPath(ring_path)
+            inset = max(1.0, 2.0 * UiScale.get_instance().factor()) * 0.5
+            paint_focus_ring_rect(
+                self,
+                painter,
+                rect,
+                corner_radius=max(0.0, float(radius) - inset),
+            )
 
     def paintEvent(self, event) -> None:  # noqa: N802 - Qt API
         if not self._painted_tabs:

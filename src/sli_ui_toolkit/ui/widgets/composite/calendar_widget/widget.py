@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from PySide6.QtCore import QDate, QPoint, QRect, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPainterPath, QPen, QWheelEvent
+from PySide6.QtCore import QDate, QPoint, QRect, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFontMetrics, QPainter, QWheelEvent
 from PySide6.QtWidgets import QApplication, QWidget
 
 from sli_ui_toolkit.i18n import tr
@@ -15,14 +15,14 @@ from sli_ui_toolkit.ui.managers.ui_metrics import (
     AXIS_SCALE,
     connect_ui_metrics,
 )
-from sli_ui_toolkit.ui.managers.ui_scale import UiScale, scaled_px
+from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
+from sli_ui_toolkit.ui.widgets.atomic.focus_ring import paint_focus_ring_rect
 from sli_ui_toolkit.ui.widgets.composite.calendar_widget.models import (
     CalendarViewModel,
 )
 from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
     TokenOverrideMixin,
     resolve_optional_token,
-    resolve_token,
 )
 from sli_ui_toolkit.ui.widgets.text.plain import paint_plain_block
 
@@ -690,32 +690,14 @@ class CalendarWidget(QWidget, TokenOverrideMixin):
         if rect is None:
             return
 
-        # Same accent/alpha/thickness as buttons/layers/focus.py::FocusLayer —
-        # only the target rect changes (a painted cell, not the whole widget).
-        factor = UiScale.get_instance().factor()
-        thickness = max(1.0, 2.0 * factor)
-        inset = thickness * 0.5
-        ring = QRectF(rect).adjusted(inset, inset, -inset, -inset)
-        if ring.width() <= 0 or ring.height() <= 0:
-            return
-        token = resolve_optional_token(self, "focus.ring")
-        color = QColor(token if token is not None else resolve_token(self, "accent"))
-        color.setAlpha(220)
-        path = QPainterPath()
         # `_spacing_unit` already resolves through UiScale via `ui_font`;
         # multiplying by the factor again wraps a larger arc than the plate.
-        radius = max(3.0, self._spacing_unit())
-        path.addRoundedRect(ring, radius, radius)
-        pen = QPen(color)
-        pen.setWidthF(thickness)
-        painter.save()
-        try:
-            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-            painter.setPen(pen)
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawPath(path)
-        finally:
-            painter.restore()
+        paint_focus_ring_rect(
+            self,
+            painter,
+            rect,
+            corner_radius=max(3.0, self._spacing_unit()),
+        )
 
     # -- focus / activation -------------------------------------------------
 

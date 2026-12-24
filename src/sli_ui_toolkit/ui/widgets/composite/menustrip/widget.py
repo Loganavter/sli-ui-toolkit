@@ -30,8 +30,8 @@ from dataclasses import dataclass, field
 from typing import Callable, Iterable, Literal, Sequence
 
 import shiboken6
-from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFontMetrics, QHelpEvent, QIcon, QPainter, QPen
+from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFontMetrics, QHelpEvent, QIcon, QPainter
 from PySide6.QtWidgets import QToolTip, QWidget
 
 from sli_ui_toolkit.i18n import get_current_language, translator_for
@@ -40,7 +40,8 @@ from sli_ui_toolkit.ui.managers.navigation_sections import ToolbarRowsSection
 from sli_ui_toolkit.ui.managers.ui_font import ui_font
 from sli_ui_toolkit.ui.widgets.text.plain import paint_plain_block
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_FONT, AXIS_SCALE, connect_ui_metrics
-from sli_ui_toolkit.ui.managers.ui_scale import UiScale, scaled_px
+from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
+from sli_ui_toolkit.ui.widgets.atomic.focus_ring import paint_focus_ring_rect
 from sli_ui_toolkit.ui.widgets.composite.context_menu.menu import ContextMenu
 from sli_ui_toolkit.ui.widgets.composite.context_menu.models import (
     ContextMenuAction,
@@ -49,7 +50,6 @@ from sli_ui_toolkit.ui.widgets.composite.context_menu.models import (
 )
 from sli_ui_toolkit.ui.widgets.helpers import (
     TokenOverrideMixin,
-    resolve_optional_token,
     resolve_token,
 )
 from sli_ui_toolkit.ui.widgets.helpers.icon_pixmap import normalized_icon_pixmap
@@ -554,13 +554,12 @@ class MenuStrip(QWidget, TokenOverrideMixin):
             if self._keyboard_focus and self.hasFocus():
                 index = self._focused_trigger()
                 if index >= 0:
-                    factor = UiScale.get_instance().factor()
-                    thickness = max(1.0, 2.0 * factor)
-                    inset = thickness * 0.5
-                    ring_rect = QRectF(self._trigger_region_rect(index)).adjusted(
-                        inset, inset, -inset, -inset
+                    paint_focus_ring_rect(
+                        self,
+                        painter,
+                        self._trigger_region_rect(index),
+                        corner_radius=float(scaled_px(self.TRIGGER_RADIUS)),
                     )
-                    self._paint_region_ring(painter, theme, ring_rect, thickness)
         finally:
             painter.end()
 
@@ -617,31 +616,6 @@ class MenuStrip(QWidget, TokenOverrideMixin):
                 Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
                 wrap=False,
             )
-        finally:
-            painter.restore()
-
-    def _paint_region_ring(
-        self, painter: QPainter, theme: ThemeManager, rect: QRectF, thickness: float
-    ) -> None:
-        """Keyboard ring around ONE trigger region, not the whole bar.
-
-        ``focus_ring.paint_focus_ring`` paints ``widget.rect()`` — the entire
-        strip here, which would ring N regions at once. The token, alpha and
-        thickness mirror that helper so a painted region reads like any other
-        toolkit control; only the rect it wraps differs.
-        """
-        ring = resolve_optional_token(self, "focus.ring")
-        color = QColor(ring if ring is not None else resolve_token(self, "accent"))
-        color.setAlpha(220)
-        pen = QPen(color)
-        pen.setWidthF(thickness)
-        radius = float(scaled_px(MenuStrip.TRIGGER_RADIUS))
-        painter.save()
-        try:
-            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-            painter.setPen(pen)
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawRoundedRect(rect, radius, radius)
         finally:
             painter.restore()
 

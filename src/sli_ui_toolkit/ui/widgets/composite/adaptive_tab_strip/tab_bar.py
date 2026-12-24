@@ -21,8 +21,9 @@ from sli_ui_toolkit.ui.managers.ui_font import apply_ui_font
 from sli_ui_toolkit.ui.managers.ui_metrics import connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import UiScale, scaled_px
 from sli_ui_toolkit.icons import resolve_icon
+from sli_ui_toolkit.ui.widgets.atomic.focus_ring import paint_focus_ring_rect
 from sli_ui_toolkit.ui.widgets.helpers.icon_pixmap import normalized_icon_pixmap
-from sli_ui_toolkit.ui.widgets.helpers.paint_contract import crisp_stroke_rect
+from sli_ui_toolkit.ui.widgets.helpers.paint_contract import ensure_antialiasing
 from sli_ui_toolkit.ui.widgets.helpers.paint_device import painter_dpr
 from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
     TokenOverrideMixin,
@@ -1315,33 +1316,20 @@ class _AdaptiveTabBar(QWidget, TokenOverrideMixin):
             self._paint_selected_shadow(painter, tab_rect)
             self._paint_selected_background(painter, tab_rect, palette)
         elif hovered:
+            ensure_antialiasing(painter)
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(palette["hover"]))
             painter.drawRoundedRect(tab_rect, scaled_px(self._RADIUS), scaled_px(self._RADIUS))
-        # Focus ring: same style as Button's FocusLayer — accent-colored
-        # QPainterPath rounded rect on the FULL tab area (including close
-        # button slot) so the ring covers all child widgets.
+        # Focus ring covers the FULL tab area (including the close button
+        # slot) so the ring wraps all child widgets; the colour and stroke
+        # come from the shared focus-ring helper.
         if focused:
-            from PySide6.QtGui import QPainterPath
-
-            factor = UiScale.get_instance().factor()
-            radius = float(scaled_px(self._RADIUS))
-            thickness = max(1.0, 2.0 * factor)
-            ring = crisp_stroke_rect(QRectF(rect), thickness)
-            if ring.width() > 0 and ring.height() > 0:
-                path = QPainterPath()
-                path.addRoundedRect(ring, radius, radius)
-                accent_raw = palette.get("accent")
-                if accent_raw is None:
-                    accent_raw = resolve_token(self, "accent").name()
-                color = QColor(accent_raw)
-                color.setAlpha(220)
-                painter.save()
-                painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-                painter.setPen(QPen(color, thickness))
-                painter.setBrush(Qt.BrushStyle.NoBrush)
-                painter.drawPath(path)
-                painter.restore()
+            paint_focus_ring_rect(
+                self,
+                painter,
+                rect,
+                corner_radius=float(scaled_px(self._RADIUS)),
+            )
 
         # Painted close affordance. Placed before the text early-return so a
         # fully compressed label still keeps its close glyph.
