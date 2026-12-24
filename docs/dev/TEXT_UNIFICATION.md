@@ -188,6 +188,16 @@ hiding raw metrics behind a local identity wrapper does not share layout.
 Its red-before assertion keeps the seven base-commit wrappers
 (`_metrics` × 6, `_font_extents` × 1) as saved source strings.
 
+`tests/test_elide_contract.py` adds a strict no-hand-rolled-elision gate: every
+module under `ui/` outside `ui/widgets/text/` fails if a runtime string carries
+its own ellipsis glyph (or `...` suffix), and only
+`ui/widgets/text/elide.py` may call `QFontMetrics.elidedText`. Styled inline
+spans (`ButtonRow(html=..., elide=True)`) go through
+`elide_spans_to_width(spans, font, width)`, which maps the shared
+`elide_to_width` decision onto the span runs instead of measuring and slicing
+its own copy. The red-before fixtures keep the literal, constant and direct
+`elidedText` patterns as failing snippets.
+
 `tests/test_text_layout_allowlist.txt` holds the existing debt as
 `path<TAB>count<TAB>reason` rows (21 files / 72 occurrences on
 2026-12-24 after metrics-helper remediation; 28 files / 88 after W5;

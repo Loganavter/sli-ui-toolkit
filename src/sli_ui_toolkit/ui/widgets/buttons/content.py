@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from collections import OrderedDict
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any, Literal
 
@@ -32,7 +32,7 @@ from sli_ui_toolkit.ui.widgets.helpers.marquee_text import (
     text_overflows,
 )
 from sli_ui_toolkit.ui.widgets.style_bridge import read_widget_style
-from sli_ui_toolkit.ui.widgets.text.elide import elide_to_width
+from sli_ui_toolkit.ui.widgets.text.elide import elide_spans_to_width, elide_to_width
 from sli_ui_toolkit.ui.widgets.text.plain import paint_plain_block, wrapped_line_count
 
 from .context import DrawContext
@@ -395,40 +395,8 @@ def _inline_html_spans(html: str) -> tuple[Any, ...]:
 
 
 def _elide_html_spans(spans: tuple[Any, ...], font: QFont, width: int) -> tuple[Any, ...]:
-    """Truncate rich spans to *width* with a trailing ellipsis (single-line HTML rows)."""
-    from PySide6.QtGui import QFontMetrics
-
-    from sli_ui_toolkit.ui.widgets.text.engine.markdown import InlineKind, InlineSpan
-
-    plain = "".join(span.text for span in spans)
-    fm = QFontMetrics(font)
-    if fm.horizontalAdvance(plain) <= width:
-        return spans
-    ellipsis = "…"
-    budget = max(0, width - fm.horizontalAdvance(ellipsis))
-    lo, hi = 0, len(plain)
-    while lo < hi:
-        mid = (lo + hi + 1) // 2
-        if fm.horizontalAdvance(plain[:mid]) <= budget:
-            lo = mid
-        else:
-            hi = mid - 1
-    remaining = lo
-    kept: list[Any] = []
-    for span in spans:
-        if remaining <= 0:
-            break
-        chunk = span.text[:remaining]
-        if chunk:
-            kept.append(replace(span, text=chunk))
-            remaining -= len(chunk)
-    while kept and not kept[-1].text.rstrip():
-        kept.pop()
-    if not kept:
-        return (InlineSpan(InlineKind.TEXT, ellipsis),)
-    last = kept[-1]
-    kept[-1] = replace(last, text=last.text.rstrip() + ellipsis)
-    return tuple(kept)
+    """Truncate rich spans to *width* through the shared elision helper."""
+    return elide_spans_to_width(spans, font, width)
 
 
 def _paint_inline_html(p: QPainter, resolved: "_ResolvedRow", html: str) -> bool:

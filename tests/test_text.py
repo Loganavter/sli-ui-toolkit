@@ -250,6 +250,25 @@ def test_no_elide_keeps_full_text(qapp):
     assert widget.text() == text
 
 
+def test_elided_width_for_is_the_exact_floor_for_an_elided_form(qapp):
+    text = "A long label that has to elide into a shorter visible form"
+    widget = Text(text, elide=True)
+    widget.resize(400, 24)
+    widget.show()
+    QApplication.processEvents()
+    sample = text[:3] + "…"
+    width = widget.elided_width_for(sample)
+    assert width > 0
+    widget.resize(width, 24)
+    QApplication.processEvents()
+    assert widget.text() == sample
+    assert widget.elided_width_for("") == 0
+    full = widget.elided_width_for(text)
+    widget.resize(full, 24)
+    QApplication.processEvents()
+    assert widget.text() == text
+
+
 def test_marquee_keeps_full_text_and_drives_a_timer(qapp):
     text = "marquee text that overflows the box"
     widget = Text(text, marquee=True)

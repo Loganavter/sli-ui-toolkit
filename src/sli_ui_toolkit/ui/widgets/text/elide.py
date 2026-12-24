@@ -9,8 +9,15 @@ come from :func:`elide_to_width`, so a caller cannot ask only one of them.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from dataclasses import replace
+from typing import Any
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont, QFontMetrics
+
+#: The single ellipsis glyph the elision rule appends; widgets never carry their own copy.
+_ELLIPSIS = "…"
 
 
 def elide_to_width(
@@ -44,4 +51,42 @@ def elide_to_width(
     return shown, shown != text
 
 
-__all__ = ["elide_to_width"]
+def elide_spans_to_width(
+    spans: Sequence[Any],
+    font: QFont,
+    width: int,
+) -> tuple[Any, ...]:
+    """Return styled inline spans clipped to *width* with a trailing ellipsis.
+
+    The width decision and the visible prefix come from :func:`elide_to_width`;
+    this only maps that prefix back onto the span runs and appends the same
+    ellipsis to the last kept run. Rich rows therefore share the plain-text
+    elision rule instead of measuring and slicing their own copy.
+    """
+    from sli_ui_toolkit.ui.widgets.text.engine.markdown import InlineKind, InlineSpan
+
+    runs = tuple(spans)
+    plain = "".join(span.text for span in runs)
+    shown, elided = elide_to_width(plain, font, width, Qt.TextElideMode.ElideRight)
+    if not elided:
+        return runs
+    prefix = shown[: -len(_ELLIPSIS)] if shown.endswith(_ELLIPSIS) else shown
+    remaining = len(prefix)
+    kept: list[Any] = []
+    for span in runs:
+        if remaining <= 0:
+            break
+        chunk = span.text[:remaining]
+        if chunk:
+            kept.append(replace(span, text=chunk))
+            remaining -= len(chunk)
+    while kept and not kept[-1].text.rstrip():
+        kept.pop()
+    if not kept:
+        return (InlineSpan(InlineKind.TEXT, _ELLIPSIS),)
+    last = kept[-1]
+    kept[-1] = replace(last, text=last.text.rstrip() + _ELLIPSIS)
+    return tuple(kept)
+
+
+__all__ = ["elide_spans_to_width", "elide_to_width"]
