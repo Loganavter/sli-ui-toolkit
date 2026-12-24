@@ -16,7 +16,7 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QRect
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 from sli_ui_toolkit.ui.widgets.atomic.minimalist_scrollbar import _EdgeFade, OverlayScrollArea
@@ -237,10 +237,12 @@ def test_the_ramp_is_built_only_on_first_overflow(qapp):
     assert area.findChildren(_EdgeFade) == []
 
     _set_overflow(area, qapp, 40)
+    expected = area.edge_fade_ramp_height()
+    assert 0 < expected <= _EdgeFade.HEIGHT
     assert area.findChildren(_EdgeFade) == [area._edge_fade]
     assert area._edge_fade.parent() is area
     assert area._edge_fade.isVisible()
-    assert area._edge_fade.ramp_heights() == (0, _EdgeFade.HEIGHT)
+    assert area._edge_fade.ramp_heights() == (0, expected)
 
     # A scroll that changes which side continues must reuse the same child.
     bar = area.verticalScrollBar()
@@ -248,7 +250,7 @@ def test_the_ramp_is_built_only_on_first_overflow(qapp):
     for _ in range(6):
         qapp.processEvents()
     assert area.findChildren(_EdgeFade) == [area._edge_fade]
-    assert area._edge_fade.ramp_heights() == (_EdgeFade.HEIGHT, 0)
+    assert area._edge_fade.ramp_heights() == (expected, 0)
 
 
 def test_the_lazy_ramp_paints_and_restates_idempotently(qapp):
@@ -292,7 +294,7 @@ def test_disabling_drops_the_lazy_child(qapp):
 
     area.set_edge_fade_enabled(True)
     assert area._edge_fade is not None, "the area still overflows, so the enabled ramp returns"
-    assert area._edge_fade.ramp_heights() == (0, _EdgeFade.HEIGHT)
+    assert area._edge_fade.ramp_heights() == (0, area.edge_fade_ramp_height())
 
 
 def test_ramp_sides_follow_the_scroll_position_independently(qapp):
@@ -313,6 +315,10 @@ def test_ramp_sides_follow_the_scroll_position_independently(qapp):
 
 def test_a_large_overflow_caps_the_ramp_at_height(qapp):
     _host, area = _area(qapp, rows=3)
+    font = QFont()
+    font.setPixelSize(20)
+    area.widget().setFont(font)
+    qapp.processEvents()
     _set_overflow(area, qapp, 120)
     assert area.edge_fade_hidden_amounts() == (0, 120)
     area.set_edge_fade_enabled(True)

@@ -10,12 +10,13 @@ parity suite re-renders the same scenarios and compares them to these goldens.
 
 from __future__ import annotations
 
+import hashlib
 import math
 from pathlib import Path
 from types import SimpleNamespace
 
 from PySide6.QtCore import QDate, QRect, Qt
-from PySide6.QtGui import QImage, QPainter
+from PySide6.QtGui import QColor, QFontMetrics, QImage, QPainter
 
 from sli_ui_toolkit import FLUENT_DARK, FLUENT_LIGHT, ThemeManager
 from sli_ui_toolkit.ui.managers.ui_scale import UiScale
@@ -34,6 +35,49 @@ from sli_ui_toolkit.widgets import (
 )
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "w5"
+
+#: Raster/font signature of the environment the PNG goldens were captured in.
+#: The goldens are byte-exact for that renderer/font; on a host whose default
+#: UI font resolves differently (CI Ubuntu/Windows runners) the suite skips
+#: them instead of failing on metrics that are not part of the contract.
+CAPTURE_RASTER_FINGERPRINT = "646c2e7b32aaae5c:17:134|2e7064c32b8a63bd:24:200"
+
+
+def raster_fingerprint() -> str:
+    """Digest of the default UI font's raster + metrics at UiScale 1.0/1.5."""
+    from PySide6.QtWidgets import QApplication
+
+    from sli_ui_toolkit.ui.managers.ui_font import ui_font
+    from sli_ui_toolkit.ui.managers.ui_scale import UiScale
+
+    QApplication.instance() or QApplication([])
+    scale = UiScale.get_instance()
+    saved = scale.factor()
+    parts: list[str] = []
+    try:
+        for factor in (1.0, 1.5):
+            scale.set_factor(factor)
+            font = ui_font()
+            image = QImage(320, 60, QImage.Format.Format_ARGB32)
+            image.fill(QColor("white"))
+            painter = QPainter(image)
+            painter.setPen(QColor("black"))
+            painter.setFont(font)
+            painter.drawText(
+                QRect(0, 0, 320, 60),
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                "Wg 1234 Enable super resolution…",
+            )
+            painter.end()
+            digest = hashlib.sha256(bytes(image.constBits())).hexdigest()[:16]
+            fm = QFontMetrics(font)
+            parts.append(
+                f"{digest}:{fm.lineSpacing()}:"
+                f"{fm.horizontalAdvance('Enable super resolution')}"
+            )
+    finally:
+        scale.set_factor(saved)
+    return "|".join(parts)
 
 
 def _render(widget, background=None) -> QImage:

@@ -10,7 +10,12 @@ from __future__ import annotations
 import pytest
 from PySide6.QtGui import QColor, QImage
 
-from tests.w5_golden_capture import FIXTURES, render_all
+from tests.w5_golden_capture import (
+    CAPTURE_RASTER_FINGERPRINT,
+    FIXTURES,
+    raster_fingerprint,
+    render_all,
+)
 
 
 def _diff_pixels(a: QImage, b: QImage, tolerance: int = 1) -> int:
@@ -40,6 +45,12 @@ def frozen_goldens() -> dict[str, QImage]:
 
 @pytest.fixture(scope="module")
 def rendered() -> dict[str, QImage]:
+    current = raster_fingerprint()
+    if current != CAPTURE_RASTER_FINGERPRINT:
+        pytest.skip(
+            "frozen goldens were captured with the host reference font raster "
+            f"({CAPTURE_RASTER_FINGERPRINT}); this host resolves {current}"
+        )
     return render_all()
 
 

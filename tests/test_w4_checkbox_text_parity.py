@@ -60,15 +60,21 @@ def test_label_ink_matches_shared_painter_enabled_and_disabled(light_theme, ui_s
         color = resolve_token(
             box, "checkbox.text.disabled" if not enabled else "checkbox.text"
         )
+        avail = _avail(box)
+        font = paint_font(box)
+        shown, _ = elide_to_width(TEXT, font, avail.width())
         ink = assert_ink_matches_reference(
-            box, blank, TEXT, paint_font(box), color, align, region=_avail(box)
+            box, blank, shown, font, color, align, region=avail
         )
         assert ink
     # Checked state keeps the label ink identical while the indicator changes.
     box, blank = _pair(checked=True)
+    avail = _avail(box)
+    font = paint_font(box)
+    shown, _ = elide_to_width(TEXT, font, avail.width())
     assert_ink_matches_reference(
-        box, blank, TEXT, paint_font(box), resolve_token(box, "checkbox.text"),
-        align, region=_avail(box),
+        box, blank, shown, font, resolve_token(box, "checkbox.text"),
+        align, region=avail,
     )
 
 

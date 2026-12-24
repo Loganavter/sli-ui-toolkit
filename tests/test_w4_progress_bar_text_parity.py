@@ -36,11 +36,18 @@ def test_size_hint_and_text_presence(light_theme, ui_scale):  # noqa: F811
     assert labelled.minimumSizeHint().width() == scaled_px(24)
 
 
+def _shown(bar: ProgressBar) -> str:
+    """Text the bar actually paints: elided to int(track rect width) - 4."""
+    return elide_to_width(
+        TEXT, bar.font(), max(0, int(bar._track_rect().width()) - 4)
+    )[0]
+
+
 def test_centred_label_ink_matches_shared_painter(light_theme, ui_scale):  # noqa: F811
     bar, blank = _pair()
     region = QRect(0, 0, bar.width(), bar.height())
-    shown, elided = elide_to_width(TEXT, bar.font(), region.width() - 4)
-    assert not elided
+    shown = _shown(bar)
+    assert shown == TEXT
     assert_ink_matches_reference(
         bar, blank, shown, bar.font(),
         resolve_token(bar, "progress.text"), Qt.AlignmentFlag.AlignCenter,
@@ -51,8 +58,8 @@ def test_centred_label_ink_matches_shared_painter(light_theme, ui_scale):  # noq
 def test_narrow_label_elides_with_shared_helper(light_theme, ui_scale):  # noqa: F811
     bar, blank = _pair(width=44)
     region = QRect(0, 0, bar.width(), bar.height())
-    shown, elided = elide_to_width(TEXT, bar.font(), region.width() - 4)
-    assert elided and shown != TEXT and shown.endswith("…")
+    shown = _shown(bar)
+    assert shown != TEXT and shown.endswith("…")
     assert_ink_matches_reference(
         bar, blank, shown, bar.font(),
         resolve_token(bar, "progress.text"), Qt.AlignmentFlag.AlignCenter,

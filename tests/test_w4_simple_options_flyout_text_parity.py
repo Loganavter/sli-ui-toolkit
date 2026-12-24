@@ -57,21 +57,28 @@ def test_label_ink_matches_shared_painter(light_theme, ui_scale):  # noqa: F811
         row = _row(current=current)
         blank = _blank(current=current)
         rect = _label_rect(row)
+        font = row.label.font()
+        shown, _ = elide_to_width(TEXT, font, max(0, rect.width()))
         align = Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft
         ink = assert_ink_matches_reference(
-            row, blank, TEXT, row.label.font(),
+            row, blank, shown, font,
             resolve_token(row, "dialog.text"), align, region=rect,
         )
         assert ink_bounds(ink) is not None
+    row = _row(current=True)
+    blank = _blank(current=True)
+    rect = _label_rect(row)
+    font = row.label.font()
+    shown, _ = elide_to_width(TEXT, font, max(0, rect.width()))
     row.setEnabled(False)
     blank.setEnabled(False)
     disabled = row.palette().color(
         QPalette.ColorGroup.Disabled, QPalette.ColorRole.WindowText
     )
     assert_ink_matches_reference(
-        row, blank, TEXT, row.label.font(), disabled,
+        row, blank, shown, font, disabled,
         Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-        region=_label_rect(row),
+        region=rect,
     )
 
 

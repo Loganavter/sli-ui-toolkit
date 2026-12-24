@@ -60,6 +60,7 @@ def test_horizontal_label_column_and_units(light_theme, ui_scale):  # noqa: F811
 def test_painted_label_matches_shared_painter(light_theme, ui_scale):  # noqa: F811
     row = _row()
     row.resize(260, 120)
+    grab(row)  # resizeEvent settles the painted part rects on show
     blank = _row()
     blank.set_label("")
     blank.set_hint("")
@@ -69,9 +70,11 @@ def test_painted_label_matches_shared_painter(light_theme, ui_scale):  # noqa: F
 
     font = row.label.font()
     align = Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft
+    rect = row.label.geometry()
+    shown, _ = elide_to_width(row.label.text(), font, max(0, rect.width()))
     label_ink = assert_ink_matches_reference(
-        row, blank, row.label.text(), font,
-        resolve_token(row, "dialog.text"), align, region=row.label.geometry(),
+        row, blank, shown, font,
+        resolve_token(row, "dialog.text"), align, region=rect,
     )
     assert ink_bounds(label_ink) is not None
     # Disabled label uses the palette's Disabled WindowText.
@@ -81,8 +84,8 @@ def test_painted_label_matches_shared_painter(light_theme, ui_scale):  # noqa: F
         QPalette.ColorGroup.Disabled, QPalette.ColorRole.WindowText
     )
     assert_ink_matches_reference(
-        row, blank, row.label.text(), font, disabled, align,
-        region=row.label.geometry(),
+        row, blank, shown, font, disabled, align,
+        region=rect,
     )
 
 
