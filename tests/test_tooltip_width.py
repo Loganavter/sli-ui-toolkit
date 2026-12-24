@@ -75,3 +75,47 @@ def test_a_short_tooltip_keeps_its_natural_size(qapp=None):
     cap = scaled_px(_TooltipBubble.MAX_CONTENT_WIDTH_PX)
     assert bubble.width() < cap // 2, "a short tooltip was stretched to the cap"
     assert bubble.label.height() < 40, "a short tooltip gained wrapped lines"
+
+
+def test_a_short_tooltip_does_not_wrap_on_a_fractional_advance(qapp, monkeypatch):
+    from PySide6.QtGui import QFont, QFontDatabase, QFontMetrics, QFontMetricsF
+    from PySide6.QtWidgets import QWidget
+
+    from sli_ui_toolkit.ui.widgets.atomic import tooltips as tooltips_module
+
+    font = QFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
+    text = "Queue menu"
+    for px in range(10, 31):
+        font.setPixelSize(px)
+        if QFontMetrics(font).horizontalAdvance(text) < (
+            QFontMetricsF(font).horizontalAdvance(text) - 1e-6
+        ):
+            break
+    else:
+        import pytest
+
+        pytest.skip("host fixed font has no fractional advance in the scanned sizes")
+
+    monkeypatch.setattr(tooltips_module, "ui_font", lambda *a, **k: QFont(font))
+    bubble = _show(qapp, 1600, text)
+    layout = bubble.label.canvas()._document_layout
+    lines = [frag.layout.lineCount() for frag in layout.text_fragments]
+    assert lines == [1], (
+        f"{text!r} wrapped at {font.pixelSize()}px although the bubble was sized "
+        f"for the whole line: {lines}"
+    )
+
+
+def test_a_short_tooltip_stays_one_line_at_a_scaled_ui(qapp):
+    from sli_ui_toolkit.ui.managers import UiScale
+
+    scale = UiScale.get_instance()
+    before = scale.factor()
+    try:
+        scale.set_factor(1.5)
+        bubble = _show(qapp, 1600, "Queue menu")
+        layout = bubble.label.canvas()._document_layout
+        lines = [frag.layout.lineCount() for frag in layout.text_fragments]
+        assert lines == [1], f"a scaled short tooltip wrapped: {lines}"
+    finally:
+        scale.set_factor(before)

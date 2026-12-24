@@ -162,13 +162,13 @@ class _LayoutBuilder:
         )
 
     def _body_font(self) -> QFont:
-        # Design px — ui_font scales by the UiScale factor exactly once (and
-        # pins the UI family), so the whole document grows with the interface
-        # scale instead of freezing at its design size.
-        font = ui_font(
-            pixel_size=self.body_pixel_size or BODY_FONT_PX,
-            family=self.body_family,
-        )
+        # `body_pixel_size` is already resolved: `set_rich_font` stores the face's
+        # pixel size and `set_body_style` resolves its design px once. Passing it to
+        # `ui_font(pixel_size=...)` scaled it again (measured 2026-12-23: 16 design
+        # px at 1.5 stored 24 and laid out at 36; tooltip body 18 -> 27).
+        font = ui_font(pixel_size=BODY_FONT_PX, family=self.body_family)
+        if self.body_pixel_size:
+            font.setPixelSize(int(self.body_pixel_size))
         if self.body_bold:
             font.setBold(True)
         return font

@@ -391,6 +391,31 @@ def test_a_scale_change_moves_the_markdown_body(qapp):
         scale.set_factor(before)
 
 
+def test_a_scaled_body_is_laid_out_at_its_resolved_size_once(qapp):
+    """A resolved body px is painted as-is, not pushed through UiScale a second time."""
+    from PySide6.QtGui import QFont
+
+    from sli_ui_toolkit.managers import UiScale
+
+    view = _view(qapp)
+    view.setTextPixelSize(16)
+    view.setMarkdown("body text")
+    scale = UiScale.get_instance()
+    before = scale.factor()
+    try:
+        scale.set_factor(1.5)
+        qapp.processEvents()
+        engine = _canvas(view)
+        assert engine._body_pixel_size == 24
+        fragment = engine._document_layout.text_fragments[0]
+        laid_out = QFont(fragment.layout.font()).pixelSize()
+        assert laid_out == 24, (
+            f"the stored 24 px body was laid out at {laid_out} px (scaled a second time)"
+        )
+    finally:
+        scale.set_factor(before)
+
+
 def test_right_click_opens_the_pane_menu(qapp, monkeypatch):
     """Both home panes are `RichTextView`: a right-click on either body gets a themed menu."""
     from sli_ui_toolkit.ui.widgets.composite.context_menu import menu as menu_module
