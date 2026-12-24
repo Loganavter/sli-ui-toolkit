@@ -10,11 +10,13 @@ module pins the contract: both call sites — and the two other elide copies in
 
 from __future__ import annotations
 
+import ast
 import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from contextlib import contextmanager
+from pathlib import Path
 
 import pytest
 from PySide6.QtCore import Qt
@@ -229,3 +231,126 @@ def test_field_tooltip_and_paint_share_the_same_answer(qtbot, monkeypatch, facto
         # One verdict, one painted string — the tooltip reveals the original
         # text exactly when the paint layer drew an ellipsis.
         assert tooltip_calls[0][2] == paint_calls[0][2] == (shown, elided)
+
+
+# -------- no widget invents its own elision --------
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+SRC = REPO_ROOT / "src" / "sli_ui_toolkit"
+UI_SRC = SRC / "ui"
+TEXT_MODULE = UI_SRC / "widgets" / "text"
+ELIDE_MODULE = TEXT_MODULE / "elide.py"
+
+
+def _docstring_nodes(tree: ast.AST) -> set[int]:
+    nodes: set[int] = set()
+    for node in ast.walk(tree):
+        if not isinstance(
+            node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
+        ):
+            continue
+        body = node.body
+        if (
+            body
+            and isinstance(body[0], ast.Expr)
+            and isinstance(body[0].value, ast.Constant)
+            and isinstance(body[0].value.value, str)
+        ):
+            nodes.add(id(body[0].value))
+    return nodes
+
+
+def _hand_rolled_ellipsis_sites(source: str) -> list[tuple[int, str]]:
+    tree = ast.parse(source)
+    docstrings = _docstring_nodes(tree)
+    sites: set[tuple[int, str]] = set()
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Constant)
+            and isinstance(node.value, str)
+            and id(node) not in docstrings
+        ):
+            value = node.value
+            if "…" in value or value == "..." or value.endswith("..."):
+                sites.add((node.lineno, "ellipsis"))
+        elif (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "elidedText"
+        ):
+            sites.add((node.lineno, "elidedText"))
+    return sorted(sites)
+
+
+def test_no_ui_module_outside_text_invents_its_own_elision() -> None:
+    offenders: list[str] = []
+    for path in sorted(UI_SRC.rglob("*.py")):
+        if path.is_relative_to(TEXT_MODULE):
+            continue
+        for lineno, kind in _hand_rolled_ellipsis_sites(path.read_text(encoding="utf-8")):
+            offenders.append(f"{path.relative_to(REPO_ROOT).as_posix()}:{lineno}:{kind}")
+    assert offenders == [], (
+        "widgets must use ui/widgets/text/elide.py instead of measuring or appending "
+        "their own ellipsis: " + ", ".join(offenders)
+    )
+
+
+def test_only_the_shared_elide_helper_calls_elidedtext() -> None:
+    offenders: list[str] = []
+    for path in sorted(SRC.rglob("*.py")):
+        if path == ELIDE_MODULE:
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "elidedText"
+            ):
+                offenders.append(f"{path.relative_to(REPO_ROOT).as_posix()}:{node.lineno}")
+    assert offenders == [], (
+        "only ui/widgets/text/elide.py may call QFontMetrics.elidedText: "
+        + ", ".join(offenders)
+    )
+
+
+def test_hand_rolled_elision_scanner_catches_widget_copies() -> None:
+    bad = {
+        "literal-glyph": 'def cut(text, limit):\n    return text[:limit] + "…"\n',
+        "ascii-ellipsis-constant": (
+            'TAIL = "..."\n'
+            "def cut(text, limit):\n"
+            "    return text[:limit] + TAIL\n"
+        ),
+        "direct-elidedText": (
+            "def cut(fm, text, width):\n"
+            "    return fm.elidedText(text, None, width)\n"
+        ),
+    }
+    for name, source in bad.items():
+        assert _hand_rolled_ellipsis_sites(source), name
+    clean = (
+        '"""A docstring may name the ellipsis: …"""\n'
+        'TEXT = "(...)"\n'
+        "from sli_ui_toolkit.ui.widgets.text.elide import elide_to_width\n"
+        "def cut(text, font, width):\n"
+        '    """Returns the shared form; never appends … itself."""\n'
+        "    return elide_to_width(text, font, width)[0]\n"
+    )
+    assert _hand_rolled_ellipsis_sites(clean) == []
+
+
+def test_rich_span_elision_uses_the_shared_helper(qapp, monkeypatch) -> None:
+    from sli_ui_toolkit.ui.widgets.text.engine.html_blocks import parse_inline_html
+
+    spans = parse_inline_html(
+        '<span style="color:#f43f5e">●</span> ' + "Upscale 2x " * 20
+    )
+    font = QFont()
+    font.setPointSize(10)
+    calls = _spy(monkeypatch, elide_mod)
+    clipped = elide_mod.elide_spans_to_width(spans, font, 120)
+    assert len(calls) == 1
+    assert "".join(span.text for span in clipped).endswith("…")
+    assert clipped[0].color == "#f43f5e"
+    assert elide_mod.elide_spans_to_width(spans, font, 5000) == spans

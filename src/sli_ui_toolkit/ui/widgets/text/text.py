@@ -70,6 +70,9 @@ if TYPE_CHECKING:
 _PLAIN = "plain"
 _ENGINE_MODES = ("rich", "code")
 _NO_WRAP_EXTENT = 1 << 20
+#: Horizontal padding the eliding ``Text`` leaves inside its own width (``_update_display_text`` subtracts it, the
+#: full-text ``sizeHint`` adds it). ``elided_width_for`` keeps the rule here so hosts never repeat it.
+_ELIDE_PADDING = 10
 
 
 @dataclass(frozen=True)
@@ -439,6 +442,42 @@ class Text(QWidget, TokenOverrideMixin):
         self._elide_override = enabled
         self._apply_style()
 
+    def elided_width_for(self, shown: str) -> int:
+        """Smallest widget width at which this eliding ``Text`` paints ``shown`` in full.
+
+        The elision rule (the 10 px padding and Qt's ``elidedText`` round-off) lives here: a host that needs a
+        minimum width for a shortened form of the current text asks this method instead of re-deriving the padding.
+        ``shown`` is the desired elided form (for example the first three letters plus ``…``); the return value is a
+        widget width that fits its visible prefix, and ``self.text()`` at that width shows ``shown`` when ``shown``
+        ends with the ellipsis. Returns 0 for an empty ``shown``.
+        """
+        if not shown:
+            return 0
+        original = self._original_text or shown
+        font = self.font()
+        metrics = QFontMetrics(font)
+        if shown == original:
+            return max(1, metrics.horizontalAdvance(original) + _ELIDE_PADDING)
+        prefix = shown[:-1] if shown.endswith("…") else shown
+
+        def _shows(width: int) -> bool:
+            visible, _elided = elide_to_width(
+                original,
+                font,
+                max(0, width - _ELIDE_PADDING),
+                Qt.TextElideMode.ElideRight,
+            )
+            return visible.startswith(prefix)
+
+        low, high = 1, max(1, metrics.horizontalAdvance(original) + _ELIDE_PADDING + 1)
+        while low < high:
+            mid = (low + high) // 2
+            if _shows(mid):
+                high = mid
+            else:
+                low = mid + 1
+        return low
+
     def setMinimumWidth(self, width: int) -> None:
         self._minimum_width_override = max(0, int(width))
         super().setMinimumWidth(width)
@@ -772,7 +811,7 @@ class Text(QWidget, TokenOverrideMixin):
             size.setHeight(self._reserved_height())
         if self._uses_elide():
             width = max(
-                QFontMetrics(self.font()).horizontalAdvance(self._original_text) + 10,
+                QFontMetrics(self.font()).horizontalAdvance(self._original_text) + _ELIDE_PADDING,
                 self._minimum_width(),
             )
             size.setWidth(width)
@@ -1267,7 +1306,7 @@ class Text(QWidget, TokenOverrideMixin):
             self._display_text = self._original_text
             return
 
-        available_width = self.width() - 10
+        available_width = self.width() - _ELIDE_PADDING
         if available_width <= 0:
             return
 

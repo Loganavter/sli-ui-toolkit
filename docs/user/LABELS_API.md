@@ -129,6 +129,11 @@ caption = Text("Secondary status", variant="caption", elide=True)
 note = Text(config=TextConfig(text="Pinned", bold=True, selectable=True))
 ```
 
+- `elided_width_for(shown)` returns the smallest widget width at which an eliding `Text` paints `shown` in full; the
+  10 px elision padding and Qt `elidedText` rounding stay inside the widget, so a host can set a minimum width for a
+  shortened label without re-deriving either.
+- Every other widget elides through `ui/widgets/text/elide.py` (`elide_to_width`, or `elide_spans_to_width` for
+  styled inline spans); a widget never appends its own ellipsis or calls `QFontMetrics.elidedText` directly.
 - `mode="rich"` renders a read-only rich document through the painted engine (markdown, HTML via `set_html`, or pre-parsed blocks via `set_blocks`):
   `Text(md, mode="rich", resolve_asset=...)`, `set_markdown(md)`,
   `set_blocks(blocks)`, `anchor_y(anchor)` (content y, `None` if absent),
