@@ -4,12 +4,13 @@ import math
 
 import shiboken6
 from PySide6.QtCore import QObject, QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QFontMetricsF, QPainterPath, QPen
+from PySide6.QtGui import QBrush, QColor, QPainterPath, QPen
 from PySide6.QtWidgets import QGraphicsPathItem, QGraphicsTextItem
 
 from sli_ui_toolkit.ui.managers.ui_font import ui_font
 from sli_ui_toolkit.ui.managers.ui_scale import UiScale
 from sli_ui_toolkit.ui.widgets.composite.sunburst_chart.models import SunburstSegmentData
+from sli_ui_toolkit.ui.widgets.text.elide import elide_to_width
 
 _FULL_CIRCLE_EPS = 0.01
 
@@ -183,9 +184,8 @@ class SunburstSegmentItem(QGraphicsPathItem):
             24.0,
             (float(data.outer_radius) - float(data.inner_radius)) * self.SCENE_SCALE,
         )
-        metrics = QFontMetricsF(font)
         max_width = min(arc_width, radial_width * 2.2)
-        text = metrics.elidedText(data.label, Qt.TextElideMode.ElideRight, int(max_width))
+        text, _ = elide_to_width(data.label, font, int(max_width))
 
         text_item = QGraphicsTextItem(text, self)
         text_item.setFont(font)

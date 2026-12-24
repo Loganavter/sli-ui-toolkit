@@ -10,17 +10,11 @@ from __future__ import annotations
 
 import logging
 
-from PySide6.QtCore import QRect, QRectF, Qt
-from PySide6.QtGui import QColor, QPainterPath, QPen
+from PySide6.QtCore import QRect, QRectF
 
 from sli_ui_toolkit.core.debug_flags import any_flag
 from sli_ui_toolkit.theme import ThemeManager
-from sli_ui_toolkit.ui.managers.ui_scale import UiScale
-from sli_ui_toolkit.ui.widgets.helpers import resolve_token
-from sli_ui_toolkit.ui.widgets.helpers.paint_contract import (
-    crisp_stroke_rect,
-    ensure_antialiasing,
-)
+from sli_ui_toolkit.ui.widgets.atomic.focus_ring import paint_focus_ring_rect
 
 from ..context import DrawContext
 from ._base import Layer
@@ -86,7 +80,6 @@ class FocusLayer(Layer):
         # due to focus guard redirects between the two calls).
         if _focus_debug_enabled():
             self._debug_draw(ctx)
-        factor = UiScale.get_instance().factor()
         # ctx.corner_radius is already resolved at the paint boundary
         # (scaled_px); use it directly so the ring wraps the painted corner.
         radius = max(0.0, float(ctx.corner_radius))
@@ -95,25 +88,10 @@ class FocusLayer(Layer):
         if hasattr(rect, "toAlignedRect"):
             rect = rect.toAlignedRect()
 
-        thickness = max(1.0, 2.0 * factor)
-        ring = crisp_stroke_rect(QRectF(rect), thickness)
-        if ring.width() <= 0 or ring.height() <= 0:
-            return
-
-        path = QPainterPath()
-        path.addRoundedRect(ring, radius, radius)
-
-        color = resolve_token(ctx.widget, "accent")
-        color.setAlpha(220)
-
-        painter = ctx.painter
-        painter.save()
-        try:
-            ensure_antialiasing(painter)
-            pen = QPen(color)
-            pen.setWidthF(thickness)
-            painter.setPen(pen)
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawPath(path)
-        finally:
-            painter.restore()
+        paint_focus_ring_rect(
+            ctx.widget,
+            ctx.painter,
+            rect,
+            corner_radius=radius,
+            theme_manager=tm,
+        )

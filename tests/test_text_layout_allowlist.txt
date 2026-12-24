@@ -1,0 +1,23 @@
+# Text-layout AST gate baseline (measured 2026-12-24; shrunk after W3+W4+W5).
+# path<TAB>count<TAB>reason; W3-W5 only shrink counts and remove rows.
+src/sli_ui_toolkit/ui/inspector/overlay.py	3	devtools inspector painter debt W5
+src/sli_ui_toolkit/ui/inspector/tree.py	1	devtools inspector metrics debt W5
+src/sli_ui_toolkit/ui/managers/ui_font.py	2	shared ui_font measure_text_width metrics helper
+src/sli_ui_toolkit/ui/widgets/atomic/custom_line_edit.py	2	point-baseline drawText for caret/selection/IME geometry (separate input category)
+src/sli_ui_toolkit/ui/widgets/atomic/tooltips.py	2	tooltip natural-width QFontMetrics
+src/sli_ui_toolkit/ui/widgets/buttons/content.py	10	rich HTML span layout + point-baseline drawText + sizing metrics after W3
+src/sli_ui_toolkit/ui/widgets/buttons/style_api.py	5	button text width budget metrics
+src/sli_ui_toolkit/ui/widgets/comboboxes/_layers.py	1	combobox field layer remaining metric
+src/sli_ui_toolkit/ui/widgets/comboboxes/_overlay.py	1	combobox overlay remaining metric
+src/sli_ui_toolkit/ui/widgets/comboboxes/combo_box.py	3	combobox width metrics
+src/sli_ui_toolkit/ui/widgets/comboboxes/scrollable_combobox.py	2	remaining sizing metrics after W3
+src/sli_ui_toolkit/ui/widgets/composite/calendar_widget/widget.py	2	font-unit QFontMetrics height for ui_font(pixel_size=12); cell text uses shared paint_plain_block
+src/sli_ui_toolkit/ui/widgets/composite/console_view.py	14	console QTextLayout canvas debt W5
+src/sli_ui_toolkit/ui/widgets/composite/context_menu/rows.py	4	remaining point-baseline/multi-line paint + metrics after W3
+src/sli_ui_toolkit/ui/widgets/composite/deck/deck.py	3	deck tab/row painter debt W5
+src/sli_ui_toolkit/ui/widgets/composite/markdown_help_dialog.py	2	help dialog metrics debt W5
+src/sli_ui_toolkit/ui/widgets/composite/menustrip/widget.py	2	menu strip painter debt W5
+src/sli_ui_toolkit/ui/widgets/composite/toast/notification.py	2	toast metrics debt W5
+src/sli_ui_toolkit/ui/widgets/composite/top_tab_bar/bar.py	2	remaining sizing metrics after W3
+src/sli_ui_toolkit/ui/widgets/composite/top_tab_bar/tab_button.py	2	remaining sizing metrics after W3
+src/sli_ui_toolkit/ui/widgets/helpers/marquee_text.py	7	shared marquee text helper

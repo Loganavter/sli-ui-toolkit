@@ -12,6 +12,8 @@ from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from sli_ui_toolkit.ui.widgets.buttons import Button
 from sli_ui_toolkit.ui.widgets.buttons.layers import RippleLayer
+from sli_ui_toolkit.ui.widgets.text.elide import elide_to_width
+from sli_ui_toolkit.ui.widgets.text.plain import paint_plain_block
 
 from ._layers import _ComboFieldBgLayer
 from sli_ui_toolkit.ui.widgets.buttons.layers._base import Layer
@@ -45,20 +47,22 @@ class _ComboContentLayer(Layer):
         font = widget.getItemFont()
         p.setFont(font)
         p.setPen(QPen(text_color))
-        fm = QFontMetrics(font)
         text_rect = QRect(
             rect.x() + scaled_px(12),
             rect.y(),
             max(0, rect.width() - scaled_px(12) - scaled_px(28)),
             rect.height(),
         )
-        elided = fm.elidedText(
-            widget._text, Qt.TextElideMode.ElideRight, text_rect.width()
+        elided, _ = elide_to_width(
+            widget._text, font, text_rect.width(), Qt.TextElideMode.ElideRight
         )
-        p.drawText(
+        paint_plain_block(
+            p,
             text_rect,
-            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+            font,
             elided,
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+            wrap=False,
         )
 
         p.setPen(QPen(text_color, 1.5))

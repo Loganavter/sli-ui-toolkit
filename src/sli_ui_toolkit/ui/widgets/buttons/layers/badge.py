@@ -7,6 +7,7 @@ from PySide6.QtGui import QColor, QPainter, QPen
 
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.ui_font import ui_font
+from sli_ui_toolkit.ui.widgets.text.plain import paint_plain_block
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from sli_ui_toolkit.ui.widgets.helpers import resolve_token
 from sli_ui_toolkit.ui.widgets.style_bridge import read_widget_style
@@ -43,10 +44,13 @@ class BadgeLayer(Layer):
             text_rect = QRect(
                 widget.width() - scaled_px(14), scaled_px(1), scaled_px(12), scaled_px(10)
             )
-            p.drawText(
+            paint_plain_block(
+                p,
                 text_rect,
-                Qt.AlignmentFlag.AlignCenter,
+                f,
                 str(ctx.badge_text),
+                Qt.AlignmentFlag.AlignCenter,
+                wrap=False,
             )
             return
 
@@ -98,10 +102,13 @@ class BadgeLayer(Layer):
         p.drawRoundedRect(badge_rect, badge_height / 2, badge_height / 2)
 
         p.setPen(text_color)
-        p.drawText(
+        paint_plain_block(
+            p,
             badge_rect.toRect(),
-            Qt.AlignmentFlag.AlignCenter,
+            f,
             badge_text,
+            Qt.AlignmentFlag.AlignCenter,
+            wrap=False,
         )
 
     @staticmethod

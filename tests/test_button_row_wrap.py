@@ -11,7 +11,8 @@ from PySide6.QtGui import QImage
 
 from sli_ui_toolkit.ui.managers.ui_font import ui_font
 from sli_ui_toolkit.ui.widgets.buttons import Button, ButtonRegion, ButtonRow
-from sli_ui_toolkit.ui.widgets.buttons.content import RowsContent, wrapped_line_count
+from sli_ui_toolkit.ui.widgets.buttons.content import RowsContent
+from sli_ui_toolkit.ui.widgets.text.plain import wrapped_line_count
 
 _LONG = (
     "The quick brown fox jumps over the lazy dog and keeps running far away "
@@ -58,13 +59,15 @@ def test_wrapped_row_reports_more_height_than_single_line() -> None:
     assert wrapped.measure_height(80) > single.measure_height(80)
 
 
-def _ink_bands(row: ButtonRow, width: int, height: int) -> int:
-    """Contiguous vertical bands of text pixels for one row at ``width``.
+def _ink_band_ranges(row: ButtonRow, width: int, height: int) -> list[tuple[int, int]]:
+    """Contiguous vertical y-ranges of glyph pixels for one row at ``width``.
 
     Renders the row over the real painter twice — once with the text and once
-    blank — and counts contiguous y-ranges where the two differ, so the
+    blank — and collects contiguous y-ranges where the two differ, so the
     background fill cancels out and only glyphs remain.
     """
+    from dataclasses import replace
+
     from sli_ui_toolkit.ui.managers.theme_manager import ThemeManager
     from sli_ui_toolkit.ui.widgets.style_bridge import read_widget_style
 
@@ -79,13 +82,7 @@ def _ink_bands(row: ButtonRow, width: int, height: int) -> int:
         p = QPainter(image)
         style = read_widget_style(host)
         tm = ThemeManager.get_instance()
-        paint_row = ButtonRow(
-            text=text,
-            size=row.size,
-            weight=row.weight,
-            h_align=row.h_align,
-            wrap=row.wrap,
-        )
+        paint_row = replace(row, text=text)
         resolved = RowsContent._resolve_row(
             paint_row,
             _Ctx(host, p),
@@ -105,18 +102,24 @@ def _ink_bands(row: ButtonRow, width: int, height: int) -> int:
 
     with_text = render(row.text)
     blank = render("")
-    bands = 0
-    in_band = False
+    ranges: list[tuple[int, int]] = []
+    start: int | None = None
     for y in range(height):
         differs = any(
             with_text.pixel(x, y) != blank.pixel(x, y) for x in range(width)
         )
-        if differs and not in_band:
-            bands += 1
-            in_band = True
-        elif not differs:
-            in_band = False
-    return bands
+        if differs and start is None:
+            start = y
+        elif not differs and start is not None:
+            ranges.append((start, y - 1))
+            start = None
+    if start is not None:
+        ranges.append((start, height - 1))
+    return ranges
+
+
+def _ink_bands(row: ButtonRow, width: int, height: int) -> int:
+    return len(_ink_band_ranges(row, width, height))
 
 
 def test_wrapped_row_paints_multiple_lines(qapp) -> None:
@@ -154,3 +157,39 @@ def test_button_single_line_card_is_unchanged(qapp) -> None:
     assert card.minimumHeight() == 76
     assert card.maximumHeight() == 76
     card.deleteLater()
+
+
+_WORD = "Шумоподавление"
+
+
+def test_wrap_anywhere_breaks_a_single_long_word_in_measurement_and_ink(qapp) -> None:
+    del qapp
+    font = ui_font(pixel_size=12)
+    assert wrapped_line_count(font, _WORD, 80) == 1
+    assert wrapped_line_count(font, _WORD, 80, wrap_anywhere=True) == 2
+    ordinary = ButtonRow(text=_WORD, size=12, wrap=True)
+    anywhere = ButtonRow(text=_WORD, size=12, wrap=True, wrap_anywhere=True)
+    assert _ink_bands(ordinary, 80, 120) == 1
+    assert _ink_bands(anywhere, 80, 120) == 2
+
+
+def test_reserve_lines_equalizes_height_and_keeps_first_line_at_top(qapp) -> None:
+    del qapp
+    from PySide6.QtGui import QFontMetrics
+
+    font = ui_font(pixel_size=12)
+    line_h = QFontMetrics(font).lineSpacing()
+    one = ButtonRow(text="Short", size=12, wrap=True, reserve_lines=2)
+    two = ButtonRow(text="Two short lines here", size=12, wrap=True, reserve_lines=2)
+    assert wrapped_line_count(font, two.text, 80) == 2
+    one_content = RowsContent(rows=[one])
+    two_content = RowsContent(rows=[two])
+    assert one_content.measure_height(80) == 2 * line_h
+    assert two_content.measure_height(80) == 2 * line_h
+    bands = _ink_band_ranges(one, 80, 2 * line_h)
+    assert bands and max(y1 for _y0, y1 in bands) < line_h
+    card_one = Button(regions=[ButtonRegion(id="text", rows=[one])], size=(0, 30))
+    card_two = Button(regions=[ButtonRegion(id="text", rows=[two])], size=(0, 30))
+    assert card_one.heightForWidth(80) == card_two.heightForWidth(80)
+    card_one.deleteLater()
+    card_two.deleteLater()

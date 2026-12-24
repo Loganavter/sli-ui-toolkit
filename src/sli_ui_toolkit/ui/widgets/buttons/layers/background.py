@@ -14,6 +14,7 @@ from sli_ui_toolkit.ui.widgets.helpers.token_overrides import WidgetTokenTheme
 from sli_ui_toolkit.ui.widgets.helpers.paint_contract import (
     crisp_stroke_rect,
     ensure_antialiasing,
+    set_rounded_clip,
 )
 
 from ..context import DrawContext
@@ -343,9 +344,8 @@ class BackgroundLayer(Layer):
                     # overflow at the button's true edges.
                     region_path = ctx.effective_fill_path
                 p.save()
-                ensure_antialiasing(p)
-                p.setClipPath(outer)
-                p.setClipPath(region_path, Qt.ClipOperation.IntersectClip)
+                set_rounded_clip(p, outer)
+                set_rounded_clip(p, region_path, operation=Qt.ClipOperation.IntersectClip)
                 p.drawPath(region_path)
                 p.restore()
             elif path is not None:

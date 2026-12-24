@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, QTimer, Signal, QPointF
-from PySide6.QtGui import QBrush, QColor, QFont, QFontMetricsF, QPainter
+from PySide6.QtGui import QBrush, QColor, QFont, QPainter
 from PySide6.QtWidgets import (
     QGraphicsScene,
     QGraphicsTextItem,
@@ -22,6 +22,8 @@ from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
     TokenOverrideMixin,
     resolve_optional_token,
 )
+from sli_ui_toolkit.ui.widgets.text.elide import elide_to_width
+from sli_ui_toolkit.ui.widgets.text.plain import fractional_line_extents
 
 
 class SunburstChartWidget(QWidget, TokenOverrideMixin):
@@ -261,37 +263,39 @@ class SunburstChartWidget(QWidget, TokenOverrideMixin):
 
         main_item: QGraphicsTextItem | None = None
         sub_item: QGraphicsTextItem | None = None
-        main_metrics: QFontMetricsF | None = None
-        sub_metrics: QFontMetricsF | None = None
+        main_extents: tuple[float, float] | None = None
+        sub_extents: tuple[float, float] | None = None
 
         if text:
             main_font = self._fit_font(text, base_size, bold=True, max_width=max_width)
-            main_item = QGraphicsTextItem(self._elide(text, main_font, max_width))
+            shown, _ = elide_to_width(text, main_font, int(max_width))
+            main_item = QGraphicsTextItem(shown)
             main_item.setFont(main_font)
             main_item.setDefaultTextColor(text_color)
-            main_metrics = QFontMetricsF(main_font)
+            main_extents = fractional_line_extents(main_font)
         if sub_text:
             sub_base = max(8, base_size - 3)
             sub_font = self._fit_font(sub_text, sub_base, bold=False, max_width=max_width)
-            sub_item = QGraphicsTextItem(self._elide(sub_text, sub_font, max_width))
+            shown, _ = elide_to_width(sub_text, sub_font, int(max_width))
+            sub_item = QGraphicsTextItem(shown)
             sub_item.setFont(sub_font)
             sub_item.setDefaultTextColor(sub_text_color)
-            sub_metrics = QFontMetricsF(sub_font)
+            sub_extents = fractional_line_extents(sub_font)
 
         if main_item is None and sub_item is None:
             return
 
-        gap = (main_metrics.descent() + 2.0) if main_metrics is not None and sub_item is not None else 0.0
-        main_h = main_metrics.height() if main_metrics is not None else 0.0
-        sub_h = sub_metrics.height() if sub_metrics is not None else 0.0
+        gap = (main_extents[1] + 2.0) if main_extents is not None and sub_item is not None else 0.0
+        main_h = main_extents[0] if main_extents is not None else 0.0
+        sub_h = sub_extents[0] if sub_extents is not None else 0.0
         total_h = main_h + gap + sub_h
 
-        if main_item is not None and main_metrics is not None:
+        if main_item is not None and main_extents is not None:
             main_br = main_item.boundingRect()
             main_item.setPos(-main_br.width() / 2.0, -total_h / 2.0 - (main_br.height() - main_h) / 2.0)
             self._scene.addItem(main_item)
             self._center_main_item = main_item
-        if sub_item is not None and sub_metrics is not None:
+        if sub_item is not None and sub_extents is not None:
             sub_br = sub_item.boundingRect()
             main_bottom = (
                 main_item.pos().y() + main_item.boundingRect().height()
@@ -313,17 +317,10 @@ class SunburstChartWidget(QWidget, TokenOverrideMixin):
         floor = 6
         while size >= floor:
             font = ui_font(point_size=size, bold=bold)
-            if QFontMetricsF(font).horizontalAdvance(text) <= max_width:
+            if not elide_to_width(text, font, int(max_width))[1]:
                 return font
             size -= 1
         return ui_font(point_size=floor, bold=bold)
-
-    @staticmethod
-    def _elide(text: str, font: QFont, max_width: float) -> str:
-        metrics = QFontMetricsF(font)
-        if metrics.horizontalAdvance(text) <= max_width:
-            return text
-        return metrics.elidedText(text, Qt.TextElideMode.ElideRight, int(max_width))
 
     def _resolved_center_text_color(self) -> QColor:
         if self._center_text_color is not None:

@@ -19,10 +19,10 @@ from typing import cast
 # token-family: list_item — this row paints the list_item background/indicator
 # and borrows the dialog text token for its painted label (one accepted borrow).
 from PySide6.QtCore import QSize, Qt, Signal
-from PySide6.QtGui import QBrush, QFont, QFontMetrics, QGuiApplication, QPainter, QPalette, QPen
+from PySide6.QtGui import QBrush, QFont, QGuiApplication, QPainter, QPalette, QPen
 from PySide6.QtWidgets import QHBoxLayout, QWidget
 
-from sli_ui_toolkit.ui.managers.ui_font import measure_text_width, ui_font
+from sli_ui_toolkit.ui.managers.ui_font import ui_font
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_FONT, AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import UiScale, scaled_px
 from sli_ui_toolkit.theme import ThemeManager
@@ -33,6 +33,7 @@ from sli_ui_toolkit.ui.widgets.buttons.layers._base import Layer
 from sli_ui_toolkit.ui.widgets.buttons.state import ButtonState
 from sli_ui_toolkit.ui.widgets.helpers import resolve_token
 from sli_ui_toolkit.ui.widgets.text.elide import elide_to_width
+from sli_ui_toolkit.ui.widgets.text.plain import line_height, measured_text_width, paint_plain_block
 
 __all__ = [
     "_design_font",
@@ -145,10 +146,13 @@ class _RowLabelLayer(Layer):
             )
         painter.setPen(color)
         shown, _ = elide_to_width(row._text, font, max(0, rect.width()))
-        painter.drawText(
+        paint_plain_block(
+            painter,
             rect,
-            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+            font,
             shown,
+            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+            wrap=False,
         )
 
 
@@ -178,9 +182,7 @@ class _PaintedLabel:
 
     def sizeHint(self) -> QSize:  # noqa: N802 - Qt spelling kept
         font = self._row._label_font()
-        metrics = QFontMetrics(font)
-        width = measure_text_width(metrics, self._row._text)
-        return QSize(width, metrics.height())
+        return QSize(measured_text_width(font, self._row._text), line_height(font))
 
 
 class _SimpleRow(Button):

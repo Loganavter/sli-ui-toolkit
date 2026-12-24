@@ -27,11 +27,12 @@ from __future__ import annotations
 import math
 
 from PySide6.QtCore import QElapsedTimer, QPointF, QRectF, Qt, QTimer
-from PySide6.QtGui import QBrush, QColor, QPainter, QPainterPath, QRadialGradient
+from PySide6.QtGui import QBrush, QColor, QPainterPath, QRadialGradient
 from PySide6.QtWidgets import QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
+from sli_ui_toolkit.ui.widgets.helpers.paint_contract import set_rounded_clip
 
 from ..context import DrawContext
 from ._base import Layer
@@ -323,8 +324,7 @@ class RippleLayer(Layer):
 
         p = ctx.painter
         p.save()
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setClipPath(_ripple_clip_path(ctx))
+        set_rounded_clip(p, _ripple_clip_path(ctx))
         p.setPen(Qt.PenStyle.NoPen)
 
         if ripple.color_from is not None and ripple.color_to is not None:

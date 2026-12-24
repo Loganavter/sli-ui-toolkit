@@ -50,6 +50,7 @@ from sli_ui_toolkit.ui.widgets.helpers import (
     WheelScrollPolicyMixin,
     register_hover_widget,
 )
+from sli_ui_toolkit.ui.widgets.helpers.paint_contract import scaled_corner_radii
 
 from .capabilities import (
     ButtonCapability,
@@ -253,7 +254,7 @@ class Button(QWidget, WheelScrollPolicyMixin, TokenOverrideMixin, _ButtonStyleAp
         """The drawn corner radius of the plate, in DESIGN px.
 
         Design px on purpose: the paint boundary scales it
-        (``scaled_px``), exactly like ``make_draw_context`` does, and a
+        (``scaled_radius``), exactly like ``make_draw_context`` does, and a
         flyout/card that must nest on the plate's corners asks for the same
         value instead of re-deriving it from a button/card constant.
         """
@@ -790,13 +791,8 @@ class Button(QWidget, WheelScrollPolicyMixin, TokenOverrideMixin, _ButtonStyleAp
         design = self._design_corner_radii
         if design is None:
             return None
-        # 0 (square corner) must stay 0 — scaled_px's min-1 clamp would turn
-        # it into a 1px rounding at every factor. cast: design is always
-        # exactly 4 elements (see _to_corner_radii / the attribute annotation).
-        return cast(
-            "tuple[int, int, int, int]",
-            tuple(0 if v == 0 else scaled_px(v) for v in design),
-        )
+        # scaled_px's min-1 clamp would turn an explicit 0 into a 1px rounding.
+        return scaled_corner_radii(design)
 
     @classmethod
     def from_spec(

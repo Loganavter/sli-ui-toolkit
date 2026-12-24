@@ -54,10 +54,13 @@ from sli_ui_toolkit.ui.widgets.text.elide import elide_to_width
 from sli_ui_toolkit.ui.widgets.text.engine.canvas import TextCanvasCore
 from sli_ui_toolkit.ui.widgets.text.engine.selection import TextSelection
 from sli_ui_toolkit.ui.widgets.text.plain import (
+    block_top,
     build_layout,
     hit_glyph,
     hit_test,
+    paint_plain_block,
     selection_rects,
+    wrapped_line_count,
 )
 from sli_ui_toolkit.ui.widgets.text.variants import TextVariantSpec, get_text_variant
 
@@ -97,6 +100,8 @@ class TextConfig:
     resolve_asset: Any = None
     open_external_links: bool = True
     text_key: str | None = None
+    wrap_anywhere: bool = False
+    reserve_lines: int = 0
 
     def to_kwargs(self) -> dict[str, Any]:
         """Field values keyed by the ``Text.__init__`` kwarg they override."""
@@ -123,6 +128,8 @@ class TextConfig:
             "resolve_asset": self.resolve_asset,
             "open_external_links": self.open_external_links,
             "text_key": self.text_key,
+            "wrap_anywhere": self.wrap_anywhere,
+            "reserve_lines": self.reserve_lines,
         }
 
 
@@ -176,6 +183,8 @@ class Text(QWidget, TokenOverrideMixin):
         # Appended AFTER ``config`` so an existing positional ``config=`` call
         # site keeps its slot (new params are append-only).
         text_key: str | None = None,
+        wrap_anywhere: bool = False,
+        reserve_lines: int = 0,
     ):
         if config is not None:
             text = config.text
@@ -200,6 +209,8 @@ class Text(QWidget, TokenOverrideMixin):
             resolve_asset = config.resolve_asset
             open_external_links = config.open_external_links
             text_key = config.text_key
+            wrap_anywhere = config.wrap_anywhere
+            reserve_lines = config.reserve_lines
 
         _require_mode(mode)
         super().__init__(parent)
@@ -220,6 +231,8 @@ class Text(QWidget, TokenOverrideMixin):
         self._minimum_width_override = minimum_width
         self._expanding_override = expanding
         self._word_wrap = bool(word_wrap) if word_wrap is not None else False
+        self._wrap_anywhere = bool(wrap_anywhere)
+        self._reserve_lines = max(0, int(reserve_lines))
         self._alignment = alignment
         self._original_text = text
         self._display_text = text
@@ -403,6 +416,22 @@ class Text(QWidget, TokenOverrideMixin):
         policy.setHeightForWidth(self._word_wrap)
         self.setSizePolicy(policy)
         self._update_display_text()
+        self.updateGeometry()
+        self.update()
+
+    def wrapAnywhere(self) -> bool:
+        return self._wrap_anywhere
+
+    def setWrapAnywhere(self, enabled: bool) -> None:
+        self._wrap_anywhere = bool(enabled)
+        self.updateGeometry()
+        self.update()
+
+    def reserveLines(self) -> int:
+        return self._reserve_lines
+
+    def setReserveLines(self, count: int) -> None:
+        self._reserve_lines = max(0, int(count))
         self.updateGeometry()
         self.update()
 
@@ -727,6 +756,8 @@ class Text(QWidget, TokenOverrideMixin):
             return QSize(0, self._engine.minimumHeight())
         if self._word_wrap:
             size = self._widest_word_size()
+            if self._uses_wrap_layout():
+                size.setHeight(self._reserved_height())
         else:
             size = self._text_size(-1, 0)
         if self._minimum_width() > 0:
@@ -737,6 +768,8 @@ class Text(QWidget, TokenOverrideMixin):
         if self._engine is not None:
             return QSize(0, self._engine.minimumHeight())
         size = self._text_size(-1, 0)
+        if self._uses_wrap_layout():
+            size.setHeight(self._reserved_height())
         if self._uses_elide():
             width = max(
                 QFontMetrics(self.font()).horizontalAdvance(self._original_text) + 10,
@@ -749,8 +782,23 @@ class Text(QWidget, TokenOverrideMixin):
         return self._word_wrap
 
     def heightForWidth(self, width: int) -> int:
+        if self._uses_wrap_layout():
+            lines = wrapped_line_count(
+                self.font(),
+                self._display_text,
+                max(0, width),
+                wrap_anywhere=self._wrap_anywhere,
+                reserve_lines=self._reserve_lines,
+            )
+            return lines * QFontMetrics(self.font()).lineSpacing()
         flags = int(Qt.TextFlag.TextWordWrap) if self._word_wrap else 0
         return self._text_size(max(0, width), flags).height()
+
+    def _uses_wrap_layout(self) -> bool:
+        return self._word_wrap and (self._wrap_anywhere or self._reserve_lines > 0)
+
+    def _reserved_height(self) -> int:
+        return max(1, self._reserve_lines) * QFontMetrics(self.font()).lineSpacing()
 
     def paintEvent(self, event) -> None:  # noqa: N802
         if self._engine is not None:
@@ -776,6 +824,11 @@ class Text(QWidget, TokenOverrideMixin):
         idle_marquee = getattr(self, "_marquee_driver", None)
         if idle_marquee is not None:
             idle_marquee.set_active(False)
+
+        if self._uses_wrap_layout():
+            self._paint_wrap_layout(painter, rect, text)
+            painter.end()
+            return
 
         flags = self._text_flags()
         start, end = self._selection_bounds()
@@ -826,6 +879,41 @@ class Text(QWidget, TokenOverrideMixin):
             QPalette.ColorRole.WindowText,
         )
         painter.end()
+
+    def _paint_wrap_layout(self, painter: QPainter, rect: QRect, text: str) -> None:
+        """Paint the opt-in wrap-anywhere / reserved-lines block with selection."""
+        start, end = self._selection_bounds()
+        font = self.font()
+        alignment = self._alignment
+        wrap_anywhere = self._wrap_anywhere
+        reserve_lines = self._reserve_lines
+        normal = self.palette().color(self.foregroundRole())
+        if start != end:
+            layout = self._layout(rect.width())
+            origin = QPointF(rect.x(), self._text_top(rect, self._text_flags()))
+            highlight = self.palette().color(QPalette.ColorRole.Highlight)
+            regions = QRegion()
+            for sel in selection_rects(layout, start, end, origin):
+                painter.fillRect(sel, highlight)
+                regions = regions.united(QRegion(sel.toAlignedRect()))
+            painter.setClipRegion(QRegion(rect).subtracted(regions))
+            painter.setPen(normal)
+            paint_plain_block(
+                painter, rect, font, text, alignment,
+                wrap=True, wrap_anywhere=wrap_anywhere, reserve_lines=reserve_lines,
+            )
+            painter.setClipRegion(regions)
+            painter.setPen(self.palette().color(QPalette.ColorRole.HighlightedText))
+            paint_plain_block(
+                painter, rect, font, text, alignment,
+                wrap=True, wrap_anywhere=wrap_anywhere, reserve_lines=reserve_lines,
+            )
+        else:
+            painter.setPen(normal)
+            paint_plain_block(
+                painter, rect, font, text, alignment,
+                wrap=True, wrap_anywhere=wrap_anywhere, reserve_lines=reserve_lines,
+            )
 
     def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         if self._selectable and event.button() == Qt.MouseButton.LeftButton:
@@ -1218,6 +1306,14 @@ class Text(QWidget, TokenOverrideMixin):
         return QSize(widest, metrics.height())
 
     def _text_top(self, rect: QRect, flags: int) -> float:
+        if self._uses_wrap_layout():
+            layout = self._layout(rect.width())
+            return block_top(
+                rect,
+                max(1, layout.lineCount()),
+                self.font(),
+                self._reserve_lines,
+            )
         item = self.style().itemTextRect(
             QFontMetrics(self.font()), rect, flags, self.isEnabled(), self._display_text
         )
@@ -1230,6 +1326,7 @@ class Text(QWidget, TokenOverrideMixin):
             width,
             self._word_wrap,
             self._alignment,
+            wrap_anywhere=self._wrap_anywhere,
         )
 
     def _hit(self, position: QPointF) -> int:

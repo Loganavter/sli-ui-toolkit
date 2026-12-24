@@ -3,8 +3,13 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QPainter, QPainterPath
+from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import QGraphicsEffect
+
+from sli_ui_toolkit.ui.widgets.helpers.paint_contract import (
+    rounded_rect_path,
+    set_rounded_clip,
+)
 
 
 class RoundedClipEffect(QGraphicsEffect):
@@ -24,10 +29,8 @@ class RoundedClipEffect(QGraphicsEffect):
         src = self.sourceBoundingRect()
         if src.isEmpty():
             return
-        clip = QPainterPath()
-        clip.addRoundedRect(src, self._radius, self._radius)
+        clip = rounded_rect_path(src, (self._radius,) * 4)
         painter.save()
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setClipPath(clip, Qt.ClipOperation.IntersectClip)
+        set_rounded_clip(painter, clip, operation=Qt.ClipOperation.IntersectClip)
         self.drawSource(painter)
         painter.restore()

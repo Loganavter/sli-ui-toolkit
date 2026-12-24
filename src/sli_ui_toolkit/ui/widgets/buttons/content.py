@@ -32,6 +32,8 @@ from sli_ui_toolkit.ui.widgets.helpers.marquee_text import (
     text_overflows,
 )
 from sli_ui_toolkit.ui.widgets.style_bridge import read_widget_style
+from sli_ui_toolkit.ui.widgets.text.elide import elide_to_width
+from sli_ui_toolkit.ui.widgets.text.plain import paint_plain_block, wrapped_line_count
 
 from .context import DrawContext
 from .state import ButtonState
@@ -65,28 +67,6 @@ def _cache_scaled(key: tuple, build) -> QPixmap:
     except Exception:
         return value
     return value
-
-
-def wrapped_line_count(font: QFont, text: str, max_width: int) -> int:
-    """Number of word-wrapped lines ``text`` takes at ``max_width`` pixels.
-
-    Reuses the toolkit's plain-text layout engine (``build_layout``, the same
-    ``QTextLayout``/``WordWrap`` path the ``Text`` widget uses) instead of
-    re-implementing word breaking, so the measured count matches what Qt
-    paints for a row drawn with ``Qt.TextFlag.TextWordWrap``. Returns 1 for
-    empty text or a non-positive width.
-
-    The import is function-local: ``text`` transitively imports the buttons
-    package, so importing it at module scope here would deadlock the cycle.
-    """
-    if not text:
-        return 1
-    from sli_ui_toolkit.ui.widgets.text.plain import build_layout
-
-    layout = build_layout(
-        text, font, max(1, int(max_width)), True, Qt.AlignmentFlag.AlignLeft
-    )
-    return max(1, layout.lineCount())
 
 
 def normalize_image_fill(value: str | None) -> ImageFill:
@@ -296,9 +276,13 @@ class TextContent(Content):
             start_y = rect.y() + (rect.height() - total_h) // 2
             for i, line in enumerate(lines):
                 r = QRect(rect.x(), start_y + i * line_h, rect.width(), line_h)
-                p.drawText(r, h_align | Qt.AlignmentFlag.AlignVCenter, line)
+                paint_plain_block(
+                    p, r, font, line, h_align | Qt.AlignmentFlag.AlignVCenter, wrap=False
+                )
         else:
-            p.drawText(rect, h_align | Qt.AlignmentFlag.AlignVCenter, self.text)
+            paint_plain_block(
+                p, rect, font, self.text, h_align | Qt.AlignmentFlag.AlignVCenter, wrap=False
+            )
 
 
 @dataclass
@@ -348,6 +332,10 @@ class ButtonRow:
     #: math reads; painting resolves the rich spans through the toolkit HTML adapter. Keyword-only so
     #: positional ``ButtonRow(text, size, weight, ...)`` callers keep their meaning.
     html: str | None = field(default=None, kw_only=True)
+    #: Break long unspaced words too through the shared plain-text layout.
+    wrap_anywhere: bool = field(default=False, kw_only=True)
+    #: Minimum line count reserved for a wrapping row (extra lines stay blank).
+    reserve_lines: int = field(default=0, kw_only=True)
 
 
 @dataclass
@@ -630,7 +618,13 @@ class RowsContent(Content):
                 f = ui_font(pixel_size=row.size, bold=(row.weight == "bold"), family=row.family)
                 fm = QFontMetrics(f)
                 if getattr(row, "wrap", False):
-                    lines = wrapped_line_count(f, row.text or "", padded.width())
+                    lines = wrapped_line_count(
+                        f,
+                        row.text or "",
+                        padded.width(),
+                        wrap_anywhere=getattr(row, "wrap_anywhere", False),
+                        reserve_lines=getattr(row, "reserve_lines", 0),
+                    )
                 else:
                     lines = 1
                 heights.append(lines * fm.lineSpacing())
@@ -665,7 +659,13 @@ class RowsContent(Content):
             f = ui_font(pixel_size=row.size, bold=(row.weight == "bold"), family=row.family)
             fm = QFontMetrics(f)
             if getattr(row, "wrap", False):
-                lines = wrapped_line_count(f, row.text or "", width)
+                lines = wrapped_line_count(
+                    f,
+                    row.text or "",
+                    width,
+                    wrap_anywhere=getattr(row, "wrap_anywhere", False),
+                    reserve_lines=getattr(row, "reserve_lines", 0),
+                )
             else:
                 lines = 1
             total += lines * fm.lineSpacing()
@@ -749,24 +749,28 @@ class RowsContent(Content):
         if html and _paint_inline_html(p, resolved, str(html)):
             return
         if bool(getattr(row, "wrap", False)):
-            # Qt-native word wrap: breaks at word boundaries within the row
-            # rect and vertically centers the wrapped block. The row height
-            # is reserved by ``_row_layout``/``measure_height``.
-            flags = (
-                int(resolved.h_align)
-                | int(Qt.AlignmentFlag.AlignVCenter)
-                | int(Qt.TextFlag.TextWordWrap)
+            paint_plain_block(
+                p,
+                resolved.rect,
+                resolved.font,
+                text,
+                resolved.h_align | Qt.AlignmentFlag.AlignVCenter,
+                wrap=True,
+                wrap_anywhere=getattr(row, "wrap_anywhere", False),
+                reserve_lines=getattr(row, "reserve_lines", 0),
             )
-            p.drawText(resolved.rect, flags, text)
             return
         if bool(getattr(row, "elide", False)):
-            text = p.fontMetrics().elidedText(
-                text, Qt.TextElideMode.ElideRight, max(0, resolved.rect.width())
+            text, _ = elide_to_width(
+                text, resolved.font, max(0, resolved.rect.width()), Qt.TextElideMode.ElideRight
             )
-        p.drawText(
+        paint_plain_block(
+            p,
             resolved.rect,
-            int(resolved.h_align) | int(Qt.AlignmentFlag.AlignVCenter),
+            resolved.font,
             text,
+            resolved.h_align | Qt.AlignmentFlag.AlignVCenter,
+            wrap=False,
         )
 
     @staticmethod
@@ -842,15 +846,16 @@ class PixmapContent(Content):
         p.save()
         radii = ctx.region_corner_radii
         if radii is not None:
-            from PySide6.QtGui import QPainter as _QP
-            from .layers.background import rounded_rect_path
+            from sli_ui_toolkit.ui.widgets.helpers.paint_contract import (
+                rounded_rect_path,
+                set_rounded_clip,
+            )
 
             # Smooth clip: without AA the rounded clip leaves stair-step
             # fringe pixels in the corners (visible as dirt on thumbs).
-            p.setRenderHint(_QP.RenderHint.Antialiasing, True)
             clip = rounded_rect_path(QRectF(dest), radii)
             # Intersect, never replace: a clip_content region's path (ContentLayer) must survive into the blit.
-            p.setClipPath(clip, Qt.ClipOperation.IntersectClip)
+            set_rounded_clip(p, clip, operation=Qt.ClipOperation.IntersectClip)
         else:
             p.setClipRect(dest, Qt.ClipOperation.IntersectClip)
         p.drawPixmap(paint_rect, scaled)
@@ -970,7 +975,9 @@ class IconTextContent(Content):
         p.setPen(_text_color(ctx, tm))
         text_x = start_x + icon_px + gap
         text_w = max(0, int(rect.right()) - text_x + 1)
-        elided = p.fontMetrics().elidedText(self.text, Qt.TextElideMode.ElideRight, text_w)
+        elided, _ = elide_to_width(
+            self.text, font, text_w, Qt.TextElideMode.ElideRight
+        )
         p.drawText(
             QRect(text_x, int(rect.y()), text_w, int(rect.height())),
             text_v | Qt.AlignmentFlag.AlignLeft,

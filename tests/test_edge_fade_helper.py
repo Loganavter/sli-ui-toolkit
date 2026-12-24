@@ -99,8 +99,12 @@ def test_overlay_ramp_height_follows_content_line_height(qapp):
         "the dynamic ramp must never be taller than the hidden overflow")
 
 
-def test_overlay_ramp_height_caps_at_design_height_for_default_font(qapp):
-    _host, area, _content = _overflow_area(qapp, overflow=120)
+def test_overlay_ramp_height_caps_at_design_height_for_large_font(qapp):
+    # Explicit 20 px face: a large content line hits the design cap on every
+    # host font (the default runner font's line spacing is 14 px).
+    font = QFont()
+    font.setPixelSize(20)
+    _host, area, _content = _overflow_area(qapp, font=font, overflow=120)
     assert area.edge_fade_ramp_height() == EDGE_FADE_MAX_HEIGHT
     area.set_edge_fade_enabled(True)
     _process(qapp)
@@ -108,7 +112,9 @@ def test_overlay_ramp_height_caps_at_design_height_for_default_font(qapp):
 
 
 def test_overlay_ramp_height_follows_ui_scale(qapp):
-    _host, area, _content = _overflow_area(qapp, overflow=120)
+    font = QFont()
+    font.setPixelSize(20)
+    _host, area, _content = _overflow_area(qapp, font=font, overflow=120)
     area.set_edge_fade_enabled(True)
     _process(qapp)
     assert area._edge_fade.ramp_heights() == (0, EDGE_FADE_MAX_HEIGHT)

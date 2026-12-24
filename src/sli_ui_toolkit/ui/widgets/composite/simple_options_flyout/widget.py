@@ -18,7 +18,7 @@ from PySide6.QtCore import (
     QVariantAnimation,
     Signal,
 )
-from PySide6.QtGui import QFont, QFontMetrics, QGuiApplication
+from PySide6.QtGui import QFont, QGuiApplication
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
@@ -33,7 +33,6 @@ from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_FONT, AXIS_SCALE, connect
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from sli_ui_toolkit.ui.managers.ui_font import (
     UiFont,
-    measure_text_width,
     rebase_font,
     ui_font,
 )
@@ -44,6 +43,7 @@ from sli_ui_toolkit.ui.widgets.composite.base_flyout import (
     should_restore_host_focus,
     slide_start_delta,
 )
+from sli_ui_toolkit.ui.widgets.text.plain import measured_text_width
 
 from . import animation as _animation
 from . import geometry as _geometry
@@ -292,9 +292,8 @@ class SimpleOptionsFlyout(BaseFlyout):
             if hint.isValid():
                 content_w = max(content_w, hint.width())
         if content_w <= 0:
-            fm = QFontMetrics(self._item_font)
             text_w = max(
-                (measure_text_width(fm, text) for text in self._options),
+                (measured_text_width(self._item_font, text) for text in self._options),
                 default=0,
             )
             content_w = text_w + 16

@@ -39,7 +39,6 @@ from PySide6.QtCore import (
 from PySide6.QtGui import (
     QColor,
     QFocusEvent,
-    QFontMetrics,
     QGuiApplication,
     QInputMethodEvent,
     QKeyEvent,
@@ -63,6 +62,7 @@ from sli_ui_toolkit.ui.inspector.spec import InspectSpec, SpecField
 from sli_ui_toolkit.ui.managers.ui_font import apply_text_color, apply_ui_font
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
+from sli_ui_toolkit.ui.widgets.helpers.paint_contract import crisp_stroke_rect
 from sli_ui_toolkit.ui.widgets.text.engine.layout.single_line import (
     index_at as line_index_at,
     single_line,
@@ -305,8 +305,8 @@ class CustomLineEdit(QWidget, TokenOverrideMixin):
         if hasattr(self, "theme_manager"):
             self._apply_theme_style()
 
-    def fontMetrics(self) -> QFontMetrics:  # noqa: N802
-        return QFontMetrics(self.font())
+    def fontMetrics(self):  # noqa: N802
+        return super().fontMetrics()
 
     # -- state (standard line-edit API) -------------------------------------
 
@@ -699,7 +699,7 @@ class CustomLineEdit(QWidget, TokenOverrideMixin):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         rect = self.rect()
         radius = scaled_px(self.RADIUS)
-        rounded = QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5)
+        rounded = crisp_stroke_rect(QRectF(rect), 1.0)
 
         # The field plate is the input family's own token (a host may plate its
         # inputs differently from its dialog surfaces); an instance override

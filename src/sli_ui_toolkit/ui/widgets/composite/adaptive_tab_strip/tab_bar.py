@@ -7,7 +7,6 @@ from typing import Any
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QColor,
-    QFontMetrics,
     QIcon,
     QLinearGradient,
     QPainter,
@@ -22,14 +21,17 @@ from sli_ui_toolkit.ui.managers.ui_font import apply_ui_font
 from sli_ui_toolkit.ui.managers.ui_metrics import connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import UiScale, scaled_px
 from sli_ui_toolkit.icons import resolve_icon
+from sli_ui_toolkit.ui.widgets.atomic.focus_ring import paint_focus_ring_rect
 from sli_ui_toolkit.ui.widgets.helpers.icon_pixmap import normalized_icon_pixmap
-from sli_ui_toolkit.ui.widgets.helpers.paint_contract import crisp_stroke_rect
+from sli_ui_toolkit.ui.widgets.helpers.paint_contract import ensure_antialiasing
 from sli_ui_toolkit.ui.widgets.helpers.paint_device import painter_dpr
 from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
     TokenOverrideMixin,
     resolve_optional_token,
     resolve_token,
 )
+from sli_ui_toolkit.ui.widgets.text.elide import elide_to_width
+from sli_ui_toolkit.ui.widgets.text.plain import paint_plain_block
 
 from .close_button import _PaintedCloseSlot
 
@@ -520,7 +522,7 @@ class _AdaptiveTabBar(QWidget, TokenOverrideMixin):
         return scaled_px(self._TAB_ICON_SIZE) + scaled_px(self._ICON_GAP)
 
     def standard_tab_width(self, index: int) -> int:
-        text_width = QFontMetrics(self.font()).horizontalAdvance(self._tabs[index]["text"])
+        text_width = self.fontMetrics().horizontalAdvance(self._tabs[index]["text"])
         natural = (
             text_width
             + self._icon_lead_width(index)
@@ -566,7 +568,7 @@ class _AdaptiveTabBar(QWidget, TokenOverrideMixin):
         """
         return max(
             scaled_px(self._MIN_TEXT_WIDTH),
-            QFontMetrics(self.font()).horizontalAdvance("MM"),
+            self.fontMetrics().horizontalAdvance("MM"),
         )
 
     def _min_tab_width(self, index: int) -> int:
@@ -591,7 +593,7 @@ class _AdaptiveTabBar(QWidget, TokenOverrideMixin):
         )
 
     def _tab_height(self) -> int:
-        native = QFontMetrics(self.font()).height() + scaled_px(self._TEXT_HEIGHT_PADDING)
+        native = self.fontMetrics().height() + scaled_px(self._TEXT_HEIGHT_PADDING)
         return max(native, self._visual_tab_height)
 
     def sizeHint(self) -> QSize:  # noqa: N802
@@ -1314,33 +1316,20 @@ class _AdaptiveTabBar(QWidget, TokenOverrideMixin):
             self._paint_selected_shadow(painter, tab_rect)
             self._paint_selected_background(painter, tab_rect, palette)
         elif hovered:
+            ensure_antialiasing(painter)
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(palette["hover"]))
             painter.drawRoundedRect(tab_rect, scaled_px(self._RADIUS), scaled_px(self._RADIUS))
-        # Focus ring: same style as Button's FocusLayer — accent-colored
-        # QPainterPath rounded rect on the FULL tab area (including close
-        # button slot) so the ring covers all child widgets.
+        # Focus ring covers the FULL tab area (including the close button
+        # slot) so the ring wraps all child widgets; the colour and stroke
+        # come from the shared focus-ring helper.
         if focused:
-            from PySide6.QtGui import QPainterPath
-
-            factor = UiScale.get_instance().factor()
-            radius = float(scaled_px(self._RADIUS))
-            thickness = max(1.0, 2.0 * factor)
-            ring = crisp_stroke_rect(QRectF(rect), thickness)
-            if ring.width() > 0 and ring.height() > 0:
-                path = QPainterPath()
-                path.addRoundedRect(ring, radius, radius)
-                accent_raw = palette.get("accent")
-                if accent_raw is None:
-                    accent_raw = resolve_token(self, "accent").name()
-                color = QColor(accent_raw)
-                color.setAlpha(220)
-                painter.save()
-                painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-                painter.setPen(QPen(color, thickness))
-                painter.setBrush(Qt.BrushStyle.NoBrush)
-                painter.drawPath(path)
-                painter.restore()
+            paint_focus_ring_rect(
+                self,
+                painter,
+                rect,
+                corner_radius=float(scaled_px(self._RADIUS)),
+            )
 
         # Painted close affordance. Placed before the text early-return so a
         # fully compressed label still keeps its close glyph.
@@ -1373,19 +1362,26 @@ class _AdaptiveTabBar(QWidget, TokenOverrideMixin):
         )
         if text_rect.width() <= 0:
             return
-        metrics = QFontMetrics(self.font())
         raw_text = self.tabText(index)
-        needs_fade = has_close and metrics.horizontalAdvance(raw_text) > text_rect.width()
-        text = raw_text if needs_fade else metrics.elidedText(
-            raw_text, Qt.TextElideMode.ElideRight, text_rect.width()
+        shown, elided = elide_to_width(
+            raw_text, self.font(), text_rect.width(), Qt.TextElideMode.ElideRight
         )
+        needs_fade = has_close and elided
+        text = raw_text if needs_fade else shown
         painter.setPen(QColor(palette["text"]))
         painter.save()
         # Intersect, never replace: a plain setClipRect() drops the bar's
         # viewport clip, and a tab sliding under an arrow gutter then paints
         # its label across the chevron (caught by a live capture).
         painter.setClipRect(text_rect, Qt.ClipOperation.IntersectClip)
-        painter.drawText(text_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, text)
+        paint_plain_block(
+            painter,
+            text_rect,
+            self.font(),
+            text,
+            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+            wrap=False,
+        )
         painter.restore()
         if needs_fade:
             # Fade into the colour the tab is actually painted on — the

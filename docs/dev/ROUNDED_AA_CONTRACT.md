@@ -56,9 +56,12 @@ because widget geometry needs a minimum of 1 px, so radii go through
 Precedents:
 
 - `src/sli_ui_toolkit/ui/widgets/helpers/paint_contract.py:40,50`;
-- `src/sli_ui_toolkit/ui/widgets/buttons/button.py:789-799` and
-  `buttons/painter.py:43-54` (buttons resolve uniform and per-corner radii at
-  the paint boundary);
+- `src/sli_ui_toolkit/ui/widgets/buttons/button.py:790-795` and
+  `buttons/painter.py:44-56,116` (buttons resolve uniform, per-corner and
+  region radii at the paint boundary);
+- `src/sli_ui_toolkit/ui/widgets/comboboxes/_layers.py:57` and
+  `_overlay.py:626` (combo field plate and its dropdown card take the field's
+  scaled radius);
 - `src/sli_ui_toolkit/ui/widgets/atomic/checkbox.py:74` (indicator radius);
 - `src/sli_ui_toolkit/ui/widgets/atomic/custom_group_widget.py:211,262`
   (per-corner frame radii, including mixed square corners);
@@ -135,7 +138,7 @@ translucent shelf or painted plate. `WA_ClipChildren` is not exposed by
 PySide6, so it is not a substitute. Use the sanctioned AA paths instead:
 
 - paint the rounded plate in the widget's own `paintEvent` with AA
-  (`ui/inspector/code/preview.py:57`, `SurfacePanel`); or
+  (`ui/inspector/code/preview.py:58`, `SurfacePanel`); or
 - clip a child subtree to a rounded `QPainterPath` with `RoundedClipEffect`
   (`ui/widgets/helpers/rounded_clip.py:10`, attached once in
   `ui/widgets/composite/base_flyout/widget.py:158`); or
@@ -214,22 +217,99 @@ Precedents of the correct split:
 When fixing a paint-bleed issue, inflate the dirty rect / clip region at the
 paint call site instead of widening the semantic object.
 
+## I. Rounded paths, rounded clips and centred stroke insets
+
+`rounded_rect_path`, `set_rounded_clip` and `crisp_stroke_rect` in
+`paint_contract.py` own the three recurring recipes. Widget painters must call
+them instead of re-deriving a `QPainterPath.addRoundedRect` path, a direct
+`painter.setClipPath(...)` rounded clip, or a half-pen `adjusted(0.5, 0.5,
+-0.5, -0.5)` / `QRectF(0.5, 0.5, w - 1, h - 1)` inset.
+
+Uniform radii passed to `rounded_rect_path(rect, (r,) * 4)` are pixel-identical
+to `QPainterPath.addRoundedRect(rect, r, r)` while `r <= min(w, h) / 2`;
+unlike Qt's elliptical clamp for oversized radii, the helper clamps both axes
+to the shorter half-side. Per-corner radii stay in `(tl, tr, br, bl)` order.
+`set_rounded_clip` enables AA before applying the clip and defaults to
+`ReplaceClip`; pass `operation=Qt.ClipOperation.IntersectClip` where a caller
+clip must survive.
+
+Oversized-radius caveat (clamp behaviour is intentionally unchanged):
+
+- `composite/deck/deck.py::paintEvent` builds `inner_path` via
+  `rounded_rect_path`, while the border and inner fill use Qt
+  `drawRoundedRect(outer, radius, radius)` and
+  `drawRoundedRect(inner, inner_radius, inner_radius)`. If `radius` exceeded
+  `min(outer.width(), outer.height()) / 2` (or `inner_radius` exceeded
+  `min(inner.width(), inner.height()) / 2`), the clip path would clamp both axes
+  to the shorter half-side while the draws clamped elliptically. Production
+  deck geometry stays inside both bounds: the largest design radius
+  (`TILE_RADIUS = 24`) is under half of the smallest scaled tile box
+  (`MINI_SIZE = 96` / `MINI_HEIGHT = 96`, `STAGE_MIN_WIDTH = 180`,
+  `STAGE_MIN_HEIGHT = 176`) at every UiScale.
+- `helpers/underline_painter.py::_build_band_path` relies on the same equality
+  for its outer and inner rounded-rect paths. `_resolve_metrics` clamps
+  `arc_radius` against the *uninset* rect, so a large `inset_x` can shrink the
+  band below `2 * arc_radius` and enter the oversized-radius regime. No in-tree
+  caller passes a nonzero `inset_x` (default `0.0`), so production geometry
+  stays inside `min(w, h) / 2` for both paths.
+
+Uniform-radius paths and rounded clips are routed through these helpers across
+`ui/inspector/code/preview.py`, `helpers/underline_painter.py`,
+`helpers/rounded_clip.py`, `atomic/minimalist_scrollbar.py`, `atomic/slider.py`,
+`buttons/content.py`, `buttons/layers/{background,ripple}.py`,
+`composite/console_view.py`, `composite/deck/deck.py`,
+`composite/text_list_widget.py`, `composite/text_scroll.py`,
+`composite/top_tab_bar/tab_button.py`, `overlays/drag_drop_overlay.py` and
+`windows/rounded_body.py`. Centred stroke insets are routed through
+`crisp_stroke_rect` in `atomic/custom_line_edit.py`, `atomic/surface_panel.py`,
+`composite/console_view.py`, `composite/top_tab_bar/{bar,chrome,tab_button}.py`.
+
+Documented exceptions (do not force-fit):
+
+- `composite/top_tab_bar/tab_button.py::_draw_folder_outline` builds a custom
+  **open-bottom tab contour** from straight lines and `arcTo`, not a rounded
+  rectangle; its 1 px stroke inset does use `crisp_stroke_rect`.
+- `composite/top_tab_bar/bar.py::_painted_tab_path` is likewise an open-bottom
+  contour built from `arcTo`; the outline stroke rect uses `crisp_stroke_rect`.
+- `atomic/progress_bar.py::_track_rect`,
+  `atomic/switch.py::paintEvent` and
+  `composite/toast/progress_bar.py::paintEvent` inset a **rounded fill** by
+  half a pixel with `NoPen` so the fill is not clipped at the widget edge;
+  that is a fill-clip inset, not a centred stroke.
+- `composite/top_tab_bar/bar.py::_paint_painted_tab` derives a scalar
+  focus-ring corner-radius inset from the ring thickness (the rect itself uses
+  `crisp_stroke_rect`); `paint_focus_ring_rect` owns the stroke geometry.
+
+The machine gate `tests/test_rounded_path_crisp_helpers.py` pins pixel/geometry
+parity at UiScale 1.0 / 1.25 / 1.5 (including the preview well and the
+oversized-radius clamp caveat with its production-safe deck/underline bounds)
+and enforces three AST ratchets (raw `addRoundedRect`, direct `setClipPath`,
+manual half-pen inset) with a shrink-only `(path, function, reason)` allowlist;
+the manual-inset detector resolves names bound once to a plain numeric literal
+at module, class or local scope. `paint_contract.set_rounded_clip` is the sole
+`setClipPath` owner in the package.
+
 ## Checking the contract
 
 ```bash
 PYTHONPATH="$PWD/src" QT_QPA_PLATFORM=offscreen PYTHONDONTWRITEBYTECODE=1 \
-  python3 -m pytest tests/test_rounded_aa_contract.py \
+  python3 -m pytest tests/test_rounded_path_crisp_helpers.py \
+  tests/test_rounded_aa_contract.py \
   tests/test_dpr_contract.py tests/test_dpr_rasters.py \
   -q -o addopts='' -p no:cacheprovider
 ```
 
-The gate contains:
+The gates contain:
 
 - pixel probes that verify AA before rounded clipping, and one-device-pixel
   hairlines at DPR 1.0 / 1.25 / 1.5 / 2.0;
 - UiScale probes for `scaled_radius` / `scaled_corner_radii`, including `0`
   preservation and representative widget paint paths;
+- parity probes for `rounded_rect_path`, `set_rounded_clip`, `crisp_stroke_rect`,
+  underline boolean geometry, CSD silhouette paths and production paint paths;
 - AST detectors for rounded clips/draws without AA, raw design-radius literals
-  in rounded draws, unallowlisted `setMask` calls, and unallowlisted graphics
-  effects. Each detector is calibrated red on a synthetic fixture and green on
-  the current tree.
+  in rounded draws, unallowlisted `setMask` calls, unallowlisted graphics
+  effects, raw `addRoundedRect`, direct `setClipPath`, and manual half-pen
+  insets. Each detector is calibrated red on a synthetic fixture (and on the
+  pre-cleanup patterns) and green on the current tree outside the shrink-only
+  exception registry.

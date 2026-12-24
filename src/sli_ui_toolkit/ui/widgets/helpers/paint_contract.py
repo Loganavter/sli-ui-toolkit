@@ -74,7 +74,9 @@ def rounded_rect_path(rect: QRectF, radii: CornerRadii) -> QPainterPath:
 
     Order: (top-left, top-right, bottom-right, bottom-left), clockwise.
     Identical pixel output to ``QPainter.drawRoundedRect`` when all four
-    corners are equal.
+    corners are equal and each radius is at most ``min(width, height) / 2``;
+    for oversized radii Qt clamps elliptically while this helper clamps both
+    axes to the shorter half-side (see ``docs/dev/ROUNDED_AA_CONTRACT.md`` §I).
     """
     tl, tr, br, bl = _clamp_radii(rect, radii)
     path = QPainterPath()

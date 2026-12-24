@@ -7,13 +7,14 @@ from PySide6.QtCore import (
     QEasingCurve,
     QPointF,
     QPropertyAnimation,
+    QRect,
     QRectF,
     QSize,
     Qt,
     Property,
     Signal,
 )
-from PySide6.QtGui import QBrush, QColor, QFontMetrics, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QBrush, QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QSizePolicy
 
 from sli_ui_toolkit.ui.managers.ui_font import paint_font
@@ -24,6 +25,8 @@ from sli_ui_toolkit.ui.widgets.buttons.layers._base import Layer
 from sli_ui_toolkit.ui.widgets.buttons.state import ButtonState
 from sli_ui_toolkit.ui.widgets.helpers import resolve_token
 from sli_ui_toolkit.ui.widgets.helpers.paint_contract import crisp_stroke_rect
+from sli_ui_toolkit.ui.widgets.text.elide import elide_to_width
+from sli_ui_toolkit.ui.widgets.text.plain import line_height, paint_plain_block, text_advance
 
 if TYPE_CHECKING:
     from sli_ui_toolkit.ui.widget_descriptor import WidgetDescriptor
@@ -40,7 +43,6 @@ class _CheckIndicatorLayer(Layer):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 
         rect = QRectF(ctx.rect)
-        fm = QFontMetrics(paint_font(widget))
         indicator_rect = widget._indicator_rect(rect)
         text_rect_avail = widget._text_rect_available(rect, indicator_rect)
 
@@ -183,24 +185,32 @@ class _CheckIndicatorLayer(Layer):
             # The disabled label reads its own token: the colour (including its dimness) belongs to the host palette,
             # so faking the fade with alpha would override a host's own disabled colour.
             painter.setPen(QPen(QColor(disabled_text_color if is_disabled else text_color)))
-            full_text = widget._text
-            if fm.horizontalAdvance(full_text) > text_rect_avail.width():
-                full_text = fm.elidedText(
-                    full_text, Qt.TextElideMode.ElideRight, int(text_rect_avail.width())
-                )
+            font = paint_font(widget)
+            painter.setFont(font)
+            shown, elided = elide_to_width(
+                widget._text, font, int(text_rect_avail.width())
+            )
+            if elided:
                 draw_rect = text_rect_avail
             else:
                 draw_rect = QRectF(
                     text_rect_avail.left(),
                     text_rect_avail.top(),
-                    float(fm.horizontalAdvance(full_text)),
+                    float(painter.fontMetrics().horizontalAdvance(shown)),
                     text_rect_avail.height(),
                 )
-            painter.setFont(paint_font(widget))
-            painter.drawText(
-                draw_rect,
-                int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft),
-                full_text,
+            paint_plain_block(
+                painter,
+                QRect(
+                    int(draw_rect.left()),
+                    int(draw_rect.top()),
+                    int(draw_rect.width()),
+                    int(draw_rect.height()),
+                ),
+                font,
+                shown,
+                Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                wrap=False,
             )
 
 
@@ -467,8 +477,8 @@ class CheckBox(Button):
         # miss, see test_checkbox_hover_hit_test_ignores_empty_widget_area).
         r = QRectF(self.rect())
         ind = self._indicator_rect(r)
-        fm = QFontMetrics(paint_font(self))
-        tx = self._text_rect_content(r, ind, fm)
+        advance = text_advance(paint_font(self), self._text or "")
+        tx = self._text_rect_content(r, ind, advance)
         return ind.contains(pos) or tx.contains(pos)
 
     def setHoverActive(self, active: bool) -> None:
@@ -530,21 +540,20 @@ class CheckBox(Button):
         available_w = max(0.0, self.width() - text_left - scaled_px(self.PADDING_H))
         return QRectF(text_left, full_rect.y(), available_w, full_rect.height())
 
-    def _text_rect_content(self, full_rect: QRectF, indicator_rect: QRectF, fm: QFontMetrics) -> QRectF:
+    def _text_rect_content(self, full_rect: QRectF, indicator_rect: QRectF, advance: float) -> QRectF:
         avail = self._text_rect_available(full_rect, indicator_rect)
-        text = self._text or ""
-        content_w = min(avail.width(), float(fm.horizontalAdvance(text)))
+        content_w = min(avail.width(), float(advance))
         return QRectF(avail.left(), avail.top(), content_w, avail.height())
 
     def sizeHint(self) -> QSize:
-        fm = QFontMetrics(paint_font(self))
+        font = paint_font(self)
         indicator = scaled_px(self.INDICATOR_SIZE)
         pad_v = scaled_px(self.PADDING_V)
         pad_h = scaled_px(self.PADDING_H)
         spacing = scaled_px(self.SPACING)
 
-        text_width = fm.horizontalAdvance(self._text) + 10 if self._text else 0
-        h = max(indicator + 2 * pad_v, fm.height() + 2 * pad_v)
+        text_width = text_advance(font, self._text) + 10 if self._text else 0
+        h = max(indicator + 2 * pad_v, line_height(font) + 2 * pad_v)
         w = (
             pad_h
             + indicator

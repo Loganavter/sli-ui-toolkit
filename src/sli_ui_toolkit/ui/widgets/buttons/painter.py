@@ -8,14 +8,15 @@ Default-pipeline задан в DEFAULT_LAYERS; Button может передат�
 
 from __future__ import annotations
 
-from typing import Any, cast
-
 from PySide6.QtCore import QRectF
 from PySide6.QtGui import QPainter
 
 from sli_ui_toolkit.deprecations import BUTTON_PAINTER_PAINT, warn_deprecated
 from sli_ui_toolkit.theme import ThemeManager
-from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
+from sli_ui_toolkit.ui.widgets.helpers.paint_contract import (
+    scaled_corner_radii,
+    scaled_radius,
+)
 
 from .context import DrawContext
 from .specs import _to_corner_radii, normalize_corner_radii
@@ -40,18 +41,18 @@ def make_draw_context(button, qpainter: QPainter) -> DrawContext:
     # circular swatch stays circular when the widget itself scales
     # (sizeHint/setFixedSize already use scaled_px, so a raw radius here
     # would round a 42px circle down to a 14px-corner square).
-    scaled_radius = max(0, scaled_px(button._corner_radius_px))
+    radius = scaled_radius(button._corner_radius_px)
     return DrawContext(
         widget=button,
         painter=qpainter,
         rect=QRectF(button.rect()),
         states=frozenset(button._states),
         variant=get_variant(button._variant),
-        corner_radius=scaled_radius,
+        corner_radius=radius,
         corner_radii=normalize_corner_radii(
             None,
             button._scaled_corner_radii(),
-            fallback=scaled_radius,
+            fallback=radius,
         ),
         content=button._build_content(),
         override_bg_color=button._override_bg_color,
@@ -112,10 +113,7 @@ def iter_button_regions(button, ctx: DrawContext):
             group=region.group,
             icon_size_px=region.icon_size_px,
             corner_radii=(
-                cast(
-                    "tuple[int, int, int, int]",
-                    tuple(0 if v == 0 else scaled_px(v) for v in _to_corner_radii(region.corner_radii)),
-                )
+                scaled_corner_radii(_to_corner_radii(region.corner_radii))
                 if region.corner_radii is not None
                 else None
             ),

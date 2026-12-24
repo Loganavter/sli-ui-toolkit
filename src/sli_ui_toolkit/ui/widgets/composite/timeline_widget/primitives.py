@@ -4,6 +4,8 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QBrush, QColor, QLinearGradient, QPainter, QPen, QPolygonF
 
 from sli_ui_toolkit.managers import scaled_px
+from sli_ui_toolkit.ui.widgets.text.elide import elide_to_width
+from sli_ui_toolkit.ui.widgets.text.plain import paint_plain_block
 from .i18n import localize_token_for
 from .theme import playhead_outline_color, resolve_accent_color, timeline_alpha
 
@@ -121,10 +123,14 @@ def draw_group_header_label(widget, painter: QPainter, rect: QRectF, group, labe
 
     text_rect = QRectF(rect.left() + 30, rect.top(), max(10.0, rect.width() - 42), rect.height())
     painter.setPen(_pen_for(text_col, 1))
-    painter.drawText(
-        text_rect,
+    shown, _ = elide_to_width(str(label), font, int(text_rect.width()))
+    paint_plain_block(
+        painter,
+        text_rect.toRect(),
+        font,
+        shown,
         Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-        painter.fontMetrics().elidedText(str(label), Qt.TextElideMode.ElideRight, int(text_rect.width())),
+        wrap=False,
     )
     painter.setPen(_pen_for(sep_soft, 1))
     painter.drawLine(int(rect.left() + 12), int(rect.bottom()), int(rect.right() - 12), int(rect.bottom()))
@@ -141,10 +147,14 @@ def draw_track_title_label(widget, painter: QPainter, rect: QRectF, label: str, 
     font.setBold(True)
     painter.setFont(font)
     painter.setPen(_pen_for(text_col, 1))
-    painter.drawText(
-        rect,
+    shown, _ = elide_to_width(str(label), font, int(rect.width()))
+    paint_plain_block(
+        painter,
+        rect.toRect(),
+        font,
+        shown,
         Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-        painter.fontMetrics().elidedText(str(label), Qt.TextElideMode.ElideRight, int(rect.width())),
+        wrap=False,
     )
     painter.restore()
 
@@ -174,10 +184,14 @@ def draw_channel_label(widget, painter: QPainter, rect: QRectF, label: str, text
     painter.setFont(font)
     text_rect = QRectF(rect.left() + 14, rect.top(), max(10.0, rect.width() - 14), rect.height())
     painter.setPen(_pen_for(text_col, 1))
-    painter.drawText(
-        text_rect,
+    shown, _ = elide_to_width(localize_token_for(widget, label), font, int(text_rect.width()))
+    paint_plain_block(
+        painter,
+        text_rect.toRect(),
+        font,
+        shown,
         Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-        painter.fontMetrics().elidedText(localize_token_for(widget, label), Qt.TextElideMode.ElideRight, int(text_rect.width())),
+        wrap=False,
     )
     painter.restore()
 

@@ -10,7 +10,6 @@ from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import (
     QColor,
     QContextMenuEvent,
-    QFontMetrics,
     QGuiApplication,
     QKeyEvent,
     QKeySequence,
@@ -319,7 +318,7 @@ class Label(QLabel, TokenOverrideMixin):
             return
         text = self._original_text or ""
         rect = self.contentsRect()
-        fm = QFontMetrics(self.font())
+        fm = self.fontMetrics()
         if not text_overflows(fm, text, rect.width()):
             driver = getattr(self, "_marquee_driver", None)
             if driver is not None:
@@ -390,7 +389,7 @@ class Label(QLabel, TokenOverrideMixin):
         if self._uses_elide():
             minimum_width = self._minimum_width()
             if self._preferred_width_cache is None:
-                metrics = QFontMetrics(self.font())
+                metrics = self.fontMetrics()
                 self._preferred_width_cache = (
                     metrics.horizontalAdvance(self._original_text) + 10
                 )

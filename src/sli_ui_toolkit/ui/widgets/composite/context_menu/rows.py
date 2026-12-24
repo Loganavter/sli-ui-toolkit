@@ -30,6 +30,8 @@ from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
     TokenOverrideMixin,
     resolve_token,
 )
+from sli_ui_toolkit.ui.widgets.text.elide import elide_to_width
+from sli_ui_toolkit.ui.widgets.text.plain import paint_plain_block
 
 logger = logging.getLogger(__name__)
 
@@ -92,11 +94,15 @@ class SectionTitleRow(QWidget, TokenOverrideMixin):
         painter = QPainter(self)
         # The section title sits on the menu card, so it reads the menu family's ink.
         painter.setPen(QPen(resolve_token(self, "menu.text")))
-        painter.setFont(ui_font(pixel_size=self.TITLE_PIXEL_SIZE, bold=True))
-        painter.drawText(
+        font = ui_font(pixel_size=self.TITLE_PIXEL_SIZE, bold=True)
+        painter.setFont(font)
+        paint_plain_block(
+            painter,
             self.rect().adjusted(scaled_px(12), 0, -scaled_px(12), 0),
-            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+            font,
             self._text,
+            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+            wrap=False,
         )
         painter.end()
 
@@ -219,14 +225,14 @@ class _RowContentLayer(Layer):
         # rebase_family() is the size-preserving, family-only variant.
         font = rebase_family(widget.font())
         p.setFont(font)
-        fm = QFontMetrics(font)
+        fm = p.fontMetrics()
         text_y = rect.center().y() + 5
         available = max(0, rect.width() - x - widget._trailing_width - scaled_px(_ROW_H_PADDING))
-        if widget._text and fm.horizontalAdvance(widget._text) <= available:
-            display_text = widget._text
+        if available <= 0:
+            display_text = ""
         else:
-            display_text = fm.elidedText(
-                widget._text, Qt.TextElideMode.ElideRight, available
+            display_text, _ = elide_to_width(
+                widget._text, font, available, Qt.TextElideMode.ElideRight
             )
         p.drawText(x, text_y, display_text)
 
@@ -300,7 +306,7 @@ class ContextMenuRow(Button):
         self._shortcut_text = "" if action.children else _shortcut_display_text(action.shortcut)
         self._trailing_width = 0
         if self._shortcut_text:
-            self._trailing_width = QFontMetrics(self.font()).horizontalAdvance(self._shortcut_text) + scaled_px(8)
+            self._trailing_width = self.fontMetrics().horizontalAdvance(self._shortcut_text) + scaled_px(8)
         elif self._has_children:
             self._trailing_width = scaled_px(20)
         self._submenu_open = False
@@ -330,7 +336,7 @@ class ContextMenuRow(Button):
         so a construction-time snapshot of the trailing shortcut/arrow width
         or the rasterized icon pixmap would stay at the old size.
         """
-        fm = QFontMetrics(self.font())
+        fm = self.fontMetrics()
         if self._shortcut_text:
             self._trailing_width = fm.horizontalAdvance(self._shortcut_text) + scaled_px(8)
         elif self._has_children:
@@ -340,7 +346,7 @@ class ContextMenuRow(Button):
         self.updateGeometry()
 
     def sizeHint(self):
-        fm = QFontMetrics(self.font())
+        fm = self.fontMetrics()
         text_w = _measure_text_width(fm, self._text)
         icon_w = scaled_px(self.ICON_SIZE) + scaled_px(8) if self._icon_source is not None else 0
         w = (

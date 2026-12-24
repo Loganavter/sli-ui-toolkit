@@ -15,7 +15,7 @@ from sli_ui_toolkit.ui.inspector.spec import InspectSpec, SpecField  # noqa: E40
 
 from typing import TYPE_CHECKING, ClassVar
 
-from PySide6.QtCore import QRectF, QSize, Qt, QTimer
+from PySide6.QtCore import QRect, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QBrush, QColor, QPainter
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
@@ -27,6 +27,8 @@ from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
     resolve_optional_token,
     resolve_token,
 )
+from sli_ui_toolkit.ui.widgets.text.elide import elide_to_width
+from sli_ui_toolkit.ui.widgets.text.plain import paint_plain_block
 from sli_ui_toolkit.ui.widgets.themed import ThemedWidget
 
 if TYPE_CHECKING:
@@ -263,13 +265,20 @@ class ProgressBar(ThemedWidget, QWidget, TokenOverrideMixin):
             painter.end()
 
     def _paint_text(self, painter: QPainter, rect: QRectF) -> None:
-        painter.setFont(self.font())
+        font = self.font()
+        painter.setFont(font)
         # The bar's own label ink (`progress.text`); the neutral `Text` role is the fallback for a host palette that
         # predates the key, and both carry the colour this label used to borrow from `dialog.text`.
         painter.setPen(QColor(self._colour("progress.text", "Text")))
-        metrics = painter.fontMetrics()
-        label = metrics.elidedText(self._text or "", Qt.TextElideMode.ElideRight, int(rect.width()) - 4)
-        painter.drawText(rect, int(Qt.AlignmentFlag.AlignCenter), label)
+        label, _ = elide_to_width(self._text or "", font, int(rect.width()) - 4)
+        paint_plain_block(
+            painter,
+            QRect(0, 0, self.width(), self.height()),
+            font,
+            label,
+            Qt.AlignmentFlag.AlignCenter,
+            wrap=False,
+        )
 
 
 ProgressBar.inspect_spec = InspectSpec(

@@ -1023,6 +1023,8 @@ row = ButtonRow(
     marquee=False,                              # Loop left→right when text overflows
     elide=False,                                # Truncate with … when text overflows
     wrap=False,                                 # Word-wrap onto multiple lines
+    wrap_anywhere=False,                        # Break long unspaced words too (keyword-only)
+    reserve_lines=0,                            # Minimum reserved line count (keyword-only)
     text_key=None,                              # Declarative translation key (wins over text)
     family=None,                                # Registered font role/family for this row
     html=None,                                  # Keyword-only inline HTML subset (coloured spans; text stays the plain fallback)
@@ -1049,6 +1051,16 @@ plus `sizeHint`/`minimumSizeHint`, so a host layout stretches the card. When
 heights, so `ratio` is ignored for layout. `wrap=False` (the default) keeps
 the historic single-line rendering and metrics exactly. `marquee` wins over
 `wrap` when both are set on an overflowing row.
+
+With `wrap=True`, `wrap_anywhere=True` selects Qt's
+`WrapAtWordBoundaryOrAnywhere`, so a single long word (e.g. a Cyrillic label)
+breaks onto multiple lines instead of overflowing. `reserve_lines=N` reserves
+at least `N × lineSpacing` of height for the row and puts the first line at
+the top of the reserved block, leaving the remaining lines blank; a one-line
+row and a two-line row with `reserve_lines=2` report the same height. Both
+fields are keyword-only, default off, and share `ui/widgets/text/plain.py`
+with plain `Text` (`build_layout`, `wrapped_line_count`,
+`paint_plain_block`).
 
 `size=None` renders the row with the current default UI font
 (`ui_font()`, point-based) instead of an explicit pixel size — use it when the
@@ -1100,9 +1112,10 @@ needed_height = content.measure_height(width=240)
 ```
 
 `measure_height(width)` returns the natural pixel height for every row inside
-`width`: wrapping rows reserve `lines × lineSpacing`, non-wrapping rows one
-line, plus `row_gap` between rows. `compact=True` (or any wrapping row) uses
-stacked natural heights rather than the historic ratio distribution.
+`width`: wrapping rows reserve `max(lines, reserve_lines) × lineSpacing`,
+non-wrapping rows one line, plus `row_gap` between rows. `compact=True` (or
+any wrapping row) uses stacked natural heights rather than the historic ratio
+distribution.
 
 ### State (`ButtonState`)
 

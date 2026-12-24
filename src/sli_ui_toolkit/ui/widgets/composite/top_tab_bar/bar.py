@@ -11,13 +11,17 @@ from PySide6.QtGui import QColor, QCursor, QFont, QFontMetrics, QHelpEvent, QPai
 from PySide6.QtWidgets import QHBoxLayout, QSizePolicy, QToolTip, QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
+from sli_ui_toolkit.ui.widgets.atomic.focus_ring import paint_focus_ring_rect
 from sli_ui_toolkit.ui.widgets.atomic.minimalist_scrollbar import MinimalistScrollBar
 from sli_ui_toolkit.ui.managers.ui_font import paint_font
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_FONT, AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import UiScale, scaled_px
 from sli_ui_toolkit.ui.widgets.buttons import DrawContext, Layer
 from sli_ui_toolkit.ui.widgets.buttons.button import Button
-from sli_ui_toolkit.ui.widgets.buttons.layers.background import rounded_rect_path
+from sli_ui_toolkit.ui.widgets.helpers.paint_contract import (
+    crisp_stroke_rect,
+    rounded_rect_path,
+)
 from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
     TokenOverrideMixin,
     resolve_optional_token,
@@ -35,6 +39,8 @@ from sli_ui_toolkit.ui.widgets.composite.top_tab_bar.constants import (
 )
 from sli_ui_toolkit.ui.widgets.composite.top_tab_bar.items import TabItem, TabSpec, TopTabItem
 from sli_ui_toolkit.ui.widgets.composite.top_tab_bar.tab_button import TopTabButton
+from sli_ui_toolkit.ui.widgets.text.elide import elide_to_width
+from sli_ui_toolkit.ui.widgets.text.plain import paint_plain_block
 
 
 
@@ -102,14 +108,11 @@ def _contrast_ratio(first: QColor, second: QColor) -> float:
 
 
 def _draw_centered_label(painter: QPainter, rect: QRect, text: str, font: QFont) -> None:
-    """Draw a label with an already-resolved font.
-
-    Keeping ``drawText`` here (with its own ``setFont``) leaves the caller free
-    to derive the font from ``paint_font`` without tripping the static scan
-    that only allows that helper on design-sized fonts.
-    """
+    """Draw a label with an already-resolved font through the shared plain helper."""
     painter.setFont(font)
-    painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)
+    paint_plain_block(
+        painter, rect, font, text, Qt.AlignmentFlag.AlignCenter, wrap=False
+    )
 
 
 class _PaintedTabHandle:
@@ -884,12 +887,13 @@ class TopTabBar(QWidget, TokenOverrideMixin):
             text_rect.adjust(0, 0, 0, -indicator)
         if close_zone:
             text_rect.adjust(0, 0, -close_zone, 0)
-        fm = QFontMetrics(paint_font(self))
-        return fm.elidedText(
+        shown, _ = elide_to_width(
             self._tabs[index].text,
-            Qt.TextElideMode.ElideRight,
+            paint_font(self),
             max(0, text_rect.width() - 4),
+            Qt.TextElideMode.ElideRight,
         )
+        return shown
 
     def _close_rect(self, index: int) -> QRect:
         rect = self._painted_tab_rect(index)
@@ -981,6 +985,7 @@ class TopTabBar(QWidget, TokenOverrideMixin):
             painter.setBrush(Qt.BrushStyle.NoBrush)
 
         outline_drawn = False
+        stroke_rect = crisp_stroke_rect(QRectF(rect), 1.0)
         if self._style.outline_token is not None:
             outline_theme = self._style.outline_theme
             if outline_theme is None or tm.get_current_theme() == outline_theme:
@@ -990,12 +995,10 @@ class TopTabBar(QWidget, TokenOverrideMixin):
                     painter.setBrush(Qt.BrushStyle.NoBrush)
                     if self._style.flat:
                         radii = (radius, radius, radius, radius)
-                        outline_path = rounded_rect_path(
-                            QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5), radii
-                        )
+                        outline_path = rounded_rect_path(stroke_rect, radii)
                     else:
                         outline_path = self._painted_tab_path(
-                            QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5),
+                            stroke_rect,
                             radius,
                             closed=False,
                         )
@@ -1014,7 +1017,7 @@ class TopTabBar(QWidget, TokenOverrideMixin):
                 painter.setBrush(Qt.BrushStyle.NoBrush)
                 painter.drawPath(
                     self._painted_tab_path(
-                        QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5),
+                        stroke_rect,
                         radius,
                         closed=False,
                     )
@@ -1103,23 +1106,13 @@ class TopTabBar(QWidget, TokenOverrideMixin):
                 )
 
         if self._keyboard_focus and self.hasFocus() and index == self._focused_index:
-            factor = UiScale.get_instance().factor()
-            thickness = max(1.0, 2.0 * factor)
-            inset = thickness * 0.5
-            ring = QRectF(rect).adjusted(inset, inset, -inset, -inset)
-            if ring.width() > 0 and ring.height() > 0:
-                ring_radius = max(0.0, float(radius) - inset)
-                ring_path = QPainterPath()
-                ring_path.addRoundedRect(ring, ring_radius, ring_radius)
-                ring_color = resolve_optional_token(self, "focus.ring")
-                if ring_color is None or not ring_color.isValid():
-                    ring_color = resolve_optional_token(self, "accent")
-                if ring_color is not None and ring_color.isValid():
-                    colour = QColor(ring_color)
-                    colour.setAlpha(220)
-                    painter.setPen(QPen(colour, thickness))
-                    painter.setBrush(Qt.BrushStyle.NoBrush)
-                    painter.drawPath(ring_path)
+            inset = max(1.0, 2.0 * UiScale.get_instance().factor()) * 0.5
+            paint_focus_ring_rect(
+                self,
+                painter,
+                rect,
+                corner_radius=max(0.0, float(radius) - inset),
+            )
 
     def paintEvent(self, event) -> None:  # noqa: N802 - Qt API
         if not self._painted_tabs:

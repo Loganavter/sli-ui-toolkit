@@ -15,6 +15,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QDialog, QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
+from sli_ui_toolkit.ui.widgets.helpers.paint_contract import rounded_rect_path
 from sli_ui_toolkit.ui.widgets.helpers.token_overrides import resolve_optional_token
 
 DEFAULT_CORNER_RADIUS = 10
@@ -34,8 +35,7 @@ def rounded_window_path(rect: QRectF, *, radius: float, squared: bool) -> QPaint
     if r <= 0.0:
         path.addRect(rect)
         return path
-    path.addRoundedRect(rect, r, r)
-    return path
+    return rounded_rect_path(rect, (r, r, r, r))
 
 
 def top_rounded_path(rect: QRectF, *, radius: float, squared: bool = False) -> QPainterPath:

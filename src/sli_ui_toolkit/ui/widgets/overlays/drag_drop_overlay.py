@@ -1,17 +1,19 @@
 from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QFont, QPainter, QPen
 
 import logging
 
 from sli_ui_toolkit.core.debug_flags import any_flag
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.ui_font import paint_font
+from sli_ui_toolkit.ui.widgets.helpers.paint_contract import rounded_rect_path
 from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
     TokenOverrideMixin,
     resolve_optional_token,
     resolve_token,
 )
 from sli_ui_toolkit.ui.widgets.overlays.in_window_overlay import TopLevelInWindowOverlay
+from sli_ui_toolkit.ui.widgets.text.plain import paint_plain_block
 
 _dnd_logger = logging.getLogger("sli_ui_toolkit.dnd")
 
@@ -190,13 +192,15 @@ class DragDropOverlay(TopLevelInWindowOverlay, TokenOverrideMixin):
 
         radius = float(scaled_radius(10.0))
         for rect, text in zip(rects, self._texts):
-            path = QPainterPath()
-            path.addRoundedRect(rect, radius, radius)
+            path = rounded_rect_path(rect, (radius, radius, radius, radius))
             painter.drawPath(path)
             painter.setPen(text_color)
-            painter.drawText(
-                rect.adjusted(15.0, 15.0, -15.0, -15.0),
-                Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap,
+            paint_plain_block(
+                painter,
+                rect.adjusted(15.0, 15.0, -15.0, -15.0).toRect(),
+                font,
                 text,
+                Qt.AlignmentFlag.AlignCenter,
+                wrap=True,
             )
             painter.setPen(pen)
