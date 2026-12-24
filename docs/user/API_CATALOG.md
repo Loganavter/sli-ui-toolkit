@@ -360,7 +360,7 @@ setters for every widget below: **[INPUTS_API.md](INPUTS_API.md)**.
 | `SpinBox` | Custom-painted compact spinbox. |
 | `DoubleSpinBox` | Float-valued `SpinBox` variant — `single_step`/`decimals` for display formatting, values snap to the step grid, scale-aware like `SpinBox`. |
 | `Switch` | Custom-painted toggle switch. |
-| `ComboBox` / `ScrollableComboBox` | Custom-painted combo box family. |
+| `ComboBox` / `ScrollableComboBox` | Custom-painted combo box family. `setMaximumContentsLength(count)` caps the field's width hint at the first `count` characters of the widest item (longer values elide, tooltip keeps the full text). |
 | `TimeLineEdit` | Compact toolkit-painted `HH:mm` input. |
 | `MinimalistScrollBar` / `OverlayScrollArea` | Thin/overlay-style scrollbars; `OverlayScrollArea` builds its opt-in `_EdgeFade` child only on the first real overflow. Composable visibility policy: `ScrollbarPolicy` / `ScrollbarTrigger` / `ScrollbarPolicyContext` / `FADE_DEFAULT` with presets (`browser`, `always_visible`, `always_hidden`, `scroll_only`, `hover_fade`, `hover_hold`) plus global `set_scrollbar_policy(policy)` / `scrollbar_policy()`, per-bar `MinimalistScrollBar.set_policy()`, per-axis `OverlayScrollArea.set_scrollbar_policy(policy, axis=...)` and `OverlayScrollbarConfig(policy=...)`. Deprecated shims: `ScrollbarBehavior`, `set_scrollbar_behavior`, `scrollbar_behavior` — see INPUTS_API.md § Scrolling. |
 | `SurfaceScrollArea` | Scroll area painting its surface from a theme token (`surface.background` default, `src/sli_ui_toolkit/ui/widgets/atomic/minimalist_scrollbar.py:1786`) — token fill or transparent mode; `content_inset` reproduces a stock `QScrollArea` frame. |
