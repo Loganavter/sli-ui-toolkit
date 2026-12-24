@@ -456,6 +456,48 @@ def test_bind_translator_on_destroyed_widget_is_silent(qapp):
     assert _disconnect_warnings(records) == []
 
 
+def test_teardown_after_the_event_bus_is_gone_does_not_disconnect(qapp, monkeypatch):
+    """Shutdown order where the bus is destroyed before a binding's widget must stay silent and skip disconnect.
+
+    Red-before on PySide6 6.8 (the RVE runtime venv): at interpreter shutdown the
+    ``ToolkitTranslationEvents`` C++ object died before the top-level window's
+    ``destroyed`` cleanup ran, so the cleanup called ``disconnect`` on the dead
+    signal and printed ``Failed to disconnect (function) from signal
+    "_language_changed(QString)"``. The spy pins the contract on every PySide6
+    version: a dead event bus is never disconnected.
+    """
+    from PySide6.QtWidgets import QWidget
+
+    from sli_ui_toolkit.i18n import _GuardedSignal
+
+    class Live(QWidget):
+        def set_translator(self, tr_func, *, defer_when_hidden=False):
+            pass
+
+        def retranslate(self, lang):
+            pass
+
+    events = ToolkitTranslationEvents()
+    widget = Live()
+    bind_translator(widget, _lang_prefix, events=events)
+    _destroy(events, qapp)
+
+    attempts: list[tuple] = []
+    real_disconnect = _GuardedSignal.disconnect
+
+    def spy(self, *args, **kwargs):
+        attempts.append(args)
+        return real_disconnect(self, *args, **kwargs)
+
+    monkeypatch.setattr(_GuardedSignal, "disconnect", spy)
+    with warnings.catch_warnings(record=True) as records:
+        warnings.simplefilter("always")
+        _destroy(widget, qapp)
+
+    assert attempts == [], "a destroyed event bus must not be asked to disconnect"
+    assert _disconnect_warnings(records) == []
+
+
 # ---------------------------------------------------------------------------
 # configure_i18n wiring is covered in tests/test_i18n.py
 # ---------------------------------------------------------------------------
