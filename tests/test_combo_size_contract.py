@@ -304,3 +304,45 @@ def test_fit_width_aliases_toggle_the_same_mode(qtbot):
     _settle(app)
     assert combo.cap_to_row() is False
     assert combo.fit_width() is False
+
+
+@pytest.mark.parametrize("factor", [1.0, 1.5])
+def test_maximum_contents_length_caps_width_hint_without_touching_items(qapp, factor):
+    from PySide6.QtGui import QFontMetrics
+
+    from sli_ui_toolkit.managers import paint_font
+    from sli_ui_toolkit.widgets import measure_text_width
+
+    UiScale.get_instance().set_factor(factor)
+    _settle(qapp)
+    combo = ComboBox()
+    long_text = "2x_ModernSpanimationV1.pth"
+    short_text = "4x_Nomos2.pth"
+    combo.addItems([long_text, short_text])
+    full = combo.sizeHint().width()
+
+    combo.setMaximumContentsLength(20)
+    capped = combo.sizeHint().width()
+    fm = QFontMetrics(paint_font(combo))
+    expected = (
+        measure_text_width(fm, long_text[:20])
+        + scaled_px(combo.TEXT_HORIZONTAL_PADDING)
+        + scaled_px(combo.ARROW_AREA)
+    )
+    assert capped == expected
+    assert capped < full
+    assert combo.itemText(0) == long_text
+    assert combo.itemText(1) == short_text
+
+    combo.setMaximumContentsLength(30)
+    assert combo.sizeHint().width() == full
+    combo.setMaximumContentsLength(0)
+    assert combo.sizeHint().width() == full
+
+
+def test_maximum_contents_length_leaves_short_lists_at_their_content_width(qapp):
+    combo = ComboBox()
+    combo.addItems(["mkv", "mp4"])
+    full = combo.sizeHint().width()
+    combo.setMaximumContentsLength(20)
+    assert combo.sizeHint().width() == full

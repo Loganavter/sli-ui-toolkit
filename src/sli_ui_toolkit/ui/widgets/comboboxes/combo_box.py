@@ -130,6 +130,7 @@ class ComboBox(Button):
         self._expanded = False
         self._max_visible_items = 12
         self._minimum_contents_length = 0
+        self._maximum_contents_length = 0
         self._scroll_offset = 0
         self._overlay: _DropdownOverlay | None = None
         self._overlay_parent: QWidget | None = None
@@ -1125,6 +1126,15 @@ class ComboBox(Button):
         self._minimum_contents_length = max(0, int(count))
         self.updateGeometry()
 
+    def setMaximumContentsLength(self, count: int):
+        """Cap the width hint at what the first ``count`` characters of the widest item need.
+
+        ``0`` disables the cap. Items keep their full text and longer values elide with the field
+        tooltip still carrying the complete string; shorter lists stay narrower than the cap.
+        """
+        self._maximum_contents_length = max(0, int(count))
+        self.updateGeometry()
+
     def setSizeAdjustPolicy(self, _policy):
         pass
 
@@ -1140,7 +1150,8 @@ class ComboBox(Button):
         glyph-fudge that makes an exactly-fitting string stay unelided.
 
         There is no fixed pixel floor: a short list ("mkv", "mp4") gets a short field and the
-        longest item decides the width, like the toolkit's text buttons. The arrow area is part
+        longest item decides the width, like the toolkit's text buttons. ``setMaximumContentsLength(n)``
+        caps that contribution at the first ``n`` characters of each item. The arrow area is part
         of the content width, so a long item never runs under the chevron. When the dropdown
         will show its overlay scrollbar, the field reserves the scrollbar inset too: the card
         takes the field's width and the rows lose that inset on the right, so without it the
@@ -1148,8 +1159,10 @@ class ComboBox(Button):
         """
         fm = QFontMetrics(paint_font(self))
         text_width = 0
+        cap = self._maximum_contents_length
         for item in self._items:
-            text_width = max(text_width, measure_text_width(fm, item.text))
+            text = item.text[:cap] if cap > 0 else item.text
+            text_width = max(text_width, measure_text_width(fm, text))
         if self._minimum_contents_length > 0:
             text_width = max(
                 text_width, measure_text_width(fm, "M" * self._minimum_contents_length)
