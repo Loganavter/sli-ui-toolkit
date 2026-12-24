@@ -138,7 +138,7 @@ translucent shelf or painted plate. `WA_ClipChildren` is not exposed by
 PySide6, so it is not a substitute. Use the sanctioned AA paths instead:
 
 - paint the rounded plate in the widget's own `paintEvent` with AA
-  (`ui/inspector/code/preview.py:57`, `SurfacePanel`); or
+  (`ui/inspector/code/preview.py:58`, `SurfacePanel`); or
 - clip a child subtree to a rounded `QPainterPath` with `RoundedClipEffect`
   (`ui/widgets/helpers/rounded_clip.py:10`, attached once in
   `ui/widgets/composite/base_flyout/widget.py:158`); or
@@ -233,15 +233,35 @@ to the shorter half-side. Per-corner radii stay in `(tl, tr, br, bl)` order.
 `ReplaceClip`; pass `operation=Qt.ClipOperation.IntersectClip` where a caller
 clip must survive.
 
+Oversized-radius caveat (clamp behaviour is intentionally unchanged):
+
+- `composite/deck/deck.py::paintEvent` builds `inner_path` via
+  `rounded_rect_path`, while the border and inner fill use Qt
+  `drawRoundedRect(outer, radius, radius)` and
+  `drawRoundedRect(inner, inner_radius, inner_radius)`. If `radius` exceeded
+  `min(outer.width(), outer.height()) / 2` (or `inner_radius` exceeded
+  `min(inner.width(), inner.height()) / 2`), the clip path would clamp both axes
+  to the shorter half-side while the draws clamped elliptically. Production
+  deck geometry stays inside both bounds: the largest design radius
+  (`TILE_RADIUS = 24`) is under half of the smallest scaled tile box
+  (`MINI_SIZE = 96` / `MINI_HEIGHT = 96`, `STAGE_MIN_WIDTH = 180`,
+  `STAGE_MIN_HEIGHT = 176`) at every UiScale.
+- `helpers/underline_painter.py::_build_band_path` relies on the same equality
+  for its outer and inner rounded-rect paths. `_resolve_metrics` clamps
+  `arc_radius` against the *uninset* rect, so a large `inset_x` can shrink the
+  band below `2 * arc_radius` and enter the oversized-radius regime. No in-tree
+  caller passes a nonzero `inset_x` (default `0.0`), so production geometry
+  stays inside `min(w, h) / 2` for both paths.
+
 Uniform-radius paths and rounded clips are routed through these helpers across
-`helpers/underline_painter.py`, `helpers/rounded_clip.py`,
-`atomic/minimalist_scrollbar.py`, `atomic/slider.py`, `buttons/content.py`,
-`buttons/layers/{background,ripple}.py`, `composite/console_view.py`,
-`composite/deck/deck.py`, `composite/text_list_widget.py`,
-`composite/text_scroll.py`, `composite/top_tab_bar/tab_button.py`,
-`overlays/drag_drop_overlay.py` and `windows/rounded_body.py`. Centred
-stroke insets are routed through `crisp_stroke_rect` in
-`atomic/custom_line_edit.py`, `atomic/surface_panel.py`,
+`ui/inspector/code/preview.py`, `helpers/underline_painter.py`,
+`helpers/rounded_clip.py`, `atomic/minimalist_scrollbar.py`, `atomic/slider.py`,
+`buttons/content.py`, `buttons/layers/{background,ripple}.py`,
+`composite/console_view.py`, `composite/deck/deck.py`,
+`composite/text_list_widget.py`, `composite/text_scroll.py`,
+`composite/top_tab_bar/tab_button.py`, `overlays/drag_drop_overlay.py` and
+`windows/rounded_body.py`. Centred stroke insets are routed through
+`crisp_stroke_rect` in `atomic/custom_line_edit.py`, `atomic/surface_panel.py`,
 `composite/console_view.py`, `composite/top_tab_bar/{bar,chrome,tab_button}.py`.
 
 Documented exceptions (do not force-fit):
@@ -251,8 +271,6 @@ Documented exceptions (do not force-fit):
   rectangle; its 1 px stroke inset does use `crisp_stroke_rect`.
 - `composite/top_tab_bar/bar.py::_painted_tab_path` is likewise an open-bottom
   contour built from `arcTo`; the outline stroke rect uses `crisp_stroke_rect`.
-- `ui/inspector/code/preview.py::paintEvent` is an inspector devtools preview
-  well outside the widget-paint scope; it already sets AA and scales its radius.
 - `atomic/progress_bar.py::_track_rect`,
   `atomic/switch.py::paintEvent` and
   `composite/toast/progress_bar.py::paintEvent` inset a **rounded fill** by
@@ -263,10 +281,13 @@ Documented exceptions (do not force-fit):
   `crisp_stroke_rect`); `paint_focus_ring_rect` owns the stroke geometry.
 
 The machine gate `tests/test_rounded_path_crisp_helpers.py` pins pixel/geometry
-parity at UiScale 1.0 / 1.25 / 1.5 and enforces three AST ratchets (raw
-`addRoundedRect`, direct `setClipPath`, manual half-pen inset) with a shrink-only
-`(path, function, reason)` allowlist; `paint_contract.set_rounded_clip` is the
-sole `setClipPath` owner in the package.
+parity at UiScale 1.0 / 1.25 / 1.5 (including the preview well and the
+oversized-radius clamp caveat with its production-safe deck/underline bounds)
+and enforces three AST ratchets (raw `addRoundedRect`, direct `setClipPath`,
+manual half-pen inset) with a shrink-only `(path, function, reason)` allowlist;
+the manual-inset detector resolves names bound once to a plain numeric literal
+at module, class or local scope. `paint_contract.set_rounded_clip` is the sole
+`setClipPath` owner in the package.
 
 ## Checking the contract
 

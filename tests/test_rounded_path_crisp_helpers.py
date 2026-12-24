@@ -28,7 +28,11 @@ from sli_ui_toolkit.ui.widgets.helpers.paint_contract import (
     rounded_rect_path,
     set_rounded_clip,
 )
-from sli_ui_toolkit.ui.widgets.helpers.underline_painter import _build_band_path
+from sli_ui_toolkit.ui.widgets.helpers.underline_painter import (
+    UnderlineConfig,
+    _build_band_path,
+    _resolve_metrics,
+)
 from sli_ui_toolkit.ui.windows.rounded_body import rounded_window_path
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -102,6 +106,70 @@ def test_rounded_rect_path_preserves_per_corner_and_square_contracts():
             rounded_rect_path(QRectF(0, 0, 20, 10), (5, 5, 5, 5)), (20, 10)
         ).constBits()
     )
+
+
+def test_oversized_radius_clamp_differs_from_qt_and_production_geometry_stays_safe():
+    """Pin the documented clamp caveat and the two production-safe bounds (§I)."""
+    from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
+    from sli_ui_toolkit.ui.widgets.composite.deck import (
+        MINI_HEIGHT,
+        MINI_SIZE,
+        STAGE_MIN_HEIGHT,
+        STAGE_MIN_WIDTH,
+        TILE_HEIGHT,
+        TILE_RADIUS,
+        TILE_WIDTH,
+    )
+
+    oversized = QRectF(0, 0, 20, 10)
+    qt_elliptical = QPainterPath()
+    qt_elliptical.addRoundedRect(oversized, 9.0, 9.0)
+    assert bytes(_render_path(rounded_rect_path(oversized, (9.0,) * 4), (20, 10)).constBits()) != bytes(
+        _render_path(qt_elliptical, (20, 10)).constBits()
+    )
+
+    for factor in (1.0, 1.25, 1.5):
+        UiScale.get_instance().set_factor(factor)
+        radius = float(scaled_px(TILE_RADIUS))
+        boxes = [
+            (scaled_px(TILE_WIDTH), scaled_px(TILE_HEIGHT)),
+            (scaled_px(MINI_SIZE), scaled_px(MINI_HEIGHT)),
+            (scaled_px(STAGE_MIN_WIDTH), scaled_px(STAGE_MIN_HEIGHT)),
+        ]
+        for width, height in boxes:
+            outer = QRectF(0.0, 0.0, width, height)
+            inner = outer.adjusted(1.0, 1.0, -1.0, -1.0)
+            inner_radius = max(0.0, radius - 1.0)
+            assert radius <= min(outer.width(), outer.height()) / 2.0
+            assert inner_radius <= min(inner.width(), inner.height()) / 2.0
+            for rect, r in ((outer, radius), (inner, inner_radius)):
+                qt = QPainterPath()
+                qt.addRoundedRect(rect, r, r)
+                size = (int(width) + 2, int(height) + 2)
+                assert bytes(_render_path(rounded_rect_path(rect, (r,) * 4), size).constBits()) == bytes(
+                    _render_path(qt, size).constBits()
+                )
+
+        # Default underline geometry (inset_x == 0) stays inside both bounds.
+        cfg = UnderlineConfig()
+        band = QRectF(0.0, 0.0, 160.0, 34.0)
+        arc, thickness, offset, _reach, _fade = _resolve_metrics(band, cfg, factor)
+        band = QRectF(band.left(), band.top(), band.width(), band.height() - offset)
+        inner = QRectF(
+            band.left() + thickness,
+            band.top(),
+            band.width() - 2 * thickness,
+            band.height() - thickness,
+        )
+        assert cfg.inset_x == 0.0
+        assert arc <= min(band.width(), band.height()) / 2.0
+        assert arc - thickness <= min(inner.width(), inner.height()) / 2.0
+
+    # A large inset_x can push the band outside the equal-radius regime; documented
+    # as a caveat, not a supported production configuration.
+    UiScale.get_instance().set_factor(1.0)
+    assert _resolve_metrics(QRectF(0, 0, 100, 24), UnderlineConfig(arc_radius=12.0, thickness=1.0,
+                                                                  vertical_offset=0.0, inset_x=40.0), 1.0)[0] > 10.0
 
 
 def test_set_rounded_clip_matches_aa_direct_clip_for_both_operations():
@@ -242,6 +310,38 @@ def test_production_rounded_paint_paths_keep_aa_corners_and_opaque_centre(qapp, 
             widget.deleteLater()
 
 
+@pytest.mark.parametrize("factor", [1.0, 1.25, 1.5])
+def test_inspector_preview_well_matches_pre_refactor_qt_rounded_rect(factor):
+    from sli_ui_toolkit.ui.inspector.code.preview import _PANEL_RADIUS, _PanelWell
+    from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
+
+    UiScale.get_instance().set_factor(factor)
+    well = _PanelWell()
+    try:
+        well.resize(40, 30)
+        well.set_fill_color(QColor("#336699"))
+        current = QImage(well.size(), QImage.Format.Format_ARGB32)
+        current.fill(Qt.GlobalColor.transparent)
+        well.render(current)
+
+        radius = float(scaled_px(_PANEL_RADIUS))
+        reference = QImage(40, 30, QImage.Format.Format_ARGB32)
+        reference.fill(Qt.GlobalColor.transparent)
+        qt = QPainterPath()
+        qt.addRoundedRect(QRectF(0, 0, 40, 30), radius, radius)
+        painter = QPainter(reference)
+        try:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor("#336699"))
+            painter.drawPath(qt)
+        finally:
+            painter.end()
+        assert bytes(current.constBits()) == bytes(reference.constBits())
+    finally:
+        well.deleteLater()
+
+
 def test_rounded_window_path_matches_pre_refactor_csd_path():
     for rect, radius, squared in [
         (QRectF(0, 0, 200, 80), 12.0, False),
@@ -280,10 +380,6 @@ class Finding(NamedTuple):
 #: Shrink-only: removing a site from the code without deleting its entry fails.
 ROUNDED_CLEANUP_ALLOWLIST: dict[tuple[str, str], str] = {
     (
-        "ui/inspector/code/preview.py",
-        "paintEvent",
-    ): "inspector devtools preview well outside widget-paint scope; uses scaled radius with AA",
-    (
         "ui/widgets/helpers/paint_contract.py",
         "set_rounded_clip",
     ): "canonical helper is the sole setClipPath owner",
@@ -316,41 +412,101 @@ def _call_name(node: ast.Call) -> str:
     return ""
 
 
-def _number(node: ast.AST) -> float | None:
+def _number(node: ast.AST, constants: dict[str, float] | None = None) -> float | None:
     if (
         isinstance(node, ast.Constant)
         and isinstance(node.value, (int, float))
         and not isinstance(node.value, bool)
     ):
         return float(node.value)
+    if isinstance(node, ast.Name) and constants is not None:
+        return constants.get(node.id)
     if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
-        value = _number(node.operand)
+        value = _number(node.operand, constants)
         return -value if value is not None else None
     return None
 
 
-def _is_half_pen_adjusted(node: ast.Call) -> bool:
+def _numeric_constants(tree: ast.AST) -> dict[str, float]:
+    """Resolve names bound once to a plain numeric literal (module/class/local).
+
+    Deliberately conservative: computed values, reassigned or shadowed names,
+    parameters, loop/with/except targets and imports are excluded, so a name
+    that changes value at runtime is never mistaken for a fixed half-pen factor.
+    """
+    numeric: dict[str, float] = {}
+    ambiguous: set[str] = set()
+
+    def _drop(name: str) -> None:
+        numeric.pop(name, None)
+        ambiguous.add(name)
+
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Assign, ast.AugAssign, ast.AnnAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            value = None if isinstance(node, ast.AugAssign) else _number(node.value)
+            for target in targets:
+                for sub in ast.walk(target):
+                    if not isinstance(sub, ast.Name):
+                        continue
+                    if value is not None and sub.id not in numeric and sub.id not in ambiguous:
+                        numeric[sub.id] = value
+                    else:
+                        _drop(sub.id)
+        elif isinstance(node, (ast.For, ast.AsyncFor)):
+            for sub in ast.walk(node.target):
+                if isinstance(sub, ast.Name):
+                    _drop(sub.id)
+        elif isinstance(node, (ast.With, ast.AsyncWith)):
+            for item in node.items:
+                if item.optional_vars is not None:
+                    for sub in ast.walk(item.optional_vars):
+                        if isinstance(sub, ast.Name):
+                            _drop(sub.id)
+        elif isinstance(node, ast.ExceptHandler) and node.name:
+            _drop(node.name)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            _drop(node.name)
+            args = node.args if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) else None
+            if args is not None:
+                for arg in [
+                    *args.posonlyargs,
+                    *args.args,
+                    *args.kwonlyargs,
+                    *([args.vararg] if args.vararg else []),
+                    *([args.kwarg] if args.kwarg else []),
+                ]:
+                    _drop(arg.arg)
+        elif isinstance(node, ast.arg):
+            _drop(node.arg)
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            for alias in node.names:
+                _drop(alias.asname or alias.name.split(".")[0])
+    return numeric
+
+
+def _is_half_pen_adjusted(node: ast.Call, constants: dict[str, float]) -> bool:
     return _call_name(node) == "adjusted" and len(node.args) == 4 and [
-        _number(arg) for arg in node.args
+        _number(arg, constants) for arg in node.args
     ] == [0.5, 0.5, -0.5, -0.5]
 
 
-def _is_half_pen_qrectf(node: ast.Call) -> bool:
+def _is_half_pen_qrectf(node: ast.Call, constants: dict[str, float]) -> bool:
     if _call_name(node) != "QRectF" or len(node.args) != 4:
         return False
-    if _number(node.args[0]) != 0.5 or _number(node.args[1]) != 0.5:
+    if _number(node.args[0], constants) != 0.5 or _number(node.args[1], constants) != 0.5:
         return False
     for arg in (node.args[2], node.args[3]):
         if not (
             isinstance(arg, ast.BinOp)
             and isinstance(arg.op, ast.Sub)
-            and _number(arg.right) == 1.0
+            and _number(arg.right, constants) == 1.0
         ):
             return False
     return True
 
 
-def _is_manual_inset_assignment(node: ast.Assign) -> bool:
+def _is_manual_inset_assignment(node: ast.Assign, constants: dict[str, float]) -> bool:
     if len(node.targets) != 1 or not isinstance(node.targets[0], ast.Name):
         return False
     if "inset" not in node.targets[0].id.lower():
@@ -359,21 +515,25 @@ def _is_manual_inset_assignment(node: ast.Assign) -> bool:
     if not (
         isinstance(value, ast.BinOp)
         and isinstance(value.op, ast.Mult)
-        and (_number(value.left) == 0.5 or _number(value.right) == 0.5)
+        and (_number(value.left, constants) == 0.5 or _number(value.right, constants) == 0.5)
     ):
         return False
-    other = value.right if _number(value.left) == 0.5 else value.left
-    return _number(other) is None and not isinstance(other, ast.Constant)
+    other = value.right if _number(value.left, constants) == 0.5 else value.left
+    return _number(other, constants) is None and not isinstance(other, ast.Constant)
 
 
-def _detect(tree: ast.AST, rule: str) -> list[tuple[int, str, str]]:
+def _detect(
+    tree: ast.AST, rule: str, constants: dict[str, float] | None = None
+) -> list[tuple[int, str, str]]:
+    if constants is None:
+        constants = _numeric_constants(tree)
     findings: list[tuple[int, str, str]] = []
     for function in ast.walk(tree):
         if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
         for node in ast.walk(function):
             if rule == "manual-crisp-inset" and isinstance(node, ast.Assign):
-                if _is_manual_inset_assignment(node):
+                if _is_manual_inset_assignment(node, constants):
                     findings.append(
                         (node.lineno, function.name, "manual half-pen inset formula")
                     )
@@ -387,7 +547,8 @@ def _detect(tree: ast.AST, rule: str) -> list[tuple[int, str, str]]:
             elif rule == "direct-set-clip-path" and _call_name(node) == "setClipPath":
                 findings.append((node.lineno, function.name, "direct setClipPath"))
             elif rule == "manual-crisp-inset" and (
-                _is_half_pen_adjusted(node) or _is_half_pen_qrectf(node)
+                _is_half_pen_adjusted(node, constants)
+                or _is_half_pen_qrectf(node, constants)
             ):
                 findings.append(
                     (node.lineno, function.name, "manual half-pen stroke inset")
@@ -508,3 +669,77 @@ def test_allowlist_is_shrink_only():
     stale[("ui/widgets/atomic/surface_panel.py", "paintEvent")] = "removed site"
     assert ("ui/widgets/atomic/surface_panel.py", "paintEvent") in _stale_entries(stale)
     assert _stale_entries() == []
+
+
+_NAMED_CONSTANT_SNIPPETS = {
+    "module": """
+HALF = 0.5
+INSET = 0.5
+ONE = 1.0
+
+def paintEvent(self, event):
+    rounded = QRectF(rect).adjusted(INSET, INSET, -INSET, -INSET)
+    rect = QRectF(HALF, HALF, widget.width() - ONE, widget.height() - ONE)
+""",
+    "class": """
+class Widget:
+    HALF = 0.5
+    INSET = 0.5
+
+    def paintEvent(self, event):
+        ring = QRectF(rect).adjusted(HALF, HALF, -HALF, -HALF)
+        inset = thickness * INSET
+""",
+    "local": """
+def paintEvent(self, event):
+    HALF = 0.5
+    rect = QRectF(HALF, HALF, width - 1.0, height - 1.0)
+    inset = thickness * HALF
+""",
+}
+
+_NAMED_CONSTANT_BOUNDARY_SNIPPETS = {
+    "parameter": """
+HALF = 0.5
+
+def paintEvent(self, HALF):
+    return QRectF(rect).adjusted(HALF, HALF, -HALF, -HALF)
+""",
+    "computed": """
+HALF = 1.0 / 2.0
+
+def paintEvent(self, event):
+    return QRectF(rect).adjusted(HALF, HALF, -HALF, -HALF)
+""",
+    "reassigned": """
+HALF = 0.5
+
+def paintEvent(self, event):
+    HALF = scaled_px(1)
+    return QRectF(rect).adjusted(HALF, HALF, -HALF, -HALF)
+""",
+}
+
+
+def test_manual_inset_detector_resolves_named_numeric_constants():
+    """Named half-pen factors are caught; computed/shadowed names stay out of scope.
+
+    Boundary: only names with one plain numeric literal assignment (optionally
+    unary minus) in the module, class or function body are resolved. Values
+    computed at runtime, reassigned, or bound as parameters, loop/with/except
+    targets or imports are deliberately left unresolved to avoid false positives.
+    """
+    for scope, source in _NAMED_CONSTANT_SNIPPETS.items():
+        assert _detect(ast.parse(source), "manual-crisp-inset"), (
+            f"named-constant manual inset missed in {scope} scope"
+        )
+    fixed = """
+HALF = 0.5
+
+def paint(painter, rect):
+    stroke_rect = crisp_stroke_rect(rect, 1.0)
+    margin = HALF * spacing
+"""
+    assert not _detect(ast.parse(fixed), "manual-crisp-inset")
+    for boundary, source in _NAMED_CONSTANT_BOUNDARY_SNIPPETS.items():
+        assert not _detect(ast.parse(source), "manual-crisp-inset"), boundary
