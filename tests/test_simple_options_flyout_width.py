@@ -149,18 +149,23 @@ def test_show_below_match_card_width_excludes_shadow(qtbot):
     host.show()
 
     anchor = QWidget(host)
-    anchor.setFixedSize(140, 28)
     anchor.move(40, 40)
     anchor.show()
 
     flyout = SimpleOptionsFlyout(parent_widget=host)
     qtbot.addWidget(flyout)
     flyout.populate(["Sort: Rank", "Sort: Name", "Sort: Date"], current_index=0)
+    # geometry.update_size takes max(content_width_hint, anchor_width): an
+    # anchor narrower than the rows would let a wider host font win the tie and
+    # break the equality this test is about (measured Windows 11 / PySide6 6.8,
+    # 2026-12-11 in test_show_below_default_matches_outer). Size the anchor from
+    # the rendered row hint so the card-vs-halo contract holds on every host.
+    anchor.setFixedSize(max(140, flyout.content_width_hint()), 28)
     flyout.show_below(anchor, match_card_width=True)
     qtbot.wait(20)
 
-    assert flyout.container.width() == 140
-    assert flyout.width() == 140 + flyout.MARGIN * 2
+    assert flyout.container.width() == anchor.width()
+    assert flyout.width() == anchor.width() + flyout.MARGIN * 2
 
 
 def test_show_below_default_matches_outer(qtbot):

@@ -16,6 +16,8 @@ mixin modules (same pattern as ``base_flyout``/``buttons``):
 
 from __future__ import annotations
 
+import weakref
+import warnings
 from typing import Any
 
 from PySide6.QtCore import QEvent, QPointF, Qt, QTimer, Signal
@@ -29,7 +31,7 @@ import traceback
 
 from sli_ui_toolkit.core.debug_flags import any_flag
 from sli_ui_toolkit.theme import ThemeManager
-from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_FONT, AXIS_SCALE, connect_ui_metrics
+from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_FONT, AXIS_SCALE, UiMetrics
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from sli_ui_toolkit.ui.widgets.helpers.token_overrides import WidgetTokenTheme
 from . import constants
@@ -96,6 +98,43 @@ _SELECTION_EVENTS = frozenset(
 )
 
 __all__ = ["TextCanvasCore", "Position"]
+
+
+def connect_weak_slot(
+    signal: Any,
+    widget: QWidget,
+    method_name: str,
+    *,
+    axes: frozenset[str] | None = None,
+) -> None:
+    """Subscribe *widget*'s ``method_name`` to a long-lived signal by weakref.
+
+    A bound method connected to a process-wide signal pins the receiver's
+    Python wrapper, which in turn keeps its C++ QObject alive; the resulting
+    cycle accumulates one live widget per construction until a later GC
+    collects a dead wrapper and aborts (measured on Windows / PySide6 6.12.1,
+    2026-12-26: +580 live Qt wrappers per 20 rich ``Text`` constructions).
+    """
+    widget_ref = weakref.ref(widget)
+
+    def _slot(*args: Any) -> None:
+        if axes is not None and (not args or not (axes & args[0])):
+            return
+        target = widget_ref()
+        if target is not None:
+            getattr(target, method_name)(*args)
+
+    connection = signal.connect(_slot)
+
+    def _disconnect() -> None:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            try:
+                signal.disconnect(connection)
+            except (RuntimeError, TypeError):
+                pass
+
+    widget.destroyed.connect(_disconnect)
 
 
 class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidget):
@@ -176,22 +215,33 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
         self._body_family: str | None = None
         self._body_bold: bool = False
         self._text_color: QColor | None = None
-        self._token_widget: QWidget | None = None
+        self._token_widget_ref: weakref.ref[QWidget] | None = None
         self._last_selection_key: tuple[Any, Any] = (None, None)
         self._sync_height()
         try:
-            ThemeManager.get_instance().theme_changed.connect(
-                self._on_theme_changed
+            connect_weak_slot(
+                ThemeManager.get_instance().theme_changed, self, "_on_theme_changed"
             )
         except Exception:
             pass
         try:
             # The cached font metrics are re-derived from the canvas font.
-            connect_ui_metrics(
-                self, self._on_scale_changed, axes=frozenset({AXIS_FONT, AXIS_SCALE})
+            connect_weak_slot(
+                UiMetrics.get_instance().changed,
+                self,
+                "_on_scale_changed",
+                axes=frozenset({AXIS_FONT, AXIS_SCALE}),
             )
         except Exception:
             pass
+
+    @property
+    def _token_widget(self) -> QWidget | None:
+        return None if self._token_widget_ref is None else self._token_widget_ref()
+
+    @_token_widget.setter
+    def _token_widget(self, widget: QWidget | None) -> None:
+        self._token_widget_ref = None if widget is None else weakref.ref(widget)
 
     def set_token_widget(self, widget: QWidget | None) -> None:
         """Resolve painted tokens through *widget*'s per-instance overrides."""

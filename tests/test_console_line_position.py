@@ -29,9 +29,16 @@ def _line_height(font: QFont) -> float:
 
 
 def _font_with_row_height_mismatch() -> tuple[QFont, float, float]:
-    """An installed font where QTextLayout rows differ from metrics.lineSpacing."""
+    """An installed font where QTextLayout rows differ from metrics.lineSpacing.
+
+    Prefer a font whose rows are taller than ``lineSpacing`` (the DejaVu Sans
+    case this test was written against), but accept the opposite direction too:
+    DirectWrite can resolve ``row_height < lineSpacing``, and the row-accounting
+    bug is the mismatch itself, not its sign.
+    """
     families = ["DejaVu Sans", "Liberation Sans", "Noto Sans", "Segoe UI", "Arial", ""]
     available = set(QFontDatabase.families())
+    fallback: tuple[QFont, float, float] | None = None
     for family in families:
         if family and family not in available:
             continue
@@ -41,7 +48,12 @@ def _font_with_row_height_mismatch() -> tuple[QFont, float, float]:
             row_height = _line_height(font)
             spacing = float(QFontMetrics(font).lineSpacing())
             if abs(row_height - spacing) > 0.01:
-                return font, row_height, spacing
+                if row_height > spacing:
+                    return font, row_height, spacing
+                if fallback is None:
+                    fallback = font, row_height, spacing
+    if fallback is not None:
+        return fallback
     pytest.skip("no installed font whose QTextLayout row height differs from lineSpacing")
 
 
@@ -64,7 +76,7 @@ def _glyph_point(view: ConsoleView, layout: QTextLayout, visual_row: int, *, x_i
 
 def test_long_previous_line_places_next_line_and_hit_test_on_the_rendered_grid():
     font, row_height, line_spacing = _font_with_row_height_mismatch()
-    assert row_height > line_spacing
+    assert abs(row_height - line_spacing) > 0.01
     view = ConsoleView()
     view.resize(340, 1200)
     view.set_font(font)

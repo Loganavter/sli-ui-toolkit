@@ -231,6 +231,12 @@ def test_view_model_paths_preserve_markdown(qtbot):
 def test_log_console_preserves_markdown_through_entries_and_rebuild(qtbot):
     widget = LogConsoleWidget()
     qtbot.addWidget(widget)
+    # Size and show the host so its console lays out at a real content width
+    # instead of the 100x30 default (78 px of body): a wider Windows font
+    # would otherwise wrap short entries and split the visual-line contract.
+    widget.resize(720, 240)
+    widget.show()
+    QGuiApplication.processEvents()
 
     first = widget.append_message("**hello**", markdown=True)
     assert first.markdown is True
