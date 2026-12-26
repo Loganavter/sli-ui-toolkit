@@ -85,42 +85,6 @@ def _slot_takes_payload(slot: Callable[..., Any]) -> bool:
     return False
 
 
-def _slot_key(slot: Callable[..., Any]) -> Any:
-    """Idempotence key for *slot* that never holds a QWidget strongly.
-
-    A bound method's key is its underlying function (stable across repeated
-    ``self.method`` lookups), while ``_subscriptions`` is already keyed by
-    the widget weakly.
-    """
-    func = getattr(slot, "__func__", None)
-    return func if func is not None else slot
-
-
-def _weak_callable(slot: Callable[..., Any]) -> Callable[..., Any]:
-    """Invoke a bound method through a weakref to its receiver.
-
-    Non-method callables (lambdas, functions, partials) are kept as-is: they
-    carry no widget reference of their own. A bound method whose receiver is
-    not weakref-able degrades to the original callable.
-    """
-    receiver = getattr(slot, "__self__", None)
-    func = getattr(slot, "__func__", None)
-    if receiver is None or func is None:
-        return slot
-    try:
-        receiver_ref = weakref.ref(receiver)
-    except TypeError:
-        return slot
-
-    def _call(*args: Any, **kwargs: Any) -> Any:
-        target = receiver_ref()
-        if target is None:
-            return None
-        return func(target, *args, **kwargs)
-
-    return _call
-
-
 def _adapt_slot(
     slot: Callable[..., Any],
     filter_axes: frozenset[str] | None,
@@ -129,19 +93,17 @@ def _adapt_slot(
 
     Every subscription goes through one of these wrappers (connected to
     ``UiMetrics.changed``) so granularity is enforced per subscription —
-    Qt itself cannot filter per connection. Bound slots are invoked through a
-    weakref so the singleton's signal connection cannot pin a dead widget.
+    Qt itself cannot filter per connection.
     """
     takes_payload = _slot_takes_payload(slot)
-    target = _weak_callable(slot)
 
     def adapted(axes: frozenset[str]) -> None:
         if filter_axes is not None and not (axes & filter_axes):
             return
         if takes_payload:
-            target(axes)
+            slot(axes)
         else:
-            target()
+            slot()
 
     return adapted
 
@@ -264,38 +226,29 @@ def connect_ui_metrics(
     """
     metrics = UiMetrics.get_instance()
     filter_axes = None if axes is None else _normalize_axes(axes)
-    key = (_slot_key(slot), filter_axes)
+    key = (slot, filter_axes)
     per_widget = metrics._subscriptions.get(widget)
     if per_widget is None:
         per_widget = {}
         metrics._subscriptions[widget] = per_widget
-        widget_ref = weakref.ref(widget)
-        metrics_ref = weakref.ref(metrics)
 
         def _cleanup(_obj: Any = None) -> None:
             # The widget died: drop every connection so its slots never run
-            # again. Hold only weakrefs to the widget and the bus — a strong
-            # reference from `widget.destroyed` back to the subscription dict
-            # would pin the Python wrapper and keep the C++ QObject alive
-            # forever (measured on Windows / PySide6 6.12.1, 2026-12-26). At
+            # again (and the singleton stops keeping the widget alive). At
             # shutdown the connection may already be gone (sender destroyed
             # first) and shiboken emits a RuntimeWarning instead of raising —
             # silence the harmless noise, as UiFont.apply does.
             import warnings
 
-            w = widget_ref()
-            m = metrics_ref()
-            if w is None or m is None:
-                return
-            subscriptions = m._subscriptions.pop(w, {})
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore", RuntimeWarning)
-                for connections, _adapted in subscriptions.values():
+                for connections, _adapted in per_widget.values():
                     for signal, connection in connections:
                         try:
                             signal.disconnect(connection)
                         except (RuntimeError, TypeError):
                             pass
+            metrics._subscriptions.pop(widget, None)
 
         widget.destroyed.connect(_cleanup)
 
@@ -311,50 +264,6 @@ def connect_ui_metrics(
     return list(connections)
 
 
-def connect_weak_slot(
-    signal: Any,
-    receiver: Any,
-    method_name: str,
-    *,
-    axes: frozenset[str] | None = None,
-) -> Any:
-    """Subscribe *receiver*'s ``method_name`` to a long-lived signal by weakref.
-
-    A bound method connected to a process-wide singleton signal pins the
-    receiver's Python wrapper, which in turn keeps its C++ QObject alive; the
-    resulting cycle accumulates one live widget per construction until a later
-    GC collects a dead wrapper and aborts (measured on Windows / PySide6 6.12.1,
-    2026-12-26). ``axes`` filters ``UiMetrics.changed``-style payloads by the
-    frozenset of changed axes. A receiver exposing ``destroyed`` disconnects
-    the dead slot eagerly; otherwise the weakref simply goes inert.
-    """
-    receiver_ref = weakref.ref(receiver)
-
-    def _slot(*args: Any) -> None:
-        if axes is not None and (not args or not (axes & args[0])):
-            return
-        target = receiver_ref()
-        if target is not None:
-            getattr(target, method_name)(*args)
-
-    connection = signal.connect(_slot)
-    destroyed = getattr(receiver, "destroyed", None)
-    if destroyed is not None:
-
-        def _disconnect() -> None:
-            import warnings
-
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore", RuntimeWarning)
-                try:
-                    signal.disconnect(connection)
-                except (RuntimeError, TypeError):
-                    pass
-
-        destroyed.connect(_disconnect)
-    return connection
-
-
 __all__ = [
     "APPEARANCE_AXES",
     "AXIS_FONT",
@@ -362,5 +271,4 @@ __all__ = [
     "AXIS_THEME",
     "UiMetrics",
     "connect_ui_metrics",
-    "connect_weak_slot",
 ]

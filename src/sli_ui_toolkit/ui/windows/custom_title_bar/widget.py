@@ -24,7 +24,6 @@ from PySide6.QtWidgets import (
 )
 
 from sli_ui_toolkit.theme import ThemeManager
-from sli_ui_toolkit.ui.managers.ui_metrics import connect_weak_slot, AXIS_FONT, AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_FONT, AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import UiScale, scaled_px
 from sli_ui_toolkit.ui.widgets.atomic.image_label import ImageLabel
@@ -140,7 +139,7 @@ class CustomTitleBar(
         self._balance_resync_scheduled = False
         self._buttons_relayout_scheduled = False
         self._theme_manager = ThemeManager.get_instance()
-        connect_weak_slot(self._theme_manager.theme_changed, self, "_on_theme_changed")
+        self._theme_manager.theme_changed.connect(self._on_theme_changed)
 
         self._scale = UiScale.get_instance()
         # The ``on_scale_changed`` handler lives in the layout mixin

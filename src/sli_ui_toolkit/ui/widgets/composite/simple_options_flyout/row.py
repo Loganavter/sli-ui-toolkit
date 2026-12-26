@@ -23,7 +23,6 @@ from PySide6.QtGui import QBrush, QFont, QGuiApplication, QPainter, QPalette, QP
 from PySide6.QtWidgets import QHBoxLayout, QWidget
 
 from sli_ui_toolkit.ui.managers.ui_font import ui_font
-from sli_ui_toolkit.ui.managers.ui_metrics import connect_weak_slot, AXIS_FONT, AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_FONT, AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import UiScale, scaled_px
 from sli_ui_toolkit.theme import ThemeManager
@@ -227,7 +226,7 @@ class _SimpleRow(Button):
         # Compatibility snapshot; no child Text widget is created.
         self.label = _PaintedLabel(self)
         try:
-            connect_weak_slot(self.theme_manager.theme_changed, self, "_apply_label_style")
+            self.theme_manager.theme_changed.connect(self._apply_label_style)
         except Exception:
             pass
         self._apply_label_style()

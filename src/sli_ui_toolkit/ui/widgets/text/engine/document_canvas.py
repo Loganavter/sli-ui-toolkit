@@ -29,7 +29,6 @@ def _help_debug(message: str, *args) -> None:
         logger.debug(message, *args)
 
 from sli_ui_toolkit.theme import ThemeManager
-from sli_ui_toolkit.ui.managers.ui_metrics import connect_weak_slot, AXIS_FONT, AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_FONT, AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
     TokenOverrideMixin,
@@ -105,7 +104,7 @@ class HelpDocumentBodyCore(QWidget, TokenOverrideMixin):
         #: the anchor map — anchors are rebuilt on every relayout)
         self._search_marker: _AnchorMarker | None = None
 
-        connect_weak_slot(self._theme.theme_changed, self, "_relayout")
+        self._theme.theme_changed.connect(self._relayout)
         # Document fonts resolve through ui_font() per layout pass; re-layout
         # on a font or scale change so text, headings and captions grow live
         # with the interface sizing.

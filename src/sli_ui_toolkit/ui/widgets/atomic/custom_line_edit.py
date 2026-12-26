@@ -60,7 +60,6 @@ from PySide6.QtWidgets import QSizePolicy, QWidget
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.inspector.spec import InspectSpec, SpecField
 from sli_ui_toolkit.ui.managers.ui_font import apply_text_color, apply_ui_font
-from sli_ui_toolkit.ui.managers.ui_metrics import connect_weak_slot, AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from sli_ui_toolkit.ui.widgets.helpers.paint_contract import crisp_stroke_rect
@@ -267,7 +266,7 @@ class CustomLineEdit(QWidget, TokenOverrideMixin):
         apply_ui_font(self)
         self._apply_theme_style()
         try:
-            connect_weak_slot(self.theme_manager.theme_changed, self, "_on_theme_changed")
+            self.theme_manager.theme_changed.connect(self._on_theme_changed)
         except Exception:
             pass
         try:

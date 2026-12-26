@@ -60,7 +60,6 @@ from PySide6.QtWidgets import QApplication, QGraphicsOpacityEffect, QStyle, QWid
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.nav_rows import group_visual_rows
 from sli_ui_toolkit.ui.managers.ui_font import ui_font
-from sli_ui_toolkit.ui.managers.ui_metrics import connect_weak_slot, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_metrics import connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from sli_ui_toolkit.ui.widgets.atomic.focus_ring import paint_focus_ring
@@ -464,7 +463,7 @@ class DeckTile(QWidget, TokenOverrideMixin):
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         try:
-            connect_weak_slot(ThemeManager.get_instance().theme_changed, self, "update")
+            ThemeManager.get_instance().theme_changed.connect(self.update)
         except Exception:  # pragma: no cover - a manager without a theme
             pass
         connect_ui_metrics(self, self._metrics_changed)

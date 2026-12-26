@@ -1,4 +1,3 @@
-from sli_ui_toolkit.ui.managers.ui_metrics import connect_weak_slot
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
 
@@ -51,7 +50,7 @@ class DragDropOverlay(TopLevelInWindowOverlay, TokenOverrideMixin):
         # HighlightedText.
         try:
             tm = ThemeManager.get_instance()
-            connect_weak_slot(tm.theme_changed, self, "update")
+            tm.theme_changed.connect(self.update)
         except Exception:
             pass
 

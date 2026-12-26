@@ -364,14 +364,10 @@ class UiFont(QObject):
                         sig.disconnect(conn)
                     except (RuntimeError, TypeError):
                         pass
-            # Look the widget up through the weakref: closing over `widget`
-            # here would pin the wrapper from its own destroyed signal.
-            target = ref()
-            if target is not None:
-                try:
-                    self._apply_connections.pop(target, None)
-                except Exception:
-                    pass
+            try:
+                self._apply_connections.pop(widget, None)
+            except Exception:
+                pass
 
         widget.destroyed.connect(_cleanup)
         return font

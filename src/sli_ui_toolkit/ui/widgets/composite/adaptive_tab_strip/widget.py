@@ -16,7 +16,6 @@ from PySide6.QtWidgets import QHBoxLayout, QWidget
 
 from sli_ui_toolkit.ui.inspector.spec import InspectSpec, SpecField
 from sli_ui_toolkit.ui.layout_settle import settle_layout
-from sli_ui_toolkit.ui.managers.ui_metrics import connect_weak_slot, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_metrics import connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import UiScale, scaled_px
 from sli_ui_toolkit.ui.widgets.buttons import Button
@@ -91,7 +90,7 @@ class AdaptiveTabStrip(QWidget, TokenOverrideMixin):
         self.tab_bar.tabCloseRequested.connect(self.tabCloseRequested)
         self.tab_bar.tabMoved.connect(self.tabMoved)
         self.add_button.clicked.connect(self.addRequested)
-        connect_weak_slot(UiScale.get_instance().scale_changed, self, "_on_scale_changed")
+        UiScale.get_instance().scale_changed.connect(self._on_scale_changed)
         # The font path (see _on_metrics_changed): the bar's minimum height
         # derives from the add button's hint, so it must be re-derived when
         # the UI font lands, not only on a scale change.

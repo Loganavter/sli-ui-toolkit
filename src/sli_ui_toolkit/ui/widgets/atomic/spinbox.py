@@ -6,7 +6,6 @@ from PySide6.QtGui import QColor, QDoubleValidator, QFocusEvent, QIntValidator, 
 from PySide6.QtWidgets import QSizePolicy
 
 from sli_ui_toolkit.theme import ThemeManager
-from sli_ui_toolkit.ui.managers.ui_metrics import connect_weak_slot, AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from sli_ui_toolkit.ui.widgets.atomic._step_buttons import StepButtonsMixin
@@ -94,7 +93,7 @@ class SpinBox(WheelScrollPolicyMixin, StepButtonsMixin, CustomLineEdit):
 
         self.editingFinished.connect(self._on_editing_finished)
         self.theme_manager = ThemeManager.get_instance()
-        connect_weak_slot(self.theme_manager.theme_changed, self, "_update_style")
+        self.theme_manager.theme_changed.connect(self._update_style)
         self._update_style()
         connect_ui_metrics(self, self.on_scale_changed, axes=frozenset({AXIS_SCALE}))
 

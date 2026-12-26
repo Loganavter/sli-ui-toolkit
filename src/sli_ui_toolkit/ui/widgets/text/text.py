@@ -33,12 +33,7 @@ from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.i18n import get_current_language, translator_for
 from sli_ui_toolkit.ui.inspector.spec import InspectSpec, SpecField
 from sli_ui_toolkit.ui.managers.ui_font import apply_text_color, ui_font
-from sli_ui_toolkit.ui.managers.ui_metrics import (
-    AXIS_FONT,
-    AXIS_SCALE,
-    UiMetrics,
-    connect_weak_slot,
-)
+from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_FONT, AXIS_SCALE, UiMetrics
 from sli_ui_toolkit.ui.widgets.atomic.label_context_menu import (
     open_label_context_menu,
 )
@@ -56,7 +51,7 @@ from sli_ui_toolkit.ui.widgets.helpers.selection_coordinator import (
     release_selection,
 )
 from sli_ui_toolkit.ui.widgets.text.elide import elide_to_width
-from sli_ui_toolkit.ui.widgets.text.engine.canvas import TextCanvasCore
+from sli_ui_toolkit.ui.widgets.text.engine.canvas import TextCanvasCore, connect_weak_slot
 from sli_ui_toolkit.ui.widgets.text.engine.selection import TextSelection
 from sli_ui_toolkit.ui.widgets.text.plain import (
     block_top,

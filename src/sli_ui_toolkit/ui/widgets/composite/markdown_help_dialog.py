@@ -15,7 +15,6 @@ from sli_ui_toolkit.ui.managers.ui_metrics import (
     AXIS_FONT,
     AXIS_SCALE,
     connect_ui_metrics,
-    connect_weak_slot,
 )
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from sli_ui_toolkit.ui.widgets.atomic.minimalist_scrollbar import (
@@ -185,7 +184,7 @@ class MarkdownHelpDialog(QDialog, TokenOverrideMixin):
         self._setup_ui()
         self.set_sections(sections)
         self._apply_styles()
-        connect_weak_slot(self.theme_manager.theme_changed, self, "_apply_styles")
+        self.theme_manager.theme_changed.connect(self._apply_styles)
         # The cached dialog can outlive a live scale/font change: re-derive the
         # nav width (its text metrics move with the bus) instead of leaving it
         # at the construction-time measurement.

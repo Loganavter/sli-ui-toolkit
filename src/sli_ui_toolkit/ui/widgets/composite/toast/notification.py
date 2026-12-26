@@ -17,7 +17,6 @@ from PySide6.QtWidgets import QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.inspector.spec import InspectSpec, SpecField
-from sli_ui_toolkit.ui.managers.ui_metrics import connect_weak_slot, AXIS_FONT, AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_FONT, AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from sli_ui_toolkit.ui.widgets.buttons import Button
@@ -116,7 +115,7 @@ class ToastNotification(QWidget, TokenOverrideMixin):
         self._apply_layout_metrics()
 
         self.theme_manager = ThemeManager.get_instance()
-        connect_weak_slot(self.theme_manager.theme_changed, self, "_on_theme_changed")
+        self.theme_manager.theme_changed.connect(self._on_theme_changed)
         try:
             # Width/height are fitted from the label's font metrics
             # (``adjustSize``) → a font change must re-fit, not only scale.

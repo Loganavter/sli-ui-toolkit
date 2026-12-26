@@ -17,7 +17,6 @@ from sli_ui_toolkit.ui.widgets.atomic.minimalist_scrollbar import MinimalistScro
 from sli_ui_toolkit.ui.widgets.composite.sidebar_nav_list import IconListWidget
 from sli_ui_toolkit.ui.widgets.composite.splitter import Splitter
 from sli_ui_toolkit.ui.widgets.composite.splitter import hairline_rect as _hairline_rect
-from sli_ui_toolkit.ui.managers.ui_metrics import connect_weak_slot, AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
@@ -55,7 +54,7 @@ class _DialogHairline(QWidget, TokenOverrideMixin):
         self._line_color = QColor()
         self._refresh_color()
         try:
-            connect_weak_slot(ThemeManager.get_instance().theme_changed, self, "_on_theme_changed")
+            ThemeManager.get_instance().theme_changed.connect(self._on_theme_changed)
         except Exception:
             pass
 
@@ -128,9 +127,8 @@ class ScrollableDialogPage(QWidget, TokenOverrideMixin):
 
         self._apply_dialog_surface()
         try:
-            connect_weak_slot(
-                ThemeManager.get_instance().theme_changed,
-                self, "_on_theme_changed",
+            ThemeManager.get_instance().theme_changed.connect(
+                self._on_theme_changed
             )
         except Exception:
             pass
@@ -229,9 +227,8 @@ class _SurfaceWidget(QWidget, TokenOverrideMixin):
         self._surface_color = QColor("#000000")
         self._apply_dialog_surface()
         try:
-            connect_weak_slot(
-                ThemeManager.get_instance().theme_changed,
-                self, "_on_theme_changed",
+            ThemeManager.get_instance().theme_changed.connect(
+                self._on_theme_changed
             )
         except Exception:
             pass

@@ -49,7 +49,6 @@ from sli_ui_toolkit.ui.managers.ui_metrics import (
     AXIS_FONT,
     AXIS_SCALE,
     connect_ui_metrics,
-    connect_weak_slot,
 )
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from sli_ui_toolkit.ui.widgets.atomic.minimalist_scrollbar import (
@@ -335,7 +334,7 @@ class ConsoleView(ContextMenuMixin, QWidget, TokenOverrideMixin):
 
         self._refresh_theme()
         try:
-            connect_weak_slot(self.theme_manager.theme_changed, self, "_on_theme_changed")
+            self.theme_manager.theme_changed.connect(self._on_theme_changed)
         except Exception:
             pass
         try:

@@ -32,7 +32,6 @@ from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
     TokenOverrideMixin,
     resolve_optional_token,
 )
-from sli_ui_toolkit.ui.managers.ui_metrics import connect_weak_slot, AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 
@@ -78,9 +77,8 @@ class SplitterHandle(QSplitterHandle, TokenOverrideMixin):
         self._footer_rule_provider: FooterRuleProvider | None = None
         self._refresh_colors()
         try:
-            connect_weak_slot(
-                ThemeManager.get_instance().theme_changed,
-                self, "_on_theme_changed",
+            ThemeManager.get_instance().theme_changed.connect(
+                self._on_theme_changed
             )
         except Exception:
             pass

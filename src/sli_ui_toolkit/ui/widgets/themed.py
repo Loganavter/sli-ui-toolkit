@@ -8,7 +8,6 @@ opt-in per file.
 """
 
 from __future__ import annotations
-from sli_ui_toolkit.ui.managers.ui_metrics import connect_weak_slot
 
 from typing import TYPE_CHECKING
 
@@ -35,7 +34,7 @@ class ThemedWidget(_Base):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._theme_manager = ThemeManager.get_instance()
-        connect_weak_slot(self._theme_manager.theme_changed, self, "on_theme_changed")
+        self._theme_manager.theme_changed.connect(self.on_theme_changed)
         self.on_theme_changed()
 
     def on_theme_changed(self) -> None:

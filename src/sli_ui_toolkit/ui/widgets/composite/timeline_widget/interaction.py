@@ -1,5 +1,4 @@
 from __future__ import annotations
-from sli_ui_toolkit.ui.managers.ui_metrics import connect_weak_slot
 
 import math
 
@@ -498,16 +497,10 @@ def _disconnect_transient_signals(widget) -> None:
     """Drop the four ``__init__`` signal connections (teardown half)."""
     from sli_ui_toolkit.ui.managers.ui_scale import UiScale
 
-    import warnings
-
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", RuntimeWarning)
-        try:
-            UiScale.get_instance().scale_changed.disconnect(
-                getattr(widget, "_scale_changed_connection", None)
-            )
-        except (TypeError, RuntimeError):
-            pass
+    try:
+        UiScale.get_instance().scale_changed.disconnect(widget._on_scale_changed)
+    except (TypeError, RuntimeError):
+        pass
     for signal, slot in (
         (widget._tooltip_timer.timeout, widget._show_hover_tooltip),
         (widget._playhead_anim.valueChanged, widget._on_playhead_frame),
@@ -536,9 +529,7 @@ def ensure_transient_signals(widget) -> None:
     from sli_ui_toolkit.ui.managers.ui_scale import UiScale
 
     try:
-        widget._scale_changed_connection = connect_weak_slot(
-            UiScale.get_instance().scale_changed, widget, "_on_scale_changed"
-        )
+        UiScale.get_instance().scale_changed.connect(widget._on_scale_changed)
     except (TypeError, RuntimeError):
         pass
     try:

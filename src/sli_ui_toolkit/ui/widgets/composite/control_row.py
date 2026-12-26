@@ -26,7 +26,6 @@ from PySide6.QtWidgets import QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.ui_font import ui_font
-from sli_ui_toolkit.ui.managers.ui_metrics import connect_weak_slot, AXIS_FONT, AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_FONT, AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from sli_ui_toolkit.ui.widgets.helpers import TokenOverrideMixin, resolve_token
@@ -147,7 +146,7 @@ class ControlRow(QWidget, TokenOverrideMixin):
             axes=frozenset({AXIS_SCALE, AXIS_FONT}),
         )
         try:
-            connect_weak_slot(ThemeManager.get_instance().theme_changed, self, "update")
+            ThemeManager.get_instance().theme_changed.connect(self.update)
         except Exception:
             pass
         self._place()

@@ -1,4 +1,3 @@
-from sli_ui_toolkit.ui.managers.ui_metrics import connect_weak_slot
 import os
 
 from PySide6.QtCore import Qt, QTimer
@@ -76,7 +75,7 @@ class BaseDialog(QDialog, TokenOverrideMixin):
         setup_dialog_icon(self)
 
     def _setup_theme(self):
-        connect_weak_slot(self.theme_manager.theme_changed, self, "_on_theme_changed")
+        self.theme_manager.theme_changed.connect(self._on_theme_changed)
 
     def _on_theme_changed(self):
         self._read_surface_color()

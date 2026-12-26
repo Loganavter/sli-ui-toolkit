@@ -1,5 +1,4 @@
 from __future__ import annotations
-from sli_ui_toolkit.ui.managers.ui_metrics import connect_weak_slot
 
 from dataclasses import dataclass, field
 from typing import Any
@@ -52,7 +51,7 @@ class LogConsoleWidget(QWidget, TokenOverrideMixin):
         layout.addWidget(self.output)
 
         self._apply_styles()
-        connect_weak_slot(self.theme_manager.theme_changed, self, "_apply_styles")
+        self.theme_manager.theme_changed.connect(self._apply_styles)
 
     def set_max_entries(self, max_entries: int) -> None:
         self._max_entries = max(1, int(max_entries))

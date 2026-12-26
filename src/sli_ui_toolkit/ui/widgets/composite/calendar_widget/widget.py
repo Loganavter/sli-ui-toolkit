@@ -14,7 +14,6 @@ from sli_ui_toolkit.ui.managers.ui_metrics import (
     AXIS_FONT,
     AXIS_SCALE,
     connect_ui_metrics,
-    connect_weak_slot,
 )
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from sli_ui_toolkit.ui.widgets.atomic.focus_ring import paint_focus_ring_rect
@@ -214,7 +213,7 @@ class CalendarWidget(QWidget, TokenOverrideMixin):
         self.setAttribute(Qt.WidgetAttribute.WA_MacShowFocusRect, False)
         self.setMouseTracking(True)
 
-        connect_weak_slot(self._theme_manager.theme_changed, self, "_on_theme_changed")
+        self._theme_manager.theme_changed.connect(self._on_theme_changed)
         connect_ui_metrics(
             self,
             self._on_ui_metrics_changed,

@@ -14,7 +14,6 @@ from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.widgets.atomic.focus_ring import paint_focus_ring_rect
 from sli_ui_toolkit.ui.widgets.atomic.minimalist_scrollbar import MinimalistScrollBar
 from sli_ui_toolkit.ui.managers.ui_font import paint_font
-from sli_ui_toolkit.ui.managers.ui_metrics import connect_weak_slot, AXIS_FONT, AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_FONT, AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import UiScale, scaled_px
 from sli_ui_toolkit.ui.widgets.buttons import DrawContext, Layer
@@ -327,7 +326,7 @@ class TopTabBar(QWidget, TokenOverrideMixin):
         self._sync_strip_geometry()
 
         try:
-            connect_weak_slot(ThemeManager.get_instance().theme_changed, self, "_on_theme_changed")
+            ThemeManager.get_instance().theme_changed.connect(self._on_theme_changed)
         except Exception:
             pass
         try:

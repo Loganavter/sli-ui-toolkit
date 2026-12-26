@@ -7,7 +7,6 @@ from PySide6.QtGui import QColor, QFont, QFontDatabase, QPainter
 from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 
 from sli_ui_toolkit.managers import UiScale
-from sli_ui_toolkit.ui.managers.ui_metrics import connect_weak_slot, AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.widgets.atomic.custom_line_edit import CustomLineEdit
@@ -89,7 +88,7 @@ class ProcessConsoleWidget(QWidget, TokenOverrideMixin):
         self.process.stateChanged.connect(self._on_state_changed)
 
         self._apply_styles()
-        connect_weak_slot(self.theme_manager.theme_changed, self, "_apply_styles")
+        self.theme_manager.theme_changed.connect(self._apply_styles)
 
     def _apply_fixed_font(self) -> None:
         """Resize the console's monospace font with the UI scale.
