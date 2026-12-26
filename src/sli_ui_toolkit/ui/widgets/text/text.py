@@ -33,7 +33,7 @@ from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.i18n import get_current_language, translator_for
 from sli_ui_toolkit.ui.inspector.spec import InspectSpec, SpecField
 from sli_ui_toolkit.ui.managers.ui_font import apply_text_color, ui_font
-from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_FONT, AXIS_SCALE, connect_ui_metrics
+from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_FONT, AXIS_SCALE, UiMetrics
 from sli_ui_toolkit.ui.widgets.atomic.label_context_menu import (
     open_label_context_menu,
 )
@@ -51,7 +51,7 @@ from sli_ui_toolkit.ui.widgets.helpers.selection_coordinator import (
     release_selection,
 )
 from sli_ui_toolkit.ui.widgets.text.elide import elide_to_width
-from sli_ui_toolkit.ui.widgets.text.engine.canvas import TextCanvasCore
+from sli_ui_toolkit.ui.widgets.text.engine.canvas import TextCanvasCore, connect_weak_slot
 from sli_ui_toolkit.ui.widgets.text.engine.selection import TextSelection
 from sli_ui_toolkit.ui.widgets.text.plain import (
     block_top,
@@ -258,12 +258,15 @@ class Text(QWidget, TokenOverrideMixin):
         #: ``set_wheel_edge_forwarding``
         self._wheel_edge_forwarding = True
 
-        self.theme_manager.theme_changed.connect(self._on_theme_changed)
+        connect_weak_slot(self.theme_manager.theme_changed, self, "_on_theme_changed")
         self.selectionChanged.connect(self._on_selection_changed)
         # One subscription: both font and scale must re-resolve the text
         # style (``_apply_style`` reads ``ui_font()`` per call).
-        connect_ui_metrics(
-            self, self._on_scale_changed, axes=frozenset({AXIS_FONT, AXIS_SCALE})
+        connect_weak_slot(
+            UiMetrics.get_instance().changed,
+            self,
+            "_on_scale_changed",
+            axes=frozenset({AXIS_FONT, AXIS_SCALE}),
         )
         #: The multi-click chain for the plain (non-engine) mode: the same core every other text surface uses, so the
         #: platform's own double-click window decides what a word is - not a second counter with its own rule.

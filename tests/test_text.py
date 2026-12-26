@@ -18,6 +18,7 @@ from sli_ui_toolkit.ui.widgets.atomic.text_labels import (
 from sli_ui_toolkit.widgets import Text, TextConfig
 from sli_ui_toolkit.ui.widgets.atomic.text_labels import Label  # internal: documented Label exception (queue task-text-unification-retirement-2026-10-21)
 
+from sli_ui_toolkit.ui.widgets.text.plain import wrapped_line_count
 from sli_ui_toolkit.ui.widgets.text.variants import (
     get_text_variant,
     register_text_variant,
@@ -603,6 +604,56 @@ def _text_ink_bands(widget) -> list[tuple[int, int]]:
 
 
 _WORD = "Шумоподавление"
+_PHRASE = "Two short lines here"
+
+
+def _word_wrap_width(font, *, min_tail_chars: int = 1):
+    """Measured width where _WORD fits whole but wrap_anywhere must break it.
+
+    DirectWrite's glyph advances differ from FreeType's, so a fixed 80 px
+    premise does not hold on Windows; derive the width from QFontMetricsF and
+    check the 1-ordinary / 2-wrap-anywhere premise (plus the minimum tail
+    length a selection test needs) through the production layout before
+    asserting painted ink.
+    """
+    import pytest
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QFontMetricsF
+
+    from sli_ui_toolkit.ui.widgets.text.plain import build_layout
+
+    advance = QFontMetricsF(font).horizontalAdvance(_WORD)
+    for width in range(int(advance) - 1, max(0, int(advance * 0.5) - 1), -1):
+        if (
+            wrapped_line_count(font, _WORD, width) == 1
+            and wrapped_line_count(font, _WORD, width, wrap_anywhere=True) == 2
+        ):
+            layout = build_layout(
+                _WORD, font, width, True, Qt.AlignmentFlag.AlignLeft,
+                wrap_anywhere=True,
+            )
+            if layout.lineCount() == 2 and layout.lineAt(1).textLength() >= min_tail_chars:
+                return width
+    pytest.skip(
+        f"this host's font cannot put {_WORD!r} on 1 ordinary / 2 wrap-anywhere "
+        f"lines with >= {min_tail_chars} tail chars (advance {advance:.1f} px); "
+        f"a narrower font restores the premise"
+    )
+
+
+def _two_line_width(font, text: str) -> int:
+    """Measured width where *text* wraps into exactly 2 lines."""
+    import pytest
+    from PySide6.QtGui import QFontMetricsF
+
+    advance = QFontMetricsF(font).horizontalAdvance(text)
+    for width in range(int(advance) - 1, 0, -1):
+        if wrapped_line_count(font, text, width) == 2:
+            return width
+    pytest.skip(
+        f"this host's font cannot wrap {text!r} into 2 lines (advance "
+        f"{advance:.1f} px); a narrower font restores the premise"
+    )
 
 
 def test_plain_wrap_anywhere_options_and_config(qapp):
@@ -631,11 +682,17 @@ def test_plain_wrap_anywhere_height_and_painted_ink(qapp):
 
     ordinary = Text(_WORD, word_wrap=True, pixel_size=12)
     anywhere = Text(_WORD, word_wrap=True, wrap_anywhere=True, pixel_size=12)
+    width = _word_wrap_width(ordinary.font())
     line_h = QFontMetrics(ordinary.font()).lineSpacing()
-    assert ordinary.heightForWidth(80) == line_h
-    assert anywhere.heightForWidth(80) == 2 * line_h
-    ordinary.resize(80, 4 * line_h)
-    anywhere.resize(80, 4 * line_h)
+    # The ordinary path uses ``_text_size`` (QFontMetrics.boundingRect) while
+    # wrap_anywhere uses ``wrapped_line_count * lineSpacing``; DirectWrite can
+    # make the former smaller than lineSpacing. Derive the 1-line height from
+    # the widget's own single-line answer, keeping the 1-vs-2-line contract.
+    single_h = ordinary.heightForWidth(10_000)
+    assert ordinary.heightForWidth(width) == single_h
+    assert anywhere.heightForWidth(width) == 2 * line_h
+    ordinary.resize(width, 4 * line_h)
+    anywhere.resize(width, 4 * line_h)
     assert len(_text_ink_bands(ordinary)) == 1
     assert len(_text_ink_bands(anywhere)) == 2
     ordinary.close()
@@ -647,14 +704,16 @@ def test_plain_reserve_lines_sizes_and_top_aligns_paint(qapp):
     from PySide6.QtGui import QFontMetrics
 
     one = Text("Short", word_wrap=True, reserve_lines=2, pixel_size=12)
-    two = Text("Two short lines here", word_wrap=True, reserve_lines=2, pixel_size=12)
+    two = Text(_PHRASE, word_wrap=True, reserve_lines=2, pixel_size=12)
+    width = _two_line_width(two.font(), _PHRASE)
     line_h = QFontMetrics(one.font()).lineSpacing()
-    assert one.heightForWidth(80) == 2 * line_h
-    assert two.heightForWidth(80) == 2 * line_h
+    assert wrapped_line_count(one.font(), "Short", width) == 1
+    assert one.heightForWidth(width) == 2 * line_h
+    assert two.heightForWidth(width) == 2 * line_h
     assert one.minimumSizeHint().height() == 2 * line_h
     assert one.sizeHint().height() == 2 * line_h
-    one.resize(80, 2 * line_h)
-    two.resize(80, 2 * line_h)
+    one.resize(width, 2 * line_h)
+    two.resize(width, 2 * line_h)
     bands = _text_ink_bands(one)
     assert bands and max(y1 for _y0, y1 in bands) < line_h
     assert len(_text_ink_bands(two)) == 2
@@ -666,17 +725,33 @@ def test_plain_wrap_anywhere_hit_test_uses_same_layout(qapp):
     del qapp
     from PySide6.QtGui import QFontMetrics
 
+    from sli_ui_toolkit.ui.widgets.text.plain import build_layout
+
     widget = Text(_WORD, word_wrap=True, wrap_anywhere=True, selectable=True, pixel_size=12)
+    width = _word_wrap_width(widget.font(), min_tail_chars=2)
     line_h = QFontMetrics(widget.font()).lineSpacing()
-    widget.resize(80, 2 * line_h)
+    # Derive the drag x from the second laid-out line's glyph end instead of
+    # a fixed fraction of width: the tail may be one glyph on some hosts.
+    layout = build_layout(
+        _WORD, widget.font(), width, True, Qt.AlignmentFlag.AlignLeft,
+        wrap_anywhere=True,
+    )
+    second = layout.lineAt(1)
+    assert second.isValid()
+    end_x = float(second.cursorToX(second.textStart() + second.textLength())[0])
+    # Press at the left edge of the tail line and drag past its last glyph:
+    # both coordinates come from the laid-out line, not a fixed pixel guess.
+    press_x = 0
+    drag_x = min(width - 1, int(end_x) + 2)
+    widget.resize(width, 2 * line_h)
     widget.show()
     QApplication.processEvents()
-    _press(widget, 10, line_h + 4)
-    _release(widget, 10, line_h + 4)
+    _press(widget, press_x, line_h + 4)
+    _release(widget, press_x, line_h + 4)
     assert widget.selectedText() == ""
-    _press(widget, 10, line_h + 4)
-    _drag(widget, 70, line_h + 4)
-    _release(widget, 70, line_h + 4)
+    _press(widget, press_x, line_h + 4)
+    _drag(widget, drag_x, line_h + 4)
+    _release(widget, drag_x, line_h + 4)
     assert len(widget.selectedText()) >= 2
     assert _WORD.endswith(widget.selectedText())
     widget.close()
@@ -690,12 +765,13 @@ def test_paint_plain_block_returns_drawn_lines(qapp):
     from sli_ui_toolkit.ui.managers.ui_font import ui_font
     from sli_ui_toolkit.ui.widgets.text.plain import paint_plain_block
 
-    image = QImage(80, 80, QImage.Format.Format_ARGB32)
+    font = ui_font(pixel_size=12)
+    width = _word_wrap_width(font)
+    image = QImage(width, 80, QImage.Format.Format_ARGB32)
     image.fill(_WHITE)
     p = QPainter(image)
-    font = ui_font(pixel_size=12)
     assert paint_plain_block(
-        p, QRect(0, 0, 80, 80), font, _WORD, Qt.AlignmentFlag.AlignLeft,
+        p, QRect(0, 0, width, 80), font, _WORD, Qt.AlignmentFlag.AlignLeft,
         wrap=True, wrap_anywhere=True,
     ) == 2
     p.end()

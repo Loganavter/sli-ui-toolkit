@@ -37,6 +37,23 @@ def test_helpers_match_direct_qt(font: QFont, text: str) -> None:
 
 
 def test_helper_values_are_non_degenerate(font: QFont) -> None:
+    # "DejaVu Sans" is absent on the Windows runner and its fallback can have
+    # uniform advances for M and i (measured 64 == 64). Pick an installed
+    # proportional face so the non-degeneracy check remains meaningful there.
+    from PySide6.QtGui import QFontDatabase
+
+    families = ["DejaVu Sans", "Segoe UI", "Arial", "Liberation Sans", "Noto Sans"]
+    families += [f for f in QFontDatabase.families() if f not in families]
+    for family in families:
+        candidate = QFont(family, 12)
+        if plain.text_advance(candidate, "MMMM") > plain.text_advance(candidate, "iiii"):
+            font = candidate
+            break
+    else:
+        pytest.skip(
+            "no installed proportional font with distinct M/i advances; "
+            f"probed {len(families)} families on this host"
+        )
     assert plain.text_advance(font, "MMMM") > plain.text_advance(font, "iiii")
     assert plain.measured_text_width(font, "Label") == plain.text_advance(font, "Label") + 8
     ascent, descent, height = plain.line_box(font)

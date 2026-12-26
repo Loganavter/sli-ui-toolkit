@@ -160,17 +160,58 @@ def test_button_single_line_card_is_unchanged(qapp) -> None:
 
 
 _WORD = "Шумоподавление"
+_PHRASE = "Two short lines here"
+
+
+def _word_wrap_width(font):
+    """A measured width where _WORD fits whole but wrap_anywhere must break it.
+
+    DirectWrite resolves glyph advances differently from FreeType, so a fixed
+    80 px premise fails on Windows (1 line instead of 2). Derive the width
+    from ``QFontMetricsF`` and verify the premise through the production
+    layout counter before asserting anything about paint.
+    """
+    import pytest
+    from PySide6.QtGui import QFontMetricsF
+
+    advance = QFontMetricsF(font).horizontalAdvance(_WORD)
+    for width in range(int(advance) - 1, max(0, int(advance * 0.5) - 1), -1):
+        if (
+            wrapped_line_count(font, _WORD, width) == 1
+            and wrapped_line_count(font, _WORD, width, wrap_anywhere=True) == 2
+        ):
+            return width
+    pytest.skip(
+        f"this host's font cannot put {_WORD!r} on 1 ordinary / 2 wrap-anywhere "
+        f"lines (advance {advance:.1f} px); a font with narrower glyphs restores it"
+    )
+
+
+def _two_line_width(font, text: str) -> int:
+    """A measured width where *text* wraps into exactly 2 lines."""
+    import pytest
+    from PySide6.QtGui import QFontMetricsF
+
+    advance = QFontMetricsF(font).horizontalAdvance(text)
+    for width in range(int(advance) - 1, 0, -1):
+        if wrapped_line_count(font, text, width) == 2:
+            return width
+    pytest.skip(
+        f"this host's font cannot wrap {text!r} into 2 lines (advance "
+        f"{advance:.1f} px); a narrower font restores the premise"
+    )
 
 
 def test_wrap_anywhere_breaks_a_single_long_word_in_measurement_and_ink(qapp) -> None:
     del qapp
     font = ui_font(pixel_size=12)
-    assert wrapped_line_count(font, _WORD, 80) == 1
-    assert wrapped_line_count(font, _WORD, 80, wrap_anywhere=True) == 2
+    width = _word_wrap_width(font)
+    assert wrapped_line_count(font, _WORD, width) == 1
+    assert wrapped_line_count(font, _WORD, width, wrap_anywhere=True) == 2
     ordinary = ButtonRow(text=_WORD, size=12, wrap=True)
     anywhere = ButtonRow(text=_WORD, size=12, wrap=True, wrap_anywhere=True)
-    assert _ink_bands(ordinary, 80, 120) == 1
-    assert _ink_bands(anywhere, 80, 120) == 2
+    assert _ink_bands(ordinary, width, 120) == 1
+    assert _ink_bands(anywhere, width, 120) == 2
 
 
 def test_reserve_lines_equalizes_height_and_keeps_first_line_at_top(qapp) -> None:
@@ -179,17 +220,19 @@ def test_reserve_lines_equalizes_height_and_keeps_first_line_at_top(qapp) -> Non
 
     font = ui_font(pixel_size=12)
     line_h = QFontMetrics(font).lineSpacing()
+    width = _two_line_width(font, _PHRASE)
+    assert wrapped_line_count(font, "Short", width) == 1
     one = ButtonRow(text="Short", size=12, wrap=True, reserve_lines=2)
-    two = ButtonRow(text="Two short lines here", size=12, wrap=True, reserve_lines=2)
-    assert wrapped_line_count(font, two.text, 80) == 2
+    two = ButtonRow(text=_PHRASE, size=12, wrap=True, reserve_lines=2)
+    assert wrapped_line_count(font, two.text, width) == 2
     one_content = RowsContent(rows=[one])
     two_content = RowsContent(rows=[two])
-    assert one_content.measure_height(80) == 2 * line_h
-    assert two_content.measure_height(80) == 2 * line_h
-    bands = _ink_band_ranges(one, 80, 2 * line_h)
+    assert one_content.measure_height(width) == 2 * line_h
+    assert two_content.measure_height(width) == 2 * line_h
+    bands = _ink_band_ranges(one, width, 2 * line_h)
     assert bands and max(y1 for _y0, y1 in bands) < line_h
     card_one = Button(regions=[ButtonRegion(id="text", rows=[one])], size=(0, 30))
     card_two = Button(regions=[ButtonRegion(id="text", rows=[two])], size=(0, 30))
-    assert card_one.heightForWidth(80) == card_two.heightForWidth(80)
+    assert card_one.heightForWidth(width) == card_two.heightForWidth(width)
     card_one.deleteLater()
     card_two.deleteLater()
