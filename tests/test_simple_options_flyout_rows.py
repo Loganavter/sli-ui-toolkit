@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pytest
 from PySide6.QtCore import QRectF
 from PySide6.QtWidgets import QWidget
 
@@ -13,6 +14,21 @@ from sli_ui_toolkit.ui.widgets.composite.simple_options_flyout.row import (
     _SimpleRow,
 )
 from sli_ui_toolkit.ui.widgets.text import Text
+
+
+@pytest.fixture
+def registered_toolkit_palettes(qapp):
+    """Register the bundled palettes so painted rows resolve their tokens."""
+    import copy
+
+    tm = ThemeManager.get_instance()
+    saved_light = copy.deepcopy(tm._light_palette)
+    saved_dark = copy.deepcopy(tm._dark_palette)
+    tm.register_palettes({}, {})
+    tm.set_theme("light", qapp, await_ripples=False)
+    yield tm
+    tm._light_palette = saved_light
+    tm._dark_palette = saved_dark
 
 
 def test_set_rows_installs_arbitrary_widgets(qtbot):
@@ -274,7 +290,7 @@ def test_painted_row_keeps_an_empty_pad_layout_compat_path(qtbot):
         qtbot.wait(20)
 
 
-def test_row_label_is_inked_by_the_owner_not_a_child(qtbot):
+def test_row_label_is_inked_by_the_owner_not_a_child(qtbot, registered_toolkit_palettes):
     """Clearing the label changes painted pixels even though no child exists."""
     from sli_ui_toolkit.ui.managers.ui_font import ui_font
 
