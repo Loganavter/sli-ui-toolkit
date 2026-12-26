@@ -85,8 +85,10 @@ jobs:
 
       - name: Run tests
         # Same rerun budget as the Linux matrix: one retry for timer-sensitive
-        # tests on a loaded runner; a real failure still fails twice.
-        run: pytest --reruns 1 --reruns-delay 2
+        # tests on a loaded runner; a real failure still fails twice. Verbose
+        # node ids and a failing-test summary keep host-font diagnostics
+        # readable when an abort ends the run early (measured 2026-12-26).
+        run: pytest --reruns 1 --reruns-delay 2 -v -rf
 
       - name: Build sdist and wheel
         run: python -m build
