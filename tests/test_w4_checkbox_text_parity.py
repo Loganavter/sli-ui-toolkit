@@ -42,7 +42,12 @@ def _avail(box) -> QRect:
 
 
 def test_geometry_and_hover_hit_rect(light_theme, ui_scale):  # noqa: F811
-    box, _ = _pair()
+    # PADDING_H is 2 px, so a caption that fills the available text rect ends
+    # exactly at width-2 (measured on Windows DirectWrite). Give the row spare
+    # width derived from its own size hint so the trailing-space miss holds on
+    # every host font.
+    natural = CheckBox(TEXT, row=True).sizeHint().width()
+    box, _ = _pair(width=natural + 40)
     hint = box.sizeHint()
     assert hint.width() > 0 and hint.height() > 0
     assert box.minimumSizeHint() == hint

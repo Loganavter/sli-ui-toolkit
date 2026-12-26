@@ -41,7 +41,10 @@ def _avail(radio) -> QRect:
 
 
 def test_geometry_and_hover_hit_rect(light_theme, ui_scale):  # noqa: F811
-    radio, _ = _pair()
+    # Give the row spare width beyond its natural hint: a caption that fills
+    # the available text rect reaches width-2 (PADDING_H) on DirectWrite.
+    natural = RadioButton(TEXT).sizeHint().width()
+    radio, _ = _pair(width=natural + 40)
     hint = radio.sizeHint()
     assert hint.width() > 0 and hint.height() > 0
     assert radio.minimumSizeHint() == hint

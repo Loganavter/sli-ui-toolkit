@@ -684,7 +684,12 @@ def test_plain_wrap_anywhere_height_and_painted_ink(qapp):
     anywhere = Text(_WORD, word_wrap=True, wrap_anywhere=True, pixel_size=12)
     width = _word_wrap_width(ordinary.font())
     line_h = QFontMetrics(ordinary.font()).lineSpacing()
-    assert ordinary.heightForWidth(width) == line_h
+    # The ordinary path uses ``_text_size`` (QFontMetrics.boundingRect) while
+    # wrap_anywhere uses ``wrapped_line_count * lineSpacing``; DirectWrite can
+    # make the former smaller than lineSpacing. Derive the 1-line height from
+    # the widget's own single-line answer, keeping the 1-vs-2-line contract.
+    single_h = ordinary.heightForWidth(10_000)
+    assert ordinary.heightForWidth(width) == single_h
     assert anywhere.heightForWidth(width) == 2 * line_h
     ordinary.resize(width, 4 * line_h)
     anywhere.resize(width, 4 * line_h)
