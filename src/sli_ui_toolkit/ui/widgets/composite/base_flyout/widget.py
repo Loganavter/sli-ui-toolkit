@@ -14,6 +14,7 @@ style_api.py + events.py is the same pattern):
 """
 
 from __future__ import annotations
+from sli_ui_toolkit.ui.managers.ui_metrics import connect_weak_slot
 
 import logging
 
@@ -193,7 +194,7 @@ class BaseFlyout(
             self.container.installEventFilter(self)
 
         self.theme_manager = ThemeManager.get_instance()
-        self.theme_manager.theme_changed.connect(self._apply_base_style)
+        connect_weak_slot(self.theme_manager.theme_changed, self, "_apply_base_style")
         self._apply_base_style()
 
         self.flyout_manager = FlyoutManager.get_instance()

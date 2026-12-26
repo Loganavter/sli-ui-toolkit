@@ -1,4 +1,5 @@
 from __future__ import annotations
+from sli_ui_toolkit.ui.managers.ui_metrics import connect_weak_slot
 from sli_ui_toolkit.ui.inspector.spec import InspectSpec, SpecField  # noqa: E402
 
 from typing import Any, ClassVar
@@ -203,7 +204,9 @@ class TimelineWidget(QWidget, TokenOverrideMixin):
             )
         }
         timeline_interaction.apply_metric_scale(self)
-        UiScale.get_instance().scale_changed.connect(self._on_scale_changed)
+        self._scale_changed_connection = connect_weak_slot(
+            UiScale.get_instance().scale_changed, self, "_on_scale_changed"
+        )
 
         self._zoom_level = 1.0
         self._last_min_zoom = 1.0

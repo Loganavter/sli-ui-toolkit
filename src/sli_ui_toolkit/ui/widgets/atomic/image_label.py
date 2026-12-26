@@ -26,6 +26,7 @@ widget's ratio on the way to device pixels.
 """
 
 from __future__ import annotations
+from sli_ui_toolkit.ui.managers.ui_metrics import connect_weak_slot
 
 import logging
 from typing import TYPE_CHECKING, ClassVar
@@ -86,7 +87,7 @@ class ImageLabel(QWidget, TokenOverrideMixin):
         self._background_token = background_token
         self._theme_manager = ThemeManager.get_instance()
         try:
-            self._theme_manager.theme_changed.connect(self.update)
+            connect_weak_slot(self._theme_manager.theme_changed, self, "update")
         except Exception:  # pragma: no cover - defensive, manager is a QObject
             pass
 

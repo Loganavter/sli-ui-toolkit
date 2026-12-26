@@ -12,6 +12,7 @@ from PySide6.QtWidgets import QApplication, QScrollArea, QScrollBar, QWidget
 
 from sli_ui_toolkit.core.debug_flags import any_flag
 from sli_ui_toolkit.theme import ThemeManager
+from sli_ui_toolkit.ui.managers.ui_metrics import connect_weak_slot, AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.widgets.helpers import (
     TokenOverrideMixin,
@@ -178,7 +179,7 @@ class MinimalistScrollBar(TokenOverrideMixin, QScrollBar):
         # (on Wayland that flashes the compositor busy cursor).
         self._show_requested = False
         self._update_colors()
-        self.theme_manager.theme_changed.connect(self._update_colors)
+        connect_weak_slot(self.theme_manager.theme_changed, self, "_update_colors")
         self.valueChanged.connect(self._on_activity)
         self.setMouseTracking(True)
         # The hosted TextCanvas sets IBeam while editing — without an
@@ -1197,8 +1198,9 @@ class OverlayScrollArea(QScrollArea):
         try:
             # A derived ramp colour (ancestor plate/token) must follow a live
             # theme switch even when no scroll event arrives.
-            ThemeManager.get_instance().theme_changed.connect(
-                self._on_edge_fade_theme_changed
+            connect_weak_slot(
+                ThemeManager.get_instance().theme_changed,
+                self, "_on_edge_fade_theme_changed",
             )
         except Exception:
             pass
@@ -1929,8 +1931,9 @@ class SurfaceScrollArea(TokenOverrideMixin, OverlayScrollArea):
         self._surface_token: str | None = None
         self.viewport().setAutoFillBackground(False)
         try:
-            ThemeManager.get_instance().theme_changed.connect(
-                self._on_theme_changed
+            connect_weak_slot(
+                ThemeManager.get_instance().theme_changed,
+                self, "_on_theme_changed",
             )
         except Exception:
             pass

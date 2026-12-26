@@ -7,6 +7,7 @@ registry, anchoring, stacking).
 """
 
 from __future__ import annotations
+from sli_ui_toolkit.ui.managers.ui_metrics import connect_weak_slot
 
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QBrush, QColor, QPainter
@@ -53,7 +54,7 @@ class ToastProgressBar(QWidget, TokenOverrideMixin):
         self._maximum = 100
         self._value = 0
         self._theme = ThemeManager.get_instance()
-        self._theme.theme_changed.connect(self.update)
+        connect_weak_slot(self._theme.theme_changed, self, "update")
 
     def setRange(self, minimum: int, maximum: int) -> None:
         self._minimum = int(minimum)

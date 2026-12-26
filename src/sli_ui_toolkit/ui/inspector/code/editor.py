@@ -25,6 +25,7 @@ The surface is styled like the app's recent-projects shelf: a rounded
 """
 
 from __future__ import annotations
+from sli_ui_toolkit.ui.managers.ui_metrics import connect_weak_slot
 
 import logging
 import re
@@ -246,8 +247,9 @@ class CodeSectionEditor(QWidget):
 
         self._view.set_panel_fill(_panel_color(ThemeManager.get_instance()))
         try:
-            ThemeManager.get_instance().theme_changed.connect(
-                self._on_theme_changed
+            connect_weak_slot(
+                ThemeManager.get_instance().theme_changed,
+                self, "_on_theme_changed",
             )
         except Exception:
             pass

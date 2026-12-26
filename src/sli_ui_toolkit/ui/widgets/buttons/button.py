@@ -38,6 +38,7 @@ from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.ui_font import UiFont
+from sli_ui_toolkit.ui.managers.ui_metrics import connect_weak_slot
 from sli_ui_toolkit.deprecations import (
     BUTTON_PRIMARY_VARIANT,
     BUTTON_SET_CHECKED_EMIT_SIGNAL,
@@ -572,34 +573,12 @@ class Button(QWidget, WheelScrollPolicyMixin, TokenOverrideMixin, _ButtonStyleAp
         theme_sig = self.theme_manager.theme_changed
         scale_sig = UiScale.get_instance().scale_changed
         font_sig = UiFont.get_instance().font_changed
-        # Capture bound slots as locals: the destroyed-hook below must
-        # never touch the dying wrapper (attribute access on an object
-        # under C++ destruction is refused), so everything it needs is
-        # closed over here while the object is alive.
-        _update = self.update
-        _on_scale = self.on_scale_changed
-        _on_font = self._on_toolkit_font_changed
-        theme_sig.connect(_update)
-        scale_sig.connect(_on_scale)
+        connect_weak_slot(theme_sig, self, "update")
+        connect_weak_slot(scale_sig, self, "on_scale_changed")
         # ui_font() results feed every text row (including the cached marquee
         # descriptors), so an app-font change must retire the snapshot — the
         # same class of invalidation as a theme switch.
-        font_sig.connect(_on_font)
-        # Singleton signals hold bound methods past C++ destruction (no
-        # auto-disconnect for Python callables): without this, every dead
-        # Button keeps firing on theme/font/scale switches, and a wrapper
-        # whose address was reused by a new C++ object passes the
-        # sip.isValid guard and crashes in the Qt event loop
-        # (gallery suite: stale slot firing as QSpacerItem).
-        # The hook is a closure over locals — NOT a bound method — because
-        # bound-method slots on the dying object never run. The closure
-        # itself dies with the last destroyed-connection, so it leaks
-        # nothing.
-        self.destroyed.connect(
-            lambda _obj=None: Button._drop_singleton_slots(
-                ((theme_sig, _update), (scale_sig, _on_scale), (font_sig, _on_font))
-            )
-        )
+        connect_weak_slot(font_sig, self, "_on_toolkit_font_changed")
 
         effective_extra: list[Layer] = []
         if extra_layers:

@@ -16,6 +16,7 @@ from PySide6.QtWidgets import QSizePolicy, QVBoxLayout, QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.inspector.spec import InspectSpec, SpecField
+from sli_ui_toolkit.ui.managers.ui_metrics import connect_weak_slot, AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from sli_ui_toolkit.ui.widgets.atomic.minimalist_scrollbar import OverlayScrollArea
@@ -137,7 +138,7 @@ class IconListWidget(QWidget, TokenOverrideMixin):
 
         self._read_surface_color()
         try:
-            ThemeManager.get_instance().theme_changed.connect(self._on_theme_changed)
+            connect_weak_slot(ThemeManager.get_instance().theme_changed, self, "_on_theme_changed")
         except Exception:
             pass
         connect_ui_metrics(self, self._on_scale_changed, axes=frozenset({AXIS_SCALE}))

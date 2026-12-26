@@ -39,6 +39,7 @@ from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.navigation_sections import ToolbarRowsSection
 from sli_ui_toolkit.ui.managers.ui_font import ui_font
 from sli_ui_toolkit.ui.widgets.text.plain import paint_plain_block
+from sli_ui_toolkit.ui.managers.ui_metrics import connect_weak_slot, AXIS_FONT, AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_FONT, AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from sli_ui_toolkit.ui.widgets.atomic.focus_ring import paint_focus_ring_rect
@@ -186,7 +187,7 @@ class MenuStrip(QWidget, TokenOverrideMixin):
         # Trigger labels read the menu family's ink and re-resolve it live: a
         # theme switch repaints this one bar instead of touching N children.
         try:
-            ThemeManager.get_instance().theme_changed.connect(self._on_theme_changed)
+            connect_weak_slot(ThemeManager.get_instance().theme_changed, self, "_on_theme_changed")
         except Exception:
             pass  # the manager is a process singleton; a stripped test host may lack it
         try:

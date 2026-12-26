@@ -15,6 +15,7 @@ from PySide6.QtWidgets import QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.ui_font import paint_font, ui_font
+from sli_ui_toolkit.ui.managers.ui_metrics import connect_weak_slot, AXIS_FONT, AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_FONT, AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import UiScale, scaled_px
 from sli_ui_toolkit.ui.widgets.helpers.paint_contract import (
@@ -101,7 +102,7 @@ class CustomGroupWidget(QWidget, TokenOverrideMixin):
             QHBoxLayout(self) if orientation == Qt.Orientation.Horizontal else QVBoxLayout(self)
         )
         self.theme_manager = ThemeManager.get_instance()
-        self.theme_manager.theme_changed.connect(self.update)
+        connect_weak_slot(self.theme_manager.theme_changed, self, "update")
         # The title metrics derive from ``paint_font``, so the margins must
         # re-derive on a font change too, not only on a scale change.
         connect_ui_metrics(

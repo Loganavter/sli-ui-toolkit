@@ -9,6 +9,7 @@ from PySide6.QtGui import QBrush, QCursor, QKeyEvent, QPainter, QPen
 from PySide6.QtWidgets import QSlider
 
 from sli_ui_toolkit.theme import ThemeManager
+from sli_ui_toolkit.ui.managers.ui_metrics import connect_weak_slot, AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import UiScale, scaled_px
 from sli_ui_toolkit.ui.widgets.helpers import (
@@ -104,7 +105,7 @@ class Slider(WheelScrollPolicyMixin, TokenOverrideMixin, QSlider):
         self._inner_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
 
         self.theme_manager = ThemeManager.get_instance()
-        self.theme_manager.theme_changed.connect(self.update)
+        connect_weak_slot(self.theme_manager.theme_changed, self, "update")
         if self.maximum() == 99 and self.minimum() == 0:
             self.setMaximum(100)
 

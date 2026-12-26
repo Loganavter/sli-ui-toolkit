@@ -25,6 +25,7 @@ from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
 from sli_ui_toolkit.config import get_dragdrop_service
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.inspector.spec import InspectSpec, SpecField
+from sli_ui_toolkit.ui.managers.ui_metrics import connect_weak_slot, AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from sli_ui_toolkit.ui.widgets.atomic import OverlayScrollArea
@@ -191,7 +192,7 @@ class ListPanel(QWidget, TokenOverrideMixin):
         )
 
         self._apply_style()
-        self.theme_manager.theme_changed.connect(self._apply_style)
+        connect_weak_slot(self.theme_manager.theme_changed, self, "_apply_style")
         # Row pitch/gaps are design px; rows themselves rebuild per open.
         connect_ui_metrics(self, self._on_scale_changed, axes=frozenset({AXIS_SCALE}))
 

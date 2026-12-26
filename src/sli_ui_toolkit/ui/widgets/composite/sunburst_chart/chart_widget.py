@@ -1,4 +1,5 @@
 from __future__ import annotations
+from sli_ui_toolkit.ui.managers.ui_metrics import connect_weak_slot
 
 from PySide6.QtCore import Qt, QTimer, Signal, QPointF
 from PySide6.QtGui import QBrush, QColor, QFont, QPainter
@@ -96,8 +97,9 @@ class SunburstChartWidget(QWidget, TokenOverrideMixin):
         self._signals.hover_move.connect(self.segment_hover_move.emit)
         self._signals.hover_leave.connect(self.segment_hover_leave.emit)
         try:
-            ThemeManager.get_instance().theme_changed.connect(
-                self._on_theme_changed
+            connect_weak_slot(
+                ThemeManager.get_instance().theme_changed,
+                self, "_on_theme_changed",
             )
         except Exception:
             pass

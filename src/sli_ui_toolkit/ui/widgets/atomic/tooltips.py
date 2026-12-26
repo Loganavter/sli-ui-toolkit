@@ -1,4 +1,5 @@
 from __future__ import annotations
+from sli_ui_toolkit.ui.managers.ui_metrics import connect_weak_slot
 
 import html
 import math
@@ -375,7 +376,7 @@ class PathTooltip(QObject):
         self._hide_timer.setSingleShot(True)
         self._hide_timer.timeout.connect(self._complete_deferred_hide)
         self.theme_manager = ThemeManager.get_instance()
-        self.theme_manager.theme_changed.connect(self._apply_style)
+        connect_weak_slot(self.theme_manager.theme_changed, self, "_apply_style")
 
     @classmethod
     def _initial_offset(cls) -> tuple[int, int]:

@@ -11,6 +11,7 @@ from sli_ui_toolkit.ui.managers.ui_metrics import (
     AXIS_FONT,
     AXIS_SCALE,
     connect_ui_metrics,
+    connect_weak_slot,
 )
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from sli_ui_toolkit.ui.widgets.atomic.focus_ring import paint_focus_ring
@@ -86,7 +87,7 @@ class DropZoneLabel(Label):
         self._hovered = False
         self._theme_manager = ThemeManager.get_instance()
         try:
-            self._theme_manager.theme_changed.connect(self.update)
+            connect_weak_slot(self._theme_manager.theme_changed, self, "update")
         except Exception:
             pass
         # A live scale/font change re-derives the floor (the Label base

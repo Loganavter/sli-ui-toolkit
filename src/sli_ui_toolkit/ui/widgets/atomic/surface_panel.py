@@ -18,6 +18,7 @@ from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
+from sli_ui_toolkit.ui.managers.ui_metrics import connect_weak_slot, AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.widgets.helpers.paint_contract import (
     crisp_stroke_rect,
@@ -57,7 +58,7 @@ class SurfacePanel(QWidget, TokenOverrideMixin):
         # (or an unknown one) would paint an opaque grey box instead of nothing.
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         try:
-            self._theme_manager.theme_changed.connect(self.update)
+            connect_weak_slot(self._theme_manager.theme_changed, self, "update")
         except Exception:  # pragma: no cover - defensive, the manager is a QObject
             pass
         connect_ui_metrics(

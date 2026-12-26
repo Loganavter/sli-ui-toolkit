@@ -1,6 +1,7 @@
 """TopTabHost — TopTabBar + bordered page stack (tab-host API)."""
 
 from __future__ import annotations
+from sli_ui_toolkit.ui.managers.ui_metrics import connect_weak_slot
 
 from collections.abc import Callable
 
@@ -173,7 +174,7 @@ class TopTabHost(QWidget, TokenOverrideMixin):
         self.pages_stack.installEventFilter(self)
         self.tab_bar.currentChanged.connect(self._on_bar_changed)
         try:
-            ThemeManager.get_instance().theme_changed.connect(self._refresh_pane)
+            connect_weak_slot(ThemeManager.get_instance().theme_changed, self, "_refresh_pane")
         except Exception:
             pass
 

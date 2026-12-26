@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QSizePolicy, QWidget
 from sli_ui_toolkit.i18n import get_current_language, tr, translation_events
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.ui_font import apply_ui_font
+from sli_ui_toolkit.ui.managers.ui_metrics import connect_weak_slot, AXIS_FONT, AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_FONT, AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from sli_ui_toolkit.ui.widgets.helpers import (
@@ -79,7 +80,7 @@ class Switch(QWidget, TokenOverrideMixin):
         self._hover_anim.setDuration(120)
         self._hover_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
 
-        self._theme.theme_changed.connect(self.update)
+        connect_weak_slot(self._theme.theme_changed, self, "update")
         register_hover_widget(self)
         # State text (On/Off) is painted natively with widget.font(); pin the
         # scaled UI face and re-resolve on a metrics change — the track/knob
@@ -166,8 +167,9 @@ class Switch(QWidget, TokenOverrideMixin):
             current_language = get_current_language()
             self._on_text = tr("common.switch.on", current_language, "On")
             self._off_text = tr("common.switch.off", current_language, "Off")
-            translation_events().language_changed.connect(
-                self._on_language_changed
+            connect_weak_slot(
+                translation_events().language_changed,
+                self, "_on_language_changed",
             )
         except Exception:
             pass
