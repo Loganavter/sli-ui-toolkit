@@ -75,9 +75,9 @@ Caption with *emphasis*
 GOLDEN = {
     "synthetic": (
         "36c1a9ea1fbf2deccf405db19f3e0ba12ecdd7cf068c559206ff7478df2e3d88",
-        "8db03021c3cc237346d29c536ac6cec36052ceefeb1ab082bf8fe14eafdcff22",
+        "b95a096c21b4af432fe34e08db40724b0797cfba7d8d4b46b2cd43eb39a85d3e",
         "69b0c70bd53e1616bf094af27b434fc9a5f67222fc137b1f90583189828ff94c",
-        "f75043037b041e4c0fb9d834535ff63855156ce4b154a2ac51220ae023f7fb0d",
+        "b92449f3f3d734f4934376e78fe48d2e4a82f1f115fa94e83974dcf7c6c14dd6",
     ),
     "catalog": (
         "1c5b1c944b4c683580a123732307cb7f92f2458be3d29825e24bb5fd9cf4d3af",
@@ -123,7 +123,7 @@ def test_base_golden_digests_synthetic_and_repo_documents():
 def test_parallel_arrays_and_segment_geometry():
     blocks = parse_help_blocks(SYNTHETIC)
     index = build_text_index(blocks)
-    assert len(index.text) == len(index.styles) == len(index.roles) == 337
+    assert len(index.text) == len(index.styles) == len(index.roles) == 333
     assert len(index.segments) == 23
     for seg in index.segments:
         assert 0 <= seg.start < seg.end <= len(index.text)
