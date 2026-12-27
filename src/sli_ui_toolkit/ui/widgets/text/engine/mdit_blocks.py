@@ -46,6 +46,7 @@ old scanner applied).
 from __future__ import annotations
 
 import re
+import threading
 from dataclasses import replace
 
 from .html_blocks import (
@@ -93,7 +94,7 @@ from .mdit_sources import (
     trim_geometry,
 )
 
-__all__ = ["parse_markdown_blocks"]
+__all__ = ["parse_markdown_blocks", "prewarm_markdown"]
 
 _FIGURE_OPEN_RE = re.compile(r"^:::figure(?:\{(?P<attrs>[^}]*)\})?\s*$", re.IGNORECASE)
 _FENCE_OPEN_RE = re.compile(r"^ {0,3}(?P<fence>`{3,}|~{3,})(?P<info>.*)$")
@@ -151,12 +152,27 @@ def _make_parser():
 
 
 _MD = None
+_WARM_LOCK = threading.RLock()
+
+
+def prewarm_markdown() -> None:
+    """Load the vendored markdown-it parser once before the first rich document.
+
+    Idempotent and safe to call from multiple threads; repeated calls after the
+    first are a no-op. Skipping it leaves parsing lazy with identical output.
+    """
+    global _MD
+    with _WARM_LOCK:
+        if _MD is None:
+            _MD = _make_parser()
 
 
 def _parser():
     global _MD
     if _MD is None:
-        _MD = _make_parser()
+        with _WARM_LOCK:
+            if _MD is None:
+                _MD = _make_parser()
     return _MD
 
 

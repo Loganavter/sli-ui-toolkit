@@ -258,3 +258,108 @@ def test_docs_quick_start_matches_behavior():
     assert "no separate help subset" in labels
     assert "deprecated alias" in catalog
     assert "deprecated alias of `parse_markdown_blocks`" in catalog
+
+
+def _fresh_prewarm_probe(warm: bool, md: str) -> dict:
+    code = """
+import json, sys
+from PySide6.QtWidgets import QApplication
+app = QApplication([])
+from sli_ui_toolkit import FLUENT_LIGHT, FLUENT_DARK
+from sli_ui_toolkit.ui.managers.theme_manager import ThemeManager
+ThemeManager.get_instance().register_palettes(FLUENT_LIGHT, FLUENT_DARK)
+from sli_ui_toolkit import widgets as public
+from sli_ui_toolkit.ui.widgets.text.engine import mdit_blocks as M
+before_import = "markdown_it" in sys.modules
+if __WARM__:
+    M.prewarm_markdown()
+    M.prewarm_markdown()
+after_prewarm = "markdown_it" in sys.modules
+md = __MD__
+snapshot = set(sys.modules)
+view = public.Text(md, mode="rich")
+loaded_by_text = sorted(set(sys.modules) - snapshot)
+snapshot = set(sys.modules)
+blocks = public.parse_markdown_blocks(md)
+loaded_by_parse = sorted(set(sys.modules) - snapshot)
+print(json.dumps({
+    "before_import": before_import,
+    "after_prewarm": after_prewarm,
+    "mdurl_loaded": "mdurl" in sys.modules,
+    "md_not_none": M._MD is not None,
+    "loaded_by_parse": loaded_by_parse,
+    "loaded_by_text": loaded_by_text,
+    "plain": view.plain_text(),
+    "blocks": repr(blocks),
+}))
+""".replace("__WARM__", repr(warm)).replace("__MD__", repr(md))
+    import json
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    env = dict(os.environ)
+    env.update(
+        QT_QPA_PLATFORM="offscreen",
+        PYTHONDONTWRITEBYTECODE="1",
+        PYTHONPATH=str(Path("src").resolve()),
+    )
+    out = subprocess.check_output(
+        [sys.executable, "-c", code], env=env, text=True
+    )
+    return json.loads(out)
+
+
+def test_prewarm_markdown_is_lazy_opt_in_idempotent_and_parity(qapp, palette, monkeypatch):
+    import sys
+    from concurrent.futures import ThreadPoolExecutor
+    from pathlib import Path
+
+    from sli_ui_toolkit.ui.widgets.text.engine import mdit_blocks as M
+
+    assert "prewarm_markdown" in M.__all__
+    md = GFM_DOC
+    cold = _fresh_prewarm_probe(False, md)
+    warm = _fresh_prewarm_probe(True, md)
+
+    assert cold["before_import"] is False
+    assert warm["before_import"] is False
+    assert warm["after_prewarm"] is True
+    assert warm["mdurl_loaded"] is True
+    assert warm["md_not_none"] is True
+    assert any("markdown_it" in name or "mdurl" in name for name in cold["loaded_by_text"])
+    assert not any("markdown_it" in name or "mdurl" in name for name in cold["loaded_by_parse"])
+    assert not any(
+        "markdown_it" in name or "mdurl" in name
+        for name in warm["loaded_by_parse"] + warm["loaded_by_text"]
+    )
+    assert warm["blocks"] == cold["blocks"]
+    assert warm["plain"] == cold["plain"]
+
+    doc = Path("docs/user/CONFIGURATION.md").read_text(encoding="utf-8")
+    assert "from sli_ui_toolkit.ui.widgets.text.engine.mdit_blocks import prewarm_markdown" in doc
+    assert "prewarm_markdown()" in doc
+
+    calls: list[int] = []
+    real = M._make_parser
+
+    def counted():
+        calls.append(1)
+        return real()
+
+    monkeypatch.setattr(M, "_MD", None)
+    monkeypatch.setattr(M, "_make_parser", counted)
+    assert "markdown_it" in sys.modules
+    M.prewarm_markdown()
+    parser = M._MD
+    M.prewarm_markdown()
+    assert len(calls) == 1
+    assert M._MD is parser
+
+    monkeypatch.setattr(M, "_MD", None)
+    calls.clear()
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(lambda _: M.prewarm_markdown(), range(8)))
+    assert len(calls) == 1
+    assert M.parse_markdown_blocks(md) == parse_markdown_blocks(md)
