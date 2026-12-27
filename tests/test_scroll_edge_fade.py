@@ -17,7 +17,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QRect
 from PySide6.QtGui import QColor, QFont
-from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QLabel, QStackedWidget, QVBoxLayout, QWidget
 
 from sli_ui_toolkit.ui.widgets.atomic.minimalist_scrollbar import _EdgeFade, OverlayScrollArea
 
@@ -453,3 +453,111 @@ def test_live_splitter_like_resize_chain_keeps_fade_on_viewport(qapp):
             f"fade lagged viewport at host width {width}")
         assert fade.grab().width() == fade.geometry().width()
         assert area.findChildren(_EdgeFade) == children_before
+
+
+def test_hidden_area_fade_does_not_move_on_delayed_sync(qapp):
+    """A hidden area's ramp stays put until Show, so a page switch does not
+    change child geometry on the following event-loop turn."""
+    host = QWidget()
+    host.resize(660, 500)
+    pages = QStackedWidget(host)
+    pages.setGeometry(0, 0, 640, 480)
+    first, second = QWidget(), QWidget()
+    layout = QVBoxLayout(second)
+    layout.setContentsMargins(0, 0, 0, 0)
+    pages.addWidget(first)
+    pages.addWidget(second)
+
+    area = OverlayScrollArea(second, widget_resizable=True, content_inset=1)
+    content = QLabel("content")
+    content.setMinimumSize(280, 800)
+    area.setWidget(content)
+    area.set_edge_fade_enabled(True)
+    layout.addWidget(area)
+    host.show()
+    pages.setCurrentIndex(0)
+    for _ in range(8):
+        qapp.processEvents()
+    fade = area._edge_fade
+    assert fade is not None and area.isVisible() is False
+    stale = QRect(fade.geometry())
+
+    area.setGeometry(0, 0, 621, 460)
+    area._queue_scrollbar_sync()
+    assert fade.geometry() == stale, "the hidden area has not been shown yet"
+    for _ in range(3):
+        qapp.processEvents()
+    assert fade.geometry() == stale, "the 0ms sync restated a hidden ramp from a stale viewport"
+
+    pages.setCurrentIndex(1)
+    assert area.isVisible()
+    assert fade.geometry() == QRect(
+        area.viewport().x(), area.viewport().y(),
+        area.width() - area.viewport().x(), area.viewport().height(),
+    ), "Show settles the ramp on the page switch itself"
+    settled = QRect(fade.geometry())
+    for _ in range(4):
+        qapp.processEvents()
+    assert fade.geometry() == settled, "no child geometry change on the next turn"
+
+
+def test_page_switch_settles_hidden_nested_fades_in_one_turn(qapp):
+    """Nested hidden scroll areas laid out to final size must settle their
+    lazy ramps synchronously with the page switch (page-fit invariant)."""
+    host = QWidget()
+    host.resize(660, 500)
+    pages = QStackedWidget(host)
+    pages.setGeometry(0, 0, 640, 480)
+    first, third = QWidget(), QWidget()
+    outer_layout = QVBoxLayout(third)
+    outer_layout.setContentsMargins(0, 0, 0, 0)
+    pages.addWidget(first)
+    pages.addWidget(third)
+
+    tabs = QStackedWidget(third)
+    tabs.setObjectName("TopTabStack")
+    tab0, tab1 = QWidget(), QWidget()
+    tabs.addWidget(tab0)
+    tabs.addWidget(tab1)
+    outer_layout.addWidget(tabs)
+    layout0 = QVBoxLayout(tab0)
+    layout0.setContentsMargins(0, 0, 0, 0)
+    layout1 = QVBoxLayout(tab1)
+    layout1.setContentsMargins(0, 0, 0, 0)
+
+    def add_area(parent, layout, name, content_height):
+        area = OverlayScrollArea(parent, widget_resizable=True, content_inset=1)
+        area.setObjectName(name)
+        content = QLabel("content")
+        content.setMinimumSize(280, content_height)
+        area.setWidget(content)
+        area.set_edge_fade_enabled(True)
+        layout.addWidget(area)
+        return area
+
+    area3 = add_area(tab0, layout0, "scrollArea_3", 800)
+    area5 = add_area(tab1, layout1, "scrollArea_5", 800)
+    host.show()
+    pages.setCurrentIndex(0)
+    for _ in range(8):
+        qapp.processEvents()
+    assert area3._edge_fade is not None and area5._edge_fade is not None
+
+    tabs.setCurrentIndex(1)
+    area3.setGeometry(0, 0, 61, 20)
+    area5.setGeometry(0, 0, 621, 460)
+    for _ in range(3):
+        qapp.processEvents()
+    area3._queue_scrollbar_sync()
+    area5._queue_scrollbar_sync()
+
+    pages.setCurrentIndex(1)
+    before = [QRect(area3._edge_fade.geometry()), QRect(area5._edge_fade.geometry())]
+    for _ in range(4):
+        qapp.processEvents()
+    after = [QRect(area3._edge_fade.geometry()), QRect(area5._edge_fade.geometry())]
+    assert before == after, "hidden nested _EdgeFade geometry must not change on the page-switch turn"
+    assert after[1] == QRect(
+        area5.viewport().x(), area5.viewport().y(),
+        area5.width() - area5.viewport().x(), area5.viewport().height(),
+    ), "the visible nested area's ramp settles to its final viewport"
