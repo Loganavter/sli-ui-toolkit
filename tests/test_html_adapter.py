@@ -289,7 +289,7 @@ def test_markdown_heading_model_is_unchanged():
     assert isinstance(heading, HeadingBlock)
     assert heading.text == "One"
     assert heading.anchor == "one"
-    assert heading.spans == ()
+    assert [(s.kind, s.text) for s in heading.spans] == [(InlineKind.TEXT, "One")]
     assert heading.sources
     index = build_text_index((heading,))
     assert index.text == "One"

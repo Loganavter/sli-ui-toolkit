@@ -1,10 +1,10 @@
 """markdown-it tokens -> the document engine's blocks (CommonMark + GFM).
 
 The base parse is ``markdown-it-py`` (MIT): a full CommonMark token stream
-plus the GFM components the controlled parser never had (lheading/setext,
-blockquote, thematic break, task lists, strikethrough, autolink, pipe
-tables). Our own extensions stay ours, layered on top rather than inside
-the parse:
+plus GFM (lheading/setext, blockquote, thematic break, task lists,
+strikethrough, autolink, pipe tables). ``parse_help_blocks`` forwards here,
+so help, ``Text`` and rich-text panes share one parser. Our own extensions
+stay ours, layered on top rather than inside the parse:
 
 * ``:::figure{...}`` blocks are cut out of the source BEFORE parsing and
   spliced back as ``FigureBlock`` in document order. The splitter is
@@ -1149,6 +1149,8 @@ def _convert_table(cursor: _Cursor, ctx: _ParseContext) -> TableBlock:
                     col_index = len(cells) - 1
                     if col_index < len(columns):
                         c0, c1 = columns[col_index]
+                        if c0 > c1:
+                            c0 = c1
                         part = cell_bounds(raw, ctx.starts[line_index], c0, c1)
                         origin = c0 + (len(raw[c0:c1]) - len(raw[c0:c1].lstrip(" \t")))
                         raw_spans = _inline_spans(inline.children if inline else ())

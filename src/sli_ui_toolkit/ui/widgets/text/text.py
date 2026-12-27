@@ -658,7 +658,12 @@ class Text(QWidget, TokenOverrideMixin):
         self.update()
 
     def set_markdown(self, markdown: str, *, resolve_asset: Any = None) -> None:
-        """Rich mode: replace the content with markdown blocks."""
+        """Rich mode: render CommonMark+GFM markdown with exact source geometry.
+
+        Shares the one markdown-it parser with ``Text(md, mode="rich")``,
+        ``RichTextView.setMarkdown`` and ``MarkdownHelpDialog``; copy-as-Markdown
+        maps a selection back to this source.
+        """
         engine = self._engine_for("rich")
         if resolve_asset is not None:
             self._resolve_asset = resolve_asset

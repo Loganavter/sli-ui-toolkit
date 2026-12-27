@@ -29,8 +29,8 @@ from sli_ui_toolkit.ui.widgets.text import Text
 from sli_ui_toolkit.ui.widgets.text.engine.markdown import (
     HeadingBlock,
     HelpBlock,
-    parse_help_blocks,
 )
+from sli_ui_toolkit.ui.widgets.text.engine.mdit_blocks import parse_markdown_blocks
 
 AssetResolver = Callable[[str], str | Path | QPixmap | None]
 
@@ -114,7 +114,7 @@ def build_toc_markdown(md_text: str, *, title: str) -> str:
     Returns ``""`` when the page has fewer than two anchored level-3
     headings (matching the old ``build_page_toc`` threshold).
     """
-    blocks = parse_help_blocks(md_text)
+    blocks = parse_markdown_blocks(md_text)
     items = _level3_anchors(blocks)
     if len(items) < 2:
         return ""

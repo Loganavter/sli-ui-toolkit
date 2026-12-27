@@ -791,4 +791,5 @@ def cell_bounds(line: str, line_start: int, col0: int, col1: int) -> SourceRange
     raw = line[col0:col1]
     lead = len(raw) - len(raw.lstrip(" \t"))
     trail = len(raw) - len(raw.rstrip(" \t"))
-    return SourceRange(line_start + col0 + lead, line_start + col1 - trail)
+    start = line_start + col0 + lead
+    return SourceRange(start, max(start, line_start + col1 - trail))

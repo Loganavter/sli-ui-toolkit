@@ -34,6 +34,7 @@ from sli_ui_toolkit.ui.widgets.atomic.minimalist_scrollbar import OverlayScrollA
 from sli_ui_toolkit.ui.widgets.atomic.surface_panel import SurfacePanel
 from sli_ui_toolkit.ui.widgets.helpers.context_menu import ContextMenuMixin
 from sli_ui_toolkit.ui.widgets.text.text import Text
+from sli_ui_toolkit.ui.widgets.text.engine.mdit_blocks import parse_markdown_blocks
 from sli_ui_toolkit.ui.widgets.text.variants import get_text_variant
 
 COPY_ACTION_ID = "rich_text.copy"
@@ -191,23 +192,17 @@ class RichTextView(ContextMenuMixin, SurfacePanel):
         self._set_markup(str(html))
 
     def setMarkdown(self, markdown: str) -> None:  # noqa: N802
-        """Adapt markdown into this pane's painted document blocks.
+        """Render CommonMark+GFM markdown in this pane's painted document.
 
-        The markdown-it token adapter (`mdit_blocks`) maps CommonMark+GFM to
-        engine blocks; the pane's body font and live scale are resolved by the
-        layout on every relayout, so no HTML conversion or cached source
-        bakes a fixed size into the pane. Unsupported constructs degrade as
-        documented by `mdit_blocks` (inline images to alt text, interactive
-        details/summary as ordinary paragraphs).
+        The one markdown-it token adapter (`mdit_blocks`) maps CommonMark+GFM
+        to engine blocks with exact source geometry; the pane's body font and
+        live scale are resolved by the layout on every relayout, so no HTML
+        conversion or cached source bakes a fixed size into the pane.
         """
         engine = self.label.canvas()
         assert engine is not None  # mode="rich" always hosts the engine
         self._markup = str(markdown)
         self._is_markdown = True
-        # Full CommonMark+GFM via the token adapter (the help corpus keeps
-        # its own controlled parser - see `parse_help_blocks`).
-        from sli_ui_toolkit.ui.widgets.text.engine.mdit_blocks import parse_markdown_blocks
-
         engine.set_blocks(parse_markdown_blocks(self._markup))
         self._sync_height()
 
