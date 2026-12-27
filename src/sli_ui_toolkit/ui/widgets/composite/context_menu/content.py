@@ -49,7 +49,8 @@ def set_entries(menu, entries) -> None:
         widget.setParent(None)
         widget.deleteLater()
 
-    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    if pending:
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
     flat = _trim_flat_separators(_flatten(tuple(entries)))
     # No check-glyph gutter: current/checkable rows use background highlight only.
@@ -139,7 +140,6 @@ def _relayout_widths(menu) -> None:
             refresh()
 
     for row in menu._rows:
-        row.refresh_metrics()
         max_w = max(max_w, row.sizeHint().width())
 
     for index in range(menu.content_layout.count()):

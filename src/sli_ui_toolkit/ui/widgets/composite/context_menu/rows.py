@@ -12,7 +12,9 @@ from sli_ui_toolkit.core.debug_flags import any_flag
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.ui_scale import UiScale, scaled_px
 from sli_ui_toolkit.ui.managers.ui_font import rebase_family, ui_font
-from sli_ui_toolkit.ui.widgets.buttons.button import Button
+from sli_ui_toolkit.ui.widgets.composite.sidebar_nav_list.rows import (
+    _CompositeRowButton,
+)
 from sli_ui_toolkit.ui.widgets.buttons.layers import RippleLayer
 from sli_ui_toolkit.ui.widgets.buttons.layers._base import Layer
 from sli_ui_toolkit.ui.widgets.buttons.layers.background import rounded_rect_path
@@ -270,7 +272,7 @@ class _RowContentLayer(Layer):
             )
 
 
-class ContextMenuRow(Button):
+class ContextMenuRow(_CompositeRowButton):
     ROW_HEIGHT = 32
     ICON_SIZE = 16
     # Design-px left gutter (below the accent bar / check gutter).
@@ -286,7 +288,8 @@ class ContextMenuRow(Button):
     _check_gutter_design: int = CHECK_GUTTER
 
     def __init__(self, action: ContextMenuAction, *, check_gutter: int, parent: QWidget):
-        super().__init__(
+        _CompositeRowButton.__init__(
+            self,
             text="",
             size=(0, scaled_px(self.ROW_HEIGHT)),
             corner_radius=5,
@@ -322,7 +325,6 @@ class ContextMenuRow(Button):
             self.setChecked(bool(action.checked), emit=False)
         if action.tooltip:
             self.setToolTip(action.tooltip)
-        self.refresh_metrics()
 
     @property
     def _check_gutter(self) -> int:

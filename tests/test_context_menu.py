@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from PySide6.QtCore import QPointF, Qt
 from PySide6.QtWidgets import QWidget
 
 from sli_ui_toolkit.widgets import (
@@ -520,3 +521,70 @@ def test_popup_menu_leaves_its_cursor_to_the_platform(qtbot):
     assert menu.is_popup_surface()
     assert not menu.testAttribute(Qt.WidgetAttribute.WA_SetCursor)
     assert not menu.container.testAttribute(Qt.WidgetAttribute.WA_SetCursor)
+
+
+def test_context_menu_rows_defer_transient_timers_and_keep_style(qtbot):
+    """20 menu rows avoid per-row QTimer/marquee construction costs."""
+    parent = QWidget()
+    qtbot.addWidget(parent)
+    menu = ContextMenu(
+        parent,
+        entries=[ContextMenuAction(f"a{i}", f"Action {i}", shortcut="F2") for i in range(20)],
+    )
+    assert len(menu._rows) == 20
+    assert all(row._auto_repeat_timer is None for row in menu._rows)
+    assert all(row._ripple._timer is None for row in menu._rows)
+    assert all(not hasattr(row, "_marquee_driver") for row in menu._rows)
+    assert all(row.property("cornerRadiusPx") == 5 for row in menu._rows)
+    assert all(row.property("variant") == "default" for row in menu._rows)
+    assert all(row.focusPolicy() == Qt.FocusPolicy.StrongFocus for row in menu._rows)
+    assert [row.position for row in menu._rows] == ["first"] + ["middle"] * 18 + ["last"]
+
+    menu._rows[0]._ripple.trigger(QPointF(5, 5))
+    assert menu._rows[0]._ripple._timer is not None
+    assert menu._rows[1]._ripple._timer is None
+
+
+def test_context_menu_row_auto_repeat_lifecycle(qtbot):
+    """ContextMenuRow materializes its deferred auto-repeat QTimer on press."""
+    from PySide6.QtGui import QCursor
+
+    parent = QWidget()
+    parent.resize(400, 300)
+    qtbot.addWidget(parent)
+    menu = ContextMenu(
+        parent,
+        entries=[ContextMenuAction("rename", "Rename")],
+    )
+    menu.resize(200, 60)
+    menu.container.show()
+    qtbot.waitExposed(menu.container)
+    row = menu._rows[0]
+    row.setAutoRepeat(True)
+    row.setAutoRepeatDelay(20)
+    row.setAutoRepeatInterval(20)
+    assert row._auto_repeat_timer is None
+
+    counts = {"clicked": 0}
+    row.clicked.connect(lambda: counts.__setitem__("clicked", counts["clicked"] + 1))
+    original = QCursor.pos()
+    QCursor.setPos(row.mapToGlobal(row.rect().center()))
+    qtbot.mousePress(row, Qt.MouseButton.LeftButton, pos=row.rect().center())
+    try:
+        assert row._auto_repeat_timer is not None
+        assert row._auto_repeat_timer.isActive()
+        qtbot.wait(120)
+        assert counts["clicked"] >= 2
+        # Triggering a menu row click hides the menu; stop the timer explicitly
+        # before release so the test checks the stop path deterministically.
+        row._auto_repeat_stop()
+        assert not row._auto_repeat_timer.isActive()
+    finally:
+        if row.isVisible():
+            qtbot.mouseRelease(row, Qt.MouseButton.LeftButton, pos=row.rect().center())
+        else:
+            qtbot.mouseRelease(parent, Qt.MouseButton.LeftButton)
+        qtbot.wait(10)
+        QCursor.setPos(original)
+
+    assert row._auto_repeat_holding is False

@@ -457,7 +457,9 @@ class IconListWidget(QWidget, TokenOverrideMixin):
 
         visible_set = set(self._visible)
         for index, row in enumerate(self._rows):
-            row.button.setVisible(index in visible_set)
+            should_show = index in visible_set
+            if row.button.isHidden() == should_show:
+                row.button.setVisible(should_show)
         if self._no_results_row is not None:
             show_no_results = bool(query) and not self._visible and bool(self._rows)
             self._no_results_row.button.setVisible(show_no_results)
@@ -575,7 +577,8 @@ class IconListWidget(QWidget, TokenOverrideMixin):
                 row_height=spec.row_height or self._row_height,
                 icon_size_px=self._icon_size.height() if isinstance(self._icon_size, QSize) else 24,
             )
-        button.setMinimumWidth(0)
+        if custom:
+            button.setMinimumWidth(0)
         # Ignored (not Expanding): the layout must be free to shrink rows
         # below their text width — Expanding still honors minimumSizeHint
         # (full text), which wedged the host at the widest entry, blocked
