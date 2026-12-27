@@ -76,6 +76,9 @@ _ORDERED_RE = re.compile(r"^(?P<num>\d+)\.\s+(?P<body>.+)$")
 _ATTR_RE = re.compile(r"(?P<key>[a-zA-Z_]+)\s*=\s*(?P<val>[^\s=]+)")
 _PIPE_ROW_RE = re.compile(r"^\s*\|.*\|\s*$")
 _PIPE_SEPARATOR_RE = re.compile(r"^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$")
+_PIPE_SPECIAL_RE = re.compile(r"[\\|]")
+_SCAN_SPECIAL_RE = re.compile(r"[`*\[<hw]")
+_SCAN_SPECIAL_CHARS = "`*[<hw"
 
 
 class InlineKind(str, Enum):
@@ -354,6 +357,12 @@ def _scan_spans(
             sources.append((start, start + len(run), start, start + len(run)))
             buf.clear()
 
+    search_special = _SCAN_SPECIAL_RE.search
+    extra_re = (
+        None
+        if not end or end[0] in _SCAN_SPECIAL_CHARS
+        else re.compile(f"[{re.escape(end[0])}]")
+    )
     while pos < n:
         if end is not None and text.startswith(end, pos):
             flush()
@@ -426,7 +435,7 @@ def _scan_spans(
                 sources.append((base + pos + 1, base + new_pos - 1, base + pos, base + new_pos))
                 pos = new_pos
                 continue
-        if (pos == 0 or not (text[pos - 1].isalnum() or text[pos - 1] == "_")) and _is_autolink_start(text, pos):
+        if ch in ("h", "w") and (pos == 0 or not (text[pos - 1].isalnum() or text[pos - 1] == "_")) and _is_autolink_start(text, pos):
             new_pos = _autolink_end(text, pos)
             if new_pos > pos:
                 url = text[pos:new_pos]
@@ -436,8 +445,16 @@ def _scan_spans(
                 sources.append((base + pos, base + new_pos, base + pos, base + new_pos))
                 pos = new_pos
                 continue
-        put(ch, pos)
-        pos += 1
+        stop = n
+        hit = search_special(text, pos + 1, n)
+        if hit is not None:
+            stop = hit.start()
+        if extra_re is not None:
+            hit = extra_re.search(text, pos + 1, n)
+            if hit is not None and hit.start() < stop:
+                stop = hit.start()
+        put(text[pos:stop], pos)
+        pos = stop
 
     flush()
     return spans, sources, pos, False
@@ -625,8 +642,7 @@ def _span_sources(
     """
     out: list[SpanSource] = []
     cursor = plain_offset
-    for span, raw in zip(spans, raw_sources):
-        text_start, text_end, full_start, full_end = raw
+    for span, (text_start, text_end, full_start, full_end) in zip(spans, raw_sources):
         if char_map is None:
             text = SourceRange(text_start, text_end)
             full = SourceRange(full_start, full_end)
@@ -636,15 +652,16 @@ def _span_sources(
                 char_map[text_end - 1] + 1 if text_end > text_start else char_map[text_start],
             )
             full = SourceRange(char_map[full_start], char_map[full_end - 1] + 1)
+        length = len(span.text)
         out.append(
             SpanSource(
                 plain_start=cursor,
-                plain_end=cursor + len(span.text),
+                plain_end=cursor + length,
                 text=text,
                 full=full,
             )
         )
-        cursor += len(span.text)
+        cursor += length
     return tuple(out)
 
 
@@ -653,17 +670,14 @@ def _chars_from_spans(
     char_map: tuple[int, ...] | None = None,
 ) -> tuple[int, ...]:
     """One source offset per plain character of the part's inline spans."""
+    offsets: list[int] = []
     if char_map is None:
-        return tuple(
-            offset
-            for text_start, text_end, _full_start, _full_end in raw_sources
-            for offset in range(text_start, text_end)
-        )
-    return tuple(
-        char_map[position]
-        for text_start, text_end, _full_start, _full_end in raw_sources
-        for position in range(text_start, text_end)
-    )
+        for text_start, text_end, _full_start, _full_end in raw_sources:
+            offsets.extend(range(text_start, text_end))
+    else:
+        for text_start, text_end, _full_start, _full_end in raw_sources:
+            offsets.extend(char_map[text_start:text_end])
+    return tuple(offsets)
 
 
 def _heading_block(
@@ -937,6 +951,7 @@ def parse_help_blocks(markdown: str) -> tuple[HelpBlock, ...]:
 
         if _PIPE_ROW_RE.match(stripped):
             blocks.append(_parse_pipe_table(lines, starts, i))
+            i += 1
             while i < n and _PIPE_ROW_RE.match(lines[i].strip()):
                 i += 1
             continue
@@ -990,22 +1005,31 @@ def _split_pipe_cells_with_offsets(
     offsets: list[int] = []
     cell_start = lo
     i = lo
+    search = _PIPE_SPECIAL_RE.search
     while i < hi:
+        hit = search(line, i, hi)
+        stop = hi if hit is None else hit.start()
+        if stop > i:
+            text.extend(line[i:stop])
+            offsets.extend(range(base + i, base + stop))
+            i = stop
+        if hit is None:
+            break
         ch = line[i]
-        if ch == "\\" and i + 1 < hi and line[i + 1] == "|":
-            text.append("|")
-            offsets.append(base + i)
-            i += 2
+        if ch == "\\":
+            if i + 1 < hi and line[i + 1] == "|":
+                text.append("|")
+                offsets.append(base + i)
+                i += 2
+            else:
+                text.append("\\")
+                offsets.append(base + i)
+                i += 1
             continue
-        if ch == "|":
-            cells.append(_trim_cell("".join(text), offsets, base + cell_start, base + i))
-            text, offsets = [], []
-            i += 1
-            cell_start = i
-            continue
-        text.append(ch)
-        offsets.append(base + i)
+        cells.append(_trim_cell("".join(text), offsets, base + cell_start, base + i))
+        text, offsets = [], []
         i += 1
+        cell_start = i
     cells.append(_trim_cell("".join(text), offsets, base + cell_start, base + hi))
     return cells
 
@@ -1045,10 +1069,11 @@ def _cell_source(
     text: str,
     offsets: tuple[int, ...],
     part: SourceRange,
+    parsed: tuple[tuple[InlineSpan, ...], tuple[tuple[int, int, int, int], ...]] | None = None,
 ) -> SegmentSource:
     if not offsets:
         return _EMPTY_SEGMENT_SOURCE
-    spans, raw_sources = _parse_inline_with_source(text, base=0)
+    spans, raw_sources = parsed if parsed is not None else _parse_inline_with_source(text, base=0)
     span_sources = _span_sources(spans, raw_sources, char_map=offsets)
     chars = _chars_from_spans(raw_sources, offsets)
     return SegmentSource(part=part, emit=part, chars=chars, spans=span_sources)
@@ -1070,9 +1095,11 @@ def _parse_pipe_table(
     body_sources: list[list[SegmentSource]] = []
     index = start + 1
 
-    first_spans = tuple(parse_inline(text) for text, _, _ in first_cells)
+    first_parsed = [_parse_inline_with_source(text) for text, _, _ in first_cells]
+    first_spans = tuple(spans for spans, _ in first_parsed)
     first_source = [
-        _cell_source(text, offsets, part) for text, offsets, part in first_cells
+        _cell_source(text, offsets, part, parsed)
+        for (text, offsets, part), parsed in zip(first_cells, first_parsed)
     ]
     if index < len(lines) and _PIPE_SEPARATOR_RE.match(lines[index].strip()):
         header = first_spans
@@ -1083,9 +1110,13 @@ def _parse_pipe_table(
         body_sources.append(first_source)
     while index < len(lines) and _PIPE_ROW_RE.match(lines[index].strip()):
         cells = _split_pipe_cells_with_offsets(lines[index], starts[index])
-        body_rows.append(tuple(parse_inline(text) for text, _, _ in cells))
+        parsed = [_parse_inline_with_source(text) for text, _, _ in cells]
+        body_rows.append(tuple(spans for spans, _ in parsed))
         body_sources.append(
-            [_cell_source(text, offsets, part) for text, offsets, part in cells]
+            [
+                _cell_source(text, offsets, part, cell_parsed)
+                for (text, offsets, part), cell_parsed in zip(cells, parsed)
+            ]
         )
         index += 1
 
