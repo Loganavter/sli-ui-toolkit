@@ -355,6 +355,38 @@ to Qt's default tooltip rendering (unthemed).
 
 ---
 
+## 7. Markdown Parser Prewarming — `prewarm_markdown`
+
+```python
+from sli_ui_toolkit.ui.widgets.text.engine.mdit_blocks import prewarm_markdown
+
+prewarm_markdown()  # optional; call once at startup before the first rich document
+```
+
+Rich markdown (`Text(md, mode="rich")`, `parse_markdown_blocks`, `parse_help_blocks`,
+`RichTextView.setMarkdown`, `MarkdownHelpDialog`) is parsed by vendored
+`markdown_it` + `mdurl`, loaded lazily on the first parse
+(`src/sli_ui_toolkit/ui/widgets/text/engine/mdit_blocks.py:114-160`). That
+one-time import of ~30 vendored modules costs ~62–64 ms CPU (measured
+2026-12-27, Python 3.14.10 / PySide6 6.12.1, offscreen; n=5 medians), while
+every later parse is ~0.9 ms.
+
+`prewarm_markdown()` loads the vendored parser and constructs the shared parser
+instance at a chosen point in startup, so the first rich document pays only the
+parse (~1 ms) instead of the import. It takes no arguments, has no return value,
+needs no `QApplication`, adds no dependency, and does not import `markdown_it`
+at `sli_ui_toolkit` import time. It is idempotent and guarded by a lock, so
+repeated or concurrent calls are safe; calling it after a parse has already
+happened is a no-op. Parser output and `Text` behavior are unchanged whether
+it is called or skipped.
+
+**If skipped:** the vendored parser is still loaded automatically on the first
+markdown parse. Skipping is the default and requires no configuration; the
+remaining first-`Text(rich, md)` cost (~28 ms on the same run) is Qt's initial
+`QFontMetrics.lineSpacing()` font load, which this hook does not affect.
+
+---
+
 ## Where Each Hook Lives
 
 | Hook | Import from |
@@ -367,6 +399,7 @@ to Qt's default tooltip rendering (unthemed).
 | `setup_logging`, `setup_simple_logging`, `get_log_directory` | `sli_ui_toolkit.core.logging` (also re-exported from `sli_ui_toolkit`) |
 | `install_application_tooltips`, `set_application_tooltips_enabled` | `sli_ui_toolkit.ui.widgets.atomic.tooltips` (also re-exported from `sli_ui_toolkit`) |
 | `set_tooltip_offset`, `tooltip_offset` | `sli_ui_toolkit.ui.widgets.atomic.tooltips` (also re-exported from `sli_ui_toolkit` and `sli_ui_toolkit.widgets`) |
+| `prewarm_markdown` | `sli_ui_toolkit.ui.widgets.text.engine.mdit_blocks` |
 
 Prefer the top-level `sli_ui_toolkit` re-exports listed in
 [API_CATALOG.md](API_CATALOG.md#from-sli_ui_toolkit-import-) for application
