@@ -12,7 +12,7 @@ import pytest
 pytest.importorskip("PySide6")
 
 from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QPointF, QRect, QRectF, Qt
-from PySide6.QtGui import QColor, QCursor, QFocusEvent, QImage, QKeyEvent, QPainter, QPainterPath
+from PySide6.QtGui import QColor, QCursor, QEnterEvent, QFocusEvent, QImage, QKeyEvent, QPainter, QPainterPath
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (QApplication, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QPushButton, QVBoxLayout,
                                QWidget)
@@ -1643,6 +1643,81 @@ def test_a_closing_card_does_not_force_its_add_control_on(qtbot):
     QApplication.sendEvent(tile, QEvent(QEvent.Type.Leave))
     assert not control.isVisible(), "and the pointer leaving takes it away"
     QCursor.setPos(parking)
+
+
+def test_rail_add_control_stays_visible_returning_from_control_to_card(qtbot):
+    """Moving card -> add control -> card must not hide the control under a hovered card.
+
+    The add control's Leave used to test only whether the pointer was on the control, which is False once the pointer
+    is over the card interior. Qt sends no Enter to the tile on that return, so the card lost its hover and hid the
+    control while the pointer was still on it. The hover covers the card AND its control, and ends only when the
+    pointer leaves both.
+    """
+    deck = _animated_deck(qtbot, 3)
+    deck.set_animated(False)
+    deck.open("t0")
+    qtbot.wait(20)
+    tile = deck.tile("t1")
+    control = tile.add_control()
+    tile._hover = False                      # noqa: SLF001 - a known pointer state, independent of the platform
+    tile._sync_add_visibility()              # noqa: SLF001
+    assert not control.isVisible()
+    seen: list[bool] = []
+    tile.hovered_changed.connect(seen.append)
+
+    parking = QCursor.pos()
+    try:
+        card_point = tile.rect().center()
+        interior = tile.mapToGlobal(card_point)
+        add_point = control.rect().center()
+        on_add = control.mapToGlobal(add_point)
+        outside = tile.mapToGlobal(QPoint(tile.width() + 40, tile.height() + 40))
+
+        # The real parent/child hover sandwich, delivered in Qt's order: the tile is left as the pointer steps onto
+        # its child control, the control is entered, then left as the pointer returns to the card interior.
+        QApplication.sendEvent(tile, QEvent(QEvent.Type.Enter))
+        assert control.isVisible(), "entering the card shows the add control"
+
+        QCursor.setPos(on_add)
+        QApplication.sendEvent(tile, QEvent(QEvent.Type.Leave))
+        enter = QEnterEvent(QPointF(add_point), QPointF(on_add), QPointF(on_add))
+        QApplication.sendEvent(control, enter)
+        assert control.isVisible(), "stepping onto the control keeps the card hovered"
+
+        QCursor.setPos(interior)
+        QApplication.sendEvent(control, QEvent(QEvent.Type.Leave))
+        assert tile._hover is True, "returning onto the card interior keeps the card hovered"
+        assert control.isVisible(), "the add control stays visible while the card is hovered"
+
+        # Leaving the control toward OUTSIDE the card ends the hover and hides the control.
+        QCursor.setPos(outside)
+        QApplication.sendEvent(control, QEvent(QEvent.Type.Leave))
+        assert not tile._hover, "leaving the control to outside the card ends the hover"
+        assert not control.isVisible(), "and takes the add control away"
+        assert seen == [True, True, False], (
+            f"the host hears hover throughout the sandwich and one False on the real exit: {seen}")
+
+        # Leaving the card directly (when not over the control) also hides it as before.
+        QCursor.setPos(interior)
+        QApplication.sendEvent(tile, QEvent(QEvent.Type.Enter))
+        assert control.isVisible()
+        QCursor.setPos(outside)
+        QApplication.sendEvent(tile, QEvent(QEvent.Type.Leave))
+        assert not tile._hover and not control.isVisible()
+
+        # Return from the control onto the card again, then click it: stacking still works.
+        QCursor.setPos(interior)
+        QApplication.sendEvent(tile, QEvent(QEvent.Type.Enter))
+        QCursor.setPos(on_add)
+        QApplication.sendEvent(tile, QEvent(QEvent.Type.Leave))
+        QApplication.sendEvent(control, QEnterEvent(QPointF(add_point), QPointF(on_add), QPointF(on_add)))
+        QCursor.setPos(interior)
+        QApplication.sendEvent(control, QEvent(QEvent.Type.Leave))
+        assert control.isVisible(), "the control survived the second round trip"
+        control.click()
+        assert deck.open_stages() == ["t0", "t1"], "the visible control is clickable after the return"
+    finally:
+        QCursor.setPos(parking)
 
 
 def test_a_card_with_no_body_to_render_takes_no_painter(qtbot):

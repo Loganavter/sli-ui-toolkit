@@ -1229,10 +1229,14 @@ class DeckTile(QWidget, TokenOverrideMixin):
             return False
         if obj is self._add and event.type() in (QEvent.Type.Enter, QEvent.Type.Leave):
             # The parent/child hover sandwich: the tile was told "left" when the pointer stepped onto its own control.
-            # Entering the control keeps the card hovered; leaving it hands the decision back to the pointer.
-            self._hover = True if event.type() == QEvent.Type.Enter else self._pointer_on_control()
+            # Entering the control keeps the card hovered; leaving it hands the decision back to the pointer - the card
+            # itself gets no Leave on that exit, so the host's hover signal must be closed here on a real transition.
+            was_hovered = self._hover
+            self._hover = True if event.type() == QEvent.Type.Enter else self._pointer_on_card()
             self._sync_add_visibility()
             self.update()
+            if self._hover != was_hovered:
+                self.hovered_changed.emit(self._hover)
         return super().eventFilter(obj, event)
 
     # -- morph ---------------------------------------------------------------------------------------
@@ -1852,20 +1856,21 @@ class DeckTile(QWidget, TokenOverrideMixin):
     def leaveEvent(self, event) -> None:  # noqa: N802 - Qt API
         # The add control is a CHILD of this card: stepping onto it sends the tile a Leave, and dropping the hover there
         # would hide the control under the pointer - it could never be clicked, and the ring flashed on the way (the
-        # parent/child hover sandwich). The one place the card stays hovered is over its OWN control; every other Leave
-        # ends the hover exactly as before.
-        self._hover = self._pointer_on_control()
+        # parent/child hover sandwich). Returning from the control to the card interior sends the tile no Enter, so a
+        # Leave from either widget keeps the hover while the pointer is anywhere on the card or its control.
+        self._hover = self._pointer_on_card()
         self._sync_add_visibility()
         self.update()
         self.hovered_changed.emit(self._hover)
         super().leaveEvent(event)
 
-    def _pointer_on_control(self) -> bool:
-        """Whether the pointer has stepped from the card onto its add control, which is where a rail click ADDS."""
+    def _pointer_on_card(self) -> bool:
+        """Whether the pointer is still on this card (including its add control) after a child/parent Leave."""
+        pos = QCursor.pos()
         control = self._add
-        if control is None or not control.isVisible():
-            return False
-        return control.rect().contains(control.mapFromGlobal(QCursor.pos())) or control.underMouse()
+        if control is not None and control.rect().contains(control.mapFromGlobal(pos)):
+            return True
+        return self.rect().contains(self.mapFromGlobal(pos))
 
     def focusInEvent(self, event) -> None:  # noqa: N802 - Qt API
         # Same modality path as Slider/Switch/Button: the input device is the source of truth, the reason only a
