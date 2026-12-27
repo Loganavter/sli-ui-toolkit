@@ -202,10 +202,13 @@ class _TextIndexBuilder:
         style: CharStyle | None = None,
         role: TextRole | None = None,
     ) -> None:
+        if not text:
+            return
         base_style = style or CharStyle(InlineKind.TEXT)
         base_role = role or TextRole(TextRoleKind.BODY)
-        for ch in text:
-            self._append_char(ch, style=base_style, role=base_role)
+        self._chars.extend(text)
+        self._styles.extend([base_style] * len(text))
+        self._roles.extend([base_role] * len(text))
 
     @staticmethod
     def _style_from_span(span: InlineSpan) -> CharStyle:
