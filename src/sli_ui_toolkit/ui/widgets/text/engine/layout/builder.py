@@ -56,6 +56,7 @@ from sli_ui_toolkit.ui.widgets.text.engine.layout.segment_map import (
     build_segment_map,
 )
 from sli_ui_toolkit.ui.widgets.text.engine.layout.text_layout import (
+    _LayoutPassCache,
     build_text_layout,
     styles_from_spans,
     text_layout_height,
@@ -130,6 +131,10 @@ class _LayoutBuilder:
         # aliased every later copy to the first copy's text segment. Resolve by
         # object identity so each block owns its own selectable offsets.
         self._block_indices = {id(block): i for i, block in enumerate(self.blocks)}
+        self._pass_cache = _LayoutPassCache()
+        self._line_heights: dict[str, float] = {}
+        self._fonts: dict[tuple, QFont] = {}
+        self._font_keys: dict[int, str] = {}
 
     def _block_index(self, block: HelpBlock) -> int:
         return self._block_indices[id(block)]
@@ -161,22 +166,39 @@ class _LayoutBuilder:
             quote_rules=tuple(self.quote_rules or []),
         )
 
+    def _cached_font(self, key: tuple, make) -> QFont:
+        font = self._fonts.get(key)
+        if font is None:
+            font = make()
+            self._fonts[key] = font
+            self._font_keys[id(font)] = font.key()
+        return font
+
     def _body_font(self) -> QFont:
         # `body_pixel_size` is already resolved: `set_rich_font` stores the face's
         # pixel size and `set_body_style` resolves its design px once. Passing it to
         # `ui_font(pixel_size=...)` scaled it again (measured 2026-12-23: 16 design
         # px at 1.5 stored 24 and laid out at 36; tooltip body 18 -> 27).
-        font = ui_font(pixel_size=BODY_FONT_PX, family=self.body_family)
-        if self.body_pixel_size:
-            font.setPixelSize(int(self.body_pixel_size))
-        if self.body_bold:
-            font.setBold(True)
-        return font
+        def make() -> QFont:
+            font = ui_font(pixel_size=BODY_FONT_PX, family=self.body_family)
+            if self.body_pixel_size:
+                font.setPixelSize(int(self.body_pixel_size))
+            if self.body_bold:
+                font.setBold(True)
+            return font
+
+        return self._cached_font(("body", self.body_family, self.body_pixel_size, self.body_bold), make)
 
     def _bold_body_font(self) -> QFont:
-        font = self._body_font()
-        font.setBold(True)
-        return font
+        def make() -> QFont:
+            font = QFont(self._body_font())
+            font.setBold(True)
+            return font
+
+        return self._cached_font(
+            ("bold_body", self.body_family, self.body_pixel_size, self.body_bold),
+            make,
+        )
 
     def _heading_font(self, level: int) -> QFont:
         sizes = {
@@ -187,15 +209,21 @@ class _LayoutBuilder:
             5: H5_FONT_PX,
             6: H6_FONT_PX,
         }
-        font = ui_font(pixel_size=sizes.get(level, H3_FONT_PX))
-        font.setBold(True)
-        return font
+
+        def make() -> QFont:
+            font = ui_font(pixel_size=sizes.get(level, H3_FONT_PX))
+            font.setBold(True)
+            return font
+
+        return self._cached_font(("heading", level), make)
 
     def _caption_font(self) -> QFont:
-        return ui_font(pixel_size=CAPTION_FONT_PX)
+        return self._cached_font(("caption",), lambda: ui_font(pixel_size=CAPTION_FONT_PX))
 
     def _code_font(self) -> QFont:
-        return ui_font(pixel_size=BODY_FONT_PX, family="monospace")
+        return self._cached_font(
+            ("code",), lambda: ui_font(pixel_size=BODY_FONT_PX, family="monospace")
+        )
 
     def _layout_segment(
         self,
@@ -229,7 +257,11 @@ class _LayoutBuilder:
         # lineSpacing can be a pixel smaller (DejaVu Sans 10 pt: 15 vs 16), so
         # an empty line in a split segment would otherwise pull every line
         # after it off the rendered grid.
-        line_height = float(max(1, math.ceil(QFontMetricsF(base_font).height())))
+        font_key = self._font_keys.get(id(base_font)) or base_font.key()
+        line_height = self._line_heights.get(font_key)
+        if line_height is None:
+            line_height = float(max(1, math.ceil(QFontMetricsF(base_font).height())))
+            self._line_heights[font_key] = line_height
         running = 0.0
         start = 0
         for idx, ch in enumerate(text):
@@ -298,6 +330,7 @@ class _LayoutBuilder:
             wrap_mode=wrap_mode,
             code_tint=code_tint,
             align=align,
+            _pass_cache=self._pass_cache,
         )
         natural = text_layout_height(layout)
         rect = QRectF(x, self.y + y_offset, max_width, natural)
