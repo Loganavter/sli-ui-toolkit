@@ -69,6 +69,13 @@ class SimpleOptionsFlyout(BaseFlyout):
     WINDOW_MARGIN = 8
 
     def __init__(self, parent_widget=None, *, animation: str | None = None):
+        # BaseFlyout.__init__ calls QWidget.hide() before overlay attach; on an
+        # unshown host that delivers hideEvent() to this subclass before
+        # __init__ reaches the normal animation state below.
+        self._anim: (
+            QParallelAnimationGroup | QPropertyAnimation | QVariantAnimation | None
+        ) = None
+        self._anchor_widget: QWidget | None = None
         super().__init__(parent_widget)
         self.parent_widget = parent_widget
         # Per-instance show-animation override for show_aligned/show_below.
@@ -94,11 +101,6 @@ class SimpleOptionsFlyout(BaseFlyout):
         self._move_duration_ms = timings.flyout_animation_duration_ms
         self._move_easing = QEasingCurve.Type.OutQuad
         self._drop_offset_px = timings.dropdown_drop_offset_px
-        self._anim: (
-            QParallelAnimationGroup | QPropertyAnimation | QVariantAnimation | None
-        ) = None
-        self._anchor_widget: QWidget | None = None
-
         self._main_layout.setContentsMargins(
             self.MARGIN, self.MARGIN, self.MARGIN, self.MARGIN
         )
@@ -627,8 +629,9 @@ class SimpleOptionsFlyout(BaseFlyout):
 
         super().hideEvent(e)
 
-        if self._anim:
-            self._anim.stop()
+        anim = getattr(self, "_anim", None)
+        if anim:
+            anim.stop()
             self._anim = None
 
         try:
