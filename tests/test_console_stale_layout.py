@@ -12,9 +12,15 @@ view, laid out where it really is" means, without hard-coding row counts that de
 
 from __future__ import annotations
 
+from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QApplication, QTabWidget, QVBoxLayout, QWidget
 
-from sli_ui_toolkit.ui.widgets.composite.console_view import ConsoleView
+from sli_ui_toolkit import FLUENT_DARK, FLUENT_LIGHT, ThemeManager
+from sli_ui_toolkit.managers import UiScale
+from sli_ui_toolkit.ui.widgets.composite import console_view as console_view_module
+from sli_ui_toolkit.ui.widgets.composite.console_view import ConsoleLine, ConsoleView
+from sli_ui_toolkit.ui.widgets.composite.log_console_widget import LogConsoleWidget
+from sli_ui_toolkit.ui.widgets.composite.process_console_widget import ProcessConsoleWidget
 
 _BODY = "\n".join(
     [
@@ -111,3 +117,125 @@ def test_hidden_console_describes_the_real_width_before_and_after_it_is_shown(qt
     assert _rows(view) == _rows(fresh)
     assert view._vbar.maximum() == view._content_height() - view.height()
     assert tuple(view._vbar.geometry().getRect()) == _expected_bar_rect(view)
+
+
+_LINES = [
+    ConsoleLine(f"line {index:04d} alpha beta gamma delta epsilon zeta eta theta iota")
+    for index in range(120)
+]
+
+
+def _shape_counter(monkeypatch):
+    original = console_view_module.build_text_layout
+    calls = [0]
+
+    def counted(*args, **kwargs):
+        calls[0] += 1
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(console_view_module, "build_text_layout", counted)
+    return calls
+
+
+def _hidden_on_tab(qtbot, view, width=420, height=260):
+    tabs = QTabWidget()
+    qtbot.addWidget(tabs)
+    tabs.addTab(QWidget(), "other")
+    page = QWidget()
+    layout = QVBoxLayout(page)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.addWidget(view)
+    tabs.addTab(page, "console")
+    tabs.setCurrentIndex(0)
+    tabs.resize(width, height)
+    tabs.show()
+    QApplication.processEvents()
+    return tabs
+
+
+def test_hidden_console_defers_appearance_relayout_until_shown(qtbot, monkeypatch):
+    """Scale/theme changes on a hidden console shape nothing until its first show."""
+    manager = ThemeManager.get_instance()
+    manager.register_palettes(FLUENT_LIGHT, FLUENT_DARK)
+    calls = _shape_counter(monkeypatch)
+    try:
+        manager.set_theme(FLUENT_LIGHT)
+        UiScale.get_instance().set_factor(1.0)
+        QApplication.processEvents()
+
+        view = ConsoleView()
+        view.append_console_lines(_LINES)
+        tabs = _hidden_on_tab(qtbot, view)
+        view._ensure_layout()
+        calls[0] = 0
+
+        UiScale.get_instance().set_factor(1.25)
+        QApplication.processEvents()
+        manager.set_theme(FLUENT_DARK)
+        QApplication.processEvents()
+        UiScale.get_instance().set_factor(1.0)
+        QApplication.processEvents()
+        manager.set_theme(FLUENT_LIGHT)
+        QApplication.processEvents()
+
+        assert calls[0] == 0, "appearance changes on a hidden console must not shape lines"
+        assert view._appearance_pending is True
+
+        tabs.setCurrentIndex(1)
+        QApplication.processEvents()
+        assert calls[0] == len(_LINES), "the show must settle with exactly one full pass"
+        assert view._appearance_pending is False
+
+        fresh = ConsoleView()
+        qtbot.addWidget(fresh)
+        fresh.resize(view.width(), view.height())
+        fresh.append_console_lines(_LINES)
+        fresh.show()
+        QApplication.processEvents()
+
+        assert _rows(view) == _rows(fresh)
+        assert view._content_height() == fresh._content_height()
+        assert view._vbar.maximum() == fresh._vbar.maximum()
+        assert tuple(view._vbar.geometry().getRect()) == tuple(fresh._vbar.geometry().getRect())
+        fmt = QImage.Format.Format_ARGB32_Premultiplied
+        assert view.grab().toImage().convertToFormat(fmt) == fresh.grab().toImage().convertToFormat(fmt)
+    finally:
+        UiScale.get_instance().set_factor(1.0)
+        manager.set_theme(FLUENT_LIGHT)
+        QApplication.processEvents()
+
+
+def test_hidden_console_coalesces_toggles_and_hidden_wrappers(qtbot, monkeypatch):
+    """Multiple toggles while hidden settle in one pass; wrappers inherit the deferral."""
+    manager = ThemeManager.get_instance()
+    manager.register_palettes(FLUENT_LIGHT, FLUENT_DARK)
+    calls = _shape_counter(monkeypatch)
+    try:
+        manager.set_theme(FLUENT_LIGHT)
+        UiScale.get_instance().set_factor(1.0)
+        QApplication.processEvents()
+
+        for factory in (lambda: ConsoleView(), LogConsoleWidget, ProcessConsoleWidget):
+            host = factory()
+            output = host.output if hasattr(host, "output") else host
+            output.append_console_lines(_LINES)
+            tabs = _hidden_on_tab(qtbot, host)
+            output._ensure_layout()
+            calls[0] = 0
+
+            for factor in (1.25, 1.0, 1.5, 1.0):
+                UiScale.get_instance().set_factor(factor)
+                QApplication.processEvents()
+            manager.set_theme(FLUENT_DARK)
+            QApplication.processEvents()
+            manager.set_theme(FLUENT_LIGHT)
+            QApplication.processEvents()
+            assert calls[0] == 0
+
+            tabs.setCurrentIndex(1)
+            QApplication.processEvents()
+            assert calls[0] == len(_LINES), f"{type(host).__name__} settled with {calls[0]} layouts"
+    finally:
+        UiScale.get_instance().set_factor(1.0)
+        manager.set_theme(FLUENT_LIGHT)
+        QApplication.processEvents()

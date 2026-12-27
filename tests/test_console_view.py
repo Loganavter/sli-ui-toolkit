@@ -764,3 +764,48 @@ def test_the_console_can_drop_its_outline(qtbot):
     inside = [(x, y) for x, y in changed
               if inset < x < view.width() - inset and inset < y < view.height() - inset]
     assert not inside, f"the outline toggle changed {len(inside)} interior pixels: {inside[:5]}"
+
+
+def test_visible_scale_change_shapes_each_line_once(qtbot, monkeypatch):
+    """A visible console relayouts once per scale change, despite two appearance slots firing."""
+    from sli_ui_toolkit.managers import UiScale
+    from sli_ui_toolkit.ui.widgets.composite import console_view as cv_module
+
+    original = cv_module.build_text_layout
+    calls = [0]
+
+    def counted(*args, **kwargs):
+        calls[0] += 1
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(cv_module, "build_text_layout", counted)
+    try:
+        UiScale.get_instance().set_factor(1.0)
+        QApplication.processEvents()
+        lines = [ConsoleLine(f"line {i:04d} alpha beta gamma delta") for i in range(120)]
+        view = ConsoleView()
+        qtbot.addWidget(view)
+        view.resize(420, 260)
+        view.append_console_lines(lines)
+        view.show()
+        QApplication.processEvents()
+        view._ensure_layout()
+        calls[0] = 0
+
+        UiScale.get_instance().set_factor(1.25)
+        QApplication.processEvents()
+        assert calls[0] == len(lines), f"one scale change shaped {calls[0]} lines for {len(lines)} source lines"
+
+        fresh = ConsoleView()
+        qtbot.addWidget(fresh)
+        fresh.resize(view.width(), view.height())
+        fresh.append_console_lines(lines)
+        fresh.show()
+        QApplication.processEvents()
+        assert view._pad == fresh._pad
+        assert view._content_height() == fresh._content_height()
+        assert view._vbar.maximum() == fresh._vbar.maximum()
+        assert [v.text for v in view.visual_lines()] == [v.text for v in fresh.visual_lines()]
+    finally:
+        UiScale.get_instance().set_factor(1.0)
+        QApplication.processEvents()
