@@ -366,7 +366,7 @@ prewarm_markdown()  # optional; call once at startup before the first rich docum
 Rich markdown (`Text(md, mode="rich")`, `parse_markdown_blocks`, `parse_help_blocks`,
 `RichTextView.setMarkdown`, `MarkdownHelpDialog`) is parsed by vendored
 `markdown_it` + `mdurl`, loaded lazily on the first parse
-(`src/sli_ui_toolkit/ui/widgets/text/engine/mdit_blocks.py:114-160`). That
+(`src/sli_ui_toolkit/ui/widgets/text/engine/mdit_blocks.py:115-154`). That
 one-time import of ~30 vendored modules costs ~62–64 ms CPU (measured
 2026-12-27, Python 3.14.10 / PySide6 6.12.1, offscreen; n=5 medians), while
 every later parse is ~0.9 ms.
