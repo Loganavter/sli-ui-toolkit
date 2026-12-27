@@ -1705,6 +1705,7 @@ class OverlayScrollArea(QScrollArea):
         self._sync_steps_from_native()
         self._sync_h_steps_from_native()
         self._apply_viewport_mask()
+        self._sync_edge_fade()
         self._queue_scrollbar_sync()
 
     def _queue_scrollbar_sync(self):
@@ -1885,6 +1886,7 @@ class OverlayScrollArea(QScrollArea):
         self._sync_steps_from_native()
         self._sync_h_steps_from_native()
         self._position_scrollbars()
+        self._sync_edge_fade()
 
 
 class SurfaceScrollArea(TokenOverrideMixin, OverlayScrollArea):

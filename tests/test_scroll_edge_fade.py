@@ -325,3 +325,131 @@ def test_a_large_overflow_caps_the_ramp_at_height(qapp):
     for _ in range(6):
         qapp.processEvents()
     assert area._edge_fade.ramp_heights() == (0, _EdgeFade.HEIGHT)
+
+
+def _channel_diff(left, right) -> int:
+    return max(
+        abs(left.red() - right.red()),
+        abs(left.green() - right.green()),
+        abs(left.blue() - right.blue()),
+    )
+
+
+def _expected_fade_geometry(area):
+    viewport = area.viewport()
+    return QRect(
+        viewport.x(), viewport.y(),
+        max(0, area.width() - viewport.x()), viewport.height(),
+    )
+
+
+def _fade_end_pixel(host, area, *, from_bottom: int = 1, from_right: int = 2):
+    image = host.grab().toImage()
+    origin = area.mapTo(host, area.viewport().rect().topLeft())
+    rect = area.viewport().rect()
+    return QColor(image.pixelColor(
+        origin.x() + rect.width() - from_right,
+        origin.y() + rect.height() - from_bottom,
+    ))
+
+
+def test_width_only_resize_moves_fade_geometry_and_painted_ramp_immediately(qapp):
+    """A splitter dragging the pane narrower keeps the vertical range unchanged;
+    the ramp must follow the viewport width on the resize itself."""
+    host = QWidget()
+    host.resize(340, 240)
+    area = OverlayScrollArea(host, corner_radius=0)
+    area.setGeometry(10, 10, 300, 200)
+    content = QLabel()
+    content.setStyleSheet("background: #000000;")
+    content.setMinimumSize(280, 800)
+    area.setWidget(content)
+    host.show()
+    for _ in range(6):
+        qapp.processEvents()
+    area.set_edge_fade_enabled(True)
+    for _ in range(6):
+        qapp.processEvents()
+    fade = area._edge_fade
+    assert fade is not None
+    assert fade.geometry() == _expected_fade_geometry(area)
+    original_range = area.verticalScrollBar().maximum()
+    original_geometry = fade.geometry()
+
+    area.resize(220, 200)
+    for _ in range(2):
+        qapp.processEvents()
+    assert area.width() != original_geometry.width()
+    assert area.verticalScrollBar().maximum() == original_range, (
+        "fixture must keep the vertical range unchanged on a width-only resize")
+    assert fade.geometry() == _expected_fade_geometry(area)
+    assert fade.geometry().width() < original_geometry.width()
+    assert fade.grab().width() == fade.geometry().width()
+    assert _channel_diff(_fade_end_pixel(host, area), area.edge_fade_colour()) <= 8, (
+        "the painted ramp must span the resized viewport width")
+
+    host.resize(420, 220)
+    area.resize(400, 200)
+    for _ in range(2):
+        qapp.processEvents()
+    assert fade.geometry() == _expected_fade_geometry(area)
+    assert fade.geometry().width() > original_geometry.width()
+    assert fade.grab().width() == fade.geometry().width()
+    assert _channel_diff(_fade_end_pixel(host, area), area.edge_fade_colour()) <= 8
+
+
+def test_height_resize_and_reserve_margin_change_restate_fade_geometry(qapp):
+    host, area = _solid_area(qapp, height=800)
+    area.set_edge_fade_enabled(True)
+    for _ in range(6):
+        qapp.processEvents()
+    fade = area._edge_fade
+    assert fade is not None
+    assert fade.geometry() == _expected_fade_geometry(area)
+
+    area.resize(320, 160)
+    for _ in range(2):
+        qapp.processEvents()
+    assert fade.geometry() == _expected_fade_geometry(area)
+    assert fade.geometry().height() != 200
+
+    previous_viewport_width = area.viewport().width()
+    area.set_scrollbar_width(24)
+    for _ in range(2):
+        qapp.processEvents()
+    assert area.viewport().width() < previous_viewport_width
+    assert fade.geometry() == _expected_fade_geometry(area)
+    assert fade.geometry().height() == area.viewport().height()
+
+
+def test_live_splitter_like_resize_chain_keeps_fade_on_viewport(qapp):
+    """Successive container/content resize events (a splitter drag) must never
+    leave the ramp at an old viewport rect, while reusing the one lazy child."""
+    host = QWidget()
+    host.resize(420, 240)
+    area = OverlayScrollArea(host)
+    area.setGeometry(10, 10, 380, 200)
+    content = QLabel()
+    content.setStyleSheet("background: #000000;")
+    content.setMinimumSize(360, 800)
+    area.setWidget(content)
+    area.setWidgetResizable(True)
+    host.show()
+    for _ in range(6):
+        qapp.processEvents()
+    area.set_edge_fade_enabled(True)
+    for _ in range(6):
+        qapp.processEvents()
+    fade = area._edge_fade
+    assert fade is not None
+    children_before = area.findChildren(_EdgeFade)
+
+    for width in (340, 300, 260, 320, 380):
+        host.resize(width + 40, 240)
+        area.resize(width, 200)
+        for _ in range(2):
+            qapp.processEvents()
+        assert fade.geometry() == _expected_fade_geometry(area), (
+            f"fade lagged viewport at host width {width}")
+        assert fade.grab().width() == fade.geometry().width()
+        assert area.findChildren(_EdgeFade) == children_before
