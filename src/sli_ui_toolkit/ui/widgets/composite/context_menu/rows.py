@@ -325,7 +325,6 @@ class ContextMenuRow(_CompositeRowButton):
             self.setChecked(bool(action.checked), emit=False)
         if action.tooltip:
             self.setToolTip(action.tooltip)
-        self.refresh_metrics()
 
     @property
     def _check_gutter(self) -> int:

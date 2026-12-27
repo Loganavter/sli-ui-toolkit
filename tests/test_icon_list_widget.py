@@ -380,6 +380,53 @@ def test_icon_list_widget_composite_row_matches_button_paint_and_states(qapp):
     assert pixels(fast) == pixels(plain)
 
 
+def test_icon_list_widget_composite_row_auto_repeat_lifecycle(qtbot):
+    """setAutoRepeat(True) on a nav row materializes its deferred QTimer on press.
+
+    The shared composite primitive defers the auto-repeat QTimer until a press
+    actually needs it; stop/disable/destroy paths must remain None-safe.
+    """
+    from PySide6.QtGui import QCursor
+
+    widget = IconListWidget()
+    widget.add_item("Repeating row", icon="settings")
+    widget.resize(220, 120)
+    qtbot.addWidget(widget)
+    widget.show()
+    qtbot.waitExposed(widget)
+    button = widget.row_button(0)
+    button.setAutoRepeat(True)
+    button.setAutoRepeatDelay(20)
+    button.setAutoRepeatInterval(20)
+    assert button.autoRepeat() is True
+    assert button._auto_repeat_timer is None
+
+    counts = {"clicked": 0, "pressed": 0}
+    button.clicked.connect(lambda: counts.__setitem__("clicked", counts["clicked"] + 1))
+    button.pressed.connect(lambda: counts.__setitem__("pressed", counts["pressed"] + 1))
+
+    original = QCursor.pos()
+    QCursor.setPos(button.mapToGlobal(button.rect().center()))
+    qtbot.mousePress(button, Qt.MouseButton.LeftButton, pos=button.rect().center())
+    try:
+        assert button._auto_repeat_timer is not None
+        assert button._auto_repeat_timer.isActive()
+        qtbot.wait(120)
+        assert counts["clicked"] >= 2
+        assert counts["pressed"] >= 2
+        assert button._auto_repeat_holding is True
+        button.setAutoRepeat(False)
+        assert button._auto_repeat_timer is not None
+        assert not button._auto_repeat_timer.isActive()
+    finally:
+        qtbot.mouseRelease(button, Qt.MouseButton.LeftButton, pos=button.rect().center())
+        qtbot.wait(10)
+        QCursor.setPos(original)
+
+    assert button._auto_repeat_holding is False
+    assert not button._auto_repeat_timer.isActive()
+
+
 def _spin_event_loop(qapp):
     from PySide6.QtCore import QEventLoop, QTimer
 

@@ -543,3 +543,48 @@ def test_context_menu_rows_defer_transient_timers_and_keep_style(qtbot):
     menu._rows[0]._ripple.trigger(QPointF(5, 5))
     assert menu._rows[0]._ripple._timer is not None
     assert menu._rows[1]._ripple._timer is None
+
+
+def test_context_menu_row_auto_repeat_lifecycle(qtbot):
+    """ContextMenuRow materializes its deferred auto-repeat QTimer on press."""
+    from PySide6.QtGui import QCursor
+
+    parent = QWidget()
+    parent.resize(400, 300)
+    qtbot.addWidget(parent)
+    menu = ContextMenu(
+        parent,
+        entries=[ContextMenuAction("rename", "Rename")],
+    )
+    menu.resize(200, 60)
+    menu.container.show()
+    qtbot.waitExposed(menu.container)
+    row = menu._rows[0]
+    row.setAutoRepeat(True)
+    row.setAutoRepeatDelay(20)
+    row.setAutoRepeatInterval(20)
+    assert row._auto_repeat_timer is None
+
+    counts = {"clicked": 0}
+    row.clicked.connect(lambda: counts.__setitem__("clicked", counts["clicked"] + 1))
+    original = QCursor.pos()
+    QCursor.setPos(row.mapToGlobal(row.rect().center()))
+    qtbot.mousePress(row, Qt.MouseButton.LeftButton, pos=row.rect().center())
+    try:
+        assert row._auto_repeat_timer is not None
+        assert row._auto_repeat_timer.isActive()
+        qtbot.wait(120)
+        assert counts["clicked"] >= 2
+        # Triggering a menu row click hides the menu; stop the timer explicitly
+        # before release so the test checks the stop path deterministically.
+        row._auto_repeat_stop()
+        assert not row._auto_repeat_timer.isActive()
+    finally:
+        if row.isVisible():
+            qtbot.mouseRelease(row, Qt.MouseButton.LeftButton, pos=row.rect().center())
+        else:
+            qtbot.mouseRelease(parent, Qt.MouseButton.LeftButton)
+        qtbot.wait(10)
+        QCursor.setPos(original)
+
+    assert row._auto_repeat_holding is False

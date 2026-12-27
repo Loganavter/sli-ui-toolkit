@@ -96,7 +96,6 @@ class _LazyRippleEffect(RippleEffect):
             from PySide6.QtCore import QElapsedTimer
 
             self._clock = QElapsedTimer()
-            self._expand_ms = self._duration_ms()
         super().trigger(pos, **kwargs)
 
 
@@ -118,6 +117,14 @@ class _CompositeRowButton(Button):
         ):
             return True
         return Button.event(self, event)
+
+    def _auto_repeat_start(self, region_id: str) -> None:
+        if getattr(self, "_auto_repeat", False) and self._auto_repeat_timer is None:
+            timer = QTimer(self)
+            timer.setSingleShot(True)
+            timer.timeout.connect(self._auto_repeat_tick)
+            self._auto_repeat_timer = timer
+        Button._auto_repeat_start(self, region_id)
 
     def property(self, name):
         value = QWidget.property(self, name)
@@ -331,8 +338,10 @@ class _CompositeRowButton(Button):
         spec_key = (variant, density, self._defer_click_ms is not None)
         spec = _SINGLE_REGION_SPECS.get(spec_key)
         if spec is None:
+            # Neutral cached descriptor: per-row icon/text/toggle live on the
+            # controller's region, never on the shared frozen spec.
             spec = ButtonSpec(
-                regions=(main,),
+                regions=(ButtonRegion(id="_main"),),
                 variant=variant,
                 density=density,
                 defer_click=self._defer_click_ms is not None,
