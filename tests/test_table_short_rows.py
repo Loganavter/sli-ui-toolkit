@@ -125,3 +125,30 @@ def test_full_width_table_parity_with_hand_built_empty_cells():
     hand_index = build_text_index((hand,))
     assert_index_matches_blocks((hand,), hand_index)
     assert hand_index.text == "a\n\nx"
+
+
+def test_hand_built_whitespace_only_cells_match_blocks():
+    empty = (InlineSpan(InlineKind.TEXT, ""),)
+    for ws in (" ", " \t\n ", "\t", "\n"):
+        whitespace = (InlineSpan(InlineKind.TEXT, ws),)
+        hand = TableBlock(
+            header=((InlineSpan(InlineKind.TEXT, "a"),), whitespace, empty),
+            rows=(((InlineSpan(InlineKind.TEXT, "x"),), whitespace),),
+        )
+        index = build_text_index((hand,))
+        assert_index_matches_blocks((hand,), index)
+        assert index.text == blocks_to_plain_text((hand,)) == "a\n\nx"
+        assert [(s.list_item_index, index.text[s.start:s.end]) for s in index.segments] == [
+            (0, "a"), (3, "x"),
+        ]
+
+    for md, expected in (
+        ("| a | b | c |\n|---|---|---|\n| x |  |  |\n", "a\n\nb\n\nc\n\nx"),
+        ("| a | b | c |\n|---|---|---|\n| x |\n", "a\n\nb\n\nc\n\nx"),
+        ("| a | b | c |\n|---|---|---|\n| **x** |  | `z` |\n", "a\n\nb\n\nc\n\nx\n\nz"),
+        ("| a | b | c |\n|---|---|---|\n| x | y | z |\n", "a\n\nb\n\nc\n\nx\n\ny\n\nz"),
+    ):
+        parsed = parse_markdown_blocks(md)
+        index = build_text_index(parsed)
+        assert_index_matches_blocks(parsed, index)
+        assert index.text == blocks_to_plain_text(parsed) == expected
