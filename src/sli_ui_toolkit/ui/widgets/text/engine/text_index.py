@@ -358,6 +358,8 @@ class _TextIndexBuilder:
     ) -> None:
         """One table cell (header or body); ``cell_index`` enumerates cells
         left-to-right, top-to-bottom (header first, then each row)."""
+        if not spans_to_plain(spans):
+            return
         self.add_block_separator()
         start = self._begin_segment()
         self._append_spans(spans)
