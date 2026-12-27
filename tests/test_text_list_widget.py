@@ -349,3 +349,139 @@ def test_up_at_the_first_row_and_down_at_the_last_row_are_yielded(qapp):
     QTest.keyClick(rows, Qt.Key.Key_Down)
     assert sink.keys == [Qt.Key.Key_Up, Qt.Key.Key_Down]
     assert rows.currentRow() == 5
+
+
+# -- visible-slice painting ---------------------------------------------------
+
+
+def _image_bytes(image: QImage) -> bytes:
+    return image.constBits().tobytes()
+
+
+def _visible_state_list(qapp, *, rows: int = 400, height: int = 120, theme: str = "dark",
+                        scale: float = 1.0, selected=(), hover=None):
+    from sli_ui_toolkit.ui.managers.ui_scale import UiScale
+
+    UiScale.get_instance().set_factor(scale)
+    manager = ThemeManager.get_instance()
+    manager.set_theme(theme, qapp, await_ripples=False)
+    manager._flush_pending_theme()  # type: ignore[attr-defined]
+    widget = TextListWidget()
+    widget.resize(200, height)
+    for index in range(rows):
+        widget.addItem(f"file-{index:04d}.mkv" + ("-suffix" if index % 3 == 0 else ""))
+    widget.show()
+    qapp.processEvents()
+    widget.setSelectedRows(selected)
+    widget._hover_row = hover
+    qapp.processEvents()
+    return widget
+
+
+def _render_visible(widget: TextListWidget) -> QImage:
+    image = QImage(widget.size(), QImage.Format.Format_ARGB32_Premultiplied)
+    image.fill(Qt.GlobalColor.transparent)
+    widget.render(image)
+    return image
+
+
+def test_paint_calls_scale_with_visible_rows_not_total_rows(qapp, monkeypatch):
+    """At 400 rows a frame elides and paints only the visible slice (~7 rows), not all 400."""
+    import sli_ui_toolkit.ui.widgets.composite.text_list_widget as module
+
+    calls = {"elide": 0, "plain": 0, "painter": 0}
+    original_elide = module.elide_to_width
+    original_plain = module.paint_plain_block
+
+    def count_elide(*args, **kwargs):
+        calls["elide"] += 1
+        return original_elide(*args, **kwargs)
+
+    def count_plain(*args, **kwargs):
+        calls["plain"] += 1
+        return original_plain(*args, **kwargs)
+
+    monkeypatch.setattr(module, "elide_to_width", count_elide)
+    monkeypatch.setattr(module, "paint_plain_block", count_plain)
+
+    widget = _visible_state_list(qapp, rows=400)
+    passes = [0]
+    original_paint = widget.paint_rows
+
+    def count_pass(target, clip_rect=None):
+        passes[0] += 1
+        return original_paint(target, clip_rect)
+
+    monkeypatch.setattr(widget, "paint_rows", count_pass)
+    calls["elide"] = calls["plain"] = 0
+    passes[0] = 0
+    _render_visible(widget)
+    visible = widget.visible_row_count()
+    assert passes[0] > 0
+    assert calls["elide"] <= passes[0] * (visible + 3)
+    assert calls["plain"] == calls["elide"]
+
+    indices: list[int] = []
+    widget.set_row_painter(
+        lambda p, index, rect, metrics, text, selected, hovered: indices.append(index)
+    )
+    _render_visible(widget)
+    assert indices and len(indices) <= passes[0] * (visible + 3)
+    assert max(indices) - min(indices) < 400
+
+    widget.hide()
+    widget.deleteLater()
+    qapp.processEvents()
+    from sli_ui_toolkit.ui.managers.ui_scale import UiScale
+    UiScale.get_instance().set_factor(1.0)
+
+
+@pytest.mark.parametrize("theme,scale", [("dark", 1.0), ("light", 1.5)])
+@pytest.mark.parametrize("scroll_frac", [0.0, 0.5, 1.0])
+def test_visible_slice_paint_matches_full_model_pixels(qapp, monkeypatch, theme, scale, scroll_frac):
+    """Top, middle and end scroll offsets paint the same pixels as the unsliced full-model path."""
+    widget = _visible_state_list(qapp, rows=400, height=120, theme=theme, scale=scale,
+                                 selected=(190, 195, 210, 399), hover=203)
+    bar = widget._scroll.verticalScrollBar()
+    bar.setValue(int((bar.maximum() - bar.minimum()) * scroll_frac))
+    qapp.processEvents()
+
+    sliced = _image_bytes(_render_visible(widget))
+
+    original = widget.paint_rows
+    monkeypatch.setattr(widget, "paint_rows", lambda target, clip_rect=None: original(target, None))
+    full = _image_bytes(_render_visible(widget))
+
+    assert sliced == full
+    widget.hide()
+    widget.deleteLater()
+    qapp.processEvents()
+    from sli_ui_toolkit.ui.managers.ui_scale import UiScale
+    UiScale.get_instance().set_factor(1.0)
+
+
+def test_scrolling_repaints_the_newly_visible_rows(qapp, monkeypatch):
+    """A scroll step triggers a paint whose slice is the newly exposed rows, not the whole model."""
+    import sli_ui_toolkit.ui.widgets.composite.text_list_widget as module
+
+    widget = _visible_state_list(qapp, rows=400)
+    painted: list[tuple[int, int]] = []
+    original = widget.paint_rows
+
+    def record(target, clip_rect=None):
+        if clip_rect is not None:
+            first = max(0, (clip_rect.top() - widget._padding[1]) // widget._row_height - 1)
+            last = min(widget.count(), (clip_rect.bottom() - widget._padding[1]) // widget._row_height + 2)
+            painted.append((first, last))
+        return original(target, clip_rect)
+
+    monkeypatch.setattr(widget, "paint_rows", record)
+    widget._scroll.verticalScrollBar().setValue(2200)
+    qapp.processEvents()
+    assert painted, "scrolling must repaint"
+    first, last = painted[-1]
+    assert 90 <= first <= 110 and last - first <= widget.visible_row_count() + 4
+    assert last < 130, "the far end of the 400-row model is never painted"
+    widget.hide()
+    widget.deleteLater()
+    qapp.processEvents()
