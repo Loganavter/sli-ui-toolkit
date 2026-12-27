@@ -7,10 +7,12 @@ This module is the single implementation they share:
 
 * ``resolve_edge_fade_colour`` answers the colour the content sits on:
   an explicit host override first, then the host's own painted surface or
-  surface token, then the nearest ancestor that paints a surface (a
-  ``SurfacePanel`` token, a custom widget's ``painted_surface_colour()``
-  hook, a token-painted scroll area, a ``Text(panel_fill=True)`` body), and
-  only then the widget's palette Window role.  The hook is what lets a
+  surface token, then the hosted content's own painted surface (a custom
+  ``painted_surface_colour()`` hook or a ``Text(panel_fill=True)`` body),
+  then the nearest ancestor that paints a surface (a ``SurfacePanel``
+  token, a custom widget's ``painted_surface_colour()`` hook, a
+  token-painted scroll area, a ``Text(panel_fill=True)`` body), and only
+  then the widget's palette Window role.  The hook is what lets a
   transparent body over a painted plate (the queue table's scrolling body
   over the table's rounded plate) restate automatically on a theme switch
   without the host threading a colour down.
@@ -190,6 +192,7 @@ def resolve_edge_fade_colour(
     *,
     override: Any = None,
     token: str | None = None,
+    content: QWidget | None = None,
 ) -> QColor:
     """Resolve the ramp colour from the surface the content actually sits on.
 
@@ -198,10 +201,13 @@ def resolve_edge_fade_colour(
     2. an explicit host token (``fade_token`` escape hatch);
     3. a colour the host itself paints (``painted_surface_colour()``);
     4. the host's own surface token (``_surface_token`` / ``background_token()``);
-    5. the nearest ancestor that paints a surface: its actual
+    5. the hosted content's own painted surface: its
+       ``painted_surface_colour()`` or a ``Text(panel_fill=True)`` body's
+       live panel colour (a transparent content falls through);
+    6. the nearest ancestor that paints a surface: its actual
        ``painted_surface_colour()``, its token-painted plate, or a
        ``Text(panel_fill=True)`` body's surface;
-    6. the palette colour of the nearest ancestor that actually paints a
+    7. the palette colour of the nearest ancestor that actually paints a
        background (auto-fill, styled background, or top-level window), using
        its ``backgroundRole``; a transparent child's reset palette does not
        override it. The theme's ``surface.background`` is the last resort.
@@ -216,6 +222,19 @@ def resolve_edge_fade_colour(
     if colour is not None:
         return colour
     colour = _token_colour(_own_surface_token(host), host)
+    if colour is not None:
+        return colour
+    if content is None:
+        getter = getattr(host, "widget", None)
+        if callable(getter):
+            try:
+                content = getter()
+            except Exception:
+                content = None
+    colour = _call_painted_colour(content)
+    if colour is not None:
+        return colour
+    colour = _panel_fill_colour(content)
     if colour is not None:
         return colour
 

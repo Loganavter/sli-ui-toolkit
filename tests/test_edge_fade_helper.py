@@ -23,6 +23,7 @@ from sli_ui_toolkit.ui.managers.ui_scale import UiScale
 from sli_ui_toolkit.ui.widgets.atomic.minimalist_scrollbar import (
     _EdgeFade,
     OverlayScrollArea,
+    SurfaceScrollArea,
 )
 from sli_ui_toolkit.ui.widgets.atomic.surface_panel import SurfacePanel
 from sli_ui_toolkit.ui.widgets.composite.console_view import ConsoleLine, ConsoleView
@@ -32,7 +33,9 @@ from sli_ui_toolkit.ui.widgets.helpers import (
     apply_edge_fades,
     edge_fade_ramp_height,
     enable_edge_fade,
+    resolve_edge_fade_colour,
 )
+from sli_ui_toolkit.ui.widgets.text.text import Text
 
 
 @pytest.fixture(autouse=True)
@@ -454,3 +457,128 @@ def test_apply_edge_fades_covers_both_surfaces_once(qapp):
     view.set_edge_fade_enabled(False)
     assert enable_edge_fade(area) is area
     assert area.edge_fade_enabled() is True
+
+
+# -- hosted content's own painted surface ----------------------------------
+
+def _panel_fill_area(app, *, body: str, surface: str, dialog_colour: str = "#1f232a"):
+    """A Properties-dialog-like chain: dark dialog/palette, panel-filled Text body."""
+    manager = ThemeManager.get_instance()
+    manager.set_color("surface.background", QColor(surface))
+
+    dialog = QDialog()
+    dialog.resize(340, 240)
+    palette = dialog.palette()
+    palette.setColor(QPalette.ColorRole.Window, QColor(dialog_colour))
+    dialog.setPalette(palette)
+
+    area = OverlayScrollArea(dialog, corner_radius=0)
+    area.setGeometry(10, 10, 300, 200)
+    content = Text("\n\n".join([body] * 40), mode="rich")
+    content.set_panel_fill(True)
+    content.setMinimumHeight(area.viewport().height() + 120)
+    area.setWidget(content)
+    dialog.show()
+    _process(app)
+    assert area.verticalScrollBar().maximum() >= 100
+    return dialog, area, content
+
+
+def test_panel_fill_content_surface_drives_fade_and_live_token_change(qapp):
+    manager = ThemeManager.get_instance()
+    expected_dark = QColor("#2c313c")
+    dialog, area, content = _panel_fill_area(
+        qapp, body="document body", surface=expected_dark.name())
+    body_pixel = content.grab().toImage().pixelColor(2, 2)
+    assert _channel_diff(body_pixel, expected_dark) <= 8, (
+        f"fixture must paint the panel fill, got {body_pixel.name()}")
+
+    assert area.edge_fade_colour() == expected_dark
+    area.set_edge_fade_enabled(True)
+    _process(qapp)
+    fade = area._edge_fade
+    assert fade is not None
+    assert fade._colour == expected_dark
+    fade_pixel = _fade_pixel(dialog, area)
+    assert _channel_diff(fade_pixel, expected_dark) <= 8, (
+        f"fade painted {fade_pixel.name()} over {expected_dark.name()} body")
+
+    for live in ("#4a5c6e", "#3a4a5a"):
+        live_colour = QColor(live)
+        manager.set_color("surface.background", live_colour)
+        _process(qapp)
+        painted = content.grab().toImage().pixelColor(2, 2)
+        assert _channel_diff(painted, live_colour) <= 8
+        assert area.edge_fade_colour() == live_colour
+        assert area._edge_fade is fade
+        assert fade._colour == live_colour
+        fade_pixel = _fade_pixel(dialog, area)
+        assert _channel_diff(fade_pixel, live_colour) <= 8, (
+            f"fade painted {fade_pixel.name()} after live token change, "
+            f"expected {live_colour.name()}")
+
+    manager.set_theme("light")
+    expected_light = QColor("#f2f5fa")
+    manager.set_color("surface.background", expected_light)
+    _process(qapp)
+    painted = content.grab().toImage().pixelColor(2, 2)
+    assert _channel_diff(painted, expected_light) <= 8
+    assert area.edge_fade_colour() == expected_light
+    assert area._edge_fade is fade
+    assert fade._colour == expected_light
+    fade_pixel = _fade_pixel(dialog, area)
+    assert _channel_diff(fade_pixel, expected_light) <= 8, (
+        f"fade painted {fade_pixel.name()} in light theme, "
+        f"expected {expected_light.name()}")
+
+
+def test_content_painted_surface_colour_hook_wins_over_ancestor_and_palette(qapp):
+    class _PaintedContent(QWidget):
+        def painted_surface_colour(self):
+            return QColor("#3c5a78")
+
+    dialog = QDialog()
+    dialog.resize(340, 240)
+    palette = dialog.palette()
+    palette.setColor(QPalette.ColorRole.Window, QColor("#1f232a"))
+    dialog.setPalette(palette)
+
+    area = OverlayScrollArea(dialog, corner_radius=0)
+    area.setGeometry(10, 10, 300, 200)
+    content = _PaintedContent()
+    content.setMinimumHeight(800)
+    area.setWidget(content)
+    dialog.show()
+    _process(qapp)
+
+    expected = QColor("#3c5a78")
+    assert resolve_edge_fade_colour(area, content=content) == expected
+    assert area.edge_fade_colour() == expected
+    area.set_edge_fade_enabled(True)
+    _process(qapp)
+    assert area._edge_fade._colour == expected
+    fade_pixel = _fade_pixel(dialog, area)
+    assert _channel_diff(fade_pixel, expected) <= 8, (
+        f"fade painted {fade_pixel.name()} over content surface {expected.name()}")
+
+
+def test_explicit_overrides_win_over_panel_fill_content(qapp):
+    dialog, area, _content = _panel_fill_area(
+        qapp, body="document body", surface="#2c313c")
+
+    area.set_edge_fade_colour(QColor("#abcdef"))
+    assert area.edge_fade_colour() == QColor("#abcdef")
+    area.set_edge_fade_colour(None)
+    assert area.edge_fade_colour() == QColor("#2c313c")
+
+    surface_area = SurfaceScrollArea(
+        dialog, surface_token="dialog.background", fade_token="surface.background")
+    surface_area.setGeometry(10, 10, 300, 200)
+    body = Text("\n\n".join(["document body"] * 40), mode="rich")
+    body.set_panel_fill(True)
+    body.setMinimumHeight(800)
+    surface_area.setWidget(body)
+    _process(qapp)
+    assert surface_area.edge_fade_colour() == QColor("#2c313c"), (
+        "an explicit fade_token must win over the content's panel fill")
+
