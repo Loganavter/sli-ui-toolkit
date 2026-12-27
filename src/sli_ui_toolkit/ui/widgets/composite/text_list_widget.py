@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QEvent, QPoint, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QSizePolicy, QVBoxLayout, QWidget
 
@@ -42,7 +42,7 @@ _STOCK_LIST_HINT = (256, 192)
 
 
 class _Rows(QWidget):
-    """The painted rows: the whole model, drawn inside the scroll area's content widget."""
+    """The painted rows: the scroll area's content widget, spanning the whole model."""
 
     def __init__(self, owner: "TextListWidget") -> None:
         super().__init__()
@@ -71,7 +71,7 @@ class _Rows(QWidget):
         if fill is not None:
             painter.fillRect(event.rect(), fill)
         painter.end()
-        self._owner.paint_rows(self)
+        self._owner.paint_rows(self, event.rect())
 
     def mousePressEvent(self, event) -> None:  # noqa: N802
         # The list owns the selection model; the rows widget only reports where the pointer landed. A right press that
@@ -582,7 +582,7 @@ class TextListWidget(SurfacePanel):
             colour = None
         return QColor(colour or fallback)
 
-    def paint_rows(self, target: QWidget) -> None:
+    def paint_rows(self, target: QWidget, clip_rect: QRect | None = None) -> None:
         painter = QPainter(target)
         # Rows and the marquee band live under the same rounded plate: clip before anything is drawn, so neither the
         # selection fill nor the band can reach the rounded corners (owner, 2026-11-22).
@@ -599,17 +599,28 @@ class TextListWidget(SurfacePanel):
         hover_fill = self._token("list_item.background.hover", "#343b47")
         left, top, right, _bottom = self._padding
         width = target.width() - left - right
-        for index, text in enumerate(self._items):
+        # The rows widget spans the whole model, but a paint event only asks for the exposed content-space slice.
+        # Painting the whole model costs O(total rows) per frame (measured 2026-12-27: 400 rows, 5.55 ms vs 0.61 ms
+        # at 25 rows), so bound the loop to the rows intersecting that slice plus a small margin for antialiased ink
+        # and partial rows. Row rects stay in content coordinates: Qt clips the painted result to the viewport.
+        if clip_rect is None:
+            first, last = 0, len(self._items)
+        else:
+            first = max(0, (clip_rect.top() - top) // self._row_height - 1)
+            last = min(len(self._items), (clip_rect.bottom() - top) // self._row_height + 2)
+        for index in range(first, last):
+            text = self._items[index]
             selected = index in self._selected
+            hovered = index == self._hover_row
             row = QRectF(left, top + index * self._row_height, width, self._row_height)
             if selected:
                 painter.fillRect(row, selected_fill)
-            elif index == self._hover_row:
+            elif hovered:
                 painter.fillRect(row, hover_fill)
             if self._row_painter is not None:
                 self._row_painter(
                     painter, index, row, metrics, text,
-                    selected, index == self._hover_row,
+                    selected, hovered,
                 )
             else:
                 painter.setPen(selected_text_color if selected else text_color)
