@@ -135,6 +135,66 @@ class MarkdownHelpPageView(Text):
 
     def __init__(self) -> None:
         super().__init__("", mode="rich")
+        self._appearance_deferred = False
+        self._pending_scale = False
+        self._pending_theme = False
+        self._base_on_scale_changed = Text._on_scale_changed.__get__(self)
+        self._base_on_theme_changed = Text._on_theme_changed.__get__(self)
+        canvas = self.canvas()
+        if canvas is not None:
+            self._base_canvas_on_scale_changed = canvas._on_scale_changed
+            self._base_canvas_on_theme_changed = canvas._on_theme_changed
+            # connect_weak_slot looks the slot up with getattr on each emit.
+            canvas._on_scale_changed = self._on_canvas_scale_changed  # type: ignore[method-assign]
+            canvas._on_theme_changed = self._on_canvas_theme_changed  # type: ignore[method-assign]
+
+    def set_appearance_deferred(self, deferred: bool) -> None:
+        """Pause appearance-bus relayout on a hidden page; flush it on resume.
+
+        A help dialog holds one ``Text`` per section, but only the current page
+        is mounted in the scroll area. Re-laying out every inactive page on a
+        scale/font/theme change multiplies the document-layout cost by the
+        number of sections (measured 2026-12-27: 4 ``layout_document`` calls
+        per scale change for 2 sections). Deferring inactive pages keeps their
+        cached layout until they become visible, then refreshes once at the
+        settled appearance.
+        """
+        deferred = bool(deferred)
+        if self._appearance_deferred == deferred:
+            return
+        self._appearance_deferred = deferred
+        if not deferred and (self._pending_scale or self._pending_theme):
+            pending_theme, pending_scale = self._pending_theme, self._pending_scale
+            self._pending_theme = False
+            self._pending_scale = False
+            if pending_theme:
+                self._base_canvas_on_theme_changed()
+            if pending_scale:
+                self._base_canvas_on_scale_changed()
+            self._base_on_scale_changed()
+
+    def _on_scale_changed(self, *_args: object) -> None:
+        if self._appearance_deferred:
+            self._pending_scale = True
+            return
+        self._base_on_scale_changed(*_args)
+
+    def _on_theme_changed(self, *_args: object) -> None:
+        if self._appearance_deferred:
+            self._pending_theme = True
+            return
+        self._base_on_theme_changed(*_args)
+
+    def _on_canvas_scale_changed(self, *_args: object) -> None:
+        # The Text slot on the same emission already laid out the document at
+        # the settled scale; running the canvas slot too bumps the layout
+        # generation and forces a second identical layout (measured 2026-12-27).
+        return
+
+    def _on_canvas_theme_changed(self, *_args: object) -> None:
+        if self._appearance_deferred:
+            return
+        self._base_canvas_on_theme_changed(*_args)
 
     def sizeHint(self) -> QSize:  # noqa: N802
         canvas = self.canvas()
@@ -171,6 +231,7 @@ class MarkdownHelpDialog(QDialog, TokenOverrideMixin):
         self._sections: tuple[MarkdownHelpSection, ...] = ()
         self._toc_title_text = str(toc_title)
         self._resolve_asset: AssetResolver | None = resolve_asset
+        self._rendered_markdown_cache: dict[tuple[MarkdownHelpSection, str], str] = {}
 
         self.setWindowTitle(title)
         self.setWindowFlags(
@@ -250,6 +311,7 @@ class MarkdownHelpDialog(QDialog, TokenOverrideMixin):
         sections: tuple[MarkdownHelpSection, ...] | list[MarkdownHelpSection],
     ) -> None:
         self._sections = tuple(sorted(sections, key=lambda item: (item.order, item.slug)))
+        self._rendered_markdown_cache.clear()
         self.nav_widget.clear()
 
         old = self.scroll_area.takeWidget()
@@ -275,15 +337,27 @@ class MarkdownHelpDialog(QDialog, TokenOverrideMixin):
             self.nav_widget.setCurrentRow(0)
 
         self._render_pages()
+        self._set_inactive_pages_deferred()
         self._update_nav_width()
         self._apply_styles()
 
+    def _set_inactive_pages_deferred(self) -> None:
+        current = self.nav_widget.currentRow()
+        for index, page in enumerate(self._pages):
+            page.set_appearance_deferred(index != current)
+
     def _render_section_markdown(self, section: MarkdownHelpSection) -> str:
+        key = (section, self._toc_title_text)
+        cached = self._rendered_markdown_cache.get(key)
+        if cached is not None:
+            return cached
         md_text = inject_heading_anchors(
             section.body_md, fallback_prefix=section.slug
         )
         toc_md = build_toc_markdown(md_text, title=self._toc_title_text)
-        return f"{toc_md}{md_text}" if toc_md else md_text
+        rendered = f"{toc_md}{md_text}" if toc_md else md_text
+        self._rendered_markdown_cache[key] = rendered
+        return rendered
 
     def _render_pages(self) -> None:
         for page, section in zip(self._pages, self._sections):
@@ -310,8 +384,11 @@ class MarkdownHelpDialog(QDialog, TokenOverrideMixin):
         if old_widget is not None:
             old_widget.hide()
             old_widget.setParent(None)
+            if isinstance(old_widget, MarkdownHelpPageView):
+                old_widget.set_appearance_deferred(True)
 
         page = self._pages[index]
+        page.set_appearance_deferred(False)
         self.scroll_area.setWidget(page)
         self._sync_page_width(page)
         page.show()
