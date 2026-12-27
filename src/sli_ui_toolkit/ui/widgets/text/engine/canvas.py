@@ -31,8 +31,9 @@ import traceback
 
 from sli_ui_toolkit.core.debug_flags import any_flag
 from sli_ui_toolkit.theme import ThemeManager
+from sli_ui_toolkit.ui.managers.ui_font import UiFont
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_FONT, AXIS_SCALE, UiMetrics
-from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
+from sli_ui_toolkit.ui.managers.ui_scale import UiScale, scaled_px
 from sli_ui_toolkit.ui.widgets.helpers.token_overrides import WidgetTokenTheme
 from . import constants
 from .document import build_text_index, layout_document, parse_help_blocks
@@ -201,6 +202,9 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
         self._document_blocks: Any = None
         self._document_index: Any = None
         self._document_layout: Any = None
+        self._document_layout_key: tuple[Any, ...] | None = None
+        self._document_generation = 0
+        self._layout_theme_generation = 0
         #: Fragment tops of the current document layout, for the paint-time
         #: visible slice (bisect, no full walk - see `_paint_document`).
         self._document_tops: list[float] = []
@@ -246,6 +250,7 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
     def set_token_widget(self, widget: QWidget | None) -> None:
         """Resolve painted tokens through *widget*'s per-instance overrides."""
         self._token_widget = widget
+        self._layout_theme_generation += 1
         self.update()
 
     def _token_theme(self):
@@ -254,6 +259,7 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
         return ThemeManager.get_instance()
 
     def _on_theme_changed(self, *_args) -> None:
+        self._layout_theme_generation += 1
         try:
             import sli_ui_toolkit.ui.widgets.text.engine.canvas_paint as _cp
 
@@ -268,6 +274,7 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
             self.update()
 
     def _on_scale_changed(self, *_args) -> None:
+        self._layout_theme_generation += 1
         # Scale may affect font metrics; refresh cached widths
         try:
             self._metrics = QFontMetrics(self._font)
@@ -396,6 +403,8 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
         self._document_blocks = None
         self._document_index = None
         self._document_layout = None
+        self._document_layout_key = None
+        self._document_generation += 1
         self._document_asset_resolver = None
         self._doc_selection.reset()
         self._gutter_cache = None
@@ -446,6 +455,8 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
         self._doc_selection.index = self._document_index
         self._document_asset_resolver = resolve_asset
         self._document_layout = None
+        self._document_layout_key = None
+        self._document_generation += 1
         self._doc_selection.reset()
         self.unsetCursor()
         self._relayout_document()
@@ -733,9 +744,59 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
             return True
         return False
 
+    def _layout_key(self) -> tuple[Any, ...]:
+        """Derived inputs of ``layout_document`` for the current live state.
+
+        Computed from live state rather than an invalidation flag so a direct
+        ``_relayout_document()`` after a private field change still sees the
+        new inputs (and a theme/scale/token write is never missed).
+        """
+        left, _top, right, _bottom = self._doc_inset
+        width = max(1, self.width() - left - right)
+        theme = self._token_theme()
+        overrides: tuple[tuple[str, tuple[int, int, int, int]], ...] = ()
+        token_widget = self._token_widget
+        if token_widget is not None and hasattr(token_widget, "token_overrides"):
+            overrides = tuple(
+                sorted(
+                    (key, colour.getRgb())
+                    for key, colour in token_widget.token_overrides().items()
+                )
+            )
+        resolver = self._document_asset_resolver
+        resolver_key = (
+            id(resolver),
+            getattr(resolver, "version", None),
+            getattr(resolver, "cache_key", None),
+        )
+        return (
+            width,
+            self._doc_inset,
+            self._document_generation,
+            id(self._document_blocks),
+            len(self._document_blocks),
+            hash(self._document_index.text) if self._document_index is not None else None,
+            id(self._document_index),
+            self._body_pixel_size,
+            self._body_family,
+            self._body_bold,
+            resolver_key,
+            theme.get_current_theme(),
+            UiScale.get_instance().factor(),
+            UiFont.get_instance().family(),
+            self._layout_theme_generation,
+            overrides,
+        )
+
     def _relayout_document(self) -> None:
-        """(Re)build the document layout for the current width."""
+        """(Re)build the document layout when its derived inputs changed."""
         if self._document_blocks is None:
+            self._document_layout = None
+            self._document_layout_key = None
+            return
+        key = self._layout_key()
+        if self._document_layout is not None and key == self._document_layout_key:
+            self.update()
             return
         left, _top, right, _bottom = self._doc_inset
         width = max(1, self.width() - left - right)
@@ -749,6 +810,7 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
             body_family=self._body_family,
             body_bold=self._body_bold,
         )
+        self._document_layout_key = key
         self._document_tops = [frag.rect.top() for frag in self._document_layout.text_fragments]
         self._sync_height()
         self.update()

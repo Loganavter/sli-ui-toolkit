@@ -359,13 +359,18 @@ class RichTextView(ContextMenuMixin, SurfacePanel):
         if engine is None:
             return
         width = max(1, self._scroll.viewport().width())
-        # Lay the body out at the width it will actually be painted at: the
-        # resize below fires the canvas's own resize handling, which
-        # re-lays the document at the new width synchronously.
-        engine.resize(width, engine.height())
+        width_changed = engine.width() != width
+        if width_changed:
+            # Lay the body out at the width it will actually be painted at: the
+            # resize below fires the canvas's own resize handling, which
+            # re-lays the document at the new width synchronously.
+            engine.resize(width, engine.height())
         height = engine.minimumHeight()
-        if height > 0:
+        height_changed = height > 0 and self.label.height() != height
+        if height_changed:
             self.label.setFixedHeight(height)
+        if not (width_changed or height_changed):
+            return
         self.label.updateGeometry()
         self._scroll.updateGeometry()
         if self._fit_content:
