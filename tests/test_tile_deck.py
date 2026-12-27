@@ -1636,8 +1636,8 @@ def test_a_closing_card_does_not_force_its_add_control_on(qtbot):
     qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=3000)
     assert control.isVisible(), "once it has landed in the rail, the hovered card states it again"
 
-    # The pointer really LEAVES: the tile keeps its hover only while the cursor is on its own control, so the test moves
-    # the cursor out before sending Leave - and puts it back, or the next test's cards inherit this position on show.
+    # The pointer really LEAVES: the tile keeps its hover while the cursor is on the card or its add control, so the test
+    # moves the cursor out before sending Leave - and puts it back, or the next test's cards inherit this position on show.
     parking = QCursor.pos()
     QCursor.setPos(tile.mapToGlobal(QPoint(tile.width() + 40, tile.height() + 40)))
     QApplication.sendEvent(tile, QEvent(QEvent.Type.Leave))
