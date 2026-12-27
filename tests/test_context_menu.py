@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from PySide6.QtCore import QPointF, Qt
 from PySide6.QtWidgets import QWidget
 
 from sli_ui_toolkit.widgets import (
@@ -520,3 +521,25 @@ def test_popup_menu_leaves_its_cursor_to_the_platform(qtbot):
     assert menu.is_popup_surface()
     assert not menu.testAttribute(Qt.WidgetAttribute.WA_SetCursor)
     assert not menu.container.testAttribute(Qt.WidgetAttribute.WA_SetCursor)
+
+
+def test_context_menu_rows_defer_transient_timers_and_keep_style(qtbot):
+    """20 menu rows avoid per-row QTimer/marquee construction costs."""
+    parent = QWidget()
+    qtbot.addWidget(parent)
+    menu = ContextMenu(
+        parent,
+        entries=[ContextMenuAction(f"a{i}", f"Action {i}", shortcut="F2") for i in range(20)],
+    )
+    assert len(menu._rows) == 20
+    assert all(row._auto_repeat_timer is None for row in menu._rows)
+    assert all(row._ripple._timer is None for row in menu._rows)
+    assert all(not hasattr(row, "_marquee_driver") for row in menu._rows)
+    assert all(row.property("cornerRadiusPx") == 5 for row in menu._rows)
+    assert all(row.property("variant") == "default" for row in menu._rows)
+    assert all(row.focusPolicy() == Qt.FocusPolicy.StrongFocus for row in menu._rows)
+    assert [row.position for row in menu._rows] == ["first"] + ["middle"] * 18 + ["last"]
+
+    menu._rows[0]._ripple.trigger(QPointF(5, 5))
+    assert menu._rows[0]._ripple._timer is not None
+    assert menu._rows[1]._ripple._timer is None

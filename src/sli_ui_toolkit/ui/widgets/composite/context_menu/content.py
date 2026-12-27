@@ -139,7 +139,6 @@ def _relayout_widths(menu) -> None:
             refresh()
 
     for row in menu._rows:
-        row.refresh_metrics()
         max_w = max(max_w, row.sizeHint().width())
 
     for index in range(menu.content_layout.count()):

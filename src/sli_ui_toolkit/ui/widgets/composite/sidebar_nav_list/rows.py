@@ -14,14 +14,25 @@ import os
 from dataclasses import dataclass, field
 from typing import Any, Literal, cast
 
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import QEvent, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QPixmap
+from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
-from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
+from sli_ui_toolkit.ui.managers.ui_font import UiFont
+from sli_ui_toolkit.ui.managers.ui_scale import UiScale, scaled_px
 from sli_ui_toolkit.ui.widgets.buttons import Button
+from sli_ui_toolkit.ui.widgets.buttons.controller import ButtonController, RegionRuntimeState
+from sli_ui_toolkit.ui.widgets.buttons.feedback import coerce_defer_click_ms, get_default_defer_click
+from sli_ui_toolkit.ui.widgets.buttons.layers.focus import FocusLayer
+from sli_ui_toolkit.ui.widgets.buttons.layers.ripple import RippleEffect
+from sli_ui_toolkit.ui.widgets.buttons.painter import Painter, default_layers
+from sli_ui_toolkit.ui.widgets.buttons.regions import ButtonRegion, SingleRegionSplit
+from sli_ui_toolkit.ui.widgets.buttons.specs import ButtonSpec
 from sli_ui_toolkit.ui.widgets.buttons.state import ButtonState
+from sli_ui_toolkit.ui.widgets.buttons.style_api import normalize_content_padding
 from sli_ui_toolkit.ui.widgets.buttons.variants import VariantSpec, register_variant
+from sli_ui_toolkit.ui.widgets.helpers import register_hover_widget
 
 
 _TRANSPARENT = QColor(0, 0, 0, 0)
@@ -61,6 +72,283 @@ def _split_icon_pair(icon: object | None) -> tuple[object | None, object | None]
 
 
 _NAV_CONTENT_ALIGN = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+_SINGLE_REGION_SPECS: dict[tuple[str, str, bool], ButtonSpec] = {}
+
+
+class _LazyRippleEffect(RippleEffect):
+    """Ripple pipeline whose QTimer and QElapsedTimer are created on first trigger."""
+
+    def __init__(self, widget: QWidget) -> None:
+        self._widget = widget
+        self._timer = None  # type: ignore[assignment]
+        self._clock = None  # type: ignore[assignment]
+        self._elapsed = 0
+        self._expand_ms = 0
+        self._center = None
+        self._color_from = None
+        self._color_to = None
+
+    def trigger(self, pos, **kwargs) -> None:
+        if self._timer is None:
+            self._timer = QTimer(self._widget)
+            self._timer.setInterval(self.TICK_MS)
+            self._timer.timeout.connect(self._on_tick)
+            from PySide6.QtCore import QElapsedTimer
+
+            self._clock = QElapsedTimer()
+            self._expand_ms = self._duration_ms()
+        super().trigger(pos, **kwargs)
+
+
+class _CompositeRowButton(Button):
+    """Button with identical state/painter/event pipeline for composite rows.
+
+    Composite rows are single-region, non-long-press Buttons built in batches
+    (40 nav rows / 20 menu rows). The shared init sets up the same fields as
+    ``Button.__init__`` while avoiding per-row allocations that these rows do
+    not use before they are shown: the auto-repeat and ripple QTimers, the
+    marquee driver, Qt dynamic-property change events for constructor style
+    values, and the redundant ButtonSpec/region round-trip.
+    """
+
+    def event(self, event):
+        if (
+            getattr(self, "_constructing", False)
+            and event.type() == QEvent.Type.DynamicPropertyChange
+        ):
+            return True
+        return Button.event(self, event)
+
+    def property(self, name):
+        value = QWidget.property(self, name)
+        if value is not None:
+            return value
+        if name == "variant":
+            return getattr(self, "_variant", None)
+        if name == "density":
+            return getattr(self, "_density", None)
+        if name == "iconSizePx":
+            return getattr(self, "_icon_size_px", None)
+        if name == "cornerRadiusPx":
+            return getattr(self, "_corner_radius_px", None)
+        return None
+
+    def __init__(
+        self,
+        icon: Any = None,
+        *,
+        text: str = "",
+        toggle: bool = False,
+        size: tuple[int, int] = (36, 36),
+        icon_size: int = 22,
+        gap: int = 6,
+        content_align: Qt.AlignmentFlag = (
+            Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter
+        ),
+        content_padding: float | tuple[float, float, float, float] = 0.0,
+        corner_radius: int | None = None,
+        variant: str = "default",
+        density: str = "normal",
+        layers: list | None = None,
+        parent: QWidget | None = None,
+    ) -> None:
+        self._constructing = True
+        try:
+            self._init_composite_row(
+                icon,
+                text=text,
+                toggle=toggle,
+                size=size,
+                icon_size=icon_size,
+                gap=gap,
+                content_align=content_align,
+                content_padding=content_padding,
+                corner_radius=corner_radius,
+                variant=variant,
+                density=density,
+                layers=layers,
+                parent=parent,
+            )
+        finally:
+            self._constructing = False
+
+    def _init_composite_row(
+        self,
+        icon,
+        *,
+        text,
+        toggle,
+        size,
+        icon_size,
+        gap,
+        content_align,
+        content_padding,
+        corner_radius,
+        variant,
+        density,
+        layers,
+        parent,
+    ) -> None:
+        QWidget.__init__(self, parent)
+        self._content_version = 0
+        self._static_cache = None
+        self._static_key = None
+        self._marquee_row_paints = []
+        self._paint_skip_marquee = False
+        self._static_cache_allowed = True
+        self._static_fast_hits = 0
+
+        self.init_wheel_scroll_policy(wheel_requires_focus=False)
+        self._states: set[ButtonState] = set()
+        self._region_states: dict[str, set[ButtonState]] = {"_main": self._states}
+        self._regions: list[ButtonRegion] = []
+        self._split = SingleRegionSplit()
+        self._divider = None
+        self._region_rects: dict = {}
+        self._region_paths: dict = {}
+        self._region_rects_token = None
+        self._regions_version = 0
+        self._region_ripple: dict[str, RippleEffect] = {}
+        self._hovered_region = None
+        self._pressed_region = None
+        self._icon_unchecked = icon
+        self._icon_checked = icon
+        self._has_toggle = bool(toggle)
+        self._has_text = bool(text)
+        self._text = text
+        self._rows = []
+        self._rows_compact = False
+        self._text_fit = False
+        self._width_texts = ()
+        self._auto_exclusive = False
+        self._auto_repeat = False
+        self._auto_repeat_delay = 300
+        self._auto_repeat_interval = 100
+        self._auto_repeat_holding = False
+        self._auto_repeat_region = None
+        self._auto_repeat_timer = None  # type: ignore[assignment]
+        self._variant = variant
+        self._density = density
+        self._icon_size_px = icon_size
+        self._gap_px = max(0, int(gap))
+        self._content_align = content_align
+        self._content_padding = normalize_content_padding(content_padding)
+        if corner_radius is None:
+            corner_radius = 2 if self._has_text else 6
+        self._corner_radius_px = corner_radius
+        self._corner_radius_explicit = corner_radius is not None
+        self._design_corner_radii = None
+        self._corner_radii_px = None
+        self._border_color_override = None
+        self._foreground_color = None
+        self._background_color = None
+        self._custom_bg_color = None
+        self._accent_color = None
+        self._show_underline = False
+        self._underline_thickness = None
+        self._underline_tongue_reach = None
+        self._underline_ring = False
+        self._underline_fade = None
+        self._show_strike_through = False
+        self._is_footer = False
+        self._underline_config_color = None
+        self._override_bg_color = None
+        self._bg_locked = False
+        self._hover_color = None
+        self._hover_compose = "replace"
+        self._badge = None
+        self._text_key = None
+        self._badge_key = None
+        self._flyout_open = False
+        self._defer_click_ms = coerce_defer_click_ms(get_default_defer_click())
+
+        w, h = size
+        self._design_fixed_size = (0, 0)
+        self._design_min_height = None
+        if self._has_text and w == 36 and h == 36:
+            self._design_min_height = 32
+            self.setMinimumHeight(scaled_px(32))
+            self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        elif w > 0 and h > 0:
+            self._design_fixed_size = (int(w), int(h))
+            self.setFixedSize(scaled_px(w), scaled_px(h))
+        elif h > 0:
+            self._design_fixed_size = (0, int(h))
+            self.setFixedHeight(scaled_px(h))
+        elif w > 0:
+            self._design_fixed_size = (int(w), 0)
+            self.setFixedWidth(scaled_px(w))
+        self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.hover_host = None
+        register_hover_widget(self)
+        self.theme_manager = ThemeManager.get_instance()
+        theme_sig = self.theme_manager.theme_changed
+        scale_sig = UiScale.get_instance().scale_changed
+        font_sig = UiFont.get_instance().font_changed
+        _update = self.update
+        _on_scale = self.on_scale_changed
+        _on_font = self._on_toolkit_font_changed
+        theme_sig.connect(_update)
+        scale_sig.connect(_on_scale)
+        font_sig.connect(_on_font)
+        self.destroyed.connect(
+            lambda _obj=None: Button._drop_singleton_slots(
+                ((theme_sig, _update), (scale_sig, _on_scale), (font_sig, _on_font))
+            )
+        )
+        final_layers = list(layers) if layers is not None else default_layers()
+        if not any(isinstance(layer, FocusLayer) for layer in final_layers):
+            final_layers.append(FocusLayer())
+        self._painter = Painter(self.theme_manager, layers=final_layers)
+        self._ripple = _LazyRippleEffect(self)
+        self._region_ripple["_main"] = self._ripple
+        self._ripple_color_from = None
+        self._ripple_color_to = None
+        self._capabilities = []
+        self._capability_map = {}
+        self._controller = ButtonController(self)
+        self._marquee_phase = 0.0
+        main = ButtonRegion(
+            id="_main",
+            icon=icon,
+            text=text,
+            rows=[],
+            toggle=toggle,
+            long_press=False,
+            long_press_ms=600,
+            badge=None,
+            badge_key=None,
+            text_key=None,
+            variant=variant,
+            custom_bg_color=None,
+            show_underline=False,
+            underline_color=None,
+            underline_thickness=None,
+            icon_size_px=icon_size,
+            override_border_color=None,
+        )
+        spec_key = (variant, density, self._defer_click_ms is not None)
+        spec = _SINGLE_REGION_SPECS.get(spec_key)
+        if spec is None:
+            spec = ButtonSpec(
+                regions=(main,),
+                variant=variant,
+                density=density,
+                defer_click=self._defer_click_ms is not None,
+            )
+            _SINGLE_REGION_SPECS[spec_key] = spec
+        self._controller.spec = spec
+        self._controller.regions = [main]
+        self._controller.runtime = {"_main": RegionRuntimeState(ripple=self._ripple)}
+        self._controller.rects = {"_main": QRectF(self.rect())}
+        self._regions = [main]
+        self._region_rects = self._controller.rects
+        self._region_rects_token = self._region_rects_cache_key()
+        self._split = self._controller.split
+        self._divider = None
+        self._sync_region_aliases()
+        self._sync_wrap_height_policy()
 
 
 def _make_nav_row_button(
@@ -83,7 +371,7 @@ def _make_nav_row_button(
     (в отличие от icon_size/corner_radius/sizeHint), поэтому они
     прогоняются через ``scaled_px()`` здесь, на границе композита.
     """
-    button = Button(
+    button = _CompositeRowButton(
         icon=icon,
         text=text,
         toggle=False,

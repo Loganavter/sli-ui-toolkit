@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from PySide6.QtCore import QPoint
+from PySide6.QtCore import QPoint, QPointF, Qt
 from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import QSizePolicy
 
@@ -291,6 +291,93 @@ def test_scrollbar_appearance_does_not_shift_content(qapp):
         _spin_event_loop(qapp)
     assert not widget._scroll.custom_v_scrollbar.isVisible()
     assert widget._host.width() == width_with_scrollbar
+
+
+def test_icon_list_widget_composite_rows_defer_transient_timers(qapp):
+    """40 nav rows construct without per-row ripple/repeat/marquee timers.
+
+    The shared composite Button primitive allocates those timers on first use
+    (ripple trigger / marquee paint), so batch construction pays no QTimer cost.
+    """
+    from sli_ui_toolkit.ui.widgets.composite.sidebar_nav_list.rows import (
+        _CompositeRowButton,
+    )
+
+    widget = IconListWidget()
+    widget.set_items([IconListItem(text=f"Row {i}", icon="settings") for i in range(40)])
+
+    assert len(widget._rows) == 40
+    buttons = [row.button for row in widget._rows]
+    assert all(isinstance(button, _CompositeRowButton) for button in buttons)
+    assert all(button._auto_repeat_timer is None for button in buttons)
+    assert all(button._ripple._timer is None for button in buttons)
+    assert all(not hasattr(button, "_marquee_driver") for button in buttons)
+    # Style properties remain readable through read_widget_style().
+    assert all(button.property("variant") == "sidebar_nav" for button in buttons)
+    assert all(button.property("iconSizePx") == 24 for button in buttons)
+    assert all(button.focusPolicy() == Qt.FocusPolicy.StrongFocus for button in buttons)
+
+    buttons[0]._ripple.trigger(QPointF(10, 10))
+    assert buttons[0]._ripple._timer is not None
+    assert buttons[1]._ripple._timer is None
+
+
+def test_icon_list_widget_composite_row_matches_button_paint_and_states(qapp):
+    """The lighter row primitive paints and reacts identically to plain Button."""
+    from sli_ui_toolkit.ui.widgets.buttons.state import ButtonState
+    from sli_ui_toolkit.ui.widgets.composite.sidebar_nav_list.rows import (
+        _CompositeRowButton,
+        _make_nav_row_button,
+    )
+
+    fast = _make_nav_row_button("Settings", "settings", 44, 24)
+    plain = Button(
+        icon="settings",
+        text="Settings",
+        toggle=False,
+        size=(0, 44),
+        variant="sidebar_nav",
+        corner_radius=6,
+        icon_size=24,
+        gap=fast._gap_px,
+        content_align=fast._content_align,
+        content_padding=(fast._content_padding[0], 0.0, fast._content_padding[2], 0.0),
+    )
+    assert isinstance(fast, _CompositeRowButton)
+    assert fast.sizeHint() == plain.sizeHint()
+    assert fast.minimumSizeHint() == plain.minimumSizeHint()
+    assert fast.field_rect() == plain.field_rect()
+    assert fast.focusPolicy() == Qt.FocusPolicy.NoFocus
+    assert fast.getVariant() == plain.getVariant()
+
+    fast.setFixedSize(180, 44)
+    plain.setFixedSize(180, 44)
+    fast.show()
+    plain.show()
+    qapp.processEvents()
+
+    def pixels(button):
+        image = button.grab().toImage().convertToFormat(QImage.Format.Format_ARGB32)
+        return bytes(image.constBits())
+
+    def same_paint(states):
+        for button in (fast, plain):
+            button._states.clear()
+            button._states.update(states)
+            button.update()
+        qapp.processEvents()
+        assert pixels(fast) == pixels(plain)
+
+    same_paint(())
+    for state in (ButtonState.HOVERED, ButtonState.PRESSED, ButtonState.CHECKED):
+        same_paint((state,))
+
+    fast.setEnabled(False)
+    plain.setEnabled(False)
+    fast.update()
+    plain.update()
+    qapp.processEvents()
+    assert pixels(fast) == pixels(plain)
 
 
 def _spin_event_loop(qapp):
