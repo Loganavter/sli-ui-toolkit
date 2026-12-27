@@ -1473,13 +1473,18 @@ class OverlayScrollArea(QScrollArea):
         fade = self._ensure_edge_fade()
         if fade is None:
             return
+        visible = self.isVisible()
         viewport = self.viewport()
         # The ramp spans the area's own width, not the viewport's: the strip reserved for the overlay bar is INSIDE the
         # block and the content scrolls under it, so a ramp that stopped at the viewport left a bare column of text
         # beside the bar (reported 2026-12-10). The bar is raised above the ramp on the next two lines, so the bar
         # still paints over it.
         geometry = QRect(viewport.x(), viewport.y(), max(0, self.width() - viewport.x()), viewport.height())
-        if force or geometry != fade.geometry():
+        # A hidden page/tab can be laid out to its final size without a Show or
+        # Resize event; restating the ramp then moves the child a turn later
+        # (on the 0ms sync) instead of settling with the page switch. Leave a
+        # hidden ramp untouched; showEvent settles it once the area is visible.
+        if visible and (force or geometry != fade.geometry()):
             fade.setGeometry(geometry)
         fade.set_colour(self.edge_fade_colour())
         fade.set_radius(self._corner_radius)
@@ -1654,6 +1659,11 @@ class OverlayScrollArea(QScrollArea):
         # Qt convention: positive angleDelta (wheel up / finger up) moves
         # the viewport toward the top, i.e. decreases the scroll value.
         return int(round(angle / 120.0 * step))
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        # Settle the lazy ramp on Show, before the queued 0ms scrollbar sync.
+        self._sync_edge_fade()
 
     def wheelEvent(self, event: QWheelEvent) -> None:  # noqa: N802
         """Apply the wheel immediately with Qt's standard per-notch step.
