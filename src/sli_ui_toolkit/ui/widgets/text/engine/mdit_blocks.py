@@ -62,6 +62,9 @@ from .html_blocks import (
 )
 from .markdown import (
     BlockquoteBlock,
+    SegmentSource,
+    SourceRange,
+    SpanSource,
     CodeBlock,
     HeadingBlock,
     HelpBlock,
@@ -75,6 +78,19 @@ from .markdown import (
     TableBlock,
     parse_inline,
     spans_to_plain,
+    _parse_inline_with_source,
+)
+from .mdit_sources import (
+    cell_bounds,
+    code_source,
+    empty_segment,
+    image_source,
+    inline_geometry,
+    list_item_source,
+    list_marker_chars,
+    normalize_source,
+    segment_from_chars,
+    trim_geometry,
 )
 
 __all__ = ["parse_markdown_blocks"]
@@ -147,12 +163,24 @@ def _parser():
 # -- figure segments (our extension, cut before the CommonMark parse) -------
 
 
-def _figure_block(attrs: dict[str, str], body_lines: list[str]) -> FigureBlock:
-    """One ``:::figure`` body -> FigureBlock (geometry-free twin of the old parser's)."""
+def _figure_block(
+    attrs: dict[str, str],
+    body_lines: list[str],
+    *,
+    line_indices: list[int],
+    lines: list[str],
+    starts: list[int],
+    open_index: int,
+    close_index: int | None,
+) -> FigureBlock:
+    """One ``:::figure`` body -> FigureBlock with source geometry."""
     alt = ""
     path = ""
     caption_parts: list[str] = []
-    for raw in body_lines:
+    caption_indices: list[int] = []
+    image_line: int | None = None
+    image_match: re.Match[str] | None = None
+    for index, raw in zip(line_indices, body_lines):
         stripped = raw.strip()
         if not stripped:
             continue
@@ -160,8 +188,11 @@ def _figure_block(attrs: dict[str, str], body_lines: list[str]) -> FigureBlock:
         if image and not path:
             alt = image.group("alt")
             path = image.group("path").strip()
+            image_line = index
+            image_match = image
             continue
         caption_parts.append(stripped)
+        caption_indices.append(index)
     side = attrs.get("side", "block").lower()
     if side not in {"block", "center", "left", "right"}:
         side = "block"
@@ -187,11 +218,75 @@ def _figure_block(attrs: dict[str, str], body_lines: list[str]) -> FigureBlock:
             height = max(1, int(raw_h.strip()))
         except ValueError:
             height = None
-    caption_spans = parse_inline(" ".join(caption_parts)) if caption_parts else ()
+    caption_raw = " ".join(caption_parts)
+    caption_spans = parse_inline(caption_raw) if caption_parts else ()
+    part_end = (
+        starts[close_index] + len(lines[close_index])
+        if close_index is not None
+        else (
+            starts[line_indices[-1]] + len(lines[line_indices[-1]])
+            if line_indices
+            else starts[open_index] + len(lines[open_index])
+        )
+    )
+    part = SourceRange(starts[open_index], part_end)
+    chars: list[int] = []
+    span_sources: tuple[SpanSource, ...] = ()
+    plain = ""
+    if caption_raw:
+        joined_map: list[int] = []
+        for position, index in enumerate(caption_indices):
+            raw_line = lines[index]
+            indent = len(raw_line) - len(raw_line.lstrip())
+            begin = starts[index] + indent
+            joined_map.extend(range(begin, begin + len(caption_parts[position])))
+            if position < len(caption_indices) - 1:
+                joined_map.append(starts[index] + len(raw_line))
+        mapped = tuple(joined_map)
+        caption_spans, raw_sources = _parse_inline_with_source(caption_raw, base=0)
+        plain = spans_to_plain(caption_spans)
+        chars = [
+            mapped[position]
+            for text_start, text_end, _f0, _f1 in raw_sources
+            for position in range(text_start, text_end)
+        ]
+        cursor = 0
+        sources: list[SpanSource] = []
+        for span, (ts, te, fs, fe) in zip(caption_spans, raw_sources):
+            sources.append(SpanSource(
+                plain_start=cursor,
+                plain_end=cursor + len(span.text),
+                text=SourceRange(mapped[ts], mapped[te - 1] + 1),
+                full=SourceRange(mapped[fs], mapped[fe - 1] + 1),
+            ))
+            cursor += len(span.text)
+        span_sources = tuple(sources)
+    elif (alt or path) and image_line is not None and image_match is not None:
+        raw_line = lines[image_line]
+        indent = len(raw_line) - len(raw_line.lstrip())
+        if alt:
+            start = starts[image_line] + indent + image_match.start("alt")
+        else:
+            group = image_match.group("path")
+            start = (
+                starts[image_line] + indent + image_match.start("path")
+                + (len(group) - len(group.lstrip()))
+            )
+        plain = alt or path
+        chars = list(range(start, start + len(plain)))
+        span_sources = (SpanSource(
+            plain_start=0, plain_end=len(plain),
+            text=SourceRange(chars[0], chars[-1] + 1), full=part,
+        ),)
+    figure_sources = (
+        (SegmentSource(part=part, emit=part, chars=tuple(chars), spans=span_sources),)
+        if chars and plain else ()
+    )
     return FigureBlock(
         alt=alt, path=path, caption=spans_to_plain(caption_spans),
         caption_spans=caption_spans,
         side=side, width=width, width_percent=width_percent, height=height,
+        sources=figure_sources,
     )
 
 
@@ -222,20 +317,24 @@ def _figure_directive_allowed(line: str) -> bool:
     return indent <= 3
 
 
-def _split_figures(markdown: str) -> list[tuple[str, object]]:
-    """Split source into ("md", text) and ("figure", FigureBlock) segments in order.
+def _split_figures(
+    markdown: str, lines: list[str], starts: list[int]
+) -> list[tuple]:
+    """Split source into md and figure segments with their source line ranges.
 
     Fence state is tracked so a ``:::figure`` line inside a backtick/tilde
     code fence (or a 4-space indented code block) never splits the code.
     """
-    lines = markdown.split("\n")
-    segments: list[tuple[str, object]] = []
+    segments: list[tuple] = []
     buf: list[str] = []
+    seg_start = 0
     fence_char = ""
     fence_len = 0
     i = 0
     while i < len(lines):
         line = lines[i]
+        if not buf:
+            seg_start = i
         if fence_char:
             if _fence_closes(line, fence_char, fence_len):
                 fence_char = ""
@@ -255,10 +354,12 @@ def _split_figures(markdown: str) -> list[tuple[str, object]]:
         )
         if match:
             if buf:
-                segments.append(("md", "\n".join(buf)))
+                segments.append(("md", "\n".join(buf), seg_start, i - 1))
                 buf = []
             attrs = _parse_attrs(match.group("attrs"))
+            open_index = i
             body: list[str] = []
+            body_indices: list[int] = []
             i += 1
             body_fence_char = ""
             body_fence_len = 0
@@ -268,25 +369,41 @@ def _split_figures(markdown: str) -> list[tuple[str, object]]:
                     if _fence_closes(current, body_fence_char, body_fence_len):
                         body_fence_char = ""
                     body.append(current)
+                    body_indices.append(i)
                     i += 1
                     continue
                 inner_opener = _fence_opener(current)
                 if inner_opener is not None:
                     body_fence_char, body_fence_len = inner_opener
                     body.append(current)
+                    body_indices.append(i)
                     i += 1
                     continue
                 if current.strip() == ":::":
+                    close_index: int | None = i
                     i += 1
                     break
                 body.append(current)
+                body_indices.append(i)
                 i += 1
-            segments.append(("figure", _figure_block(attrs, body)))
+            else:
+                close_index = None
+            segments.append((
+                "figure",
+                _figure_block(
+                    attrs, body, line_indices=body_indices,
+                    lines=lines, starts=starts,
+                    open_index=open_index,
+                    close_index=close_index,
+                ),
+                open_index,
+                (close_index if close_index is not None else i - 1),
+            ))
             continue
         buf.append(line)
         i += 1
     if buf:
-        segments.append(("md", "\n".join(buf)))
+        segments.append(("md", "\n".join(buf), seg_start, i - 1))
     return segments
 
 
@@ -483,7 +600,81 @@ class _Cursor:
         return tok
 
 
-def _convert_blocks(cursor: _Cursor, stop: tuple[str, ...] = ()) -> tuple[HelpBlock, ...]:
+class _ParseContext:
+    """Source lines/offsets for one markdown-it parse (offsets in the md segment)."""
+
+    def __init__(self, lines: list[str], starts: list[int], base: int = 0):
+        self.lines = lines
+        self.starts = [s + base for s in starts]
+        self.base = base
+
+    def inline_source(
+        self, inline, spans: tuple[InlineSpan, ...], origin: int
+    ) -> tuple[tuple[int, ...], tuple[SourceRange, ...]] | None:
+        if inline is None or not inline.map:
+            return None
+        first, last = int(inline.map[0]), int(inline.map[1]) - 1
+        if first > last or last >= len(self.lines):
+            return None
+        return inline_geometry(
+            inline.children, spans, self.lines, self.starts,
+            first, last, origin,
+        )
+
+    def first_origin(self, first: int, *, quote_prefix: bool = True) -> int:
+        if first >= len(self.lines):
+            return 0
+        raw = self.lines[first]
+        if quote_prefix:
+            match = re.match(r"^[ \t]*(?:>[ \t]?)*", raw)
+            return match.end() if match else 0
+        return len(raw) - len(raw.lstrip(" \t"))
+
+    def content_origin(self, first: int, inline_content: str) -> int:
+        """Column where *inline_content* begins on source line *first*."""
+        if first >= len(self.lines):
+            return 0
+        raw = self.lines[first]
+        pos = 0
+        n = len(raw)
+        while pos < n:
+            if raw[pos] in " \t":
+                pos += 1
+                continue
+            quote = re.match(r">[ \t]?", raw[pos:])
+            if quote:
+                pos += quote.end()
+                continue
+            marker = re.match(r"(?:[-*+]|\d{1,9}[.)])[ \t]+", raw[pos:])
+            if marker:
+                pos += marker.end()
+                task = re.match(r"\[[ xX]\][ \t]+", raw[pos:])
+                if task:
+                    pos += task.end()
+                continue
+            hashes = re.match(r"#{1,6}[ \t]+", raw[pos:])
+            if hashes:
+                pos += hashes.end()
+                continue
+            break
+        if inline_content and raw.startswith(inline_content[:1], pos):
+            return pos
+        return self.first_origin(first)
+
+    def part_from_lines(self, first: int, last: int, *, trim_first: bool = True) -> SourceRange:
+        if trim_first:
+            raw = self.lines[first]
+            lead = len(raw) - len(raw.lstrip(" \t"))
+            lo = self.starts[first] + lead
+        else:
+            lo = self.starts[first]
+        hi = self.starts[last] + len(self.lines[last])
+        return SourceRange(lo, hi)
+
+
+def _convert_blocks(
+    cursor: _Cursor, ctx: _ParseContext, stop: tuple[str, ...] = ()
+) -> tuple[HelpBlock, ...]:
     blocks: list[HelpBlock] = []
     while (tok := cursor.peek()) is not None and tok.type not in stop:
         t = tok.type
@@ -491,23 +682,43 @@ def _convert_blocks(cursor: _Cursor, stop: tuple[str, ...] = ()) -> tuple[HelpBl
             cursor.next()
             inline = cursor.next()
             cursor.next()  # paragraph_close
-            spans = _inline_spans(inline.children if inline else ())
+            children = inline.children if inline else ()
+            spans = _inline_spans(children)
             trimmed = _trimmed(spans)
-            # A lone image becomes an ImageBlock (the old parser's rule).
+            first, last = (int(inline.map[0]), int(inline.map[1]) - 1) if inline and inline.map else (0, 0)
+            part = ctx.part_from_lines(first, last) if last < len(ctx.lines) else SourceRange(0, 0)
+            origin = ctx.content_origin(first, inline.content if inline else "")
             if _is_image_only(inline):
                 src = _image_src(inline)
                 if src is not None:
                     alt = "".join(
-                        c.content for c in (inline.children or ())
+                        c.content for c in (children or ())
                         if c.type == "image" for c in (c.children or ()) if c.type == "text"
                     )
-                    blocks.append(ImageBlock(alt=alt, path=src))
+                    sources: tuple[SegmentSource, ...] = ()
+                    raw = ctx.lines[first] if first < len(ctx.lines) else ""
+                    img = _IMAGE_RE.match(raw.strip())
+                    if img is not None:
+                        raw_start = ctx.starts[first] + (len(raw) - len(raw.lstrip()))
+                        seg = image_source(
+                            part, alt, src, raw, ctx.starts[first],
+                            raw_start + img.start("alt") if alt else None,
+                            raw_start + img.start("path"),
+                        )
+                        if seg is not None:
+                            sources = (seg,)
+                    blocks.append(ImageBlock(alt=alt, path=src, sources=sources))
                     continue
             if trimmed:
-                blocks.append(ParagraphBlock(spans=trimmed))
+                raw_spans = _inline_spans(children)
+                raw_chars, raw_fulls = ctx.inline_source(inline, raw_spans, origin) or ((), ())
+                trim = trim_geometry(raw_chars, raw_fulls, raw_spans, trimmed)
+                seg = segment_from_chars(part, trimmed, *trim) if trim else None
+                blocks.append(ParagraphBlock(spans=trimmed,
+                                             sources=(seg,) if seg else ()))
         elif t.startswith("heading_open"):
             level = int(tok.tag[1:])
-            cursor.next()
+            heading_open = cursor.next()
             inline = cursor.next()
             cursor.next()  # heading_close
             spans = _trimmed(_inline_spans(inline.children if inline else ()))
@@ -519,26 +730,92 @@ def _convert_blocks(cursor: _Cursor, stop: tuple[str, ...] = ()) -> tuple[HelpBl
                 spans = _trimmed(_truncate_spans(spans, match.start()))
                 text = spans_to_plain(spans)
             if text:
-                blocks.append(
-                    HeadingBlock(level=level, text=text, anchor=anchor, spans=spans)
-                )
+                first, last = (int(inline.map[0]), int(inline.map[1]) - 1) if inline and inline.map else (0, 0)
+                if heading_open.markup == "=" or last > first:
+                    # Setext heading: title on first line, underline on last.
+                    part = SourceRange(
+                        ctx.starts[first] + ctx.content_origin(first, inline.content if inline else ""),
+                        ctx.starts[last] + len(ctx.lines[last]),
+                    )
+                    emit = part
+                else:
+                    part = ctx.part_from_lines(first, first)
+                    emit = part
+                    if anchor:
+                        raw = ctx.lines[first]
+                        brace = raw.rfind("{#")
+                        if brace != -1:
+                            emit = SourceRange(part.start, ctx.starts[first] + brace)
+                            while emit.end > emit.start and raw[emit.end - ctx.starts[first] - 1] == " ":
+                                emit = SourceRange(emit.start, emit.end - 1)
+                raw_spans = _inline_spans(inline.children if inline else ())
+                raw_chars, raw_fulls = ctx.inline_source(
+                    inline, raw_spans,
+                    ctx.content_origin(first, inline.content if inline else ""),
+                ) or ((), ())
+                trim = trim_geometry(raw_chars, raw_fulls, raw_spans, spans)
+                seg = segment_from_chars(part, spans, *trim, emit=emit) if trim else None
+                blocks.append(HeadingBlock(
+                    level=level, text=text, anchor=anchor, spans=spans,
+                    sources=(seg,) if seg else (),
+                ))
         elif t == "fence" or t == "code_block":
             cursor.next()
             language = (tok.info or "").strip()
-            blocks.append(CodeBlock(lines=tuple(tok.content.splitlines()), language=language))
+            body_lines = tuple(tok.content.splitlines())
+            first, last = int(tok.map[0]), int(tok.map[1]) - 1
+            part = SourceRange(
+                ctx.starts[first],
+                ctx.starts[min(last, len(ctx.lines) - 1)] + len(ctx.lines[min(last, len(ctx.lines) - 1)]),
+            )
+            body_starts: list[int] = []
+            if t == "fence":
+                # Token content preserves blank lines; splitlines() drops a
+                # single trailing newline only, so walk the source lines and
+                # match body lines in order up to the closing fence.
+                remaining = list(body_lines)
+                for index in range(first + 1, min(last + 1, len(ctx.lines))):
+                    raw = ctx.lines[index]
+                    stripped = raw.lstrip(" ")
+                    lead = len(raw) - len(stripped)
+                    if remaining and stripped == remaining[0]:
+                        body_starts.append(ctx.starts[index] + min(lead, 3))
+                        remaining.pop(0)
+                    elif not stripped:
+                        body_starts.append(ctx.starts[index])
+                    if not remaining:
+                        break
+            else:
+                for index in range(first, min(last + 1, len(ctx.lines))):
+                    raw = ctx.lines[index]
+                    indent = len(raw) - len(raw.lstrip(" "))
+                    body_starts.append(
+                        ctx.starts[index] + min(indent, 4) if raw.strip()
+                        else ctx.starts[index]
+                    )
+            body_starts = body_starts[: len(body_lines)]
+            if len(body_starts) < len(body_lines):
+                body_starts = [
+                    ctx.starts[first + 1 + i] for i in range(len(body_lines))
+                ]
+            seg = code_source(body_lines, tuple(body_starts), part)
+            blocks.append(CodeBlock(
+                lines=body_lines, language=language,
+                sources=(seg,) if seg else (),
+            ))
         elif t == "hr":
             cursor.next()
             blocks.append(HrBlock())
         elif t == "blockquote_open":
             cursor.next()
-            children = _convert_blocks(cursor, stop=("blockquote_close",))
+            children = _convert_blocks(cursor, ctx, stop=("blockquote_close",))
             cursor.next()  # blockquote_close
             if children:
                 blocks.append(BlockquoteBlock(children=children))
         elif t in ("bullet_list_open", "ordered_list_open"):
-            blocks.extend(_convert_list(cursor))
+            blocks.extend(_convert_list(cursor, ctx))
         elif t == "table_open":
-            blocks.append(_convert_table(cursor))
+            blocks.append(_convert_table(cursor, ctx))
         elif t == "html_block":
             cursor.next()
             blocks.extend(parse_html_blocks(tok.content))
@@ -576,30 +853,50 @@ def _list_start(opener) -> int:
     return value if value >= 0 else 1
 
 
-def _convert_list(cursor: _Cursor) -> tuple[HelpBlock, ...]:
+def _convert_list(cursor: _Cursor, ctx: _ParseContext) -> tuple[HelpBlock, ...]:
     opener = cursor.next()
     ordered = opener.type == "ordered_list_open"
     start = _list_start(opener) if ordered else 1
     items: list[tuple[InlineSpan, ...]] = []
+    item_sources: list[SegmentSource] = []
     nested: list[tuple[HelpBlock, ...]] = []
     while (tok := cursor.peek()) is not None and tok.type not in (
             "bullet_list_close", "ordered_list_close"):
         if tok.type == "list_item_open":
             item_token = cursor.next()
-            item_spans, nested_blocks = _convert_list_item(cursor)
+            item_line = int(item_token.map[0]) if item_token.map else 0
+            item_spans, item_source, nested_blocks = _convert_list_item(
+                cursor, ctx, item_line=item_line
+            )
             meta = item_token.meta if isinstance(item_token.meta, dict) else {}
             checked = meta.get("checked")
             if checked is not None:
                 marker = "☑ " if checked else "☐ "
-                if item_spans:
-                    item_spans = (InlineSpan(InlineKind.TEXT, marker),) + item_spans
-                else:
-                    item_spans = (InlineSpan(InlineKind.TEXT, marker.rstrip()),)
+                item_spans = (InlineSpan(InlineKind.TEXT, marker),) + item_spans
+                if item_source is not None:
+                    line = item_token.map[0] if item_token.map else 0
+                    box = list_marker_chars(
+                        ctx.lines[line], ctx.starts[line], 0, checked=bool(checked)
+                    )
+                    box_range = SourceRange(box[0], box[-1] + 1) if box else SourceRange(0, 0)
+                    prefix_spans = (SpanSource(0, len(marker), box_range, box_range),) if box else ()
+                    item_source = SegmentSource(
+                        part=item_source.part, emit=item_source.emit,
+                        chars=box + item_source.chars,
+                        spans=prefix_spans + tuple(
+                            replace(sp, plain_start=sp.plain_start + len(marker),
+                                    plain_end=sp.plain_end + len(marker))
+                            for sp in item_source.spans
+                        ),
+                    )
             if item_spans or nested_blocks:
                 items.append(item_spans)
                 nested.append(nested_blocks)
+                # ``build_text_index`` emits this item's segment first, then
+                # the segments of its nested blocks in document order.
+                item_sources.append(item_source or empty_segment())
         elif tok.type in ("bullet_list_open", "ordered_list_open"):
-            parsed = _convert_list(cursor)
+            parsed = _convert_list(cursor, ctx)
             if parsed:
                 if nested:
                     nested[-1] = nested[-1] + parsed
@@ -615,17 +912,20 @@ def _convert_list(cursor: _Cursor) -> tuple[HelpBlock, ...]:
     return (ListBlock(
         ordered=ordered,
         items=tuple(items),
+        sources=tuple(item_sources),
         nested=tuple(nested) if has_nested else (),
         start=start,
     ),)
 
 
 def _convert_list_item(
-    cursor: _Cursor,
-) -> tuple[tuple[InlineSpan, ...], tuple[HelpBlock, ...]]:
+    cursor: _Cursor, ctx: _ParseContext, *, item_line: int,
+) -> tuple[tuple[InlineSpan, ...], SegmentSource | None, tuple[HelpBlock, ...]]:
     """One item: its own paragraphs joined into spans, plus nested blocks."""
     spans: list[InlineSpan] = []
+    groups: list[tuple[tuple[InlineSpan, ...], tuple[int, ...], tuple[SourceRange, ...]]] = []
     nested_blocks: list[HelpBlock] = []
+    last_line = item_line
     while (tok := cursor.peek()) is not None and tok.type != "list_item_close":
         if tok.type == "paragraph_open":
             cursor.next()
@@ -636,6 +936,17 @@ def _convert_list_item(
                 if spans:
                     spans.append(InlineSpan(InlineKind.TEXT, "\n\n"))
                 spans.extend(part)
+                raw_spans = _inline_spans(inline.children if inline else ())
+                first_line = int(inline.map[0]) if inline and inline.map else item_line
+                last_line = max(last_line, int(inline.map[1]) - 1 if inline and inline.map else first_line)
+                src = ctx.inline_source(
+                    inline, raw_spans,
+                    ctx.content_origin(first_line, inline.content)
+                    if inline and inline.map else 0,
+                ) or ((), ())
+                trim = trim_geometry(src[0], src[1], raw_spans, part)
+                if trim:
+                    groups.append((part, trim[0], trim[1]))
         elif tok.type == "inline":
             cursor.next()
             part = _trimmed(_inline_spans(tok.children))
@@ -643,15 +954,55 @@ def _convert_list_item(
                 if spans:
                     spans.append(InlineSpan(InlineKind.TEXT, "\n\n"))
                 spans.extend(part)
+                raw_spans = _inline_spans(tok.children)
+                first_line = int(tok.map[0]) if tok.map else item_line
+                last_line = max(last_line, int(tok.map[1]) - 1 if tok.map else first_line)
+                src = ctx.inline_source(
+                    tok, raw_spans,
+                    ctx.content_origin(first_line, tok.content) if tok.map else 0,
+                ) or ((), ())
+                trim = trim_geometry(src[0], src[1], raw_spans, part)
+                if trim:
+                    groups.append((part, trim[0], trim[1]))
         elif tok.type in ("bullet_list_open", "ordered_list_open"):
-            nested_blocks.extend(_convert_list(cursor))
+            nested_blocks.extend(_convert_list(cursor, ctx))
         else:
             nested_blocks.extend(
-                _convert_blocks(cursor, stop=("list_item_close",))
+                _convert_blocks(cursor, ctx, stop=("list_item_close",))
             )
             break
     cursor.next()     # list_item_close
-    return tuple(spans), tuple(nested_blocks)
+    source: SegmentSource | None = None
+    if spans and groups:
+        raw = ctx.lines[item_line] if item_line < len(ctx.lines) else ""
+        marker_prefix = re.match(
+            r"^[ \t]*(?:>[ \t]?)*(?:(?:\d+[.)])|[-*+])[ \t]+", raw
+        )
+        quote_prefix = re.match(r"^[ \t]*(?:>[ \t]?)*", raw)
+        indent = quote_prefix.end() if quote_prefix else 0
+        marker_len = len(marker_prefix.group(0)) - indent if marker_prefix else 0
+        marker_chars = list_marker_chars(raw, ctx.starts[item_line], marker_len)
+        if marker_chars and len(marker_chars) == marker_len:
+            mrange = SourceRange(marker_chars[0], marker_chars[-1] + 1)
+            marker_span = SpanSource(0, marker_len, mrange, mrange)
+        else:
+            marker_chars = ()
+            marker_span = None
+        nl_at = ctx.starts[min(last_line, len(ctx.lines) - 1)] + len(
+            ctx.lines[min(last_line, len(ctx.lines) - 1)]
+        )
+        sep_offsets = (nl_at, nl_at)
+        last_group = groups[-1]
+        last_te = last_group[1][-1] + 1 if last_group[1] else nl_at
+        item_part = SourceRange(
+            ctx.starts[item_line] + (len(raw) - len(raw.lstrip())),
+            max(last_te, ctx.starts[min(last_line, len(ctx.lines) - 1)]),
+        )
+        source = list_item_source(
+            item_part, marker_chars, marker_span,
+            tuple((g[0], g[1], g[2]) for g in groups), sep_offsets,
+        )
+    return tuple(spans), source, tuple(nested_blocks)
 
 
 def _cell_align(token) -> str:
@@ -665,13 +1016,41 @@ def _cell_align(token) -> str:
     return align
 
 
-def _convert_table(cursor: _Cursor) -> TableBlock:
+def _pipe_cell_columns(line: str) -> list[tuple[int, int]]:
+    """``(col0, col1)`` for each cell's raw extent in a GFM pipe row."""
+    n = len(line)
+    lo, hi = 0, n
+    while lo < hi and line[lo] in " \t":
+        lo += 1
+    while hi > lo and line[hi - 1] in " \t":
+        hi -= 1
+    if hi > lo and line[lo] == "|":
+        lo += 1
+    if hi > lo and line[hi - 1] == "|":
+        hi -= 1
+    cols: list[tuple[int, int]] = []
+    cell_start = lo
+    i = lo
+    while i < hi:
+        if line[i] == "\\" and i + 1 < hi and line[i + 1] == "|":
+            i += 2
+            continue
+        if line[i] == "|":
+            cols.append((cell_start, i))
+            cell_start = i + 1
+        i += 1
+    cols.append((cell_start, hi))
+    return cols
+
+
+def _convert_table(cursor: _Cursor, ctx: _ParseContext) -> TableBlock:
     cursor.next()     # table_open
-    # The model carries ONE header row (the builder prepends it), not a list.
     header_row: tuple[tuple[InlineSpan, ...], ...] = ()
     header_aligns: tuple[str, ...] = ()
+    header_sources: tuple[SegmentSource, ...] = ()
     rows: list[tuple[tuple[InlineSpan, ...], ...]] = []
     body_aligns: list[tuple[str, ...]] = []
+    row_sources: list[tuple[SegmentSource, ...]] = []
     section = "body"
     while (tok := cursor.peek()) is not None and tok.type != "table_close":
         if tok.type == "thead_open":
@@ -684,6 +1063,8 @@ def _convert_table(cursor: _Cursor) -> TableBlock:
             cursor.next()
             row: list[tuple[InlineSpan, ...]] = []
             row_aligns: list[str] = []
+            cells: list[tuple[InlineSpan, ...]] = []
+            cell_sources: list[SegmentSource] = []
             head_row = section == "head"
             while (cell := cursor.peek()) is not None and cell.type != "tr_close":
                 if cell.type in ("th_open", "td_open"):
@@ -693,8 +1074,25 @@ def _convert_table(cursor: _Cursor) -> TableBlock:
                     cursor.next()
                     inline = cursor.next()
                     cursor.next()  # th_close/td_close
-                    row.append(_trimmed(_inline_spans(inline.children if inline else ())))
+                    row_spans = _trimmed(_inline_spans(inline.children if inline else ()))
+                    cells.append(row_spans)
+                    row.append(row_spans)
                     row_aligns.append(cell_align)
+                    line_index = int(inline.map[0]) if inline and inline.map else 0
+                    raw = ctx.lines[line_index] if line_index < len(ctx.lines) else ""
+                    columns = _pipe_cell_columns(raw)
+                    col_index = len(cells) - 1
+                    if col_index < len(columns):
+                        c0, c1 = columns[col_index]
+                        part = cell_bounds(raw, ctx.starts[line_index], c0, c1)
+                        origin = c0 + (len(raw[c0:c1]) - len(raw[c0:c1].lstrip(" \t")))
+                        raw_spans = _inline_spans(inline.children if inline else ())
+                        raw_chars, raw_fulls = ctx.inline_source(inline, raw_spans, origin) or ((), ())
+                        trim = trim_geometry(raw_chars, raw_fulls, raw_spans, row_spans)
+                        seg = segment_from_chars(part, row_spans, *trim) if trim else None
+                        cell_sources.append(seg or empty_segment())
+                    else:
+                        cell_sources.append(empty_segment())
                 else:
                     cursor.next()
             cursor.next()     # tr_close
@@ -702,28 +1100,49 @@ def _convert_table(cursor: _Cursor) -> TableBlock:
                 if head_row and not header_row and not rows:
                     header_row = tuple(row)
                     header_aligns = tuple(row_aligns)
+                    header_sources = tuple(cell_sources)
                 else:
                     rows.append(tuple(row))
                     body_aligns.append(tuple(row_aligns))
+                    row_sources.append(tuple(cell_sources))
         else:
             cursor.next()
     cursor.next()     # table_close
     aligns: tuple[tuple[str, ...], ...] = (
         ((header_aligns,) if header_row else ()) + tuple(body_aligns)
     )
-    return TableBlock(rows=tuple(rows), header=header_row, aligns=aligns)
+    col_count = max(
+        (len(header_row), *(len(row) for row in rows)), default=0
+    )
+    all_sources: list[SegmentSource] = []
+    if header_row:
+        all_sources.extend(header_sources)
+        all_sources.extend([empty_segment()] * (col_count - len(header_sources)))
+    for cells_src in row_sources:
+        all_sources.extend(cells_src)
+        all_sources.extend([empty_segment()] * (col_count - len(cells_src)))
+    return TableBlock(
+        rows=tuple(rows), header=header_row, aligns=aligns,
+        sources=tuple(all_sources),
+    )
 
 
 def parse_markdown_blocks(markdown: str) -> tuple[HelpBlock, ...]:
     """CommonMark+GFM markdown -> engine blocks, with our figure extension.
 
     Figure segments are cut from the source first and spliced back in
-    document order; everything else goes through markdown-it.
+    document order; everything else goes through markdown-it. All offsets in
+    ``sources`` are against the newline-normalised source.
     """
+    _source, lines, starts = normalize_source(str(markdown or ""))
     out: list[HelpBlock] = []
-    for kind, payload in _split_figures(str(markdown or "")):
+    for segment in _split_figures(_source, lines, starts):
+        kind, payload, first_line, last_line = segment
         if kind == "figure":
             out.append(payload)  # type: ignore[arg-type]
         elif isinstance(payload, str) and payload.strip():
-            out.extend(_convert_blocks(_Cursor(_parser().parse(payload))))
+            seg_lines = lines[first_line : last_line + 1]
+            seg_starts = starts[first_line : last_line + 1]
+            ctx = _ParseContext(seg_lines, seg_starts)
+            out.extend(_convert_blocks(_Cursor(_parser().parse(payload)), ctx))
     return tuple(out)
