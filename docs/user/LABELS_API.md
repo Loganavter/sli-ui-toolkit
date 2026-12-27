@@ -134,7 +134,7 @@ note = Text(config=TextConfig(text="Pinned", bold=True, selectable=True))
   shortened label without re-deriving either.
 - Every other widget elides through `ui/widgets/text/elide.py` (`elide_to_width`, or `elide_spans_to_width` for
   styled inline spans); a widget never appends its own ellipsis or calls `QFontMetrics.elidedText` directly.
-- `mode="rich"` renders a read-only rich document through the painted engine (markdown, HTML via `set_html`, or pre-parsed blocks via `set_blocks`):
+- `mode="rich"` renders a read-only rich document through the painted engine (markdown, HTML via `set_html`, or pre-parsed blocks via `set_blocks`). One markdown behavior everywhere — `Text(md, mode="rich")`, `Text.set_markdown`, `RichTextView.setMarkdown`, `MarkdownHelpDialog` and `parse_help_blocks` all use `parse_markdown_blocks`: CommonMark+GFM with exact source geometry for copy-as-Markdown, no separate help subset:
   `Text(md, mode="rich", resolve_asset=...)`, `set_markdown(md)`,
   `set_blocks(blocks)`, `anchor_y(anchor)` (content y, `None` if absent),
   `scroll_to_text(query)` (selects the first match, returns its content y or
@@ -238,19 +238,21 @@ from sli_ui_toolkit.widgets import (
     InlineKind,
     InlineSpan,
     ParagraphBlock,
+    RichTextView,
     Text,
     blocks_to_plain_text,
     collect_heading_anchors,
     parse_html_blocks,
-    parse_help_blocks,
     parse_markdown_blocks,
 )
 
-blocks = parse_markdown_blocks("# Install {#install}\n\nBody text\n")
+md = "# Install {#install}\n\nBody text with **bold** and ~~strike~~.\n"
+blocks = parse_markdown_blocks(md)
 assert isinstance(blocks[0], HeadingBlock)
 
-view = Text("", mode="rich")
-view.set_blocks(blocks)
+view = Text(md, mode="rich")      # or view.set_markdown(md)
+pane = RichTextView()
+pane.setMarkdown(md)               # same parser, same blocks
 assert "Install" in view.plain_text()
 assert ("install", "Install") in collect_heading_anchors(blocks)
 plain = blocks_to_plain_text(blocks)
@@ -266,12 +268,13 @@ colspans), `BlockquoteBlock` (`children`), and `HrBlock`. Inline runs are
 `BOLD`, `ITALIC`, `CODE`, `LINK` or `STRIKE`.
 
 **Parsers and helpers:**
-- `parse_markdown_blocks(markdown) -> tuple[HelpBlock, ...]` — the
-  markdown-it CommonMark+GFM adapter used by `mode="rich"` (headings,
-  paragraphs, blockquotes, thematic breaks, code, lists, links, tables,
-  `:::figure`, `{#anchor}`).
-- `parse_help_blocks(markdown) -> tuple[HelpBlock, ...]` — the controlled
-  in-toolkit help markdown parser (anchors/TOC/figure directives).
+- `parse_markdown_blocks(markdown) -> tuple[HelpBlock, ...]` — the single
+  markdown-it CommonMark+GFM adapter used by every markdown/help entry point
+  (headings, paragraphs, blockquotes, thematic breaks, code, lists, task
+  lists, strikethrough, links/autolinks, tables, `:::figure`, `{#anchor}`),
+  with `SegmentSource` geometry for exact copy-as-Markdown.
+- `parse_help_blocks(markdown) -> tuple[HelpBlock, ...]` — deprecated
+  compatibility alias for `parse_markdown_blocks`; returns identical blocks.
 - `parse_html_blocks(html) -> tuple[HelpBlock, ...]` — the HTML subset
   adapter used by `set_html` / `set_blocks` consumers.
 - `collect_heading_anchors(blocks) -> tuple[tuple[str, str], ...]` —

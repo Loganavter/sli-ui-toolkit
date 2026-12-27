@@ -20,6 +20,7 @@ from sli_ui_toolkit.ui.widgets.text.engine.layout.builder import (
 from sli_ui_toolkit.ui.widgets.text.engine.layout.paint import (
     paint_layout,
 )
+from sli_ui_toolkit.ui.widgets.text.engine.mdit_blocks import parse_markdown_blocks
 from sli_ui_toolkit.ui.widgets.text.engine.text_index import (
     build_text_index,
 )
@@ -33,4 +34,5 @@ __all__ = [
     "paint_layout",
     "parse_help_blocks",
     "parse_inline",
+    "parse_markdown_blocks",
 ]

@@ -36,7 +36,7 @@ from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_FONT, AXIS_SCALE, UiMetri
 from sli_ui_toolkit.ui.managers.ui_scale import UiScale, scaled_px
 from sli_ui_toolkit.ui.widgets.helpers.token_overrides import WidgetTokenTheme
 from . import constants
-from .document import build_text_index, layout_document, parse_help_blocks
+from .document import build_text_index, layout_document, parse_markdown_blocks
 from .markdown_copy import markdown_for_range
 from .selection import DocumentSelection, TextSelection
 from sli_ui_toolkit.ui.widgets.text.engine.layout.hit_test import (
@@ -436,7 +436,7 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
     ) -> None:
         """Switch to read-only document mode (markdown blocks)."""
         self.set_blocks(
-            parse_help_blocks(markdown) if markdown else (),
+            parse_markdown_blocks(markdown) if markdown else (),
             resolve_asset=resolve_asset,
         )
 

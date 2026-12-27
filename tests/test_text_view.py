@@ -531,10 +531,10 @@ def test_select_all_and_copy(qapp):
 
 
 _MD = (
-    "## Heading\n"
-    "A paragraph with **bold** and `code`.\n"
+    "## Heading\n\n"
+    "A paragraph with **bold** and `code`.\n\n"
     "- first\n"
-    "- second\n"
+    "- second\n\n"
     "![alt](fig.png)\n"
 )
 

@@ -225,12 +225,10 @@ def test_parse_pipe_table_with_header():
     assert spans_to_plain(table.rows[1][1]) == "keep hover overlays"
 
 
-def test_parse_pipe_table_without_header():
+def test_parse_pipe_rows_without_delimiter_are_paragraphs():
     blocks = parse_help_blocks("| a | b |\n| c | d |\n")
-    tables = [b for b in blocks if isinstance(b, TableBlock)]
-    assert len(tables) == 1
-    assert tables[0].header == ()
-    assert len(tables[0].rows) == 2
+    assert not [b for b in blocks if isinstance(b, TableBlock)]
+    assert len([b for b in blocks if isinstance(b, ParagraphBlock)]) == 1
 
 
 def test_parse_pipe_table_pads_short_rows():
@@ -244,9 +242,9 @@ def test_parse_pipe_table_pads_short_rows():
 
 
 def test_parse_pipe_table_escaped_pipe():
-    blocks = parse_help_blocks("| a | b\\|c |\n")
+    blocks = parse_help_blocks("| a | b\\|c |\n|---|---|\n")
     table = next(b for b in blocks if isinstance(b, TableBlock))
-    assert [spans_to_plain(c) for c in table.rows[0]] == ["a", "b|c"]
+    assert [spans_to_plain(c) for c in table.header] == ["a", "b|c"]
 
 
 def test_pipe_table_does_not_swallow_following_paragraph():

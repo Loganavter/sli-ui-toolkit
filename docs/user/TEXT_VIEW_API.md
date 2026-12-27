@@ -32,7 +32,7 @@ view = TextScrollArea(code, mode="code", editable=True)
 view.set_editing(True)          # enter_edit_mode()/exit_edit_mode() are kept as host spellings
 ```
 
-- `TextView.set_document(md)` → `Text(md, mode="rich")` — **the mode is fixed at construction**
+- `TextView.set_document(md)` → `Text(md, mode="rich")` (or `Text.set_markdown(md)`; both use the one CommonMark+GFM parser with exact source-geometry copy-as-Markdown) — **the mode is fixed at construction**
   (there is no in-place document↔code switch any more: `src/sli_ui_toolkit/ui/widgets/text/text.py:270-276`,
   `src/sli_ui_toolkit/ui/widgets/text/text.py:563`).
 - `TextView.is_document()` → `mode() == "rich"` (the host keeps `is_document()` as a forwarder —

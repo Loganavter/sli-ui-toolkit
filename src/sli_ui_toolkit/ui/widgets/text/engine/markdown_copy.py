@@ -33,7 +33,7 @@ from sli_ui_toolkit.ui.widgets.text.engine.text_index import (
 
 
 def _normalize(markdown: str) -> str:
-    # Mirrors ``parse_help_blocks``: offsets are recorded against the
+    # Mirrors ``parse_markdown_blocks``: offsets are recorded against the
     # newline-normalised source, so the slice must run on the same string.
     return markdown.replace("\r\n", "\n").replace("\r", "\n")
 
