@@ -1432,14 +1432,17 @@ class OverlayScrollArea(QScrollArea):
         """The colour the content sits on, derived from the real painted surface.
 
         Shared helper order: explicit override, host fade token, the host's own
-        painted surface/token, the nearest ancestor that paints a surface (a
-        ``SurfacePanel`` token, a custom plate's ``painted_surface_colour()``,
-        a ``Text(panel_fill=True)`` body), then the palette Window role.
+        painted surface/token, the hosted content's painted surface (including
+        ``Text(panel_fill=True)``), the nearest ancestor that paints a surface
+        (a ``SurfacePanel`` token, a custom plate's
+        ``painted_surface_colour()``, a ``Text(panel_fill=True)`` body), then
+        the palette Window role.
         """
         return resolve_edge_fade_colour(
             self,
             override=getattr(self, "_edge_fade_colour_override", None),
             token=getattr(self, "_fade_token", None),
+            content=self.widget(),
         )
 
     def edge_fade_ramp_height(self) -> int:
@@ -1702,6 +1705,7 @@ class OverlayScrollArea(QScrollArea):
         self._sync_steps_from_native()
         self._sync_h_steps_from_native()
         self._apply_viewport_mask()
+        self._sync_edge_fade()
         self._queue_scrollbar_sync()
 
     def _queue_scrollbar_sync(self):
@@ -1882,6 +1886,7 @@ class OverlayScrollArea(QScrollArea):
         self._sync_steps_from_native()
         self._sync_h_steps_from_native()
         self._position_scrollbars()
+        self._sync_edge_fade()
 
 
 class SurfaceScrollArea(TokenOverrideMixin, OverlayScrollArea):
