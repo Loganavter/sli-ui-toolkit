@@ -60,7 +60,7 @@ class TextSegment:
     list_item_index: int | None = None
     heading_level: int = 0  # 0 = body/list/caption
     caption: bool = False
-    #: source geometry of this part (``parse_help_blocks`` fills it); ``None``
+    #: source geometry of this part (``parse_markdown_blocks`` fills it); ``None``
     #: for blocks a host builds by hand, which copy-as-Markdown treats as
     #: plain text rather than guessing a source slice.
     source: SegmentSource | None = None

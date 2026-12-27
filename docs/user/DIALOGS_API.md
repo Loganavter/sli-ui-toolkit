@@ -22,11 +22,13 @@ Markdown help section discovery helpers are intentionally not exported from
 `sli_ui_toolkit.ui.widgets.composite.help_sections`
 (`src/sli_ui_toolkit/ui/widgets/composite/help_sections.py:1`).
 
-Block parsers for a help body live under
-`sli_ui_toolkit.ui.widgets.text.engine.markdown`
-(`parse_help_blocks` — `src/sli_ui_toolkit/ui/widgets/text/engine/markdown.py:700`,
-`collect_heading_anchors` — `:1088`, `FigureBlock` — `:185`) — they are the
-engine's, shared by `Text(mode="rich")` and `MarkdownHelpDialog`.
+Block parsers for a help body are the engine's, shared by `Text(mode="rich")`
+and `MarkdownHelpDialog`: `parse_markdown_blocks` is the single CommonMark+GFM
+parser (`src/sli_ui_toolkit/ui/widgets/text/engine/mdit_blocks.py:1197`);
+`parse_help_blocks` is its deprecated compatibility alias
+(`src/sli_ui_toolkit/ui/widgets/text/engine/markdown.py:561`);
+`collect_heading_anchors` lives at `markdown.py:573`, and `FigureBlock` at
+`markdown.py:160`.
 
 `SidebarDialogShell(*, sidebar_width=200, content_margins=(20, 20, 20, 20), content_spacing=10, sidebar_header=None, resizable_sidebar=False, footer_separator=False, parent=None)`
 (`src/sli_ui_toolkit/ui/widgets/composite/dialog_shell.py:245`)
