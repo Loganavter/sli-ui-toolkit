@@ -13,6 +13,7 @@ import pytest
 
 from sli_ui_toolkit.ui.widgets.text.engine.markdown import (
     BlockquoteBlock,
+    SourceRange,
     FigureBlock,
     HeadingBlock,
     HrBlock,
@@ -73,6 +74,8 @@ def _assert_geometry(index, markdown: str) -> None:
             assert span.plain_end <= len(plain)
             assert 0 <= span.text.start <= span.text.end <= len(source)
             assert 0 <= span.full.start <= span.full.end <= len(source)
+            assert src.part.start <= span.full.start <= span.text.start
+            assert span.text.end <= span.full.end <= src.part.end
             cursor = span.plain_end
         if src.spans:
             assert cursor == len(plain)
@@ -341,3 +344,163 @@ def test_crlf_normalized_offsets_and_copy():
     for seg, want in zip(index.segments, expected):
         assert _copy(index, md, seg.start, seg.end) == want
     _assert_geometry(index, md)
+
+
+# -- verifier round 2 regressions --------------------------------------------
+
+
+def _assert_full_encloses_text(index, markdown: str) -> None:
+    """Every SpanSource.full encloses its own text range and stays inside part."""
+    source = _normalized(markdown)
+    for seg in index.segments:
+        assert seg.source is not None
+        src = seg.source
+        for span in src.spans:
+            assert src.part.start <= span.full.start <= span.text.start
+            assert span.text.end <= span.full.end <= src.part.end
+            assert source[span.text.start : span.text.end]
+
+
+def test_list_item_span_full_alignment_and_partial_selections():
+    md = "- `foo` and **bar** and *baz* and ~~qux~~ and [l](https://x.y)\n"
+    _blocks, index = _index(md)
+    by_span = {
+        index.text[seg.start + sp.plain_start : seg.start + sp.plain_end]: sp.full
+        for seg in index.segments if seg.source
+        for sp in seg.source.spans
+    }
+    assert by_span["foo"] == SourceRange(2, 7)
+    assert by_span["bar"] == SourceRange(12, 19)
+    assert by_span["baz"] == SourceRange(24, 29)
+    assert by_span["qux"] == SourceRange(34, 41)
+    assert by_span["l"] == SourceRange(46, 62)
+    for word, expected in (
+        ("foo", "`foo`"), ("bar", "**bar**"), ("baz", "*baz*"),
+        ("qux", "~~qux~~"), ("l", "[l](https://x.y)"),
+    ):
+        pos = index.text.index(word)
+        assert _copy(index, md, pos, pos + len(word)).rstrip("\n") == expected
+    _assert_full_encloses_text(index, md)
+    _assert_geometry(index, md)
+
+
+def test_numeric_heading_and_numeric_start_heading_sources():
+    md = "### 1. Bootstrap\n\n1. First\n2. Second\n"
+    blocks, index = _index(md)
+    assert isinstance(blocks[0], HeadingBlock) and blocks[0].text == "1. Bootstrap"
+    assert _segment_copy(index, md, "1. Bootstrap") == "### 1. Bootstrap"
+    assert _segment_copy(index, md, "1. First") == "1. First"
+    assert _segment_copy(index, md, "2. Second").rstrip("\n") == "2. Second"
+    _assert_geometry(index, md)
+
+
+def test_code_inline_multiline_double_backtick_pipe_and_padding():
+    md = (
+        "Multi `foo\nbar` here and `` `code` `` and `str \\| None`.\n\n"
+        "| A | B |\n|---|---|\n| `str \\| None` | `x` |\n"
+    )
+    _blocks, index = _index(md)
+    seg = index.segments[0]
+    assert len(seg.source.chars) == seg.end - seg.start
+    for word, expected in (
+        ("foo bar", "`foo\nbar`"),
+        ("`code`", "`` `code` ``"),
+        ("str \\| None", "`str \\| None`"),
+    ):
+        pos = index.text.index(word)
+        assert _copy(index, md, pos, pos + len(word)) == expected
+    assert _segment_copy(index, md, "str | None") == "`str \\| None`"
+    _assert_geometry(index, md)
+
+
+def test_loose_list_item_separator_offsets_within_part_and_order():
+    md = "- a\\\nb `code`\n\n    indented\n"
+    _blocks, index = _index(md)
+    seg = index.segments[0]
+    assert seg.source is not None
+    src = seg.source
+    for ch in src.chars:
+        assert src.part.start <= ch < src.part.end
+    assert all(a <= b for a, b in zip(src.chars, src.chars[1:]))
+    sep_spans = [sp for sp in src.spans if index.text[seg.start + sp.plain_start : seg.start + sp.plain_end] == "\n\n"]
+    assert len(sep_spans) == 1
+    assert sep_spans[0].text.start >= src.chars[0]
+    assert sep_spans[0].text.end <= src.part.end
+    assert _copy(index, md, seg.start, seg.end).rstrip("\n") == "- a\\\nb `code`\n\n    indented"
+    _assert_geometry(index, md)
+
+
+def test_single_and_double_tilde_strike():
+    md = "~~strike~~ and ~single~\n"
+    _blocks, index = _index(md)
+    assert index.text == "strike and single"
+    for word, expected in (("strike", "~~strike~~"), ("single", "~single~")):
+        pos = index.text.index(word)
+        assert _copy(index, md, pos, pos + len(word)).rstrip("\n") == expected
+    _assert_geometry(index, md)
+
+
+def test_formatted_and_empty_inline_image_alt():
+    md = '![inline **alt**](a.png "title") and ![](b.png)\n'
+    _blocks, index = _index(md)
+    assert "inline alt and" in index.text
+    assert _segment_copy(index, md, "inline alt and").rstrip("\n") == (
+        '![inline **alt**](a.png "title") and ![](b.png)'
+    )
+    pos = index.text.index("alt")
+    assert _copy(index, md, pos, pos + 3).rstrip("\n") == "alt"
+    _assert_geometry(index, md)
+
+
+def test_setext_heading_strips_anchor_from_emit_and_full():
+    md = "Title {#t}\n=====\n"
+    blocks, index = _index(md)
+    heading = blocks[0]
+    assert isinstance(heading, HeadingBlock) and heading.anchor == "t"
+    assert heading.text == "Title"
+    assert _copy(index, md, 0, len(index.text)) == "Title"
+    assert index.segments[0].source is not None
+    span = index.segments[0].source.spans[0]
+    assert span.full == SourceRange(0, 5)
+    _assert_geometry(index, md)
+
+
+def test_structured_fuzz_no_source_gaps_or_full_violations():
+    import random
+
+    rng = random.Random(20261227)
+    atoms = (
+        "word", "**bold**", "*it*", "`code`", "~~s~~", "~t~",
+        "[l](https://x.y)", "<https://a.b>", "https://bare.example/x",
+        "&amp;", "\\*e\\*", "![i **a**](p.png)", "<b>h</b>",
+        "`foo\nbar`", "`` `x` ``", "`a \\| b`",
+    )
+    templates = (
+        "# {a} {{#anchor}}", "## 1. Bootstrap", "Title {{#t}}\n=====",
+        "- {a}", "3. {a}", "- [ ] {a}", "- [x] {a}", "  - {a}",
+        "- {a}\n\n    extra", "| {a} | {b} |\n|:--|--:|\n| `x` | ~~y~~ |",
+        "> {a}", "```py\n{a}\n```", "---",
+        ":::figure{{side=right}}\n![x](a.png)\n{a}\n:::",
+    )
+    checked = 0
+    for _ in range(300):
+        md = "\n\n".join(
+            rng.choice(templates).format(a=rng.choice(atoms), b=rng.choice(atoms))
+            for _ in range(rng.randint(1, 4))
+        ) + "\n"
+        blocks = parse_markdown_blocks(md)
+        index = build_text_index(blocks)
+        source = _normalized(md)
+        for seg in index.segments:
+            assert seg.source is not None, repr(md)
+            src = seg.source
+            plain = index.text[seg.start : seg.end]
+            assert len(src.chars) == len(plain), repr(md)
+            assert all(0 <= o < len(source) for o in src.chars)
+            for span in src.spans:
+                assert src.part.start <= span.full.start <= span.text.start
+                assert span.text.end <= span.full.end <= src.part.end
+            if len(plain) > 1:
+                _copy(index, md, seg.start + 1, seg.end - 1)
+            checked += 1
+    assert checked > 500

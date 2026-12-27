@@ -136,6 +136,8 @@ class _Cursor:
             line = self.lines[self.line]
             base = self.starts[self.line]
             if self.pos >= len(line):
+                if self.line >= self.last:
+                    raise _NoMatch(f"plain ran off line at {self.at()}")
                 self.next_line()
                 continue
             ch = line[self.pos]
@@ -179,6 +181,134 @@ class _Cursor:
         if self.at() == start:
             raise _NoMatch()
         return start
+
+
+def tilde_run(lines: list[str], line: int, pos: int, last: int) -> int:
+    """Length of the consecutive ``~`` delimiter run at ``(line, pos)``."""
+    if line > last:
+        return 0
+    raw = lines[line]
+    n = 0
+    while pos + n < len(raw) and raw[pos + n] == "~":
+        n += 1
+    return n
+
+
+def code_span(
+    lines: list[str],
+    starts: list[int],
+    first: int,
+    pos: int,
+    last: int,
+    content: str,
+) -> tuple[SourceRange, tuple[int, ...], int, int] | None:
+    """Locate a CommonMark code span and align *content* to source offsets.
+
+    Handles multi-line spans (newlines normalise to spaces), backtick fences
+    of any length, one leading/trailing padding space, and backslash-escaped
+    pipes in GFM table cells.
+    """
+    if first > last:
+        return None
+    fence_start = first
+    fence_pos = pos
+    raw_line = lines[fence_start]
+    if fence_pos >= len(raw_line) or raw_line[fence_pos] != "`":
+        return None
+    n = 0
+    while fence_pos + n < len(raw_line) and raw_line[fence_pos + n] == "`":
+        n += 1
+    fence = "`" * n
+    opener_end = fence_pos + n
+    # Find the closing run of exactly n backticks across lines.
+    body: list[tuple[int, int, int]] = []  # (line, col_start, col_end)
+    line_no = fence_start
+    col = opener_end
+    close_line = -1
+    close_col = -1
+    while line_no <= last:
+        raw = lines[line_no]
+        if line_no > fence_start and col == 0:
+            pass
+        run = 0
+        j = col
+        while j < len(raw):
+            if raw[j] == "`":
+                run += 1
+                j += 1
+            else:
+                if run == n:
+                    close_line, close_col = line_no, j - n
+                    break
+                run = 0
+                j += 1
+        if run == n:
+            close_line, close_col = line_no, j - n
+        if close_line != -1:
+            break
+        body.append((line_no, col, len(raw)))
+        line_no += 1
+        col = 0
+    if close_line == -1:
+        return None
+    if close_col > col:
+        body.append((close_line, col, close_col))
+    # Continuation lines of a paragraph inside a list/quote lose their
+    # structural indent before the soft break becomes a single space.
+    cont_indent = 0
+    if len(body) > 1:
+        cont_line = lines[body[1][0]]
+        cont_indent = min(4, len(cont_line) - len(cont_line.lstrip(" ")))
+    # Build normalised raw characters (line endings -> single space,
+    # hard-break trailing spaces/backslash omitted) with source offsets.
+    norm: list[tuple[str, int]] = []
+    for index, (ln, c0, c1) in enumerate(body):
+        raw = lines[ln]
+        lead = cont_indent if index > 0 else 0
+        begin = c0 + lead if index > 0 else c0
+        segment = raw[begin:c1]
+        if index + 1 < len(body):
+            # CommonMark strips trailing spaces before a soft/hard break and
+            # a trailing backslash; the break becomes one space.
+            segment = segment.rstrip()
+            if segment.endswith("\\"):
+                segment = segment[:-1]
+            if segment.startswith(" "):
+                segment = segment.lstrip(" ")
+            if segment:
+                norm.extend((ch, starts[ln] + begin + k) for k, ch in enumerate(segment))
+            nl_at = starts[ln] + len(raw)
+            norm.append((" ", nl_at))
+        else:
+            norm.extend((ch, starts[ln] + begin + k) for k, ch in enumerate(segment))
+    norm_text = "".join(ch for ch, _o in norm)
+    stripped = norm_text
+    pad = 0
+    if len(stripped) >= 2 and stripped[0] == " " and stripped[-1] == " " and stripped.strip(" "):
+        stripped = stripped[1:-1]
+        pad = 1
+    # Align *content* against the normalised source, skipping escaped pipes
+    # (GFM table cells unescape ``\|`` to ``|`` before inline parsing).
+    offsets: list[int] = []
+    j = pad
+    want = 0
+    while want < len(content) and j < len(norm):
+        ch, off = norm[j]
+        if ch == content[want]:
+            offsets.append(off)
+            want += 1
+            j += 1
+            continue
+        if ch == "\\" and j + 1 < len(norm) and norm[j + 1][0] == content[want]:
+            offsets.append(norm[j + 1][1])
+            want += 1
+            j += 2
+            continue
+        return None
+    if want < len(content):
+        return None
+    full = SourceRange(starts[fence_start] + fence_pos, starts[close_line] + close_col + n)
+    return full, tuple(offsets), close_line, close_col + n
 
 
 def inline_geometry(
@@ -259,26 +389,27 @@ def inline_geometry(
                 chunks = cur.plain(tok.content)
                 cur.pending.append((tok.content, chunks))
             elif ttype == "code_inline":
-                cur.skip_spaces()
-                if cur.line > cur.last:
-                    return None
-                line = cur.lines[cur.line]
-                base = cur.starts[cur.line]
-                fence_start = cur.pos
-                while cur.pos < len(line) and line[cur.pos] == "`":
-                    cur.pos += 1
-                fence_len = cur.pos - fence_start
-                if fence_len == 0:
+                while cur.line <= cur.last:
+                    line = cur.lines[cur.line]
+                    if cur.pos >= len(line):
+                        cur.next_line()
+                        continue
+                    if line[cur.pos] == "`":
+                        break
+                    cur.skip_spaces()
+                    if cur.pos < len(line) and line[cur.pos] == "`":
+                        break
+                    if cur.pos >= len(line):
+                        cur.next_line()
+                        continue
                     raise _NoMatch(f"expected code fence at {cur.at()}")
-                body_start = cur.at()
-                close = line.find("`" * fence_len, body_start - base)
-                if close == -1:
+                code = code_span(cur.lines, cur.starts, cur.line, cur.pos,
+                                 cur.last, tok.content)
+                if code is None:
                     return None
-                close_abs = base + close
-                full = SourceRange(base + fence_start, close_abs + fence_len)
+                full, code_offsets, end_line, end_pos = code
                 pair_ranges.append(full)
-                code_offsets = tuple(range(body_start, close_abs)) if close_abs > body_start else ()
-                cur.pos = close + fence_len
+                cur.line, cur.pos = end_line, end_pos
                 st = style()
                 span = InlineSpan(
                     InlineKind.CODE, tok.content, st.href,
@@ -316,8 +447,10 @@ def inline_geometry(
                     stack.append((f"md:{tag}", (tok.attrs or {}).get("href"),
                                   None, open_start, -1, is_angle))
                 else:
-                    chars = "~" if tag == "s" else "*_"
-                    open_start = markup_delims(chars, 2 if tag in ("strong", "s") else 1)
+                    if tag == "s":
+                        open_start = markup_delims("~", tilde_run(cur.lines, cur.line, cur.pos, cur.last))
+                    else:
+                        open_start = markup_delims("*_", 2 if tag == "strong" else 1)
                     stack.append((f"md:{tag}", None, None, open_start, -1, False))
             elif ttype in ("strong_close", "em_close", "s_close", "link_close"):
                 tag = {"strong_close": "strong", "em_close": "em",
@@ -358,8 +491,10 @@ def inline_geometry(
                         else:
                             cur.pos = cur.pos + close_bracket + 1
                 else:
-                    chars = "~" if tag == "s" else "*_"
-                    markup_delims(chars, 2 if tag in ("strong", "s") else 1)
+                    if tag == "s":
+                        markup_delims("~", tilde_run(cur.lines, cur.line, cur.pos, cur.last))
+                    else:
+                        markup_delims("*_", 2 if tag == "strong" else 1)
                 end = cur.at()
                 old = flush_open(key)
                 pair_ranges.append(SourceRange(old.start, end))
@@ -382,12 +517,23 @@ def inline_geometry(
                 alt = tok.content
                 alt_offsets: tuple[int, ...] = ()
                 if alt:
-                    lo = base + bracket + 1
-                    hi = base + close
-                    probe = line.find(alt, lo)
-                    if probe == -1 or probe + len(alt) > hi:
+                    alt_children = tok.children or ()
+                    from .mdit_blocks import _inline_spans
+
+                    alt_spans = _inline_spans(alt_children)
+                    alt_line = cur.line
+                    alt_origin = bracket + 1
+                    alt_last = line.count("\n", 0, close) + alt_line
+                    alt_geom = inline_geometry(
+                        alt_children, alt_spans, cur.lines, cur.starts,
+                        alt_line, min(alt_last, cur.last), alt_origin,
+                    )
+                    if alt_geom is None:
                         return None
-                    alt_offsets = tuple(range(probe, probe + len(alt)))
+                    alt_offsets = alt_geom[0]
+                    alt = "".join(s.text for s in alt_spans)
+                    if len(alt_offsets) != len(alt):
+                        return None
                 st = style()
                 span = InlineSpan(
                     _kind_for(st), alt, st.href,
@@ -457,9 +603,6 @@ def inline_geometry(
     if len(char_offsets) != sum(len(span.text) for span in spans):
         return None
     pair_set = set(pair_ranges)
-    for pos in range(len(char_fulls)):
-        if char_fulls[pos] not in pair_set:
-            char_fulls[pos] = SourceRange(char_offsets[pos], char_offsets[pos] + 1)
     # For linkified bare URLs (a single plain token split into TEXT/LINK/TEXT),
     # each span's full range is its own text range when no markup encloses it.
     pos = 0
@@ -467,7 +610,7 @@ def inline_geometry(
         n = len(span.text)
         lo, hi = char_offsets[pos], char_offsets[pos + n - 1] + 1
         first_full = char_fulls[pos]
-        if first_full not in pair_set:
+        if first_full not in pair_set or not (first_full.start <= lo and hi <= first_full.end):
             char_fulls[pos:pos + n] = [SourceRange(lo, hi)] * n
         pos += n
     return tuple(char_offsets), tuple(char_fulls)
@@ -538,7 +681,7 @@ def list_item_source(
     span_groups: tuple[
         tuple[tuple[InlineSpan, ...], tuple[int, ...], tuple[SourceRange, ...]], ...
     ],
-    separator_offsets: tuple[int, int],
+    separator_offsets: tuple[tuple[int, int], ...],
     *,
     emit: SourceRange | None = None,
 ) -> SegmentSource | None:
@@ -550,20 +693,21 @@ def list_item_source(
     plain = len(marker_chars)
     for index, (group_spans, group_chars, group_fulls) in enumerate(span_groups):
         if index:
-            chars.extend([separator_offsets[0], separator_offsets[1]])
-            sep = SourceRange(separator_offsets[0], separator_offsets[1] + 1)
+            sep_pair = separator_offsets[index - 1] if index - 1 < len(separator_offsets) else (0, 0)
+            chars.extend(sep_pair)
+            sep = SourceRange(sep_pair[0], sep_pair[1] + 1)
             spans.append(SpanSource(plain, plain + 2, sep, sep))
             plain += 2
         pos = 0
-        for span, full in zip(group_spans, group_fulls):
+        for span in group_spans:
             n = len(span.text)
-            if pos + n > len(group_chars):
+            if pos + n > len(group_chars) or pos >= len(group_fulls):
                 return None
             chars.extend(group_chars[pos : pos + n])
             spans.append(SpanSource(
                 plain, plain + n,
                 SourceRange(group_chars[pos], group_chars[pos + n - 1] + 1),
-                full,
+                group_fulls[pos],
             ))
             plain += n
             pos += n
