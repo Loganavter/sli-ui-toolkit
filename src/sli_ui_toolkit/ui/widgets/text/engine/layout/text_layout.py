@@ -62,6 +62,145 @@ def text_layout_height(layout: QTextLayout) -> float:
     return max(height, positioned)
 
 
+def _argb(color: QColor | None) -> str | None:
+    return color.name(QColor.NameFormat.HexArgb) if color is not None else None
+
+
+class _LayoutPassCache:
+    """Per-layout-pass colour and character-format cache.
+
+    Scoped to one ``layout_document`` call so palette/theme/font/override
+    changes always get fresh colours and formats on the next pass. Cached
+    formats are only ever read as templates for ``FormatRange.format``; every
+    layout keeps its own reference in ``_format_keepalive``.
+    """
+
+    def __init__(self) -> None:
+        self._colors: dict[str, QColor | None] = {}
+        self._formats: dict[tuple, QTextCharFormat] = {}
+
+    def color(self, theme: ThemeManager, token: str) -> QColor | None:
+        if token not in self._colors:
+            found = theme.try_get_color(token)
+            self._colors[token] = QColor(found) if found is not None else None
+        return self._colors[token]
+
+    def format_for(
+        self,
+        style: CharStyle,
+        role: TextRole,
+        base_font: QFont,
+        font_key: str,
+        theme: ThemeManager,
+        *,
+        code_tint: bool,
+        color_token: str,
+        color: QColor | None,
+    ) -> QTextCharFormat:
+        base_ink: QColor | None
+        if color is not None and color.isValid():
+            base_ink = color
+            ink_key = ("c", _argb(base_ink))
+        else:
+            ink_token = color_token if self.color(theme, color_token) is not None else "dialog.text"
+            base_ink = self.color(theme, ink_token)
+            ink_key = ("t", ink_token)
+
+        use_code_tint = code_tint and style.kind == InlineKind.CODE
+        code_bg = self.color(theme, "help.code.background") if use_code_tint else None
+        use_link = bool(style.href)
+        link_token: str | None = None
+        link_colour: QColor | None = None
+        if use_link:
+            link_colour = self.color(theme, "link")
+            if link_colour is None or not link_colour.isValid():
+                link_token = "accent"
+                link_colour = self.color(theme, link_token)
+            else:
+                link_token = "link"
+
+        key = (
+            style,
+            role,
+            font_key,
+            ink_key,
+            use_code_tint,
+            ("t", "help.code.background") if code_bg is not None else None,
+            use_link,
+            ("t", link_token) if link_token is not None else None,
+        )
+        fmt = self._formats.get(key)
+        if fmt is not None:
+            return fmt
+
+        fmt = QTextCharFormat()
+        if base_ink is not None and base_ink.isValid():
+            fmt.setForeground(base_ink)
+        fmt.setFont(base_font)
+        if role.kind == TextRoleKind.HEADING:
+            fmt.setFontWeight(QFont.Weight.Bold)
+        if style.bold or style.kind == InlineKind.BOLD:
+            fmt.setFontWeight(QFont.Weight.Bold)
+        if style.kind == InlineKind.ITALIC or style.italic:
+            fmt.setFontItalic(True)
+        if style.kind == InlineKind.STRIKE or style.strike:
+            fmt.setFontStrikeOut(True)
+        if style.underline:
+            fmt.setFontUnderline(True)
+        if style.kind == InlineKind.CODE:
+            fmt.setFontFamilies(["monospace"])
+            if code_bg is not None and code_bg.isValid():
+                fmt.setBackground(code_bg)
+        if use_link:
+            # Links take the theme's link colour, not the accent: in the dark
+            # theme the accent is the text colour itself, which made links
+            # indistinguishable from the body around them.
+            if link_colour is not None and link_colour.isValid():
+                fmt.setForeground(link_colour)
+            if not style.underline:
+                fmt.setUnderlineStyle(QTextCharFormat.UnderlineStyle.NoUnderline)
+        if style.color:
+            # Explicit inline colour wins over the base/link ink; invalid CSS
+            # values are ignored (the block ink stays).
+            inline_colour = QColor(style.color)
+            if inline_colour.isValid():
+                fmt.setForeground(inline_colour)
+        if style.highlight:
+            # ``<mark>`` / CSS background-color; invalid values ignored.
+            highlight = QColor(style.highlight)
+            if highlight.isValid():
+                fmt.setBackground(highlight)
+        if style.vertical_align == "sub":
+            fmt.setVerticalAlignment(QTextCharFormat.VerticalAlignment.AlignSubScript)
+        elif style.vertical_align == "sup":
+            fmt.setVerticalAlignment(QTextCharFormat.VerticalAlignment.AlignSuperScript)
+        self._formats[key] = fmt
+        return fmt
+
+
+def _run_bounds(styles: tuple | list, roles: tuple | list) -> list[tuple[int, int]]:
+    """Contiguous ``(styles[i], roles[i])`` runs; identity fast path for frozen
+    per-character metadata produced by ``build_text_index`` / ``styles_from_spans``.
+    """
+    n = len(styles)
+    bounds: list[tuple[int, int]] = []
+    i = 0
+    while i < n:
+        style = styles[i]
+        role = roles[i]
+        j = i + 1
+        while j < n:
+            sj = styles[j]
+            rj = roles[j]
+            if (sj is style or sj == style) and (rj is role or rj == role):
+                j += 1
+            else:
+                break
+        bounds.append((i, j))
+        i = j
+    return bounds
+
+
 def build_text_layout(
     text: str,
     styles: tuple[CharStyle, ...],
@@ -76,6 +215,7 @@ def build_text_layout(
     color_token: str = "",
     color: QColor | None = None,
     align: str = "",
+    _pass_cache: _LayoutPassCache | None = None,
 ) -> tuple[QTextLayout, tuple[LinkHitBox, ...]]:
     """Lay out one styled run of text.
 
@@ -86,13 +226,7 @@ def build_text_layout(
     normalized CSS/HTML horizontal alignment (``center|right|justify``;
     empty/``left`` keeps the default left alignment).
     """
-    cursor = QTextCharFormat()
-    if color is not None and color.isValid():
-        cursor.setForeground(color)
-    else:
-        text_color = theme.try_get_color(color_token) or theme.try_get_color("dialog.text")
-        if text_color is not None and text_color.isValid():
-            cursor.setForeground(text_color)
+    cache = _pass_cache if _pass_cache is not None else _LayoutPassCache()
 
     option = QTextOption()
     option.setWrapMode(wrap_mode)
@@ -115,68 +249,29 @@ def build_text_layout(
     # garbage background colors). Keep every wrapper alive for the layout's
     # lifetime.
     keepalive: list[QTextCharFormat] = []
-    i = 0
-    while i < len(text):
+    font_key = base_font.key()
+    for i, j in _run_bounds(styles, roles):
         style = styles[i]
         role = roles[i]
-        j = i + 1
-        while j < len(text) and styles[j] == style and roles[j] == role:
-            j += 1
-        fmt = QTextCharFormat(cursor)
+        template = cache.format_for(
+            style,
+            role,
+            base_font,
+            font_key,
+            theme,
+            code_tint=code_tint,
+            color_token=color_token,
+            color=color,
+        )
+        fmt = QTextCharFormat(template)
         keepalive.append(fmt)
-        fmt.setFont(base_font)
-        if role.kind == TextRoleKind.HEADING:
-            fmt.setFontWeight(QFont.Weight.Bold)
-        if style.bold or style.kind == InlineKind.BOLD:
-            fmt.setFontWeight(QFont.Weight.Bold)
-        if style.kind == InlineKind.ITALIC or style.italic:
-            fmt.setFontItalic(True)
-        if style.kind == InlineKind.STRIKE or style.strike:
-            fmt.setFontStrikeOut(True)
-        if style.underline:
-            fmt.setFontUnderline(True)
-        if style.kind == InlineKind.CODE:
-            fmt.setFontFamilies(["monospace"])
-            if code_tint:
-                # Per-character tint for inline `` `code` ``. Fence blocks
-                # pass code_tint=False: their box is the background, and a
-                # second overlay would darken the glyphs.
-                code_bg = theme.try_get_color("help.code.background")
-                if code_bg is not None and code_bg.isValid():
-                    fmt.setBackground(code_bg)
         if style.href:
-            # Links take the theme's link colour, not the accent: in the dark
-            # theme the accent is the text colour itself, which made links
-            # indistinguishable from the body around them.
-            link_colour = theme.try_get_color("link")
-            if link_colour is None or not link_colour.isValid():
-                link_colour = theme.try_get_color("accent")
-            if link_colour is not None and link_colour.isValid():
-                fmt.setForeground(link_colour)
-            if not style.underline:
-                fmt.setUnderlineStyle(QTextCharFormat.UnderlineStyle.NoUnderline)
             link_ranges.append((i, j, style.href))
-        if style.color:
-            # Explicit inline colour wins over the base/link ink; invalid CSS
-            # values are ignored (the block ink stays).
-            inline_colour = QColor(style.color)
-            if inline_colour.isValid():
-                fmt.setForeground(inline_colour)
-        if style.highlight:
-            # ``<mark>`` / CSS background-color; invalid values ignored.
-            highlight = QColor(style.highlight)
-            if highlight.isValid():
-                fmt.setBackground(highlight)
-        if style.vertical_align == "sub":
-            fmt.setVerticalAlignment(QTextCharFormat.VerticalAlignment.AlignSubScript)
-        elif style.vertical_align == "sup":
-            fmt.setVerticalAlignment(QTextCharFormat.VerticalAlignment.AlignSuperScript)
         fr = QTextLayout.FormatRange()
         fr.start = i
         fr.length = j - i
         fr.format = fmt
         format_ranges.append(fr)
-        i = j
 
     layout.setFormats(format_ranges)
     layout._format_keepalive = keepalive  # type: ignore[attr-defined]
@@ -192,30 +287,30 @@ def build_text_layout(
     layout.endLayout()
 
     links: list[LinkHitBox] = []
-    for start, end, href in link_ranges:
-        for li in range(layout.lineCount()):
-            line = layout.lineAt(li)
-            if not line.isValid():
-                continue
-            line_start = line.textStart()
-            line_end = line_start + line.textLength()
-            overlap_start = max(start, line_start)
-            overlap_end = min(end, line_end)
-            if overlap_start >= overlap_end:
-                continue
-            x1, _ = cast(tuple[float, int], line.cursorToX(overlap_start))
-            x2, _ = cast(tuple[float, int], line.cursorToX(overlap_end))
-            top = line.y()
-            links.append(
-                LinkHitBox(
-                    rect=QRectF(
-                        min(x1, x2),
-                        top,
-                        abs(x2 - x1),
-                        line.height(),
-                    ),
-                    href=href,
+    if link_ranges:
+        lines = [layout.lineAt(li) for li in range(layout.lineCount())]
+        valid_lines = [line for line in lines if line.isValid()]
+        for start, end, href in link_ranges:
+            for line in valid_lines:
+                line_start = line.textStart()
+                line_end = line_start + line.textLength()
+                overlap_start = max(start, line_start)
+                overlap_end = min(end, line_end)
+                if overlap_start >= overlap_end:
+                    continue
+                x1, _ = cast(tuple[float, int], line.cursorToX(overlap_start))
+                x2, _ = cast(tuple[float, int], line.cursorToX(overlap_end))
+                top = line.y()
+                links.append(
+                    LinkHitBox(
+                        rect=QRectF(
+                            min(x1, x2),
+                            top,
+                            abs(x2 - x1),
+                            line.height(),
+                        ),
+                        href=href,
+                    )
                 )
-            )
 
     return layout, tuple(links)
