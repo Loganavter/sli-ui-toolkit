@@ -118,7 +118,16 @@ def _paint_draw_text_reference(view: ConsoleView, dpr: float = 1.0) -> QImage:
 
 
 @pytest.mark.parametrize("dpr", [1.0, 2.0])
-def test_engine_paint_is_pixel_identical_to_draw_text(qtbot, dpr, request):
+def test_engine_paint_stays_within_the_rasteriser_pixel_budget(qtbot, dpr, request):
+    """Engine paint vs drawText: exact on FreeType, ratcheted on DirectWrite.
+
+    On Linux/FreeType the two paths must differ in exactly 0 pixels. On
+    DirectWrite the committed budgets in
+    ``tests/fixtures/raster/directwrite/console_engine_paint_dpr*.json`` allow
+    an upper bound of 6,610 differing pixels at DPR 1 and 27,136 at DPR 2
+    (belt-and-braces for the subpixel grid, not pixel identity). The budget is
+    a ratchet: a run may not exceed it.
+    """
     view = _make_view()
     qtbot.addWidget(view)
 

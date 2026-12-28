@@ -1,5 +1,10 @@
 """Seeded exemption ratchet for ``tests/test_px_scaling_contract.py``.
 
+Scope: chrome code covers ``ui/widgets/``, ``ui/windows/``, ``ui/dialogs/``
+and ``ui/inspector/``; shape (b) includes layout margins and spacing calls
+next to fixed geometry. Dialog padding/spacing is migrated to scaled layout
+policy; the remaining offenders below are explicit shrink-only debt.
+
 The contract fails on two shapes that make a UI-scale change un-followable
 (the live-scale breakage class: geometry stamped once at import, or stamped
 from a raw design-px literal that never consults ``UiScale``):
@@ -8,9 +13,9 @@ from a raw design-px literal that never consults ``UiScale``):
     class body, or a function default) — it is baked at import and can never
     follow a later ``set_factor()``;
 (b) a ``setFixed*`` / ``setMinimum*`` / ``setMaximum*`` / ``resize(`` /
-    ``QSize(`` call in chrome code whose geometry arguments are *all* raw
-    numeric literals (or arithmetic on literals) — an obvious design-space
-    value that skips the scale path.
+    ``QSize(`` / ``setContentsMargins(`` / ``setSpacing(`` call in chrome code
+    whose geometry arguments are *all* raw numeric literals (or arithmetic on
+    literals) — an obvious design-space value that skips the scale path.
 
 ``EXEMPTIONS`` seeds today's offender inventory so the gate is a ratchet, not
 a wall: a NEW offender fails immediately (it is simply not listed), while
@@ -54,6 +59,30 @@ EXEMPTIONS: dict[str, str] = {
         "ensureWidgetVisible — 1 px fixed height and 1 px max width are "
         "structural hairlines, deliberately unscaled"
     ),
+    "ui/inspector/tree.py": (
+        "offender: cursor label contents margins (3, 3, 3, 3) are raw design px, "
+        "not yet migrated to scaled_px()"
+    ),
+    "ui/widgets/composite/base_flyout/builder.py": (
+        "offender: two row setSpacing(8) calls are raw design px, not yet "
+        "migrated to scaled_px()"
+    ),
+    "ui/widgets/composite/list_panel/widget.py": (
+        "offender: layout_outer contents margins (1, 1, 1, 1) are raw design px, "
+        "not yet migrated to scaled_px()"
+    ),
+    "ui/widgets/composite/process_console_widget.py": (
+        "offender: two layout setSpacing(8) calls are raw design px, not yet "
+        "migrated to scaled_px()"
+    ),
+    "ui/widgets/composite/simple_options_flyout/widget.py": (
+        "offender: content margins (2, 2, 2, 2) and row spacing 2 are raw "
+        "design px, not yet migrated to scaled_px()"
+    ),
+    "ui/widgets/list_items/editable_list_item.py": (
+        "offender: row contents margins (0, 2, 0, 2) and spacing 8 are raw "
+        "design px, not yet migrated to scaled_px()"
+    ),
 }
 
 #: Findings currently attributable to each exempt file. Pinned so that adding
@@ -67,4 +96,10 @@ EXEMPTED_SITES: dict[str, int] = {
     "ui/widgets/composite/sidebar_nav_list/widget.py": 1,
     "ui/widgets/overlays/in_window_overlay.py": 1,
     "ui/widgets/text/engine/document_canvas.py": 2,
+    "ui/inspector/tree.py": 1,
+    "ui/widgets/composite/base_flyout/builder.py": 2,
+    "ui/widgets/composite/list_panel/widget.py": 1,
+    "ui/widgets/composite/process_console_widget.py": 2,
+    "ui/widgets/composite/simple_options_flyout/widget.py": 2,
+    "ui/widgets/list_items/editable_list_item.py": 2,
 }

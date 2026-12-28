@@ -2,8 +2,8 @@
 
 Every QWidget-derived class exported by the toolkit's public surface must be
 listed here with a family and a disposition. A new public widget class fails
-``test_widget_count_census.py`` until it is classified and the owning wave's
-structural tests cover it.
+``test_widget_classification_registry.py`` until it is classified and the
+owning wave's structural tests cover it.
 
 Dispositions:
 - ``keep``      — audit-complete single painted leaf / compound-by-contract; no planned child-widget change

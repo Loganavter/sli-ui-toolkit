@@ -13,6 +13,7 @@ from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QHBoxLayout, QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
+from sli_ui_toolkit.ui.dialogs.dialog_helpers import bind_dialog_action_layout
 from sli_ui_toolkit.ui.widgets.buttons import Button
 
 
@@ -44,8 +45,7 @@ class DialogActionBar(QWidget):
         super().__init__(parent)
 
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(8)
+        bind_dialog_action_layout(self, layout)
         layout.addStretch(1)
 
         self.primary = Button(text=primary_text, variant="surface", parent=self)

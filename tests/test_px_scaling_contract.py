@@ -11,7 +11,8 @@ import-time or literal design px after the user changes UI scale):
     ``ui/widgets/color/picker_dialog.py`` and
     ``tabs/image_compare/plugins/video_editor/layout_geometry.py``.
 (b) a ``setFixed*`` / ``setMinimum*`` / ``setMaximum*`` / ``resize(`` /
-    ``QSize(`` call in chrome code (``ui/widgets``, ``ui/windows``) whose
+    ``QSize(`` / ``setContentsMargins(`` / ``setSpacing(`` call in chrome code
+    (``ui/widgets``, ``ui/windows``, ``ui/dialogs``, ``ui/inspector``) whose
     geometry arguments are *all* raw numeric literals — an obvious
     design-space value that skips the scale path entirely.
 
@@ -32,11 +33,12 @@ from tests.px_scaling_allowlist import EXEMPTED_SITES, EXEMPTIONS
 
 _PACKAGE_ROOT = Path(__file__).resolve().parent.parent / "src" / "sli_ui_toolkit"
 
-#: Chrome code: widget/window surfaces whose geometry is user-scale sensitive.
-#: Painters/managers elsewhere in the package are out of scope for shape (b).
-_CHROME_PREFIXES = ("ui/widgets/", "ui/windows/")
+#: Chrome code: widget/window/dialog/inspector surfaces whose geometry is
+#: user-scale sensitive. Painters/managers elsewhere are out of scope for
+#: shape (b).
+_CHROME_PREFIXES = ("ui/widgets/", "ui/windows/", "ui/dialogs/", "ui/inspector/")
 
-#: Calls that stamp fixed geometry onto a widget or a size.
+#: Calls that stamp fixed geometry, spacing or margins onto a widget or a size.
 _GEOMETRY_CALLS = frozenset(
     {
         "setFixedWidth",
@@ -50,6 +52,8 @@ _GEOMETRY_CALLS = frozenset(
         "setMaximumSize",
         "resize",
         "QSize",
+        "setContentsMargins",
+        "setSpacing",
     }
 )
 
@@ -254,20 +258,23 @@ def test_offender_inventory_matches_the_allowlist() -> None:
 
 def test_detector_is_not_blind_on_the_current_tree() -> None:
     """Self-falsification: ignoring the allowlist, the detector must still see
-    today's whole offender inventory (7 by-design sites in 5 files after the
-    kit-px-sweep offender drain). If a refactor makes the contract "green" by
-    making the detector see nothing, this fails."""
+    today's whole offender inventory (17 sites in 11 files after the dialog
+    fix and the dialog/inspector/layout-call coverage expansion). If a
+    refactor makes the contract "green" by making the detector see nothing,
+    this fails."""
     raw = _raw_findings()
-    assert len(raw) == 5, f"detector found {len(raw)} offender files, expected 5"
-    assert sum(len(messages) for messages in raw.values()) == 7
+    assert len(raw) == 11, f"detector found {len(raw)} offender files, expected 11"
+    assert sum(len(messages) for messages in raw.values()) == 17
     assert "ui/widgets/composite/gpu_fill/widget.py" in raw
     assert "ui/widgets/composite/sidebar_nav_list/icons.py" in raw
+    assert "ui/inspector/tree.py" in raw
+    assert "ui/dialogs/message_dialog.py" not in raw
 
 
 def test_exemption_list_is_recorded_and_justified() -> None:
     """Every entry exists, carries a reason, and is genuinely needed."""
-    assert len(EXEMPTIONS) == 5, (
-        f"expected the 5 remaining by-design files recorded, got {len(EXEMPTIONS)} "
+    assert len(EXEMPTIONS) == 11, (
+        f"expected the 11 recorded by-design/offender files, got {len(EXEMPTIONS)} "
         "— fix an offender (and drop its entry) instead of letting the list "
         "drift"
     )
@@ -335,8 +342,28 @@ def test_detector_accepts_literal_arithmetic_only_when_it_is_actually_px() -> No
     assert detect_unscaled_px_geometry(tree) == [1]
 
 
+def test_detector_flags_raw_layout_spacing_and_margins() -> None:
+    tree = ast.parse(
+        "class Dialog:\n"
+        "    def relayout(self):\n"
+        "        layout.setContentsMargins(20, 20, 20, 16)\n"
+        "        layout.setSpacing(12)\n"
+    )
+    assert detect_unscaled_px_geometry(tree) == [3, 4]
+
+    scaled = ast.parse(
+        "from sli_ui_toolkit.ui.managers.ui_scale import scaled_px\n"
+        "def build(layout):\n"
+        "    layout.setContentsMargins(*[scaled_px(v) for v in (20, 20, 20, 16)])\n"
+        "    layout.setSpacing(scaled_px(12))\n"
+    )
+    assert detect_unscaled_px_geometry(scaled) == []
+
+
 def test_shape_b_scope_is_chrome_only() -> None:
     assert _is_chrome("ui/widgets/atomic/slider.py") is True
     assert _is_chrome("ui/windows/window_chrome.py") is True
+    assert _is_chrome("ui/dialogs/message_dialog.py") is True
+    assert _is_chrome("ui/inspector/tree.py") is True
     assert _is_chrome("ui/managers/ui_scale.py") is False
     assert _is_chrome("config.py") is False

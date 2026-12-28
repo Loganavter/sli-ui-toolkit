@@ -943,7 +943,7 @@ def test_token_ownership_baseline_dropped_the_tables() -> None:
 
 
 def test_token_ownership_baseline_shrank_with_the_table_exemption() -> None:
-    """149 entries before the exemption; the ratchet may only go down from 67."""
+    """149 entries before the exemption; the ratchet may only go down from 44."""
     baseline = load_baseline(TOKEN_BASELINE)
     total = sum(count for files in baseline.values() for count in files.values())
-    assert total <= 67
+    assert total <= 44

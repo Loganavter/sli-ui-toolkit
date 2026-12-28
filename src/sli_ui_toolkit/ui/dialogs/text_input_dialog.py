@@ -14,7 +14,11 @@ from PySide6.QtWidgets import QDialog, QVBoxLayout
 
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.dialogs.action_bar import DialogActionBar
-from sli_ui_toolkit.ui.dialogs.dialog_helpers import BaseDialog, auto_size_dialog
+from sli_ui_toolkit.ui.dialogs.dialog_helpers import (
+    BaseDialog,
+    auto_size_dialog,
+    bind_dialog_content_layout,
+)
 from sli_ui_toolkit.ui.widgets.atomic import CustomLineEdit
 from sli_ui_toolkit.ui.widgets.helpers.token_overrides import resolve_token
 from sli_ui_toolkit.ui.widgets.text import Text
@@ -38,8 +42,7 @@ class TextInputDialog(BaseDialog):
         super().__init__(parent, title=title)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 20, 20, 16)
-        layout.setSpacing(12)
+        bind_dialog_content_layout(self, layout)
 
         self.prompt = Text(prompt, mode="plain", word_wrap=True, selectable=True, parent=self)
         layout.addWidget(self.prompt)

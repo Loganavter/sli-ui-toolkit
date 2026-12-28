@@ -7,6 +7,7 @@ from PySide6.QtGui import QColor, QFont, QFontDatabase, QPainter
 from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 
 from sli_ui_toolkit.managers import UiScale
+from sli_ui_toolkit.ui.managers.ui_font import ui_font
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.widgets.atomic.custom_line_edit import CustomLineEdit
@@ -47,7 +48,7 @@ class ProcessConsoleWidget(QWidget, TokenOverrideMixin):
         self._status_color = QColor("#9E9E9E")
         self._command_color = QColor("#4A90D9")
         self.process = QProcess(self)
-        self._fixed_font = QFont()
+        self._fixed_font = ui_font()
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)

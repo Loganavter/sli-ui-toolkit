@@ -10,7 +10,7 @@ different antialiasing pixels.
 
 Measured on Windows 11 / PySide6 6.8 / Python 3.13 (2026-12-11):
 ``test_console_engine_paint`` differed in the whole-image digest,
-``test_marquee_perf`` differed in a single 1-px glyph column (238 of 255 in one
+``test_marquee_strip_cache`` differed in a single 1-px glyph column (238 of 255 in one
 channel).
 
 The helpers below let a test state the premise it needs and skip WITH the
