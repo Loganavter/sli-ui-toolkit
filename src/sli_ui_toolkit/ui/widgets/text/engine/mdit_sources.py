@@ -772,14 +772,18 @@ def list_marker_chars(
     """Source offsets for the plain marker characters emitted by the text index.
 
     ``"• "`` (or ``"3. "``) maps to the source marker's characters; a task
-    checkbox ``"☑ "`` / ``"☐ "`` maps to the ``[x]`` / ``[ ]`` characters.
+    checkbox ``"☑ "`` / ``"☐ "`` maps to the ``[x]`` / ``[ ]`` characters,
+    with the trailing space included when the source has one after ``]``.
     """
     if checked is not None:
         box = line.find("[")
         if box == -1:
             return ()
         if box + 2 < len(line) and line[box + 2] == "]":
-            return (line_start + box, line_start + box + 2)
+            second = box + 2
+            if box + 3 < len(line) and line[box + 3] in " \t":
+                second = box + 3
+            return (line_start + box, line_start + second)
         return (line_start + box, line_start + min(box + 1, len(line) - 1))
     prefix = re.match(r"^[ \t]*(?:>[ \t]?)*", line)
     start = line_start + (prefix.end() if prefix else 0)

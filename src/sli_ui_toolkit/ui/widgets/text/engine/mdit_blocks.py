@@ -301,8 +301,6 @@ def _figure_block(
                     full_pos += n
                 span_sources = tuple(sources)
             else:
-                caption_spans = parse_inline(caption_raw)
-                plain = spans_to_plain(caption_spans)
                 chars = []
                 span_sources = ()
     elif with_sources and (alt or path) and image_line is not None and image_match is not None:
@@ -776,7 +774,7 @@ def _convert_blocks(
                                 chars, fulls = raw_geom
                                 full = fulls[0] if fulls else part
                                 text = alt or src
-                                if len(chars) == len(text):
+                                if text and chars and len(chars) == len(text):
                                     span = SpanSource(
                                         0, len(text),
                                         SourceRange(chars[0], chars[-1] + 1), full,
@@ -784,7 +782,8 @@ def _convert_blocks(
                                     sources = (SegmentSource(
                                         part=full, emit=full, chars=chars, spans=(span,),
                                     ),)
-                    blocks.append(ImageBlock(alt=alt, path=src, sources=sources))
+                    if src.strip() or alt.strip():
+                        blocks.append(ImageBlock(alt=alt, path=src, sources=sources))
                     continue
             if trimmed:
                 sources = ()
@@ -914,10 +913,11 @@ def _convert_blocks(
                 seg = code_source(body_lines, tuple(body_starts), part)
                 if seg is not None:
                     sources = (seg,)
-            blocks.append(CodeBlock(
-                lines=body_lines, language=language,
-                sources=sources,
-            ))
+            if any(body_lines):
+                blocks.append(CodeBlock(
+                    lines=body_lines, language=language,
+                    sources=sources,
+                ))
         elif t == "hr":
             cursor.next()
             blocks.append(HrBlock())
@@ -988,22 +988,76 @@ def _convert_list(cursor: _Cursor, ctx: _ParseContext) -> tuple[HelpBlock, ...]:
             if checked is not None:
                 marker = "☑ " if checked else "☐ "
                 item_spans = (InlineSpan(InlineKind.TEXT, marker),) + item_spans
-                if ctx.with_sources and item_source is not None:
+                if ctx.with_sources:
                     line = item_token.map[0] if item_token.map else 0
-                    box = list_marker_chars(
-                        ctx.lines[line], ctx.starts[line], 0, checked=bool(checked)
+                    raw = ctx.lines[line] if line < len(ctx.lines) else ""
+                    box = (
+                        list_marker_chars(
+                            raw, ctx.starts[line], 0, checked=bool(checked)
+                        )
+                        if line < len(ctx.lines)
+                        else ()
                     )
                     box_range = SourceRange(box[0], box[-1] + 1) if box else SourceRange(0, 0)
-                    prefix_spans = (SpanSource(0, len(marker), box_range, box_range),) if box else ()
-                    item_source = SegmentSource(
-                        part=item_source.part, emit=item_source.emit,
-                        chars=box + item_source.chars,
-                        spans=prefix_spans + tuple(
-                            replace(sp, plain_start=sp.plain_start + len(marker),
-                                    plain_end=sp.plain_end + len(marker))
-                            for sp in item_source.spans
-                        ),
+                    quote_prefix = re.match(r"^[ \t]*(?:>[ \t]?)*", raw)
+                    indent = quote_prefix.end() if quote_prefix else 0
+                    marker_prefix = re.match(
+                        r"^[ \t]*(?:>[ \t]?)*(?:(?:\d+[.)])|[-*+])[ \t]+", raw
                     )
+                    marker_len = len(marker_prefix.group(0)) - indent if marker_prefix else 0
+                    if item_source is None:
+                        marker_chars = (
+                            list_marker_chars(raw, ctx.starts[line], marker_len)
+                            if marker_len
+                            else ()
+                        )
+                        part = SourceRange(
+                            ctx.starts[line] + indent,
+                            ctx.starts[line] + len(raw),
+                        )
+                        marker_span = (
+                            SpanSource(
+                                0, len(marker_chars),
+                                SourceRange(marker_chars[0], marker_chars[-1] + 1),
+                                SourceRange(marker_chars[0], marker_chars[-1] + 1),
+                            )
+                            if marker_chars
+                            else None
+                        )
+                        item_source = SegmentSource(
+                            part=part, emit=part,
+                            chars=marker_chars,
+                            spans=(marker_span,) if marker_span is not None else (),
+                        )
+                    if item_source is not None:
+                        before = tuple(
+                            sp for sp in item_source.spans if sp.plain_start < marker_len
+                        )
+                        after = tuple(
+                            replace(
+                                sp,
+                                plain_start=sp.plain_start + len(marker),
+                                plain_end=sp.plain_end + len(marker),
+                            )
+                            for sp in item_source.spans if sp.plain_start >= marker_len
+                        )
+                        box_span = (
+                            SpanSource(
+                                marker_len, marker_len + len(marker),
+                                box_range, box_range,
+                            )
+                            if box
+                            else None
+                        )
+                        item_source = SegmentSource(
+                            part=item_source.part, emit=item_source.emit,
+                            chars=(
+                                item_source.chars[:marker_len]
+                                + box
+                                + item_source.chars[marker_len:]
+                            ),
+                            spans=before + ((box_span,) if box_span is not None else ()) + after,
+                        )
             if item_spans or nested_blocks:
                 items.append(item_spans)
                 nested.append(nested_blocks)
@@ -1277,7 +1331,8 @@ def parse_markdown_blocks(
     for segment in _split_figures(_source, lines, starts, with_sources=with_sources):
         kind, payload, first_line, last_line = segment
         if kind == "figure":
-            out.append(payload)  # type: ignore[arg-type]
+            if payload.alt or payload.path or payload.caption:
+                out.append(payload)  # type: ignore[arg-type]
         elif isinstance(payload, str) and payload.strip():
             seg_lines = lines[first_line : last_line + 1]
             seg_starts = starts[first_line : last_line + 1]
