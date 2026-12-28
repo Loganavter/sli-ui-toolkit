@@ -22,8 +22,6 @@ def test_text_view_read_and_edit_modes(qapp):
     assert view.text() == "class Foo:\n    pass\n"
     assert view.is_editing() is False
     assert view.editor() is None
-    # insert_text is a no-op in read mode
-    assert view.editor() is None or view.editor().insert_text("x") is None
 
     canvas = view.enter_edit_mode()
     assert canvas is view.canvas()
@@ -38,6 +36,28 @@ def test_text_view_read_and_edit_modes(qapp):
 
     view.set_text("other\n")
     assert view.text() == "other\n"
+
+
+def test_read_mode_canvas_ignores_insert_and_typing(qapp):
+    view = TextScrollArea("class Foo:\n    pass\n")
+    canvas = view.canvas()
+    assert canvas is not None
+    assert view.is_editing() is False
+    assert view.editor() is None
+    before = view.text()
+
+    canvas.insert_text("x")
+    assert view.text() == before
+
+    view.resize(400, 300)
+    view.show()
+    qapp.processEvents()
+    canvas.setFocus()
+    qapp.processEvents()
+    QTest.keyClick(canvas, Qt.Key.Key_X)
+    qapp.processEvents()
+    assert view.text() == before
+    view.close()
 
 
 def test_text_view_editor_is_the_painted_canvas(qapp):

@@ -111,18 +111,20 @@ def test_a_host_can_paint_its_rows_and_answer_hover_text(qapp):
 
     widget = _list(qapp, rows=("first", "second"))
     seen = []
+    row_rects = {}
 
     def paint(painter, index, rect, metrics, text, selected, hovered):
         seen.append((index, text, round(rect.width()), selected, hovered))
+        row_rects[index] = rect
         painter.setPen(QColor("#ffffff"))
         painter.drawText(rect, int(Qt.AlignmentFlag.AlignVCenter), text.upper())
         painter.fillRect(rect.adjusted(0, rect.height() - 2, 0, 0), QColor("#22cc55"))
 
     widget.set_row_painter(paint)
     widget.set_row_tooltip_provider(lambda index: f"row {index}: not started")
+    qapp.processEvents()
     image = widget.grab().toImage()
-    for _ in range(4):
-        qapp.processEvents()
+    qapp.processEvents()
 
     assert seen, "the host painter is called for the visible rows"
     # The rows take the VIEWPORT's width, and the viewport keeps the scrollbar's strip clear whether or not the bar
@@ -133,7 +135,14 @@ def test_a_host_can_paint_its_rows_and_answer_hover_text(qapp):
     reserved = OverlayScrollbarConfig().reserve_width
     assert seen[0][1] == "first" and seen[0][2] == int(widget.width()) - 12 - reserved
     assert widget.row_tooltip(1) == "row 1: not started"
-    assert image.pixelColor(4, widget.height() - 4).name() != "#ffffff" or True  # the grab is not asserted pixel-wise
+    assert sorted(row_rects) == [0, 1]
+    for index, rect in row_rects.items():
+        origin = widget._rows.mapTo(widget, QPoint(int(rect.x()), int(rect.y())))
+        row_area = QRect(origin.x(), origin.y(), int(rect.width()), int(rect.height()))
+        green = _pixels_matching(image, row_area, QColor("#22cc55"), tolerance=12)
+        assert green >= max(1, row_area.width() // 2), (
+            f"row {index}: host painter green bar missing from grab ({green} px)"
+        )
 
 
 # -- the row states are the list family's own ---------------------------------
