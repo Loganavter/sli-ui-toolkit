@@ -895,3 +895,31 @@ def test_help_document_renders_pipe_table_with_borders(qapp, qtbot):
     text = view.plain_text()
     assert "Param" in text
     assert "allow alpha editing" in text
+
+
+def test_help_document_body_core_direct_happy_path(qapp, qtbot):
+    """The retained ``HelpDocumentBodyCore`` renders, selects, copies and scrolls."""
+    from sli_ui_toolkit.ui.widgets.text.engine.document_canvas import (
+        HelpDocumentBodyCore,
+    )
+
+    md = "# Title {#title}\n\nHello **world** and [link](help://x).\n"
+    canvas = HelpDocumentBodyCore()
+    qtbot.addWidget(canvas)
+    canvas.resize(360, 300)
+    canvas.show()
+    canvas.set_blocks(parse_help_blocks(md))
+    qapp.processEvents()
+    assert "Hello world" in canvas.plain_text()
+    assert canvas.anchor_widget("title") is not None
+    canvas.select_all_text()
+    assert canvas.selected_plain_text() == canvas.plain_text()
+    assert "**world**" in canvas.selected_markdown(md)
+    marker = canvas.scroll_to_text("world")
+    assert marker is not None
+    assert canvas.selected_plain_text() == "world"
+    assert canvas.scroll_to_text("missing") is None
+    image = canvas.grab().toImage()
+    assert image.width() > 0 and image.height() > 0
+    canvas.clear_selection()
+    assert canvas.selected_plain_text() == ""

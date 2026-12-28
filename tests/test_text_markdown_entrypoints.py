@@ -118,6 +118,7 @@ def test_alias_exports_and_single_parser(qapp):
 def test_gfm_constructs_and_sources_on_all_entrypoints(qapp, palette):
     md = GFM_DOC
     expected = parse_markdown_blocks(md)
+    display_expected = parse_markdown_blocks(md, with_sources=False)
 
     text_ctor = Text(md, mode="rich")
     text_method = Text("", mode="rich")
@@ -135,7 +136,8 @@ def test_gfm_constructs_and_sources_on_all_entrypoints(qapp, palette):
 
     for view in (text_ctor, text_method, text_engine, pane):
         canvas = view.label.canvas() if hasattr(view, "label") else view.canvas()
-        assert canvas._document_blocks == expected
+        assert canvas._document_blocks == display_expected
+        assert all(not block.sources for block in canvas._document_blocks)
         plain = view.plain_text() if hasattr(view, "plain_text") else view.toPlainText()
         assert plain == blocks_to_plain_text(expected)
         assert "~~strike~~" not in plain
@@ -166,6 +168,7 @@ def test_catalog_markdown_help_dialog_toc_uses_unified_parser():
 def test_copy_as_markdown_source_slices_exact_across_entrypoints(qapp, palette):
     md = "## Title {#title}\n\nA **bold** and ~~struck~~ line.\n\n- [x] done\n"
     expected = parse_markdown_blocks(md)
+    display_expected = parse_markdown_blocks(md, with_sources=False)
     index = build_text_index(expected)
     assert_index_matches_blocks(expected, index)
 
@@ -174,7 +177,7 @@ def test_copy_as_markdown_source_slices_exact_across_entrypoints(qapp, palette):
     view.show()
     qapp.processEvents()
     engine = view.canvas()
-    assert engine._document_blocks == expected
+    assert engine._document_blocks == display_expected
 
     for plain, source in (
         ("Title", "## Title"),

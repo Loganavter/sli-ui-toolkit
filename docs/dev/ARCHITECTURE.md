@@ -194,7 +194,7 @@ spec/factory in `rows.py`, pure icon resolution in `icons.py`, geometry
 debug dump as module functions in `debug.py`), `toast/` (one module per
 class: `progress_bar.py`, `notification.py:40`, `manager.py`),
 `ui/inspector/code/editor.py:78` (the Code section is a self-contained
-`CodeSectionEditor` widget), and `ui/widgets/text/engine/document_mode.py:15`
+`CodeSectionEditor` widget), and `ui/widgets/text/engine/selection.py:304`
 (the document-mode selection state is a plain `DocumentSelection` model —
 widget-free, canvas delegates).
 

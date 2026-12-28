@@ -16,6 +16,7 @@ mixin modules (same pattern as ``base_flyout``/``buttons``):
 
 from __future__ import annotations
 
+import hashlib
 import weakref
 import warnings
 from typing import Any
@@ -37,7 +38,7 @@ from sli_ui_toolkit.ui.managers.ui_scale import UiScale, scaled_px
 from sli_ui_toolkit.ui.widgets.helpers.token_overrides import WidgetTokenTheme
 from . import constants
 from .document import build_text_index, layout_document, parse_markdown_blocks
-from .markdown_copy import markdown_for_range
+from .markdown_copy import _normalize as _normalize_markdown, markdown_for_range
 from .selection import DocumentSelection, TextSelection
 from sli_ui_toolkit.ui.widgets.text.engine.layout.hit_test import (
     hit_test_link,
@@ -201,6 +202,9 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
         )
         self._document_blocks: Any = None
         self._document_index: Any = None
+        self._document_source: str = ""
+        self._source_index: Any = None
+        self._source_index_key: tuple[int, str] | None = None
         self._document_layout: Any = None
         self._document_layout_key: tuple[Any, ...] | None = None
         self._document_generation = 0
@@ -334,18 +338,82 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
     def selected_markdown(self, source_markdown: str) -> str:
         """Document mode: the page-source markdown covering the selection.
 
-        The slice comes from the parsed blocks' own source geometry, so a
-        multi-block or formatted selection copies that fragment (the plain
-        substring fallback used to return the whole page).
+        Display parsing keeps no source geometry; the first copy builds the
+        source-mapped index once and caches it against the document
+        generation and normalized source. A different source argument falls
+        back to the plain selected text rather than slicing stale offsets.
         """
         if self._document_index is None:
             return ""
         rng = self._doc_selection.copy_range()
         if rng is None:
             return ""
-        return markdown_for_range(
-            self._document_index, source_markdown, rng[0], rng[1]
+        index = self._lazy_source_index(source_markdown)
+        if index is None:
+            return self._document_index.slice_plain(rng[0], rng[1])
+        return markdown_for_range(index, source_markdown, rng[0], rng[1])
+
+    def _lazy_source_index(self, source_markdown: str) -> Any | None:
+        if self._document_index is None:
+            return None
+        source = str(source_markdown or "")
+        if not source:
+            return None
+        retained = self._document_source
+        if not retained:
+            if any(seg.source is not None for seg in self._document_index.segments):
+                return self._document_index
+            return None
+        normalized = _normalize_markdown(source)
+        retained_normalized = _normalize_markdown(retained)
+        if normalized != retained_normalized:
+            return None
+        key = (
+            self._document_generation,
+            hashlib.blake2b(
+                retained_normalized.encode("utf-8"), digest_size=16
+            ).hexdigest(),
         )
+        if self._source_index is not None and self._source_index_key == key:
+            return self._source_index
+        lazy_index = build_text_index(
+            parse_markdown_blocks(retained_normalized, with_sources=True)
+        )
+        if not self._source_index_matches_display(lazy_index):
+            return None
+        self._source_index = lazy_index
+        self._source_index_key = key
+        return lazy_index
+
+    def _source_index_matches_display(self, lazy_index) -> bool:
+        display = self._document_index
+        if display is None:
+            return False
+        if (
+            lazy_index.text != display.text
+            or lazy_index.styles != display.styles
+            or lazy_index.roles != display.roles
+            or len(lazy_index.segments) != len(display.segments)
+        ):
+            return False
+        for lazy_seg, display_seg in zip(lazy_index.segments, display.segments):
+            if (
+                lazy_seg.start,
+                lazy_seg.end,
+                lazy_seg.block_index,
+                lazy_seg.list_item_index,
+                lazy_seg.heading_level,
+                lazy_seg.caption,
+            ) != (
+                display_seg.start,
+                display_seg.end,
+                display_seg.block_index,
+                display_seg.list_item_index,
+                display_seg.heading_level,
+                display_seg.caption,
+            ):
+                return False
+        return True
 
     def copy_selection(self) -> bool:
         """Copy the selection to the clipboard and clear the highlight.
@@ -402,6 +470,9 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
         self._chain_selecting = None
         self._document_blocks = None
         self._document_index = None
+        self._document_source = ""
+        self._source_index = None
+        self._source_index_key = None
         self._document_layout = None
         self._document_layout_key = None
         self._document_generation += 1
@@ -435,10 +506,12 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
         self, markdown: str, *, resolve_asset=None
     ) -> None:
         """Switch to read-only document mode (markdown blocks)."""
+        source = str(markdown or "")
         self.set_blocks(
-            parse_markdown_blocks(markdown) if markdown else (),
+            parse_markdown_blocks(source, with_sources=False) if source else (),
             resolve_asset=resolve_asset,
         )
+        self._document_source = source
 
     def set_blocks(self, blocks, *, resolve_asset=None) -> None:
         """Switch to read-only document mode with already-parsed blocks."""
@@ -452,6 +525,9 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
         self._caret_blink.stop()
         self._document_blocks = tuple(blocks)
         self._document_index = build_text_index(self._document_blocks)
+        self._document_source = ""
+        self._source_index = None
+        self._source_index_key = None
         self._doc_selection.index = self._document_index
         self._document_asset_resolver = resolve_asset
         self._document_layout = None
