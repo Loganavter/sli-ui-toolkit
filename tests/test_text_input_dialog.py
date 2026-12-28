@@ -165,3 +165,35 @@ def test_text_input_dialog_source_has_no_stylesheet_or_stock_input():
     assert "setStyleSheet" not in source
     assert "QInputDialog" not in imported
     assert "QLineEdit" not in imported
+
+
+def test_text_input_dialog_padding_and_spacing_follow_ui_scale(qapp, qtbot):
+    from sli_ui_toolkit.managers import UiScale
+
+    scale = UiScale.get_instance()
+    previous = scale.factor()
+    dialog = None
+    try:
+        scale.set_factor(1.0)
+        qapp.processEvents()
+        qapp.processEvents()
+        dialog = _dialog()
+        qtbot.addWidget(dialog)
+        layout = dialog.layout()
+        margins = layout.contentsMargins()
+        assert (margins.left(), margins.top(), margins.right(), margins.bottom()) == (20, 20, 20, 16)
+        assert layout.spacing() == 12
+
+        scale.set_factor(1.5)
+        qapp.processEvents()
+        qapp.processEvents()
+        margins = layout.contentsMargins()
+        assert (margins.left(), margins.top(), margins.right(), margins.bottom()) == (30, 30, 30, 24)
+        assert layout.spacing() == 18
+        assert dialog.action_bar.layout().spacing() == 12
+    finally:
+        scale.set_factor(previous)
+        qapp.processEvents()
+        qapp.processEvents()
+        if dialog is not None:
+            dialog.deleteLater()

@@ -1,7 +1,8 @@
-"""Marquee repaint-storm fixes: strip cache, dirty-rect ticks, clip skip.
+"""Marquee strip-cache behaviour, dirty-rect ticks and clip skip.
 
-Covers ``sli_ui_toolkit.ui.widgets.helpers.marquee_text`` perf work:
-pre-rendered pixmap strip (no drawText/QFontMetrics on cache hits),
+Covers ``sli_ui_toolkit.ui.widgets.helpers.marquee_text``:
+pre-rendered pixmap strip (cache hits do no drawText/QFontMetrics measure
+and no strip re-render — denied in the deterministic hit contract),
 row-rect-only repaints, and zero-cost ticks for fully clipped hosts.
 Pixel parity against the legacy direct path is asserted byte-exact at
 integer phases and bounded at fractional offsets (AA-edge resampling).
@@ -101,6 +102,40 @@ def test_strip_cache_hit_skips_rerender(qapp) -> None:
     _grab(host)
     assert driver.strip_cache_renders == 1
     assert driver.strip_cache_hits >= 1
+    host.deleteLater()
+
+
+def test_strip_cache_hit_denies_render_measure_and_direct_path(qapp, monkeypatch) -> None:
+    """A cache hit performs no strip render, no QFontMetrics, no drawText path.
+
+    Deterministic cost contract: after one warm-up paint, the hit branch must
+    not touch the expensive render or measure helpers at all. Those calls raise
+    instead of relying on counters alone (a hit incrementing its counter while
+    still re-measuring used to pass).
+    """
+    import sli_ui_toolkit.ui.widgets.helpers.marquee_text as marquee_text
+
+    del qapp
+    host = _StripHost()
+    host.show()
+    _grab(host)
+    driver = host._marquee_driver
+    assert driver.strip_cache_renders == 1
+    assert driver.strip_cache_hits == 0
+
+    def _deny(*_args, **_kwargs):
+        raise AssertionError("marquee cache hit did expensive work")
+
+    class _DenyFontMetrics:
+        def __init__(self, *_args, **_kwargs):
+            raise AssertionError("marquee cache hit constructed QFontMetrics")
+
+    monkeypatch.setattr(marquee_text, "_render_marquee_strip", _deny)
+    monkeypatch.setattr(marquee_text, "_draw_marquee_text_direct", _deny)
+    monkeypatch.setattr(marquee_text, "QFontMetrics", _DenyFontMetrics)
+    _grab(host)
+    assert driver.strip_cache_renders == 1
+    assert driver.strip_cache_hits == 1
     host.deleteLater()
 
 

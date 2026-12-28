@@ -25,7 +25,7 @@ def test_rounded_window_mask_excludes_corners(qapp, qtbot, request):
     apply_rounded_window_mask(widget, radius=10.0, squared=False)
     mask = widget.mask()
     assert not mask.isEmpty()
-    assert isinstance(mask, (QRegion, QBitmap)) or mask is not None
+    assert isinstance(mask, (QRegion, QBitmap))
 
     # Corner outside the rounded silhouette must be excluded.
     assert not mask.contains(widget.rect().topLeft())

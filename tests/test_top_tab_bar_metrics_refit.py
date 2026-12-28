@@ -1,12 +1,14 @@
-"""A swept consumer re-derives cached font geometry from the metrics bus.
+"""Focused TopTabBar metrics-refit probe (one bus consumer, not a full sweep).
 
 Wave T2b of ``plan-ui-metrics-systemic`` replaced raw
 ``UiScale.scale_changed`` / ``UiFont.font_changed`` subscriptions in the
-contract's offender list with :func:`connect_ui_metrics`. ``TopTabBar`` is
-the reference consumer for the sweep: out of ``expand_tabs`` mode it caches
-each tab's width from ``TopTabButton.sizeHint()`` (painted text metrics), so
-a UI font that lands after construction must re-fit the strip — the exact
-stale-geometry class the old single-signal wiring missed.
+contract's offender list with :func:`connect_ui_metrics`. ``TopTabBar`` is a
+reference consumer: out of ``expand_tabs`` mode it caches each tab's width
+from ``TopTabButton.sizeHint()`` (painted text metrics), so a UI font that
+lands after construction must re-fit the strip — the exact stale-geometry
+class the old single-signal wiring missed. The remaining consumer families
+are enforced by the positive subscription contract in
+``tests/test_ui_metrics_contract.py``, not by this file.
 
 Falsification: remove the ``connect_ui_metrics`` call in
 ``top_tab_bar/bar.py`` and the re-fit assertion below stays stale (the

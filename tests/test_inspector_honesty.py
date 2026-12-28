@@ -195,7 +195,9 @@ def test_render_theme_titles_empty_capture_as_caveat(qapp):
         )
         labels = _theme_page_labels(win)
         assert "Live capture (no tokens recorded)" in labels
-        assert "Live capture" not in labels or True  # caveat title present
+        assert "Live capture" not in labels, (
+            "an empty capture must not render under the plain 'Live capture' title"
+        )
     finally:
         win.deleteLater()
 

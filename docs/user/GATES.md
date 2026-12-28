@@ -8,6 +8,15 @@ re-deriving the same AST rules (BlinkTable's `tests/contracts/`, REAL-Video-
 Enhancer's `harness/scripts/ui_gates.py`). `sli_ui_toolkit.gates` is one
 runnable copy of those rules.
 
+Not every rule is zero-finding on the toolkit's own source today. The
+`token-*` rules have their own baseline (`tests/token_ownership_baseline.json`,
+enforced by `tests/test_gates.py`); the remaining rules run over
+`src/sli_ui_toolkit` against an explicit shrink-only per-file baseline
+(`tests/fixtures/gates_self_baseline.json`, enforced by `tests/test_gates_self.py`).
+Known debt recorded there — QSS sites, silent swallows, import-time colours and
+remaining raw-px layout calls — is visible, may only shrink, and a fixed file
+must lower its recorded count.
+
 It is a plain-AST checker: it parses source text, never imports the scanned
 module, and needs no PySide6, no `QApplication` and no display.
 
@@ -270,6 +279,8 @@ without shelling out (`src/sli_ui_toolkit/gates/runner.py:152-163,199-224`).
 ## Relationship to the repository's contract tests
 
 `tests/test_px_scaling_contract.py` and friends stay where they are: they encode
-toolkit-specific scopes (chrome prefixes, allowlist ratchets) and run on every
-commit. The gates are the host-facing subset — same detectors, portable
-entry point, no toolkit source assumptions.
+toolkit-specific scopes (chrome prefixes including `ui/dialogs/` and
+`ui/inspector/`, allowlist ratchets) and run on every commit. The gates are the
+host-facing subset — same detectors, portable entry point, no toolkit source
+assumptions. Remaining `toolkit-qss` / `empty-stylesheet` findings are recorded
+as known debt in the self-gate baseline, not hidden by an exclusion.

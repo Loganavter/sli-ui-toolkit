@@ -124,6 +124,57 @@ def _uses_bus(tree: ast.AST) -> bool:
     )
 
 
+def _is_ui_metrics_changed(node: ast.AST) -> bool:
+    """True for ``UiMetrics...changed`` (the bus signal used by weak-slot helpers)."""
+    return (
+        isinstance(node, ast.Attribute)
+        and node.attr == "changed"
+        and any(
+            isinstance(sub, (ast.Name, ast.Attribute))
+            and (getattr(sub, "id", None) == "UiMetrics" or getattr(sub, "attr", None) == "UiMetrics")
+            for sub in ast.walk(node.value)
+        )
+    )
+
+
+def _subscribes_to_bus(tree: ast.AST) -> bool:
+    """True only when the AST actually wires a subscription to the bus.
+
+    A bare import of ``connect_ui_metrics`` is not a subscription. Accepted
+    shapes: a ``connect_ui_metrics(...)`` call, a ``MetricsContainer``
+    subclass, or a ``UiMetrics...changed`` signal connected through a helper
+    (the text weak-slot path).
+    """
+    if _subclasses(tree, "MetricsContainer"):
+        return True
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        name = (
+            func.attr
+            if isinstance(func, ast.Attribute)
+            else func.id
+            if isinstance(func, ast.Name)
+            else None
+        )
+        if name == "connect_ui_metrics":
+            return True
+        arguments = [*node.args, *(keyword.value for keyword in node.keywords)]
+        if any(_is_ui_metrics_changed(arg) for arg in arguments):
+            return True
+    return False
+
+
+def _missing_bus_subscription(rel: str, tree: ast.AST) -> str | None:
+    if _subscribes_to_bus(tree):
+        return None
+    return (
+        f"{rel}: listed in MIGRATED_OFFENDERS but has no "
+        "connect_ui_metrics/MetricsContainer/UiMetrics.changed subscription"
+    )
+
+
 def _module_findings(rel: str, tree: ast.Module) -> list[str]:
     findings: list[str] = []
     # Per class: a class that connects a raw signal must itself be on the
@@ -205,6 +256,26 @@ def test_migrated_offenders_stay_off_the_exemption_list() -> None:
         )
 
 
+def test_every_migrated_offender_subscribes_to_the_bus() -> None:
+    """A migrated file must actually wire a bus subscription, not just import it.
+
+    The raw-connect check only sees raw ``font_changed``/``scale_changed``
+    connects, so deleting ``connect_ui_metrics(...)`` used to leave zero
+    findings. This positive check fails any migrated module whose AST has no
+    subscription shape.
+    """
+    missing: list[str] = []
+    for rel in MIGRATED_OFFENDERS:
+        path = _PACKAGE_ROOT / rel
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        finding = _missing_bus_subscription(rel, tree)
+        if finding is not None:
+            missing.append(finding)
+    assert missing == [], "migrated metrics consumers lost their bus subscription:\n" + "\n".join(
+        missing
+    )
+
+
 def test_detector_flags_a_raw_connect_outside_the_bus() -> None:
     tree = ast.parse(
         "UiScale.get_instance().scale_changed.connect(widget._on_scale_changed)"
@@ -226,3 +297,29 @@ def test_detector_accepts_bus_usage() -> None:
 def test_detector_ignores_unrelated_signals() -> None:
     tree = ast.parse("self.theme_manager.theme_changed.connect(self.update)\n")
     assert _raw_signal_connects(tree) == []
+
+
+def test_positive_subscription_detector_distinguishes_import_from_wiring() -> None:
+    import_only = ast.parse(
+        "from sli_ui_toolkit.ui.managers.ui_metrics import connect_ui_metrics\n"
+        "class Panel:\n"
+        "    pass\n"
+    )
+    assert _subscribes_to_bus(import_only) is False
+    assert _missing_bus_subscription("panel.py", import_only) is not None
+
+    wired_call = ast.parse(
+        "class Panel:\n"
+        "    def __init__(self):\n"
+        "        connect_ui_metrics(self, self._slot)\n"
+    )
+    assert _subscribes_to_bus(wired_call) is True
+    assert _missing_bus_subscription("panel.py", wired_call) is None
+
+    container = ast.parse("class Panel(MetricsContainer):\n    pass\n")
+    assert _subscribes_to_bus(container) is True
+
+    weak_slot = ast.parse(
+        "connect_weak_slot(UiMetrics.get_instance().changed, self, '_on_scale_changed')\n"
+    )
+    assert _subscribes_to_bus(weak_slot) is True

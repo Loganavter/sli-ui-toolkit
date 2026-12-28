@@ -1,9 +1,10 @@
-"""Widget-count census contract for the toolkit public surface.
+"""Public widget classification-registry contract.
 
 Every QWidget-derived class exported by the toolkit must have a family and a
 disposition in ``tests/widget_census_registry.py``. Adding a public widget
 class without classifying it (and, for a wave, adding its structural tests)
-fails here rather than silently growing the toolkit's QWidget tree.
+fails here. This checks registry completeness/classification only; it does
+not assert per-family child-widget counts.
 """
 
 from __future__ import annotations
