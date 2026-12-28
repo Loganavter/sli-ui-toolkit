@@ -219,7 +219,7 @@ def test_first_copy_builds_source_map_once_then_reuses(qapp, palette, monkeypatc
         assert engine._source_index_key == key
 
         _select_text(view, "quoted body")
-        assert view.selected(as_source=True) == "quoted **body**"
+        assert view.selected(as_source=True) == "> quoted **body**"
         assert counts == snapshot
         assert parses == [False, True]
         assert engine._source_index is cached
@@ -238,8 +238,8 @@ def test_copy_selection_markdown_builds_once_and_preserves_clipboard_contract(
     try:
         engine = view.canvas()
         text = engine._document_index.text
-        start = text.index("• todo")
-        end = text.index("• done") + len("• done")
+        start = text.index("• ☐ todo")
+        end = text.index("• ☑ done") + len("• ☑ done")
         engine._doc_selection.set_range(start, end)
         clipboard = QGuiApplication.clipboard()
         clipboard.setText("<stale clipboard>")
@@ -540,4 +540,68 @@ def test_arbitrary_source_mismatch_falls_back_to_plain_text(qapp, palette, monke
     finally:
         view.close()
         view.deleteLater()
+        qapp.processEvents()
+
+
+def test_copy_selection_markdown_with_other_source_copies_plain_selection(qapp):
+    md_a = "## Alpha\n\nAlpha **bold** body.\n"
+    md_b = "## Bravo\n\nBravo **bold** body.\n"
+    view = Text(md_a, mode="rich")
+    try:
+        engine = view.canvas()
+        _select_text(view, "bold")
+        clipboard = QGuiApplication.clipboard()
+        clipboard.setText("<stale clipboard>")
+        assert view.copy_selection_markdown(md_b) is True
+        assert clipboard.text() == "bold"
+        assert view.hasSelectedText() is False
+        assert engine._source_index is None
+    finally:
+        view.close()
+        view.deleteLater()
+        qapp.processEvents()
+
+
+def test_scrolling_does_not_build_or_drop_source_map(qapp, palette, monkeypatch):
+    md = "\n\n".join(
+        f"## Section {index}\n\nParagraph **bold** {index} with words."
+        for index in range(40)
+    )
+    counts = _geometry_counters(monkeypatch)
+    parses = _parse_calls(monkeypatch)
+    area = TextScrollArea("", mode="rich")
+    area.resize(340, 120)
+    area.show()
+    qapp.processEvents()
+    area.set_markdown(md)
+    qapp.processEvents()
+    try:
+        widget = area.text_widget
+        engine = widget.canvas()
+        bar = area.verticalScrollBar()
+        assert bar.maximum() > 0
+        assert parses == [False]
+        assert counts == {name: 0 for name in GEOMETRY_BUILDERS}, counts
+
+        bar.setValue(bar.maximum() // 3)
+        qapp.processEvents()
+        assert parses == [False]
+        assert counts == {name: 0 for name in GEOMETRY_BUILDERS}, counts
+
+        _select_text(widget, "Section 3")
+        assert widget.selected(as_source=True) == "## Section 3"
+        assert parses == [False, True]
+        cached = engine._source_index
+        snapshot = dict(counts)
+
+        bar.setValue(bar.maximum() // 2)
+        qapp.processEvents()
+        bar.setValue(0)
+        qapp.processEvents()
+        assert parses == [False, True]
+        assert counts == snapshot
+        assert engine._source_index is cached
+    finally:
+        area.close()
+        area.deleteLater()
         qapp.processEvents()

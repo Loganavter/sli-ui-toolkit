@@ -34,7 +34,6 @@ from sli_ui_toolkit.ui.widgets.atomic.minimalist_scrollbar import OverlayScrollA
 from sli_ui_toolkit.ui.widgets.atomic.surface_panel import SurfacePanel
 from sli_ui_toolkit.ui.widgets.helpers.context_menu import ContextMenuMixin
 from sli_ui_toolkit.ui.widgets.text.text import Text
-from sli_ui_toolkit.ui.widgets.text.engine.mdit_blocks import parse_markdown_blocks
 from sli_ui_toolkit.ui.widgets.text.variants import get_text_variant
 
 COPY_ACTION_ID = "rich_text.copy"
@@ -194,16 +193,14 @@ class RichTextView(ContextMenuMixin, SurfacePanel):
     def setMarkdown(self, markdown: str) -> None:  # noqa: N802
         """Render CommonMark+GFM markdown in this pane's painted document.
 
-        The one markdown-it token adapter (`mdit_blocks`) maps CommonMark+GFM
-        to engine blocks with exact source geometry; the pane's body font and
-        live scale are resolved by the layout on every relayout, so no HTML
+        The hosted `Text` retains the page source and builds its source map
+        lazily on the first copy-as-Markdown; the pane's body font and live
+        scale are resolved by the layout on every relayout, so no HTML
         conversion or cached source bakes a fixed size into the pane.
         """
-        engine = self.label.canvas()
-        assert engine is not None  # mode="rich" always hosts the engine
         self._markup = str(markdown)
         self._is_markdown = True
-        engine.set_blocks(parse_markdown_blocks(self._markup))
+        self.label.set_markdown(self._markup)
         self._sync_height()
 
     def setReadOnly(self, read_only: bool) -> None:  # noqa: N802

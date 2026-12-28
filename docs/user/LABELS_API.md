@@ -134,7 +134,7 @@ note = Text(config=TextConfig(text="Pinned", bold=True, selectable=True))
   shortened label without re-deriving either.
 - Every other widget elides through `ui/widgets/text/elide.py` (`elide_to_width`, or `elide_spans_to_width` for
   styled inline spans); a widget never appends its own ellipsis or calls `QFontMetrics.elidedText` directly.
-- `mode="rich"` renders a read-only rich document through the painted engine (markdown, HTML via `set_html`, or pre-parsed blocks via `set_blocks`). One markdown behavior everywhere — `Text(md, mode="rich")`, `Text.set_markdown`, `RichTextView.setMarkdown`, `MarkdownHelpDialog` and `parse_help_blocks` all use `parse_markdown_blocks`: CommonMark+GFM with exact source geometry for copy-as-Markdown, no separate help subset:
+- `mode="rich"` renders a read-only rich document through the painted engine (markdown, HTML via `set_html`, or pre-parsed blocks via `set_blocks`). One markdown behavior everywhere — `Text(md, mode="rich")`, `Text.set_markdown`, `RichTextView.setMarkdown`, `MarkdownHelpDialog` and `parse_help_blocks` all use `parse_markdown_blocks`: CommonMark+GFM with no separate help subset. Display parses skip source geometry; exact source geometry for copy-as-Markdown is built once lazily on the first copy and cached until content changes (layout/theme/scale/font changes keep it); a `selected_markdown(source)` argument that differs from the retained page source falls back to the plain selected text instead of slicing stale offsets:
   `Text(md, mode="rich", resolve_asset=...)`, `set_markdown(md)`,
   `set_blocks(blocks)`, `anchor_y(anchor)` (content y, `None` if absent),
   `scroll_to_text(query)` (selects the first match, returns its content y or
@@ -268,11 +268,14 @@ colspans), `BlockquoteBlock` (`children`), and `HrBlock`. Inline runs are
 `BOLD`, `ITALIC`, `CODE`, `LINK` or `STRIKE`.
 
 **Parsers and helpers:**
-- `parse_markdown_blocks(markdown) -> tuple[HelpBlock, ...]` — the single
-  markdown-it CommonMark+GFM adapter used by every markdown/help entry point
-  (headings, paragraphs, blockquotes, thematic breaks, code, lists, task
-  lists, strikethrough, links/autolinks, tables, `:::figure`, `{#anchor}`),
-  with `SegmentSource` geometry for exact copy-as-Markdown.
+- `parse_markdown_blocks(markdown, *, with_sources=True) -> tuple[HelpBlock, ...]`
+  — the single markdown-it CommonMark+GFM adapter used by every
+  markdown/help entry point (headings, paragraphs, blockquotes, thematic
+  breaks, code, lists, task lists, strikethrough, links/autolinks, tables,
+  `:::figure`, `{#anchor}`), with `SegmentSource` geometry for exact
+  copy-as-Markdown. The default stays eager for direct callers;
+  `with_sources=False` skips all source-geometry construction (`sources` stay
+  empty) for display parsing.
 - `parse_help_blocks(markdown) -> tuple[HelpBlock, ...]` — deprecated
   compatibility alias for `parse_markdown_blocks`; returns identical blocks.
 - `parse_html_blocks(html) -> tuple[HelpBlock, ...]` — the HTML subset

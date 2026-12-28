@@ -19,6 +19,7 @@ from sli_ui_toolkit.ui.widgets.text.engine.markdown import (
     ParagraphBlock,
     SegmentSource,
     SourceRange,
+    SpanSource,
     parse_help_blocks,
     parse_inline,
 )
@@ -205,11 +206,30 @@ def test_source_geometry_rejection_falls_back_to_plain_text():
         SegmentSource(part=whole, emit=SourceRange(0, 99), chars=tuple(range(5))),
         SegmentSource(part=SourceRange(-1, 5), emit=whole, chars=tuple(range(5))),
         SegmentSource(part=whole, emit=whole, chars=(0, 1, 2, 3, 99)),
+        SegmentSource(part=SourceRange(3, 1), emit=whole, chars=tuple(range(5))),
+        SegmentSource(part=whole, emit=SourceRange(4, 2), chars=tuple(range(5))),
+        SegmentSource(
+            part=whole, emit=whole, chars=tuple(range(5)),
+            spans=(SpanSource(0, 99, SourceRange(0, 1), SourceRange(0, 1)),),
+        ),
+        SegmentSource(
+            part=whole, emit=whole, chars=tuple(range(5)),
+            spans=(SpanSource(0, 5, SourceRange(0, 1), SourceRange(-1, 2)),),
+        ),
+        SegmentSource(
+            part=whole, emit=whole, chars=tuple(range(5)),
+            spans=(SpanSource(0, 5, SourceRange(0, 1), SourceRange(3, 1)),),
+        ),
+        SegmentSource(
+            part=whole, emit=whole, chars=tuple(range(5)),
+            spans=(SpanSource(0, 5, SourceRange(6, 7), SourceRange(0, 5)),),
+        ),
     )
     for source in rejected:
         index = _single_segment_index(markdown, source)
         assert markdown_for_range(index, markdown, 0, len(markdown)) == markdown
         assert markdown_for_range(index, markdown, 1, 4) == "ell"
+        assert markdown_for_range(index, markdown, 0, 5) == markdown
 
 
 def test_slice_runs_joins_non_contiguous_source_runs():
@@ -259,7 +279,7 @@ ENTRY_MD = (
     "Caption with *emphasis*\n"
     ":::\n\n"
     "![Solo](img.png)\n\n"
-    "Inline <b>html</b> tail.\n"
+    "Inline <b>html</b> tail."
 )
 
 
@@ -324,7 +344,7 @@ def test_widget_entry_points_copy_as_markdown_and_clear_selection(qapp, entry):
         copies = (
             ("bold", "**bold**"),
             ("code", "`code`"),
-            ("• one", "- **one** — first."),
+            ("• one — first.", "- **one** — first."),
             ("x", "`x`"),
             ("y", "**y**"),
             ("Caption with emphasis", ":::figure{side=right}\n![Alt](img.png)\nCaption with *emphasis*\n:::"),
@@ -339,7 +359,7 @@ def test_widget_entry_points_copy_as_markdown_and_clear_selection(qapp, entry):
 
         clipboard = QGuiApplication.clipboard()
         clipboard.setText("<stale clipboard>")
-        _select_plain(text_widget, "• one")
+        _select_plain(text_widget, "• one — first.")
         assert text_widget.copy_selection_markdown(text_widget.source_markdown()) is True
         assert clipboard.text() == "- **one** — first."
         assert text_widget.hasSelectedText() is False
@@ -362,7 +382,7 @@ def test_crlf_widget_copy_as_markdown_uses_normalized_offsets(qapp):
         _select_plain(widget, "bold")
         assert widget.selected(as_source=True) == "**bold**"
         assert "\r" not in widget.selected(as_source=True)
-        _select_plain(widget, "• one")
+        _select_plain(widget, "• one — first.")
         clipboard = QGuiApplication.clipboard()
         clipboard.setText("<stale clipboard>")
         assert widget.copy_selection_markdown(md) is True

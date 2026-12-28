@@ -76,8 +76,9 @@ def _inline_span_container_counts(monkeypatch) -> dict[int, int]:
     real = mdit_blocks._inline_spans
 
     def counted(children):
-        key = id(children)
-        counts[key] = counts.get(key, 0) + 1
+        if children:
+            key = id(children)
+            counts[key] = counts.get(key, 0) + 1
         return real(children)
 
     monkeypatch.setattr(mdit_blocks, "_inline_spans", counted)

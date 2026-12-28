@@ -114,7 +114,7 @@ def build_toc_markdown(md_text: str, *, title: str) -> str:
     Returns ``""`` when the page has fewer than two anchored level-3
     headings (matching the old ``build_page_toc`` threshold).
     """
-    blocks = parse_markdown_blocks(md_text)
+    blocks = parse_markdown_blocks(md_text, with_sources=False)
     items = _level3_anchors(blocks)
     if len(items) < 2:
         return ""

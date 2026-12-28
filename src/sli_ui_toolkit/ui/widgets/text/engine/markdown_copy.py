@@ -47,11 +47,20 @@ def _source_usable(
         return False
     if len(source.chars) != segment.end - segment.start:
         return False
-    if source.part.start < 0 or source.part.end > source_length:
+    if not (0 <= source.part.start <= source.part.end <= source_length):
         return False
-    if source.emit.start < 0 or source.emit.end > source_length:
+    if not (0 <= source.emit.start <= source.emit.end <= source_length):
         return False
-    return all(0 <= offset < source_length for offset in source.chars)
+    if any(not (0 <= offset < source_length) for offset in source.chars):
+        return False
+    for span in source.spans:
+        if not (0 <= span.plain_start <= span.plain_end <= len(source.chars)):
+            return False
+        if not (0 <= span.text.start <= span.text.end <= source_length):
+            return False
+        if not (0 <= span.full.start <= span.full.end <= source_length):
+            return False
+    return True
 
 
 def _slice_runs(
