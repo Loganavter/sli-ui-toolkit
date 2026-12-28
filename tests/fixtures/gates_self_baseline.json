@@ -18,10 +18,6 @@
       "src/sli_ui_toolkit/ui/widgets/overlays/marquee_state.py": 1
     },
     "raw-chrome-px": {
-      "src/sli_ui_toolkit/ui/dialogs/action_bar.py": 1,
-      "src/sli_ui_toolkit/ui/dialogs/dialog_helpers.py": 1,
-      "src/sli_ui_toolkit/ui/dialogs/message_dialog.py": 2,
-      "src/sli_ui_toolkit/ui/dialogs/text_input_dialog.py": 2,
       "src/sli_ui_toolkit/ui/inspector/tree.py": 1,
       "src/sli_ui_toolkit/ui/widgets/atomic/slider.py": 2,
       "src/sli_ui_toolkit/ui/widgets/atomic/time_line_edit.py": 2,

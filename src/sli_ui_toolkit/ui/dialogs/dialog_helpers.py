@@ -2,16 +2,56 @@ import os
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor, QIcon, QPainter
-from PySide6.QtWidgets import QDialog, QHBoxLayout, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QDialog, QHBoxLayout, QLayout, QVBoxLayout, QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.layout_settle import settle_layout
+from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_SCALE, connect_ui_metrics
+from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from sli_ui_toolkit.ui.widgets.buttons import Button
 from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
     TokenOverrideMixin,
     resolve_token,
 )
 from sli_ui_toolkit.utils import resource_path
+
+#: Dialog chrome design-px policy, resolved at call time through ``scaled_px``.
+DIALOG_CONTENT_MARGINS = (20, 20, 20, 16)
+DIALOG_CONTENT_SPACING = 12
+DIALOG_ACTION_SPACING = 8
+
+
+def apply_dialog_content_layout(layout: QLayout) -> None:
+    """Apply the dialog body margins/spacing at the current UI scale."""
+    left, top, right, bottom = (scaled_px(value) for value in DIALOG_CONTENT_MARGINS)
+    layout.setContentsMargins(left, top, right, bottom)
+    layout.setSpacing(scaled_px(DIALOG_CONTENT_SPACING))
+
+
+def bind_dialog_content_layout(widget: QWidget, layout: QLayout) -> None:
+    """Apply the dialog body layout policy and re-apply it on UI scale changes."""
+    apply_dialog_content_layout(layout)
+
+    def _refresh(*_args: object) -> None:
+        apply_dialog_content_layout(layout)
+
+    connect_ui_metrics(widget, _refresh, axes=frozenset({AXIS_SCALE}))
+
+
+def apply_dialog_action_layout(layout: QLayout) -> None:
+    """Apply the dialog action-row margins/spacing at the current UI scale."""
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(scaled_px(DIALOG_ACTION_SPACING))
+
+
+def bind_dialog_action_layout(widget: QWidget, layout: QLayout) -> None:
+    """Apply the dialog action layout policy and re-apply it on UI scale changes."""
+    apply_dialog_action_layout(layout)
+
+    def _refresh(*_args: object) -> None:
+        apply_dialog_action_layout(layout)
+
+    connect_ui_metrics(widget, _refresh, axes=frozenset({AXIS_SCALE}))
 
 class BaseDialog(QDialog, TokenOverrideMixin):
     def __init__(self, parent=None, title="", min_width=0, min_height=0):
@@ -90,8 +130,7 @@ def setup_dialog_scaffold(
 ):
     action_bar = QWidget(dialog)
     action_layout = QHBoxLayout(action_bar)
-    action_layout.setContentsMargins(0, 0, 0, 0)
-    action_layout.setSpacing(8)
+    bind_dialog_action_layout(action_bar, action_layout)
     action_layout.addStretch()
 
     ok_button = Button(text=ok_text, variant="surface", parent=action_bar)
