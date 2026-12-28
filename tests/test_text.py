@@ -23,25 +23,17 @@ from sli_ui_toolkit.ui.widgets.text.variants import (
     get_text_variant,
     register_text_variant,
 )
+from tests.markdown_corpus import (
+    assert_render_parity,
+    pixel_diff,
+    render_widget_image,
+)
 
 _WHITE = QColor(255, 255, 255)
 
 
 def _grab(widget) -> QImage:
-    image = QImage(widget.size(), QImage.Format.Format_ARGB32)
-    image.fill(_WHITE)
-    widget.render(image)
-    return image
-
-
-def _pixel_diff(a: QImage, b: QImage) -> int:
-    assert a.size() == b.size()
-    return sum(
-        1
-        for x in range(a.width())
-        for y in range(a.height())
-        if a.pixelColor(x, y) != b.pixelColor(x, y)
-    )
+    return render_widget_image(widget, _WHITE, draw_children=False)
 
 
 def _mouse(kind, pos: QPointF, buttons=Qt.MouseButton.LeftButton, mods=Qt.KeyboardModifier.NoModifier):
@@ -101,7 +93,7 @@ def test_plain_text_pixels_match_label(qapp, text, kwargs):
     widget.resize(width, height)
     widget.show()
     QApplication.processEvents()
-    assert _pixel_diff(_grab(label), _grab(widget)) == 0
+    assert pixel_diff(_grab(label), _grab(widget)) == 0
     label.close()
     widget.close()
 
@@ -362,7 +354,7 @@ def test_selection_is_painted_and_changes_pixels(qapp):
     plain = _grab(widget)
     widget.selectAll()
     selected = _grab(widget)
-    assert _pixel_diff(plain, selected) > 0
+    assert pixel_diff(plain, selected) > 0
     highlight = widget.palette().color(QPalette.ColorRole.Highlight)
     assert any(
         selected.pixelColor(x, y) == highlight
@@ -499,13 +491,14 @@ def test_document_mode_pixels_match_the_engine_it_hosts(qapp):
     QApplication.processEvents()
 
     assert widget.text().startswith("Title")
-    painted = _grab(reference)
+    painted = assert_render_parity(
+        widget, reference, fill=_WHITE, draw_children=False
+    )
     assert any(
         painted.pixelColor(x, y) != _WHITE
         for x in range(0, painted.width(), 3)
         for y in range(0, painted.height(), 3)
     )
-    assert _pixel_diff(_grab(widget), painted) == 0
 
 
 def test_document_selection_api(qapp):

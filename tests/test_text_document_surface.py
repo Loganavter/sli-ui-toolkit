@@ -32,13 +32,11 @@ from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import (
     QColor,
     QContextMenuEvent,
-    QImage,
     QMouseEvent,
     QPixmap,
-    QRegion,
     QWheelEvent,
 )
-from PySide6.QtWidgets import QApplication, QMenu, QScrollArea, QWidget
+from PySide6.QtWidgets import QApplication, QMenu, QScrollArea
 
 from sli_ui_toolkit.palettes import FLUENT_DARK, FLUENT_LIGHT
 from sli_ui_toolkit.theme import ThemeManager
@@ -49,6 +47,11 @@ from sli_ui_toolkit.ui.widgets.text.engine.markdown import (
 )
 from sli_ui_toolkit.ui.widgets.text.engine.constants import PAD
 from sli_ui_toolkit.widgets import Text
+from tests.markdown_corpus import (
+    assert_render_parity,
+    pixel_diff,
+    render_widget_image as _grab,
+)
 
 _W = 640
 _H = 480
@@ -99,33 +102,6 @@ def _show(widget, width: int = _W, height: int = _H):
     widget.show()
     QApplication.processEvents()
     return widget
-
-
-def _grab(widget, fill: QColor | None = None) -> QImage:
-    """Render without the root window background, so an unpainted area keeps
-    *fill* — that is how an absent panel fill is observed."""
-    image = QImage(widget.size(), QImage.Format.Format_ARGB32)
-    image.fill(fill or QColor(0, 0, 0, 0))
-    widget.render(image, QPoint(0, 0), QRegion(), QWidget.RenderFlag.DrawChildren)
-    return image
-
-
-def _pixel_diff(a: QImage, b: QImage) -> int:
-    assert a.size() == b.size()
-    fmt = QImage.Format.Format_ARGB32
-    a = a.convertToFormat(fmt)
-    b = b.convertToFormat(fmt)
-    raw_a, raw_b = bytes(a.constBits()), bytes(b.constBits())
-    stride = a.bytesPerLine()
-    n = 0
-    for y in range(a.height()):
-        ra = raw_a[y * stride : (y + 1) * stride]
-        rb = raw_b[y * stride : (y + 1) * stride]
-        for x in range(a.width()):
-            i = x * 4
-            if ra[i : i + 4] != rb[i : i + 4]:
-                n += 1
-    return n
 
 
 def _wheel(delta: int, phase=Qt.ScrollPhase.NoScrollPhase) -> QWheelEvent:
@@ -224,7 +200,7 @@ def test_document_render_is_pixel_identical_to_the_painted_document_path(qapp):
     view = _show(Text(DOC_HEADINGS, mode="rich"))
     reference = _show(TextCanvas(""))
     reference.set_document(DOC_HEADINGS)
-    assert _pixel_diff(_grab(view), _grab(reference)) == 0
+    assert_render_parity(view, reference)
 
 
 def test_document_scroll_to_text_target_matches_the_measured_offset(qapp):

@@ -35,10 +35,7 @@ from sli_ui_toolkit.ui.widgets.text.engine.text_index import (
     assert_index_matches_blocks,
     build_text_index,
 )
-
-
-def _normalized(markdown: str) -> str:
-    return markdown.replace("\r\n", "\n").replace("\r", "\n")
+from tests.markdown_corpus import assert_segment_geometry
 
 
 def _strip_sources(block):
@@ -62,33 +59,6 @@ def _strip_sources(block):
     if hasattr(block, "sources"):
         return replace(block, sources=())
     return block
-
-
-def _assert_geometry(index, markdown: str) -> None:
-    source = _normalized(markdown)
-    for seg in index.segments:
-        src = seg.source
-        if src is None:
-            continue
-        plain = index.text[seg.start : seg.end]
-        assert len(src.chars) == len(plain)
-        assert 0 <= src.part.start <= src.part.end <= len(source)
-        assert 0 <= src.emit.start <= src.emit.end <= len(source)
-        assert all(0 <= offset < len(source) for offset in src.chars)
-        copied = markdown_for_range(index, markdown, seg.start, seg.end)
-        expected = source[src.emit.start : src.emit.end]
-        assert copied == expected or copied == expected + "\n"
-        cursor = 0
-        for span in src.spans:
-            assert span.plain_start == cursor
-            assert span.plain_end <= len(plain)
-            assert 0 <= span.text.start <= span.text.end <= len(source)
-            assert 0 <= span.full.start <= span.full.end <= len(source)
-            assert src.part.start <= span.full.start <= span.text.start
-            assert span.text.end <= span.full.end <= src.part.end
-            cursor = span.plain_end
-        if src.spans:
-            assert cursor == len(plain)
 
 
 def _assert_copy_safe(index, markdown: str) -> None:
@@ -137,7 +107,7 @@ def _assert_parser_invariants(markdown: str):
     assert blocks_to_plain_text(eager) == blocks_to_plain_text(lazy)
     index = build_text_index(eager)
     assert_index_matches_blocks(eager, index)
-    _assert_geometry(index, markdown)
+    assert_segment_geometry(index, markdown, allow_missing_source=True)
     _assert_copy_safe(index, markdown)
     return eager, lazy, index
 
@@ -434,6 +404,39 @@ def test_task_list_checkbox_sources_and_empty_items():
     literal = parse_markdown_blocks("- [ ]\n- [x]\n")
     assert isinstance(literal[0], ListBlock)
     assert [spans_to_plain(item) for item in literal[0].items] == ["[ ]", "[x]"]
+
+
+@pytest.mark.parametrize(
+    ("md", "plain_text", "expected_copy", "box_copy"),
+    [
+        ("> - [ ] \n", "• ☐ ", "> - [ ] ", "[ ] "),
+        ("> - [x] \n", "• ☑ ", "> - [x] ", "[x] "),
+    ],
+)
+def test_quoted_empty_task_item_copy_keeps_quote_prefix(
+    md: str,
+    plain_text: str,
+    expected_copy: str,
+    box_copy: str,
+):
+    blocks, _lazy, index = _assert_parser_invariants(md)
+    quote = blocks[0]
+    assert isinstance(quote, BlockquoteBlock)
+    task_list = quote.children[0]
+    assert isinstance(task_list, ListBlock)
+    assert [spans_to_plain(item) for item in task_list.items] == [plain_text[2:]]
+    assert index.text == plain_text
+    assert markdown_for_range(index, md, 0, len(plain_text)).rstrip("\n") == expected_copy
+    assert markdown_for_range(index, md, 0, 2) == "- "
+    assert markdown_for_range(index, md, 2, 4).rstrip("\n") == box_copy
+
+
+def test_quoted_empty_task_items_full_copy_keeps_quote_prefixes():
+    md = "> - [ ] \n> - [x] \n"
+    _blocks, _lazy, index = _assert_parser_invariants(md)
+    assert markdown_for_range(index, md, 0, len(index.text)).rstrip("\n") == (
+        "> - [ ] \n> - [x] "
+    )
 
 
 def test_inline_html_malformed_and_break_edges():

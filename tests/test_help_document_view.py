@@ -18,10 +18,8 @@ from sli_ui_toolkit.ui.widgets.text.engine.document_canvas import (
 )
 from sli_ui_toolkit.ui.widgets.text.engine.layout.hit_test import hit_test_link
 from sli_ui_toolkit.ui.widgets.text.engine.markdown import parse_help_blocks
-from sli_ui_toolkit.ui.widgets.text.engine.text_index import (
-    assert_index_matches_blocks,
-    build_text_index,
-)
+from sli_ui_toolkit.ui.widgets.text.engine.text_index import build_text_index
+from tests.markdown_corpus import TABLE_HEADER_MD, parse_indexed_markdown
 
 
 @pytest.fixture
@@ -37,7 +35,7 @@ def _canvas(view: Text) -> HelpDocumentBodyCore:
 
 
 def test_text_index_matches_blocks_to_plain_text():
-    blocks = parse_help_blocks(
+    parse_indexed_markdown(
         "## Title\n\n"
         "Paragraph.\n\n"
         "- one\n"
@@ -47,20 +45,16 @@ def test_text_index_matches_blocks_to_plain_text():
         "Caption\n"
         ":::\n"
     )
-    index = build_text_index(blocks)
-    assert_index_matches_blocks(blocks, index)
 
 
 def test_text_index_matches_code_and_h1_blocks():
-    blocks = parse_help_blocks(
+    _blocks, index = parse_indexed_markdown(
         "# Title\n\n"
         "```python\n"
         "value = 42\n"
         "```\n\n"
         "After.\n"
     )
-    index = build_text_index(blocks)
-    assert_index_matches_blocks(blocks, index)
     assert "value = 42" in index.text
     assert "# Title" not in index.text
     assert "```" not in index.text
@@ -873,12 +867,7 @@ def test_help_document_renders_pipe_table_with_borders(qapp, qtbot):
     view = Text("", mode="rich")
     qtbot.addWidget(view)
     view.resize(640, 480)
-    view.set_markdown(
-        "| Param | Meaning |\n"
-        "|---|---|\n"
-        "| `alpha` | allow alpha editing |\n"
-        "| hover | keep hover overlays |\n"
-    )
+    view.set_markdown(TABLE_HEADER_MD)
     qapp.processEvents()
 
     canvas = _canvas(view)

@@ -21,6 +21,12 @@ from sli_ui_toolkit.ui.widgets.text.engine.text_index import (
     assert_index_matches_blocks,
     build_text_index,
 )
+from tests.markdown_corpus import (
+    TABLE_ESCAPED_PIPE_HEADER_MD,
+    TABLE_HEADER_MD,
+    TABLE_NO_DELIMITER_MD,
+    TABLE_SHORT_ROW_PADDED_MD,
+)
 
 
 SAMPLE = """
@@ -209,12 +215,7 @@ def test_fenced_code_without_language_and_unclosed():
 
 
 def test_parse_pipe_table_with_header():
-    blocks = parse_help_blocks(
-        "| Param | Meaning |\n"
-        "|---|---|\n"
-        "| `alpha` | allow alpha editing |\n"
-        "| hover | keep hover overlays |\n"
-    )
+    blocks = parse_help_blocks(TABLE_HEADER_MD)
     tables = [b for b in blocks if isinstance(b, TableBlock)]
     assert len(tables) == 1
     table = tables[0]
@@ -226,15 +227,13 @@ def test_parse_pipe_table_with_header():
 
 
 def test_parse_pipe_rows_without_delimiter_are_paragraphs():
-    blocks = parse_help_blocks("| a | b |\n| c | d |\n")
+    blocks = parse_help_blocks(TABLE_NO_DELIMITER_MD)
     assert not [b for b in blocks if isinstance(b, TableBlock)]
     assert len([b for b in blocks if isinstance(b, ParagraphBlock)]) == 1
 
 
 def test_parse_pipe_table_pads_short_rows():
-    blocks = parse_help_blocks(
-        "| A | B | C |\n|---|---|---|\n| 1 | 2 |\n"
-    )
+    blocks = parse_help_blocks(TABLE_SHORT_ROW_PADDED_MD)
     table = next(b for b in blocks if isinstance(b, TableBlock))
     assert len(table.header) == 3
     assert len(table.rows[0]) == 3
@@ -242,7 +241,7 @@ def test_parse_pipe_table_pads_short_rows():
 
 
 def test_parse_pipe_table_escaped_pipe():
-    blocks = parse_help_blocks("| a | b\\|c |\n|---|---|\n")
+    blocks = parse_help_blocks(TABLE_ESCAPED_PIPE_HEADER_MD)
     table = next(b for b in blocks if isinstance(b, TableBlock))
     assert [spans_to_plain(c) for c in table.header] == ["a", "b|c"]
 

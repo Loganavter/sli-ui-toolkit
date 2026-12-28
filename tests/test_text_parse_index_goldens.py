@@ -31,6 +31,12 @@ from sli_ui_toolkit.ui.widgets.text.engine.text_index import (
     assert_index_matches_blocks,
     build_text_index,
 )
+from tests.markdown_corpus import (
+    FIGURE_CAPTION_BLOCK_MD,
+    STANDALONE_IMAGE_BLOCK_MD,
+    TABLE_CRLF_ESCAPED_PIPE_COPY,
+    TABLE_CRLF_ESCAPED_PIPE_MD,
+)
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -61,16 +67,7 @@ No header table:
 line 1
 line 2
 ```
-
-:::figure{side=right width=320}
-![Alt text](assets/a.png)
-Caption with *emphasis*
-:::
-
-![Solo](assets/b.png)
-
-> quoted paragraph
-"""
+""" + "\n" + FIGURE_CAPTION_BLOCK_MD + "\n" + STANDALONE_IMAGE_BLOCK_MD + "\n> quoted paragraph\n"
 
 GOLDEN = {
     "synthetic": (
@@ -228,7 +225,7 @@ def test_lone_backslash_in_pipe_cell_is_literal_text():
 
 
 def test_crlf_and_whitespace_only_pipe_cells():
-    markdown = "|  a  |   |\r\n|---|---|\r\n| `x\\|y` |  |\r\n"
+    markdown = TABLE_CRLF_ESCAPED_PIPE_MD
     blocks = parse_help_blocks(markdown)
     index = build_text_index(blocks)
     assert isinstance(blocks[0], TableBlock)
@@ -239,5 +236,5 @@ def test_crlf_and_whitespace_only_pipe_cells():
     start = index.text.index("x|y")
     assert markdown_for_range(index, markdown, start, start + 3) == "`x\\|y`"
     assert markdown_for_range(index, markdown, 0, len(index.text)) == (
-        "a  |   |\n|---|---|\n| `x\\|y`"
+        TABLE_CRLF_ESCAPED_PIPE_COPY
     )
