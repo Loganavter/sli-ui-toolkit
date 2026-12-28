@@ -8,6 +8,7 @@ that follows the engine's painted content at the viewport width (so a short body
 
 from __future__ import annotations
 
+import pytest
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QContextMenuEvent, QFontInfo, QFontMetricsF, QMouseEvent
 
@@ -540,3 +541,352 @@ def test_a_host_point_pin_follows_the_scale(qapp):
         assert after == 24, f"the point pin bypassed UiScale: {before} -> {after}"
     finally:
         scale.set_factor(old)
+
+
+# -- markdown / Text parity, layout-only source cache, append invalidation --
+
+PARITY_CORPUS = (
+    (
+        "heading",
+        "# Heading {#heading}\n\n"
+        "A **bold** paragraph with *italic* text and `code`.\n",
+    ),
+    (
+        "table",
+        "| Name | Value |\n"
+        "|:--|--:|\n"
+        "| `alpha` | **bold** |\n"
+        "| short | note |\n",
+    ),
+    (
+        "list",
+        "- **one** — first.\n"
+        "- [x] done\n"
+        "  - nested\n\n"
+        "3. ordered\n"
+        "4. next\n",
+    ),
+    ("code", "```python\nprint('hello')\n```\n"),
+    (
+        "link",
+        "See [docs](https://example.invalid) and autolink https://example.org/path.\n",
+    ),
+    (
+        "figure",
+        ":::figure{side=right width=240}\n"
+        "![Alt](assets/a.png)\n"
+        "Caption with *emphasis*\n"
+        ":::\n",
+    ),
+    (
+        "inline_html",
+        'Inline <b>bold</b>, <i>italic</i> and <span style="color:#ff0000">red</span> tail.\n',
+    ),
+    (
+        "crlf",
+        "# CRLF {#crlf}\r\n\r\n"
+        "- **one** — first.\r\n"
+        "- **two** — second.\r\n\r\n"
+        "| A | B |\r\n"
+        "|---|---|\r\n"
+        "| `x` | **y** |\r\n",
+    ),
+)
+
+_GEOMETRY_BUILDERS = (
+    "inline_geometry",
+    "trim_geometry",
+    "segment_from_chars",
+    "code_source",
+    "image_source",
+    "list_item_source",
+    "list_marker_chars",
+    "cell_bounds",
+)
+
+
+def _geometry_counters(monkeypatch) -> dict[str, int]:
+    from sli_ui_toolkit.ui.widgets.text.engine import mdit_blocks
+
+    counts = {name: 0 for name in _GEOMETRY_BUILDERS}
+    for name in _GEOMETRY_BUILDERS:
+        real = getattr(mdit_blocks, name)
+
+        def counted(*args, __real=real, __name=name, **kwargs):
+            counts[__name] += 1
+            return __real(*args, **kwargs)
+
+        monkeypatch.setattr(mdit_blocks, name, counted)
+    return counts
+
+
+def _parity_pair(markdown: str, width: int = 520):
+    from PySide6.QtWidgets import QApplication
+
+    from sli_ui_toolkit.widgets import RichTextView, Text
+
+    pane = RichTextView(padding=(8, 8, 8, 8))
+    pane.resize(width, 480)
+    pane.show()
+    QApplication.processEvents()
+    pane.setMarkdown(markdown)
+    QApplication.processEvents()
+    pane_engine = pane.label.canvas()
+    assert pane_engine is not None
+
+    reference = Text(markdown, mode="rich")
+    reference.resize(pane_engine.width(), pane_engine.height())
+    reference.show()
+    QApplication.processEvents()
+    reference.resize(pane_engine.width(), pane_engine.height())
+    QApplication.processEvents()
+    ref_engine = reference.canvas()
+    assert ref_engine is not None
+    return pane, pane_engine, reference, ref_engine
+
+
+def _layout_signature(layout):
+    fragments = tuple(
+        (
+            round(fragment.rect.x(), 3),
+            round(fragment.rect.y(), 3),
+            round(fragment.rect.width(), 3),
+            round(fragment.rect.height(), 3),
+            fragment.global_start,
+            fragment.global_end,
+            fragment.code,
+            fragment.code_language,
+            tuple(
+                (
+                    round(link.rect.x(), 3),
+                    round(link.rect.y(), 3),
+                    round(link.rect.width(), 3),
+                    round(link.rect.height(), 3),
+                    link.href,
+                )
+                for link in fragment.links
+            ),
+        )
+        for fragment in layout.text_fragments
+    )
+    pixmaps = tuple(
+        (
+            round(pixmap.rect.x(), 3),
+            round(pixmap.rect.y(), 3),
+            round(pixmap.rect.width(), 3),
+            round(pixmap.rect.height(), 3),
+            pixmap.alt,
+            pixmap.source_path,
+        )
+        for pixmap in layout.pixmaps
+    )
+    anchors = tuple(
+        (name, round(y, 3)) for name, y in sorted(layout.anchors.items())
+    )
+    return (round(layout.width, 3), round(layout.height, 3), fragments, pixmaps, anchors)
+
+
+def _render_engine(engine):
+    from PySide6.QtCore import QPoint
+    from PySide6.QtGui import QColor, QImage, QRegion
+    from PySide6.QtWidgets import QWidget
+
+    image = QImage(engine.size(), QImage.Format.Format_ARGB32)
+    image.fill(QColor("#ffffff"))
+    engine.render(image, QPoint(0, 0), QRegion(), QWidget.RenderFlag.DrawChildren)
+    return image
+
+
+def _engine_pixels_equal(a, b) -> bool:
+    from PySide6.QtGui import QImage
+
+    assert a.size() == b.size()
+    fmt = QImage.Format.Format_ARGB32
+    a = a.convertToFormat(fmt)
+    b = b.convertToFormat(fmt)
+    return bytes(a.constBits()) == bytes(b.constBits())
+
+
+def _select_in_label(label, needle: str, *, length: int | None = None):
+    from sli_ui_toolkit.widgets import Text
+
+    assert isinstance(label, Text)
+    canvas = label.canvas()
+    assert canvas is not None
+    text = label.plain_text()
+    start = text.index(needle)
+    end = start + (len(needle) if length is None else length)
+    canvas._doc_selection.set_range(start, end)
+    return start, end
+
+
+@pytest.mark.parametrize(
+    ("name", "markdown"),
+    PARITY_CORPUS,
+    ids=[name for name, _markdown in PARITY_CORPUS],
+)
+def test_rich_text_view_set_markdown_matches_text_rich_geometry_and_pixels(
+    qapp, name, markdown
+):
+    for width in (360, 560):
+        pane, pane_engine, reference, ref_engine = _parity_pair(markdown, width)
+        try:
+            pane_index = pane_engine._document_index
+            ref_index = ref_engine._document_index
+            assert pane_index is not None and ref_index is not None
+            assert pane_index.text == ref_index.text
+            assert pane_index.styles == ref_index.styles
+            assert pane_index.roles == ref_index.roles
+            assert pane.label.plain_text() == reference.plain_text()
+            assert pane.label.source_markdown() == markdown
+            assert reference.source_markdown() == markdown
+
+            pane_layout = pane_engine._document_layout
+            ref_layout = ref_engine._document_layout
+            assert _layout_signature(pane_layout) == _layout_signature(ref_layout)
+            for anchor in pane_layout.anchors:
+                assert pane.label.anchor_y(anchor) == reference.anchor_y(anchor)
+
+            if width == 360:
+                assert _engine_pixels_equal(
+                    _render_engine(pane_engine), _render_engine(ref_engine)
+                )
+                pane.label.select_all_text()
+                pane_source = pane.label.selected(as_source=True)
+                assert pane_source == pane.label.selected_markdown(markdown)
+                reference.select_all_text()
+                assert pane_source == reference.selected(as_source=True)
+        finally:
+            pane.close()
+            pane.deleteLater()
+            reference.close()
+            reference.deleteLater()
+            qapp.processEvents()
+
+
+def test_rich_text_view_scale_font_theme_keep_anchors_and_source_cache(
+    qapp, monkeypatch
+):
+    from sli_ui_toolkit import FLUENT_DARK, FLUENT_LIGHT
+    from sli_ui_toolkit.managers import UiFont, UiScale
+    from sli_ui_toolkit.theme import ThemeManager
+    from sli_ui_toolkit.ui.widgets.text.engine import canvas as canvas_module
+
+    filler = " ".join(["filler"] * 28)
+    md = (
+        "Intro paragraph that wraps across the measure.\n\n"
+        "## One {#one}\n\n"
+        f"{filler}\n\n"
+        "## Two {#two}\n\n"
+        "Body with **bold** tail.\n"
+    )
+    counts = _geometry_counters(monkeypatch)
+    parses: list[bool] = []
+    real_parse = canvas_module.parse_markdown_blocks
+
+    def counted_parse(markdown, *args, **kwargs):
+        parses.append(bool(kwargs.get("with_sources", True)))
+        return real_parse(markdown, *args, **kwargs)
+
+    monkeypatch.setattr(canvas_module, "parse_markdown_blocks", counted_parse)
+
+    manager = ThemeManager.get_instance()
+    manager.register_palettes(FLUENT_LIGHT, FLUENT_DARK)
+    scale = UiScale.get_instance()
+    font = UiFont.get_instance()
+    old_scale = scale.factor()
+    old_family = font.family()
+    pane = _view(qapp, size=(420, 360))
+    try:
+        pane.setMarkdown(md)
+        qapp.processEvents()
+        engine = _canvas(pane)
+        assert parses == [False]
+        assert counts == {name: 0 for name in _GEOMETRY_BUILDERS}, counts
+        anchors = engine._document_layout.anchors
+        assert list(anchors) == ["one", "two"]
+        assert anchors["one"] < anchors["two"]
+
+        _select_in_label(pane.label, "bold")
+        assert pane.label.selected(as_source=True) == "**bold**"
+        assert parses == [False, True]
+        assert sum(counts.values()) > 0
+        cached = engine._source_index
+        assert cached is not None
+        key = engine._source_index_key
+        geometry_snapshot = dict(counts)
+        parse_snapshot = list(parses)
+        selection_range = engine._doc_selection.range()
+        assert selection_range is not None
+
+        pane.resize(620, 420)
+        qapp.processEvents()
+        pane.set_padding((6, 4, 6, 4))
+        qapp.processEvents()
+        scale.set_factor(old_scale * 1.5)
+        qapp.processEvents()
+        font.set_family("monospace" if old_family != "monospace" else "sans-serif")
+        qapp.processEvents()
+        manager.set_theme("dark", qapp, await_ripples=False)
+        qapp.processEvents()
+
+        layout = engine._document_layout
+        one_y = pane.label.anchor_y("one")
+        two_y = pane.label.anchor_y("two")
+        assert one_y is not None and two_y is not None
+        assert 0 < one_y < two_y
+        assert list(layout.anchors) == ["one", "two"]
+        inset_top = engine._doc_inset[1]
+        assert one_y == max(0, int(round(layout.anchors["one"]))) + inset_top
+        assert two_y == max(0, int(round(layout.anchors["two"]))) + inset_top
+
+        assert counts == geometry_snapshot
+        assert parses == parse_snapshot
+        assert engine._source_index is cached
+        assert engine._source_index_key == key
+        assert engine._doc_selection.range() == selection_range
+        assert pane.label.selected(as_source=True) == "**bold**"
+        assert engine._source_index is cached
+    finally:
+        scale.set_factor(old_scale)
+        font.set_family(old_family)
+        manager.set_theme("light", qapp, await_ripples=False)
+        qapp.processEvents()
+        pane.close()
+        pane.deleteLater()
+        qapp.processEvents()
+
+
+def test_rich_text_view_append_markdown_invalidates_old_source_and_copy(qapp):
+    md = "# One\n\nFirst **bold** line.\n"
+    pane = _view(qapp)
+    try:
+        pane.setMarkdown(md)
+        qapp.processEvents()
+        engine = _canvas(pane)
+        _select_in_label(pane.label, "bold")
+        assert pane.label.selected(as_source=True) == "**bold**"
+        old_cache = engine._source_index
+        assert old_cache is not None
+
+        appended = "Appended **new** line."
+        pane.append(appended)
+        qapp.processEvents()
+        new_source = md + "\n\n" + appended
+        assert pane.label.source_markdown() == new_source
+        assert engine._source_index is None
+        assert "new" in pane.toPlainText()
+        assert "**new**" not in pane.toPlainText()
+
+        _select_in_label(pane.label, "new")
+        assert pane.label.selected_markdown(md) == "new"
+        assert pane.label.selected(as_source=True) == "**new**"
+        assert engine._source_index is not None
+        assert engine._source_index is not old_cache
+
+        _select_in_label(pane.label, "bold")
+        assert pane.label.selected(as_source=True) == "**bold**"
+    finally:
+        pane.close()
+        pane.deleteLater()
+        qapp.processEvents()
