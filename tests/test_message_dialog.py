@@ -210,3 +210,36 @@ def test_message_dialog_source_has_no_stylesheet():
     source = open(module.__file__, encoding="utf-8").read()
     assert "setStyleSheet" not in source
     assert "QMessageBox" not in _imported_pyside_names(source)
+
+
+def test_message_dialog_padding_and_spacing_follow_ui_scale(qapp, qtbot):
+    from sli_ui_toolkit.managers import UiScale
+
+    scale = UiScale.get_instance()
+    previous = scale.factor()
+    dialog = None
+    try:
+        scale.set_factor(1.0)
+        qapp.processEvents()
+        qapp.processEvents()
+        dialog = _dialog()
+        qtbot.addWidget(dialog)
+        layout = dialog.layout()
+        margins = layout.contentsMargins()
+        assert (margins.left(), margins.top(), margins.right(), margins.bottom()) == (20, 20, 20, 16)
+        assert layout.spacing() == 12
+        assert dialog.action_bar.layout().spacing() == 8
+
+        scale.set_factor(1.5)
+        qapp.processEvents()
+        qapp.processEvents()
+        margins = layout.contentsMargins()
+        assert (margins.left(), margins.top(), margins.right(), margins.bottom()) == (30, 30, 30, 24)
+        assert layout.spacing() == 18
+        assert dialog.action_bar.layout().spacing() == 12
+    finally:
+        scale.set_factor(previous)
+        qapp.processEvents()
+        qapp.processEvents()
+        if dialog is not None:
+            dialog.deleteLater()

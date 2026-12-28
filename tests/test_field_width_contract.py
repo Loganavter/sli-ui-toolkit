@@ -113,19 +113,46 @@ def test_combo_width_is_the_longest_item_with_no_fixed_pixel_floor(qapp):
     assert short.sizeHint().width() == expected, (short.sizeHint().width(), expected)
 
 
-def test_the_arrow_area_is_reserved_before_the_text_ends(qapp):
-    """The painted label stops at the arrow area's left edge instead of running under the chevron."""
-    from sli_ui_toolkit.ui.widgets.comboboxes._layers import _ComboFieldContentLayer
+def test_the_arrow_area_is_reserved_before_the_text_ends(qapp, monkeypatch):
+    """The painted label is elided at the arrow area's left edge, never under the chevron."""
+    from PySide6.QtGui import QImage
 
+    import sli_ui_toolkit.ui.widgets.comboboxes._layers as layers
+
+    label = "a_long_label_that_fills_the_field"
     combo = ComboBox()
-    combo.addItem("a_long_label_that_fills_the_field")
-    combo.resize(combo.sizeHint())
+    combo.addItem(label)
+    combo.resize(160, combo.sizeHint().height())
+    qapp.processEvents()
+
+    calls: list[tuple[str, int, str, bool]] = []
+    original = layers.elide_to_width
+
+    def spy(text, font, width, mode=Qt.TextElideMode.ElideRight):
+        shown, elided = original(text, font, width, mode)
+        calls.append((text, width, shown, elided))
+        return shown, elided
+
+    monkeypatch.setattr(layers, "elide_to_width", spy)
+    image = QImage(combo.size(), QImage.Format.Format_ARGB32)
+    image.fill(0)
+    combo.render(image)
+
+    assert calls, "the field content layer did not paint through elide_to_width"
+    text, painted_width, shown, elided = calls[-1]
+    row = combo.field_row_rect()
     pad = scaled_px(combo.TEXT_HORIZONTAL_PADDING)
     arrow = scaled_px(combo.ARROW_AREA)
-    row = combo.field_row_rect()
     assert row.width() - pad - arrow >= 0
+    assert painted_width == row.width() - pad - arrow, (
+        "the painted label box must end at the arrow area's left edge"
+    )
+    assert painted_width < row.width() - pad
+    assert elided and shown != label, "a narrow field elides instead of painting under the chevron"
+    fm = QFontMetrics(paint_font(combo))
+    assert fm.horizontalAdvance(shown) <= painted_width
+    assert text == label
     assert combo.ARROW_AREA == 24, "the arrow area is a named design constant, not a hardcoded number in the painter"
-    assert _ComboFieldContentLayer is not None
 
 
 def test_a_scrolling_list_reserves_the_overlay_scrollbar_in_the_field_width(qapp):

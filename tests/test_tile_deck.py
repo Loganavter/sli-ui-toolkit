@@ -96,7 +96,6 @@ def test_the_stage_grows_to_its_panel_and_stays_bounded(qtbot):
     deck.open("t0")
 
     stage = deck.target_rects()["t0"]
-    assert stage.height() <= deck.STAGE_MAX_HEIGHT if hasattr(deck, "STAGE_MAX_HEIGHT") else True
     from sli_ui_toolkit.ui.widgets.composite.deck import STAGE_MAX_HEIGHT, STAGE_MIN_HEIGHT
     assert STAGE_MIN_HEIGHT <= stage.height() <= STAGE_MAX_HEIGHT, "a stage is clamped, not unbounded"
 

@@ -1,8 +1,10 @@
 """Red/green fixtures for the two comment gates, shared by all four repos.
 
 The test file is copied with the checkers. It finds the repo root by walking up
-to the directory that owns ``scripts/check_comment_residue.py``; the citation
-smoke skips when that repo has not adopted the citation checker yet.
+to the directory that owns ``scripts/check_comment_residue.py``. The residue
+checker is required — a missing script fails rather than skipping. The citation
+smoke skips only when the repo has not adopted the citation checker at all; if
+adoption markers exist (allowlist/baseline) and the script is missing, it fails.
 """
 from __future__ import annotations
 
@@ -12,12 +14,51 @@ from pathlib import Path
 
 import pytest
 
+_RESIDUE_SCRIPT = "check_comment_residue.py"
+_CITATION_SCRIPT = "check_comment_citations.py"
+_CITATION_MARKERS = (
+    "scripts/comment_citations_allow.txt",
+    "scripts/comment_citations_baseline.txt",
+)
+
+
+class RequiredCheckerMissing(FileNotFoundError):
+    """A checker the repository expects is absent."""
+
+
+def find_repo_root(start: Path) -> Path:
+    """Walk up from *start* to the directory owning the residue checker."""
+    for parent in start.parents:
+        if (parent / "scripts" / _RESIDUE_SCRIPT).exists():
+            return parent
+    raise RequiredCheckerMissing(
+        f"scripts/{_RESIDUE_SCRIPT} not present in this checkout"
+    )
+
+
+def citation_checker(root: Path) -> Path | None:
+    """The citation checker path, ``None`` when genuinely not adopted.
+
+    Adoption is evidenced by the allowlist/baseline files; a repo carrying
+    those markers without the script is a broken adoption and raises.
+    """
+    script = root / "scripts" / _CITATION_SCRIPT
+    if script.is_file():
+        return script
+    markers = [name for name in _CITATION_MARKERS if (root / name).exists()]
+    if markers:
+        raise RequiredCheckerMissing(
+            f"scripts/{_CITATION_SCRIPT} is missing but citation checker files "
+            f"are adopted in this checkout: {markers}"
+        )
+    return None
+
 
 def repo_root() -> Path:
-    for parent in Path(__file__).resolve().parents:
-        if (parent / "scripts" / "check_comment_residue.py").exists():
-            return parent
-    pytest.skip("check_comment_residue.py not present in this checkout")
+    try:
+        return find_repo_root(Path(__file__).resolve())
+    except RequiredCheckerMissing as error:
+        pytest.fail(str(error))
 
 
 def run(script: Path, *args: str, cwd: Path) -> subprocess.CompletedProcess[str]:
@@ -81,8 +122,11 @@ def test_residue_ignores_prose_that_parses(tmp_path: Path) -> None:
 
 def test_citation_checker_red_then_green(tmp_path: Path) -> None:
     root = repo_root()
-    script = root / "scripts" / "check_comment_citations.py"
-    if not script.exists():
+    try:
+        script = citation_checker(root)
+    except RequiredCheckerMissing as error:
+        pytest.fail(str(error))
+    if script is None:
         pytest.skip("check_comment_citations.py not adopted in this checkout")
     src = tmp_path / "src"
     src.mkdir()
@@ -157,3 +201,37 @@ def test_restatement_is_advisory(tmp_path: Path) -> None:
     )
     assert result.returncode == 0, result.stdout
     assert "advisory restatement" in result.stdout
+
+
+def test_missing_required_checker_fails_instead_of_skipping(tmp_path: Path) -> None:
+    checkout = tmp_path / "repo" / "tests"
+    checkout.mkdir(parents=True)
+    with pytest.raises(RequiredCheckerMissing):
+        find_repo_root(checkout)
+
+    repo = tmp_path / "repo"
+    (repo / "scripts").mkdir()
+    (repo / "scripts" / _RESIDUE_SCRIPT).write_text("", encoding="utf-8")
+    assert find_repo_root(checkout) == repo
+
+
+def test_citation_checker_skip_distinguishes_unadopted_from_broken(tmp_path: Path) -> None:
+    unadopted = tmp_path / "unadopted"
+    (unadopted / "scripts").mkdir(parents=True)
+    assert citation_checker(unadopted) is None
+
+    adopted = tmp_path / "adopted"
+    (adopted / "scripts").mkdir(parents=True)
+    (adopted / "scripts" / "comment_citations_allow.txt").write_text("", encoding="utf-8")
+    with pytest.raises(RequiredCheckerMissing):
+        citation_checker(adopted)
+
+    present = adopted / "scripts" / _CITATION_SCRIPT
+    present.write_text("", encoding="utf-8")
+    assert citation_checker(adopted) == present
+
+
+def test_this_checkout_has_both_required_checker_scripts() -> None:
+    root = repo_root()
+    assert (root / "scripts" / _RESIDUE_SCRIPT).is_file()
+    assert citation_checker(root) == root / "scripts" / _CITATION_SCRIPT
