@@ -70,6 +70,70 @@ def test_markdown_is_rendered(qapp):
     assert "Heading" in plain and "body" in plain
 
 
+def test_set_markdown_retains_source_and_copy_as_markdown(qapp):
+    from PySide6.QtGui import QGuiApplication
+
+    md = "## Title {#title}\n\n- **one** — first.\n- **two** — second.\n"
+    view = _view(qapp)
+    view.setMarkdown(md)
+    assert view.label.source_markdown() == md
+    canvas = _canvas(view)
+    text = view.toPlainText()
+    start = text.index("one")
+    canvas._doc_selection.set_range(start, start + len("one"))
+    assert view.label.selected(as_source=True) == "**one**"
+
+    clipboard = QGuiApplication.clipboard()
+    clipboard.setText("<stale clipboard>")
+    assert view.label.copy_selection_markdown(md) is True
+    assert clipboard.text() == "**one**"
+    assert view.label.hasSelectedText() is False
+
+
+def test_markdown_append_updates_source_and_invalidates_copy_map(qapp):
+    md = "# One\n\nFirst **bold** line.\n"
+    view = _view(qapp)
+    view.setMarkdown(md)
+    canvas = _canvas(view)
+    text = view.toPlainText()
+    start = text.index("bold")
+    canvas._doc_selection.set_range(start, start + len("bold"))
+    assert view.label.selected(as_source=True) == "**bold**"
+    assert canvas._source_index is not None
+
+    view.append("Appended **new** line.")
+    new_source = md + "\n\nAppended **new** line."
+    assert view.label.source_markdown() == new_source
+    assert canvas._source_index is None
+    text = view.toPlainText()
+    start = text.index("new")
+    canvas._doc_selection.set_range(start, start + len("new"))
+    assert view.label.selected(as_source=True) == "**new**"
+    assert view.label.selected_markdown(md) == "new"
+
+
+def test_markdown_source_clears_on_html_and_plain(qapp):
+    md = "# md\n\nbody **bold**\n"
+    view = _view(qapp)
+    view.setMarkdown(md)
+    assert view.label.source_markdown() == md
+    view.setHtml("<p>html <b>bold</b></p>")
+    assert view.label.source_markdown() == ""
+    canvas = _canvas(view)
+    text = view.toPlainText()
+    start = text.index("bold")
+    canvas._doc_selection.set_range(start, start + len("bold"))
+    assert view.label.selected(as_source=True) == "bold"
+
+    view.setMarkdown(md)
+    view.setPlainText("plain text")
+    assert view.label.source_markdown() == ""
+    text = view.toPlainText()
+    start = text.index("text")
+    canvas._doc_selection.set_range(start, start + len("text"))
+    assert view.label.selected(as_source=True) == "text"
+
+
 def test_html_passes_through(qapp):
     view = _view(qapp)
     view.setHtml("<p><b>bold</b> and <i>italic</i></p>")
