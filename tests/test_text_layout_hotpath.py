@@ -349,3 +349,74 @@ def test_widget_pixel_parity_after_gc(qapp, palette):
     gc.collect()
     assert grab() == before
     widget.close()
+
+
+def test_width_change_sequence_keeps_per_pass_allocation_bounds(
+    qapp, palette, monkeypatch
+):
+    """Per-pass format/metrics counts scale with fragments, never with pass index.
+
+    ``Text`` re-layouts on every resize tick, so a fresh-width layout must do
+    the same bounded work per pass as the first one; a cross-pass accumulation
+    would grow per-pass counts (and their total) quadratically in pass count.
+    """
+    blocks = parse_help_blocks(SAMPLE)
+    index = build_text_index(blocks)
+    widths = [480.0 - 12.0 * step for step in range(16)]
+
+    fmt_calls = [0]
+    real_fmt = text_layout_module.QTextCharFormat
+
+    class _CountedFormat(real_fmt):
+        def __init__(self, *args, **kwargs):
+            fmt_calls[0] += 1
+            super().__init__(*args, **kwargs)
+
+    fmf_calls = [0]
+    real_fmf = builder_module.QFontMetricsF
+
+    def _counted_fmf(font):
+        fmf_calls[0] += 1
+        return real_fmf(font)
+
+    monkeypatch.setattr(text_layout_module, "QTextCharFormat", _CountedFormat)
+    monkeypatch.setattr(builder_module, "QFontMetricsF", _counted_fmf)
+
+    per_pass: list[tuple[int, int, int, int]] = []
+    for width in widths:
+        fmt_calls[0] = 0
+        fmf_calls[0] = 0
+        result = layout_document(blocks, index, width, palette)
+        ranges = sum(len(f.layout.formats()) for f in result.text_fragments)
+        per_pass.append(
+            (
+                len(result.text_fragments),
+                ranges,
+                fmt_calls[0],
+                fmf_calls[0],
+            )
+        )
+
+    passes = len(widths)
+    fragment_counts = [entry[0] for entry in per_pass]
+    range_counts = [entry[1] for entry in per_pass]
+    fmt_counts = [entry[2] for entry in per_pass]
+    fmf_counts = [entry[3] for entry in per_pass]
+    assert min(fragment_counts) > 0
+    assert min(range_counts) > 0
+    assert min(fmt_counts) > 0
+    assert min(fmf_counts) > 0
+
+    for fragments, ranges, fmt_n, fmf_n in per_pass:
+        assert fmt_n <= ranges + 2 * fragments + 8
+        assert fmf_n <= fragments + 8
+
+    max_fragments = max(fragment_counts)
+    max_ranges = max(range_counts)
+    assert sum(fmt_counts) <= passes * (max_ranges + 2 * max_fragments + 8)
+    assert sum(fmf_counts) <= passes * (max_fragments + 8)
+    assert max(fmt_counts) - min(fmt_counts) <= 4
+    assert max(fmf_counts) - min(fmf_counts) <= 2
+    half = passes // 2
+    fmt_bound = max_ranges + 2 * max_fragments + 8
+    assert sum(fmt_counts[half:]) <= sum(fmt_counts[:half]) + fmt_bound

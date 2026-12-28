@@ -190,9 +190,7 @@ class _CanvasEditingApi:
 
     def _insert_newline(self) -> None:
         self._commit_undo()
-        line, col = self._cursor
-        self._lines[line:line + 1] = [self._lines[line][:col], self._lines[line][col:]]
-        self._cursor = (line + 1, 0)
+        self._replace_or_insert("\n")
         self._after_edit()
 
     def _undo_action(self) -> None:
@@ -247,6 +245,7 @@ class _CanvasEditingApi:
 
     def _move_cursor_to_col(self, col: int, event) -> None:
         caret_before = self._cursor
+        self._caret_placed = True
         shift = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
         if not shift:
             self._selection.clear()

@@ -292,3 +292,36 @@ def test_selected_text_matches_select_all(qtbot):
     view.select_all()
     assert view.selected_text() == "\n".join(line.text for line in LINES)
     assert view.text() == "\n".join(line.text for line in LINES)
+
+
+def test_visible_body_slice_bounds_at_scroll_edges(qtbot):
+    view = _make_view()
+    qtbot.addWidget(view)
+    rows = view._rows
+    tops = list(view._frag_tops)
+    assert len(tops) == len(rows) >= 10
+
+    top_body = view._visible_body(0, HEIGHT)
+    top_tops = [fragment.rect.top() for fragment in top_body.text_fragments]
+    assert abs(top_tops[0] - tops[0]) < 1e-6
+    assert top_tops[-1] < HEIGHT
+    assert len(top_tops) < len(rows)
+    assert top_tops[0] <= tops[0] + 1e-6
+
+    max_offset = max(0, int(view._content_height()) - HEIGHT)
+    bottom_body = view._visible_body(max_offset, HEIGHT)
+    bottom_tops = [fragment.rect.top() for fragment in bottom_body.text_fragments]
+    assert abs(bottom_tops[-1] - tops[-1]) < 1e-6
+    assert bottom_tops[0] <= max_offset + 1e-6
+    assert len(bottom_tops) < len(rows)
+
+    boundary = tops[4]
+    exact_start = view._visible_body(boundary, 1)
+    assert len(exact_start.text_fragments) == 1
+    assert abs(exact_start.text_fragments[0].rect.top() - boundary) < 1e-6
+
+    exact_end = view._visible_body(boundary - 1.0, 1)
+    exact_end_tops = [fragment.rect.top() for fragment in exact_end.text_fragments]
+    assert len(exact_end_tops) == 1
+    assert abs(exact_end_tops[0] - tops[3]) < 1e-6
+    assert boundary not in exact_end_tops
