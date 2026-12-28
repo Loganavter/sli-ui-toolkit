@@ -48,6 +48,12 @@ from sli_ui_toolkit.ui.widgets.text.engine.text_index import (
     assert_index_matches_blocks,
     build_text_index,
 )
+from tests.markdown_corpus import (
+    HEADING_INLINE_ANCHOR_MD,
+    NESTED_LIST_MD,
+    ORDERED_START_LIST_MD,
+    TASK_LIST_MD,
+)
 
 _WHITE = QColor(255, 255, 255)
 
@@ -195,9 +201,7 @@ def test_commonmark_gfm_features_map_to_engine_blocks():
 
 
 def test_heading_keeps_inline_spans_and_strips_anchor_directive():
-    blocks = parse_markdown_blocks(
-        "# **Bold** and `code` [link](https://x.y) {#slug}\n"
-    )
+    blocks = parse_markdown_blocks(HEADING_INLINE_ANCHOR_MD)
     heading = blocks[0]
     assert isinstance(heading, HeadingBlock)
     assert heading.text == "Bold and code link"
@@ -214,9 +218,7 @@ def test_heading_keeps_inline_spans_and_strips_anchor_directive():
 
 
 def test_nested_lists_keep_order_nesting_and_item_content():
-    blocks = parse_markdown_blocks(
-        "- outer\n  - inner\n    - deep\n- outer2\n"
-    )
+    blocks = parse_markdown_blocks(NESTED_LIST_MD)
     top = blocks[0]
     assert isinstance(top, ListBlock)
     assert [spans_to_plain(item) for item in top.items] == ["outer", "outer2"]
@@ -243,7 +245,7 @@ def test_list_items_keep_other_nested_blocks_and_task_state():
     index = build_text_index(blocks)
     assert_index_matches_blocks(blocks, index)
 
-    tasks = parse_markdown_blocks("- [ ] todo\n- [x] done\n")[0]
+    tasks = parse_markdown_blocks(TASK_LIST_MD)[0]
     assert isinstance(tasks, ListBlock)
     assert [spans_to_plain(item) for item in tasks.items] == ["☐ todo", "☑ done"]
     assert_index_matches_blocks((tasks,), build_text_index((tasks,)))
@@ -332,7 +334,7 @@ def test_gfm_table_alignment_reaches_blocks_and_layout():
 
 def test_ordered_list_start_is_kept_by_both_parsers_and_html():
     for parse in (parse_markdown_blocks, parse_help_blocks):
-        blocks = parse("3. third\n4. fourth\n")
+        blocks = parse(ORDERED_START_LIST_MD)
         first = blocks[0]
         assert isinstance(first, ListBlock)
         assert first.ordered is True and first.start == 3

@@ -1012,7 +1012,7 @@ def _convert_list(cursor: _Cursor, ctx: _ParseContext) -> tuple[HelpBlock, ...]:
                             else ()
                         )
                         part = SourceRange(
-                            ctx.starts[line] + indent,
+                            ctx.starts[line] + (len(raw) - len(raw.lstrip())),
                             ctx.starts[line] + len(raw),
                         )
                         marker_span = (

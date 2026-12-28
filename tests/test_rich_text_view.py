@@ -10,7 +10,14 @@ from __future__ import annotations
 
 import pytest
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
-from PySide6.QtGui import QContextMenuEvent, QFontInfo, QFontMetricsF, QMouseEvent
+from PySide6.QtGui import (
+    QColor,
+    QContextMenuEvent,
+    QFontInfo,
+    QFontMetricsF,
+    QMouseEvent,
+)
+from tests.markdown_corpus import images_identical, render_widget_image
 
 
 def _view(qapp, size=(400, 120)):
@@ -686,27 +693,6 @@ def _layout_signature(layout):
     return (round(layout.width, 3), round(layout.height, 3), fragments, pixmaps, anchors)
 
 
-def _render_engine(engine):
-    from PySide6.QtCore import QPoint
-    from PySide6.QtGui import QColor, QImage, QRegion
-    from PySide6.QtWidgets import QWidget
-
-    image = QImage(engine.size(), QImage.Format.Format_ARGB32)
-    image.fill(QColor("#ffffff"))
-    engine.render(image, QPoint(0, 0), QRegion(), QWidget.RenderFlag.DrawChildren)
-    return image
-
-
-def _engine_pixels_equal(a, b) -> bool:
-    from PySide6.QtGui import QImage
-
-    assert a.size() == b.size()
-    fmt = QImage.Format.Format_ARGB32
-    a = a.convertToFormat(fmt)
-    b = b.convertToFormat(fmt)
-    return bytes(a.constBits()) == bytes(b.constBits())
-
-
 def _select_in_label(label, needle: str, *, length: int | None = None):
     from sli_ui_toolkit.widgets import Text
 
@@ -748,8 +734,9 @@ def test_rich_text_view_set_markdown_matches_text_rich_geometry_and_pixels(
                 assert pane.label.anchor_y(anchor) == reference.anchor_y(anchor)
 
             if width == 360:
-                assert _engine_pixels_equal(
-                    _render_engine(pane_engine), _render_engine(ref_engine)
+                assert images_identical(
+                    render_widget_image(pane_engine, QColor("#ffffff")),
+                    render_widget_image(ref_engine, QColor("#ffffff")),
                 )
                 pane.label.select_all_text()
                 pane_source = pane.label.selected(as_source=True)

@@ -37,6 +37,10 @@ from sli_ui_toolkit.widgets import (
     Text,
     parse_html_blocks,
 )
+from tests.markdown_corpus import (
+    FIGURE_CAPTION_BLOCK_MD,
+    STANDALONE_IMAGE_BLOCK_MD,
+)
 
 GFM_DOC = """# Install {#install}
 
@@ -64,14 +68,7 @@ Auto: https://example.org/path.
 ```python
 print("hello")
 ```
-
-:::figure{side=right width=320}
-![Alt text](assets/a.png)
-Caption with *emphasis*
-:::
-
-![Solo](assets/b.png)
-"""
+""" + "\n" + FIGURE_CAPTION_BLOCK_MD + "\n" + STANDALONE_IMAGE_BLOCK_MD
 
 
 @pytest.fixture

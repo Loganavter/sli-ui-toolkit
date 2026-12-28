@@ -20,16 +20,22 @@ from sli_ui_toolkit.ui.widgets.text.engine.text_index import (
     assert_index_matches_blocks,
     build_text_index,
 )
-
-
-def _table(markdown: str) -> tuple[tuple, object]:
-    blocks = parse_markdown_blocks(markdown)
-    return blocks, next(b for b in blocks if isinstance(b, TableBlock))
+from tests.markdown_corpus import (
+    TABLE_EMPTY_CELL_CASES,
+    TABLE_EXTRA_CELLS_MD,
+    TABLE_FULL_WIDTH_MD,
+    TABLE_INLINE_MIXED_CELLS_MD,
+    TABLE_MIXED_SHORT_ROW_MD,
+    TABLE_MULTI_SHORT_ROWS_MD,
+    TABLE_PLAIN_TEXT_CASES,
+    TABLE_SHORT_ROW_MD,
+    parse_table_markdown,
+)
 
 
 def test_short_row_index_matches_blocks():
-    md = "| a | b | c |\n|---|---|---|\n| x |\n"
-    blocks, table = _table(md)
+    md = TABLE_SHORT_ROW_MD
+    blocks, table = parse_table_markdown(md)
     assert [len(row) for row in table.rows] == [3]
     assert [ [s.text for s in cell] for cell in table.rows[0] ] == [["x"], [], []]
     index = build_text_index(blocks)
@@ -44,26 +50,19 @@ def test_short_row_index_matches_blocks():
 
 
 def test_empty_row_and_empty_cells():
-    for md, expected, expected_cells, expected_copy in (
-        ("| a | b | c |\n|---|---|---|\n|   |\n", "a\n\nb\n\nc",
-         [(0, "a"), (1, "b"), (2, "c")], "a | b | c"),
-        ("| a | b | c |\n|---|---|---|\n|  | y |\n", "a\n\nb\n\nc\n\ny",
-         [(0, "a"), (1, "b"), (2, "c"), (4, "y")],
-         "a | b | c |\n|---|---|---|\n|  | y"),
-        ("|  a  |   |\r\n|---|---|\r\n| `x\\|y` |  |\r\n", "a\n\nx|y",
-         [(0, "a"), (2, "x|y")], "a  |   |\n|---|---|\n| `x\\|y`"),
-    ):
-        blocks, _table_block = _table(md)
+    for case in TABLE_EMPTY_CELL_CASES:
+        md = case.markdown
+        blocks, _table_block = parse_table_markdown(md)
         index = build_text_index(blocks)
         assert_index_matches_blocks(blocks, index)
-        assert index.text == expected
-        assert [(s.list_item_index, index.text[s.start:s.end]) for s in index.segments] == expected_cells
-        assert markdown_for_range(index, md, 0, len(index.text)) == expected_copy
+        assert index.text == case.plain
+        assert [(s.list_item_index, index.text[s.start:s.end]) for s in index.segments] == list(case.segments)
+        assert markdown_for_range(index, md, 0, len(index.text)) == case.copy
 
 
 def test_multiple_short_rows_and_extra_cells():
-    md = "| a | b | c |\n|---|---|---|\n| x |\n| p | q |\n"
-    blocks, table = _table(md)
+    md = TABLE_MULTI_SHORT_ROWS_MD
+    blocks, table = parse_table_markdown(md)
     assert [len(row) for row in table.rows] == [3, 3]
     assert len(table.sources) == 9
     index = build_text_index(blocks)
@@ -78,8 +77,8 @@ def test_multiple_short_rows_and_extra_cells():
     for seg in index.segments:
         assert markdown_for_range(index, md, seg.start, seg.end) == index.text[seg.start:seg.end]
 
-    extra = "| a | b |\n|---|---|\n| x | y | z |\n"
-    blocks, table = _table(extra)
+    extra = TABLE_EXTRA_CELLS_MD
+    blocks, table = parse_table_markdown(extra)
     assert [len(row) for row in table.rows] == [2]
     index = build_text_index(blocks)
     assert_index_matches_blocks(blocks, index)
@@ -87,8 +86,8 @@ def test_multiple_short_rows_and_extra_cells():
 
 
 def test_source_alignment_and_partial_selection_never_cross_binds_missing_cells():
-    md = "| a | b | c |\n|---|---|---|\n| **x** |  | z |\n| q |\n"
-    blocks, table = _table(md)
+    md = TABLE_MIXED_SHORT_ROW_MD
+    blocks, table = parse_table_markdown(md)
     index = build_text_index(blocks)
     assert_index_matches_blocks(blocks, index)
     assert len(table.sources) == len(table.header) + sum(len(row) for row in table.rows)
@@ -109,8 +108,8 @@ def test_source_alignment_and_partial_selection_never_cross_binds_missing_cells(
 
 
 def test_full_width_table_parity_with_hand_built_empty_cells():
-    md = "| a | b | c |\n|---|---|---|\n| x | y | z |\n"
-    blocks, table = _table(md)
+    md = TABLE_FULL_WIDTH_MD
+    blocks, table = parse_table_markdown(md)
     index = build_text_index(blocks)
     assert_index_matches_blocks(blocks, index)
     assert index.text == blocks_to_plain_text(blocks) == "a\n\nb\n\nc\n\nx\n\ny\n\nz"
@@ -142,12 +141,7 @@ def test_hand_built_whitespace_only_cells_match_blocks():
             (0, "a"), (3, "x"),
         ]
 
-    for md, expected in (
-        ("| a | b | c |\n|---|---|---|\n| x |  |  |\n", "a\n\nb\n\nc\n\nx"),
-        ("| a | b | c |\n|---|---|---|\n| x |\n", "a\n\nb\n\nc\n\nx"),
-        ("| a | b | c |\n|---|---|---|\n| **x** |  | `z` |\n", "a\n\nb\n\nc\n\nx\n\nz"),
-        ("| a | b | c |\n|---|---|---|\n| x | y | z |\n", "a\n\nb\n\nc\n\nx\n\ny\n\nz"),
-    ):
+    for md, expected in TABLE_PLAIN_TEXT_CASES:
         parsed = parse_markdown_blocks(md)
         index = build_text_index(parsed)
         assert_index_matches_blocks(parsed, index)
