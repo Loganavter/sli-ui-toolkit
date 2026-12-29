@@ -141,7 +141,35 @@ def _set_sb_hover(widget, hover: bool) -> None:
     widget.update()
 
 
+def _remember_pointer(widget, event) -> None:
+    global_position = getattr(event, "globalPosition", None)
+    if callable(global_position):
+        widget._pointer_global_pos = global_position().toPoint()
+        return
+    position = getattr(event, "position", None)
+    if callable(position):
+        widget._pointer_global_pos = widget.mapToGlobal(position().toPoint())
+
+
+def resync_sb_hover(widget) -> None:
+    pointer = getattr(widget, "_pointer_global_pos", None)
+    if pointer is None:
+        _set_sb_hover(widget, False)
+        return
+    local = widget.mapFromGlobal(pointer)
+    _set_sb_hover(
+        widget,
+        timeline_viewport.sb_strip_rect(widget).contains(QPointF(local)),
+    )
+
+
+def enter_event(widget, event) -> None:
+    _remember_pointer(widget, event)
+    resync_sb_hover(widget)
+
+
 def mouse_press_event(widget, event):
+    _remember_pointer(widget, event)
     if event.button() != Qt.MouseButton.LeftButton:
         return
 
@@ -241,6 +269,7 @@ def mouse_press_event(widget, event):
 
 
 def mouse_move_event(widget, event):
+    _remember_pointer(widget, event)
     if widget._sb_dragging:
         _set_sb_hover(
             widget,
@@ -376,6 +405,7 @@ def mouse_move_event(widget, event):
 
 
 def leave_event(widget, event):
+    widget._pointer_global_pos = None
     _set_sb_hover(widget, False)
     widget.unsetCursor()
     widget._tooltip_timer.stop()
@@ -385,6 +415,7 @@ def leave_event(widget, event):
 
 
 def mouse_release_event(widget, event):
+    _remember_pointer(widget, event)
     if event.button() == Qt.MouseButton.LeftButton:
         if widget._sb_dragging:
             widget._sb_dragging = False
@@ -686,8 +717,10 @@ def viewport_geometry_changed(widget, source: str = "", *, fit: bool = False) ->
     synced (a clamp can move the host scrollbar without moving the state).
     """
     if not widget.has_snapshots():
+        resync_sb_hover(widget)
         return
     if widget._suppress_resize_recalc:
+        resync_sb_hover(widget)
         return
     _timeline_debug("_onViewportGeometryChanged source=%s width=%s zoom=%s last_min=%s", source, widget.width(), widget._zoom_level, widget._last_min_zoom)
     timeline_viewport.update_vertical_scrollbar(widget)
@@ -702,6 +735,7 @@ def viewport_geometry_changed(widget, source: str = "", *, fit: bool = False) ->
         timeline_viewport.update_fixed_width(widget)
     except Exception:
         pass
+    resync_sb_hover(widget)
     _timeline_debug("_onViewportGeometryChanged done source=%s width=%s zoom=%s last_min=%s", source, widget.width(), widget._zoom_level, widget._last_min_zoom)
 
 
@@ -868,10 +902,12 @@ def host_scroll(widget, *args) -> None:
     prev_x = _state.scroll_x if _state is not None else None
     is_range = len(args) == 2
     if is_range:
+        resync_sb_hover(widget)
         return
     if prev_x is not None and cur_x == prev_x:
         timeline_viewport.update_vertical_scrollbar(widget)
         widget.update()
+        resync_sb_hover(widget)
         return
     # An explicit scroll position supersedes the deferred ingest fit: without
     # this the settle flush re-fits (min zoom, scroll 0) on top of a user
@@ -899,6 +935,7 @@ def host_scroll(widget, *args) -> None:
     except Exception:
         pass
     viewport_geometry_changed(widget, "hostScroll")
+    resync_sb_hover(widget)
 
 
 def flush_wheel_zoom(widget) -> None:
@@ -1035,6 +1072,7 @@ def ingest_data(
     # Coalesced through the settle gate (same as __init__/showEvent).
     widget._needs_fit_view = True
     widget._layout_settle.ping()
+    resync_sb_hover(widget)
 
 
 def _prune_keep_interval(widget) -> tuple[int, int] | None:

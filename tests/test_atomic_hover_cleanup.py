@@ -293,6 +293,7 @@ def test_drop_zone_hover_enter_leave_updates_state_signal_and_spec(qapp):
 
 # -- Timeline inner scrollbar ----------------------------------------------
 
+from sli_ui_toolkit.ui.widgets.composite.timeline_widget import interaction as timeline_interaction
 from sli_ui_toolkit.ui.widgets.composite.timeline_widget import viewport as timeline_viewport
 from sli_ui_toolkit.ui.widgets.composite.timeline_widget.widget import TimelineWidget
 
@@ -377,6 +378,41 @@ def test_timeline_inner_scrollbar_hover_follows_pointer_move_and_leave(qapp):
         QApplication.sendEvent(widget, QEvent(QEvent.Type.Leave))
         qapp.processEvents()
         assert widget._sb_hover is False
+    finally:
+        area.close()
+        area.deleteLater()
+
+
+def test_timeline_inner_scrollbar_hover_resyncs_when_geometry_shifts(qapp):
+    """A stationary pointer must follow the bar when geometry moves it away/back."""
+    area, widget = _hosted_timeline(qapp)
+    try:
+        sb_rect = timeline_viewport.sb_strip_rect(widget)
+        pointer = QPoint(int(sb_rect.left() + 8), int(sb_rect.center().y()))
+        QTest.mouseMove(widget, pointer)
+        qapp.processEvents()
+        assert widget._sb_hover is True
+
+        old_gutter = int(widget.LEFT_GUTTER)
+        shifted = min(int(widget.MAX_LEFT_GUTTER), old_gutter + 100)
+        assert shifted > old_gutter, "test needs room to shift the bar off the pointer"
+        widget._commitState(
+            widget._current_state().with_left_gutter(shifted),
+            "testGeometryShift",
+        )
+        qapp.processEvents()
+        assert widget._sb_hover is False, "a geometry shift must clear stale bar hover without a pointer move"
+
+        widget._commitState(
+            widget._current_state().with_left_gutter(old_gutter),
+            "testGeometryRestore",
+        )
+        qapp.processEvents()
+        assert widget._sb_hover is True, "sliding the bar back under a stationary pointer restores hover"
+
+        timeline_interaction.host_scroll(widget)
+        qapp.processEvents()
+        assert widget._sb_hover is True, "host scroll resync keeps an over-bar pointer hovered"
     finally:
         area.close()
         area.deleteLater()
