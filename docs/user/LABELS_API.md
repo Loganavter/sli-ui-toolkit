@@ -209,7 +209,10 @@ note = Text(config=TextConfig(text="Pinned", bold=True, selectable=True))
   `ui/widgets/text/plain.py` with `ButtonRow`; defaults (`False`, `0`) keep the
   historic `Label` geometry and paint exactly.
 - Plain mode hover: I-beam only over glyphs, Arrow over empty space (for
-  `selectable=True`).
+  `selectable=True`). A press anywhere in a selectable/document/code surface
+  anchors at the nearest painted boundary and starts a drag selection; the
+  strict glyph hit-test governs only the cursor/link promise, and the cursor
+  shape follows the glyph hit-test during the drag too.
 - `selectable=True` adds mouse drag, double-click word selection, `Ctrl+A`,
   `Ctrl+C`, arrow/Home/End keys with Shift, Shift+click extending the current
   anchor (or the pre-click caret when collapsed), and the right-click Copy /

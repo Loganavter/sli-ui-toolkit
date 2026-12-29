@@ -121,9 +121,11 @@ class _CanvasEventsApi:
         """True when *point* lands on actual glyphs (code mode).
 
         The text zone is where characters stand — whitespace counts by
-        its advance width — not the full content width: past line end /
-        outside the lines is empty (clears the caret, Arrow cursor), so
-        the I-beam never promises selectable text that is not there.
+        its advance width — not the full content width: left of the line /
+        past line end / outside the lines is empty (Arrow cursor), so the
+        I-beam never promises selectable text that is not there. This is a
+        cursor/link promise only; a press in empty space still anchors at
+        the nearest painted position and can drag a selection.
         """
         lines = self._lines
         if not lines:
@@ -137,7 +139,7 @@ class _CanvasEventsApi:
             return False
         x = point.x() - self._text_x()
         if x < 0:
-            return True
+            return False
         try:
             width = self._metrics.horizontalAdvance(text)
         except Exception:
@@ -181,16 +183,10 @@ class _CanvasEventsApi:
             return
         self.setFocus()
         point = event.position().toPoint()
-        if not self._hit_text(point):
-            # Empty space: clear the selection and drop the caret instead
-            # of jumping it to the nearest position.
-            self._selection.clear()
-            self._caret_placed = False
-            self._chain_selecting = None
-            self._press_point = None
-            self._drag_extending = False
-            self.update()
-            return
+        # A press anywhere starts the gesture: the point maps to the nearest
+        # painted boundary, so a drag beginning in the margin / past the line
+        # end selects text too. The strict glyph hit-test is only for the
+        # I-beam cursor (see _hit_text), not for refusing a selection.
         pos = self._pos_from_point(point)
         if event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
             self._selection.extend_click(pos, caret=self._cursor)
@@ -218,15 +214,6 @@ class _CanvasEventsApi:
         # chain count instead of forcing 2, so press 3 selects the line;
         # forcing 2 made a fast triple-click fall back to the word.
         point = event.position().toPoint()
-        if not self._hit_text(point):
-            self._selection.clear()
-            self._caret_placed = False
-            self._chain_selecting = None
-            self._press_point = None
-            self._drag_extending = False
-            self.update()
-            event.accept()
-            return
         pos = self._pos_from_point(point)
         if event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
             self._selection.extend_click(pos, caret=self._cursor)
@@ -240,6 +227,30 @@ class _CanvasEventsApi:
         self._drag_extending = False
         self.update()
 
+    def _update_editing_hover_cursor(self, point) -> None:
+        """I-beam only over glyphs; refreshed on every move, drag included.
+
+        The hit-test answers a cursor promise, not whether a press may start a
+        selection: a selection drags across empty space while the beam turns
+        into an arrow outside the glyphs.
+        """
+        try:
+            want_beam = bool(
+                self._editing and self._hit_text(point)
+            )
+        except Exception:
+            want_beam = False
+        try:
+            if want_beam != getattr(self, "_hover_ibeam", None):
+                self._hover_ibeam = want_beam
+                self.setCursor(
+                    Qt.CursorShape.IBeamCursor
+                    if want_beam
+                    else Qt.CursorShape.ArrowCursor
+                )
+        except Exception:
+            pass
+
     def mouseMoveEvent(self, event) -> None:  # noqa: N802
         # Single debug check per move — logger only, no file IO (hot path)
         dbg = _textview_debug_enabled()
@@ -252,33 +263,15 @@ class _CanvasEventsApi:
                 event.position().toPoint(),
             )
         if self._document_layout is not None:
+            # Cursor follows the pointer even while dragging a selection: the
+            # beam promises glyphs, not the whole pane or the gesture's origin.
+            self._document_hover_cursor(event)
             if event.buttons() & Qt.MouseButton.LeftButton:
                 self._document_mouse_move(event)
-            else:
-                # Hover is a move without a button: a link must show the hand and text the beam, or the pane
-                # promises nothing about what is clickable (reported 2026-12-08).
-                self._document_hover_cursor(event)
             QWidget.mouseMoveEvent(self, event)  # type: ignore[arg-type]
             return
+        self._update_editing_hover_cursor(event.position().toPoint())
         if not (event.buttons() & Qt.MouseButton.LeftButton):
-            # Hover cursor follows the text hit-test (I-beam only where
-            # glyphs stand), so empty space never promises selectable text.
-            try:
-                want_beam = bool(
-                    self._editing and self._hit_text(event.position().toPoint())
-                )
-            except Exception:
-                want_beam = False
-            try:
-                if want_beam != getattr(self, "_hover_ibeam", None):
-                    self._hover_ibeam = want_beam
-                    self.setCursor(
-                        Qt.CursorShape.IBeamCursor
-                        if want_beam
-                        else Qt.CursorShape.ArrowCursor
-                    )
-            except Exception:
-                pass
             QWidget.mouseMoveEvent(self, event)  # type: ignore[arg-type]
             return
         if (
