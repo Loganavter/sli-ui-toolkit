@@ -11,6 +11,7 @@ import pytest
 
 pytest.importorskip("PySide6")
 
+from PySide6.QtCore import QEvent
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
 
@@ -281,9 +282,30 @@ def test_a_tile_reports_the_pointer_entering_and_leaving(qtbot):
     tile = deck.tile("t0")
     seen: list[bool] = []
     tile.hovered_changed.connect(seen.append)
+    from PySide6.QtGui import QCursor
+    QCursor.setPos(-10000, -10000)  # a real Leave means the pointer is no longer on the card
     QApplication.sendEvent(tile, QEvent(QEvent.Type.Enter))
     QApplication.sendEvent(tile, QEvent(QEvent.Type.Leave))
     assert seen == [True, False], "the tile must report both edges of the hover"
+
+
+def test_only_one_tile_can_hold_the_hover(qtbot):
+    """A missed Leave on the previous card must not leave two cards hovered/playing at once.
+
+    Entering a second tile claims the deck's single hover owner and closes the first one (owner report 2026-12-29).
+    """
+    deck = _deck(qtbot, 3, 900)
+    first, second = deck.tile("t0"), deck.tile("t1")
+    seen: list[tuple[str, bool]] = []
+    first.hovered_changed.connect(lambda hovered: seen.append(("t0", hovered)))
+    second.hovered_changed.connect(lambda hovered: seen.append(("t1", hovered)))
+    QApplication.sendEvent(first, QEvent(QEvent.Type.Enter))
+    # No Leave on first: the next Enter alone must release the previous owner.
+    QApplication.sendEvent(second, QEvent(QEvent.Type.Enter))
+    assert first._hover is False, "the first tile stayed hovered when a sibling entered"
+    assert second._hover is True
+    assert seen == [("t0", True), ("t0", False), ("t1", True)], seen
+    assert sum(1 for tile in deck.tiles() if tile._hover) == 1
 
 
 def test_the_cards_survive_a_width_sweep_with_a_stage_open(qtbot):
