@@ -26,6 +26,7 @@ _Discovered guard modules: 41._
 | Guard | What it enforces | Tests | Exemptions |
 | --- | --- | --- | --- |
 | [tests/test_ast_guards_docs.py](#tests-test-ast-guards-docs-py) | Guard: [docs/dev/AST_GUARDS.md](AST_GUARDS.md) is generated from the static guard modules. | 4 | 0 |
+| [tests/test_button_hover_contract.py](#tests-test-button-hover-contract-py) | Hover state contract: flyout close, move teardown, position handoff, row parity. | 8 | 0 |
 | [tests/test_combo_size_contract.py](#tests-test-combo-size-contract-py) | ComboBox owns its design height and can cap its width to the row and pane. | 10 | 0 |
 | [tests/test_context_menu_forward_guard.py](#tests-test-context-menu-forward-guard-py) | Guard ``isAncestorOf`` against non-widget objects in the submenu filter. | 3 | 0 |
 | [tests/test_control_row.py](#tests-test-control-row-py) | ``ControlRow``: the labelled control row both hosts were assembling by hand. | 17 | 0 |
@@ -98,6 +99,36 @@ _None._
 
 ```bash
 QT_QPA_PLATFORM=offscreen PYTHONPATH="$PWD/src" python3 -m pytest tests/test_ast_guards_docs.py -q -o addopts="" -p no:cacheprovider
+```
+
+<a id="tests-test-button-hover-contract-py"></a>
+### `tests/test_button_hover_contract.py`
+
+> Hover state contract: flyout close, move teardown, position handoff, row parity.
+
+#### Contract
+
+Hover state contract: flyout close, move teardown, position handoff, row parity.
+
+#### Tests (8)
+
+- `test_button_set_hover_active_uses_passed_position_not_cursor`
+- `test_composite_row_button_hover_contract_matches_plain_button`
+- `test_coordinator_passes_position_through_to_button_region_hit_test`
+- `test_family_shared_hover_lights_all_regions_and_tracks_coordinator`
+- `test_flyout_close_resets_hover_without_reading_global_cursor`
+- `test_hover_host_lights_with_passed_position_not_cursor`
+- `test_move_clears_hover_press_regions_auto_repeat_and_long_press`
+- `test_synthetic_mouse_move_lights_region_with_cursor_parked_elsewhere`
+
+#### Allowlists and exemptions
+
+_None._
+
+#### Run
+
+```bash
+QT_QPA_PLATFORM=offscreen PYTHONPATH="$PWD/src" python3 -m pytest tests/test_button_hover_contract.py -q -o addopts="" -p no:cacheprovider
 ```
 
 <a id="tests-test-combo-size-contract-py"></a>

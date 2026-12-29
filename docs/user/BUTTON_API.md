@@ -254,8 +254,9 @@ should behave as one ("one button, but different buttons" — e.g. rank pills
 non-visual `QObject` holding shared policies plus the family's combined
 geometry (`src/sli_ui_toolkit/ui/widgets/buttons/family.py:57`). Members keep
 their own visuals, paint, and clicks; the family only mirrors state and reports
-area. It reparents nothing (the shared-hover 50 ms poll backstop is at
-`src/sli_ui_toolkit/ui/widgets/buttons/family.py:259`).
+area. It reparents nothing (shared hover is declared to `HoverCoordinator`
+as peer hover hosts on each member, so no family-owned polling or direct
+region-state writes exist).
 
 ```python
 from sli_ui_toolkit.widgets import ButtonFamily
@@ -275,10 +276,10 @@ Policies (independent, combinable; `sharedHover()` / `isExclusive()` read back):
 
 - `shared_hover` — pointer inside *any* member sets `HOVERED` on *every*
   member (whole buttons, all non-disabled regions); cleared when the pointer
-  leaves all of them. A 50 ms poll backstop (running only while something is
-  hovered) re-derives the set from the live cursor position, so a lost `Leave`
-  can never stick the glow. With the policy off the family is fully
-  transparent — it neither sets nor clears member hover.
+  leaves all of them. Each member declares its peers as hover hosts to
+  `HoverCoordinator`, so one source of truth re-derives the family on pointer
+  events and a lost `Leave` can never stick the glow. With the policy off the
+  family is fully transparent — it neither sets nor clears member hover.
 - `exclusive` — checking one member unchecks the rest. Works for any toggle
   `Button`, not just `RadioButton` (compare `RadioButtonGroup`, which is
   radio-only). Non-toggle members are skipped, never forced.

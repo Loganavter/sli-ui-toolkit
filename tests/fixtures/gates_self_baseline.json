@@ -65,7 +65,7 @@
       "src/sli_ui_toolkit/ui/widgets/atomic/tooltips.py": 4,
       "src/sli_ui_toolkit/ui/widgets/buttons/content.py": 1,
       "src/sli_ui_toolkit/ui/widgets/buttons/events.py": 1,
-      "src/sli_ui_toolkit/ui/widgets/buttons/family.py": 11,
+      "src/sli_ui_toolkit/ui/widgets/buttons/family.py": 8,
       "src/sli_ui_toolkit/ui/widgets/comboboxes/_overlay.py": 1,
       "src/sli_ui_toolkit/ui/widgets/comboboxes/combo_box.py": 3,
       "src/sli_ui_toolkit/ui/widgets/composite/adaptive_tab_strip/widget.py": 2,
