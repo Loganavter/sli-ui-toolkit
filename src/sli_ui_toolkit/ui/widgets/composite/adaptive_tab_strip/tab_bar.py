@@ -1195,16 +1195,6 @@ class _AdaptiveTabBar(QWidget, TokenOverrideMixin):
             self.update()
         super().mouseMoveEvent(event)
 
-    def set_hover_from_global(self, global_pos) -> None:
-        local_pos = self.mapFromGlobal(global_pos)
-        inside = self.rect().contains(local_pos)
-        hover_index = self.tabAt(local_pos) if inside else -1
-        self._set_hover_index(hover_index)
-        close_index = self._close_glyph_index_at(local_pos) if inside else -1
-        if close_index != self._hover_close_index:
-            self._hover_close_index = close_index
-            self.update()
-
     def _set_hover_index(self, index: int) -> None:
         if index != self._hover_index:
             self._hover_index = index

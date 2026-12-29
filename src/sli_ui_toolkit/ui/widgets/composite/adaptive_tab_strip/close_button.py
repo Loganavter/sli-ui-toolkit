@@ -17,8 +17,7 @@ from __future__ import annotations
 
 from enum import Enum
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, Qt, Signal
-from PySide6.QtGui import QCursor
+from PySide6.QtCore import QObject, QPoint, QRect, Qt, Signal
 from PySide6.QtWidgets import QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
@@ -229,7 +228,6 @@ class _CloseButtonSlot(QWidget):
         self.setMouseTracking(True)
         button.setMouseTracking(True)
         button.setParent(self)
-        button.installEventFilter(self)
         self.resync()
 
     def resync(self) -> None:
@@ -246,50 +244,3 @@ class _CloseButtonSlot(QWidget):
 
     def paintEvent(self, event) -> None:  # noqa: N802
         super().paintEvent(event)
-
-    def eventFilter(self, watched, event):  # noqa: N802
-        if watched is self.button and event.type() in (
-            QEvent.Type.Enter,
-            QEvent.Type.MouseMove,
-            QEvent.Type.Leave,
-        ):
-            tab_bar = self.parentWidget()
-            if hasattr(tab_bar, "set_hover_from_global"):
-                if event.type() == QEvent.Type.Leave:
-                    global_pos = QCursor.pos()
-                elif hasattr(event, "globalPosition"):
-                    global_pos = event.globalPosition().toPoint()
-                else:
-                    global_pos = self.button.mapToGlobal(event.pos())
-                tab_bar.set_hover_from_global(global_pos)
-                if event.type() in (QEvent.Type.Enter, QEvent.Type.MouseMove):
-                    self._force_button_hover_region(global_pos)
-        return super().eventFilter(watched, event)
-
-    def enterEvent(self, event):  # noqa: N802
-        self._sync_parent_hover("slot-enter")
-        super().enterEvent(event)
-
-    def mouseMoveEvent(self, event):  # noqa: N802
-        self._sync_parent_hover("slot-move")
-        super().mouseMoveEvent(event)
-
-    def leaveEvent(self, event):  # noqa: N802
-        self._sync_parent_hover("slot-leave")
-        super().leaveEvent(event)
-
-    def _sync_parent_hover(self, reason: str) -> None:
-        tab_bar = self.parentWidget()
-        set_hover = getattr(tab_bar, "set_hover_from_global", None)
-        if not callable(set_hover):
-            return
-        set_hover(QCursor.pos())
-
-    def _force_button_hover_region(self, global_pos) -> None:
-        update_hover_region = getattr(self.button, "_update_hover_region", None)
-        if update_hover_region is None:
-            return
-        local_pos = self.button.mapFromGlobal(global_pos)
-        if not self.button.rect().contains(local_pos):
-            return
-        update_hover_region(QPointF(local_pos))
