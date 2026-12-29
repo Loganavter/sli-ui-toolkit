@@ -258,6 +258,7 @@ class TimelineWidget(QWidget, TokenOverrideMixin):
         self._is_resizing_gutter = False
 
         self._sb_dragging = False
+        self._sb_hover = False
         self._sb_drag_start_x = 0.0
         self._sb_drag_start_value = 0
         self._host_h_scrollbar: QScrollBar | None = None

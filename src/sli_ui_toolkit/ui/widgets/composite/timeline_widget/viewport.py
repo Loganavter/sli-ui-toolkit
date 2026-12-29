@@ -1116,7 +1116,7 @@ def draw_inner_scrollbar(
         hover_color = timeline_theme.scrollbar_hover_color(widget)
     if widget._sb_dragging:
         color = resolve_accent_color(widget)
-    elif sb_rect.contains(QPointF(widget.mapFromGlobal(widget.cursor().pos()))):
+    elif getattr(widget, "_sb_hover", False):
         color = hover_color
     else:
         color = idle_color

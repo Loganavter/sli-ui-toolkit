@@ -86,11 +86,7 @@ class _Rows(QWidget):
         if self._owner._on_rows_move(event):
             event.accept()
             return
-        row = self._owner.row_at(event.position().y())
-        if row != self._owner._hover_row:
-            self._owner._hover_row = row
-            self._owner.setToolTip(self._owner.row_tooltip(row) if row is not None else "")
-            self.update()
+        self._owner._set_hover_row(self._owner.row_at(event.position().y()))
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802
@@ -98,9 +94,7 @@ class _Rows(QWidget):
         super().mouseReleaseEvent(event)
 
     def leaveEvent(self, event) -> None:  # noqa: N802
-        if self._owner._hover_row is not None:
-            self._owner._hover_row = None
-            self.update()
+        self._owner._clear_hover_row()
         super().leaveEvent(event)
 
 
@@ -179,21 +173,42 @@ class TextListWidget(SurfacePanel):
         layout.addWidget(self._scroll)
         # The rows' height depends on the viewport (see `rows_height`), so a resize of the list has to re-run it.
         self._scroll.viewport().installEventFilter(self)
+        self._scroll.verticalScrollBar().valueChanged.connect(self._on_scroll_changed)
 
     def _on_token_overrides_changed(self) -> None:
         self._rows.update()
         self.update()
 
+    def _set_hover_row(self, row: int | None) -> None:
+        if row == self._hover_row:
+            return
+        self._hover_row = row
+        self.setToolTip(self.row_tooltip(row) if row is not None else "")
+        self._rows.update()
+
+    def _clear_hover_row(self) -> None:
+        had_hover = self._hover_row is not None
+        self._hover_row = None
+        if self.toolTip():
+            self.setToolTip("")
+        if had_hover:
+            self._rows.update()
+
+    def _on_scroll_changed(self, *_args) -> None:
+        self._clear_hover_row()
+
     def eventFilter(self, watched, event) -> bool:  # noqa: N802 - Qt API
         if event.type() == QEvent.Type.Resize and getattr(self, "_scroll", None) is not None:
             if watched is self._scroll.viewport():
                 self._resize_rows()
-        elif event.type() in (QEvent.Type.Hide, QEvent.Type.WindowDeactivate) and self._marquee.active:
-            # Any way the list can stop being the gesture's owner ends the gesture: a band whose filter outlives its
-            # widget eats drags for the whole application.
-            self._marquee.cancel()
-            self._band_base = set()
-            self._marquee_additive = False
+        elif event.type() in (QEvent.Type.Hide, QEvent.Type.WindowDeactivate):
+            self._clear_hover_row()
+            if self._marquee.active:
+                # Any way the list can stop being the gesture's owner ends the gesture: a band whose filter outlives its
+                # widget eats drags for the whole application.
+                self._marquee.cancel()
+                self._band_base = set()
+                self._marquee_additive = False
         return super().eventFilter(watched, event)
 
     # -- model ----------------------------------------------------------
@@ -228,6 +243,7 @@ class TextListWidget(SurfacePanel):
         self.insertItem(len(self._items), text)
 
     def insertItem(self, index: int, text: str) -> None:  # noqa: N802
+        self._clear_hover_row()
         index = max(0, min(int(index), len(self._items)))
         self._items.insert(index, str(text))
         if self._current >= index:
@@ -240,6 +256,7 @@ class TextListWidget(SurfacePanel):
     def takeItem(self, index: int) -> str | None:  # noqa: N802
         if not 0 <= index < len(self._items):
             return None
+        self._clear_hover_row()
         removed = self._items.pop(int(index))
         self._selected.discard(int(index))
         self._selected = {row - 1 if row > index else row for row in self._selected}
@@ -254,6 +271,7 @@ class TextListWidget(SurfacePanel):
         return removed
 
     def clear(self) -> None:
+        self._clear_hover_row()
         self._items.clear()
         self._current = -1
         self._selected.clear()
@@ -262,6 +280,7 @@ class TextListWidget(SurfacePanel):
         self.currentRowChanged.emit(-1)
 
     def setItems(self, items) -> None:  # noqa: N802
+        self._clear_hover_row()
         self._items = [str(item) for item in items]
         self._current = -1
         self._selected.clear()

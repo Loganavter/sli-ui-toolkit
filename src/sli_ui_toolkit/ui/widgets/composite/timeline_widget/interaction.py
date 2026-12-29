@@ -133,6 +133,14 @@ def _apply_selection_edit(widget, frame: int) -> None:
     widget._has_selection = True
 
 
+def _set_sb_hover(widget, hover: bool) -> None:
+    hover = bool(hover)
+    if bool(getattr(widget, "_sb_hover", False)) == hover:
+        return
+    widget._sb_hover = hover
+    widget.update()
+
+
 def mouse_press_event(widget, event):
     if event.button() != Qt.MouseButton.LeftButton:
         return
@@ -157,6 +165,7 @@ def mouse_press_event(widget, event):
 
     sb_rect = timeline_viewport.sb_strip_rect(widget)
     if sb_rect.contains(QPointF(event.pos())):
+        _set_sb_hover(widget, True)
         scroll_area = timeline_viewport.get_scroll_area(widget)
         if scroll_area is not None:
             h_bar = scroll_area.horizontalScrollBar()
@@ -233,6 +242,10 @@ def mouse_press_event(widget, event):
 
 def mouse_move_event(widget, event):
     if widget._sb_dragging:
+        _set_sb_hover(
+            widget,
+            timeline_viewport.sb_strip_rect(widget).contains(QPointF(event.pos())),
+        )
         scroll_area = timeline_viewport.get_scroll_area(widget)
         if scroll_area is not None:
             sb_rect = timeline_viewport.sb_strip_rect(widget)
@@ -254,6 +267,7 @@ def mouse_move_event(widget, event):
         return
 
     if widget._is_resizing_gutter:
+        _set_sb_hover(widget, False)
         # Live drag: direct width write + silent refresh + ONE synchronous
         # band repaint per move segment — no commit and no emit mid-gesture.
         # The single ``_commitState(source="gutterDrag")`` lands on mouse
@@ -304,6 +318,10 @@ def mouse_move_event(widget, event):
         event.accept()
         return
 
+    _set_sb_hover(
+        widget,
+        timeline_viewport.sb_strip_rect(widget).contains(QPointF(event.pos())),
+    )
     timeline_viewport.update_hover_tooltip(widget, event.pos())
     hover_x = max(widget.LEFT_GUTTER, event.pos().x())
     if timeline_layout.group_toggle_hit(widget, event.pos()) is not None:
@@ -358,6 +376,7 @@ def mouse_move_event(widget, event):
 
 
 def leave_event(widget, event):
+    _set_sb_hover(widget, False)
     widget.unsetCursor()
     widget._tooltip_timer.stop()
     widget._hover_tooltip_text = None
@@ -369,6 +388,10 @@ def mouse_release_event(widget, event):
     if event.button() == Qt.MouseButton.LeftButton:
         if widget._sb_dragging:
             widget._sb_dragging = False
+            _set_sb_hover(
+                widget,
+                timeline_viewport.sb_strip_rect(widget).contains(QPointF(event.pos())),
+            )
             widget.update()
             event.accept()
             return
