@@ -827,11 +827,12 @@ def _editing_canvas(qapp, text="alpha beta\ngamma\n"):
     return view, canvas
 
 
-def test_empty_click_clears_selection_and_caret(qapp):
-    """Clicking past the glyphs drops the selection AND the caret.
+def test_empty_click_anchors_at_the_nearest_position(qapp):
+    """A press in empty space anchors at the nearest painted boundary.
 
-    Falsification: pre-change the caret jumps to the nearest position
-    (clamped) instead of disappearing.
+    The strict glyph hit-test only governs the cursor: clicking past the line
+    end or below the last line places the caret/selection there, and a drag
+    started in that empty space selects (owner report 2026-12-29).
     """
     from PySide6.QtCore import QPoint, Qt
     from PySide6.QtTest import QTest
@@ -840,25 +841,58 @@ def test_empty_click_clears_selection_and_caret(qapp):
     view, canvas = _editing_canvas(qapp)
     adv = canvas._metrics.horizontalAdvance
     y0 = constants.PAD + canvas._line_height // 2
+    line0 = canvas._lines[0]
     on_text = QPoint(canvas._text_x() + adv("alp"), y0)
     QTest.mouseClick(canvas, Qt.MouseButton.LeftButton, pos=on_text)
     assert canvas._caret_placed is True
-    placed_cursor = canvas._cursor
+    assert canvas._cursor == (0, 3)
 
-    # Far past the line end: no jump-to-end, no selection, caret gone.
+    # Far past the line end: nearest boundary is the line end; caret stays.
     QTest.mouseClick(canvas, Qt.MouseButton.LeftButton, pos=QPoint(390, y0))
     assert canvas._selection.range() is None
-    assert canvas._caret_placed is False
-    assert canvas._cursor == placed_cursor
+    assert canvas._caret_placed is True
+    assert canvas._cursor == (0, len(line0))
 
-    # Below the last line: same clearing.
+    # Below the last line: nearest boundary is the last line; caret stays.
+    y_last = constants.PAD + (len(canvas._lines) - 1) * canvas._line_height + canvas._line_height // 2
     QTest.mouseClick(canvas, Qt.MouseButton.LeftButton, pos=QPoint(390, 190))
     assert canvas._selection.range() is None
-    assert canvas._caret_placed is False
+    assert canvas._caret_placed is True
+    assert canvas._cursor == (len(canvas._lines) - 1, len(canvas._lines[-1]))
+    assert y_last < 190
 
-    # Back on text: the caret returns.
+    # Back on text: the caret returns to the glyph boundary.
     QTest.mouseClick(canvas, Qt.MouseButton.LeftButton, pos=on_text)
     assert canvas._caret_placed is True
+    assert canvas._cursor == (0, 3)
+    view.exit_edit_mode()
+
+
+def test_drag_started_past_line_end_selects_and_cursor_follows_glyphs(qapp):
+    """Press in empty space starts a selection; the beam tracks glyphs during the drag."""
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+    from sli_ui_toolkit.ui.widgets.text.engine import constants
+
+    view, canvas = _editing_canvas(qapp)
+    adv = canvas._metrics.horizontalAdvance
+    y0 = constants.PAD + canvas._line_height // 2
+    inside = QPoint(canvas._text_x() + adv("alpha"), y0)
+    empty = QPoint(390, y0)
+    QTest.mouseMove(canvas, inside)
+    qapp.processEvents()
+    assert canvas.cursor().shape() == Qt.CursorShape.IBeamCursor
+    QTest.mousePress(canvas, Qt.MouseButton.LeftButton, pos=empty)
+    QTest.mouseMove(canvas, QPoint(canvas._text_x(), y0))
+    qapp.processEvents()
+    assert canvas.cursor().shape() == Qt.CursorShape.IBeamCursor
+    assert canvas._selection.range() is not None
+    assert "alpha" in (canvas._selected_text() or "")
+    # Moving off the glyphs while still selecting: the beam turns into an arrow.
+    QTest.mouseMove(canvas, empty)
+    qapp.processEvents()
+    assert canvas.cursor().shape() == Qt.CursorShape.ArrowCursor
+    QTest.mouseRelease(canvas, Qt.MouseButton.LeftButton, pos=empty)
     view.exit_edit_mode()
 
 

@@ -992,12 +992,14 @@ class Text(QWidget, TokenOverrideMixin):
         return line.textStart(), line.textStart() + line.textLength
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        if self._selectable:
+            # Hover promise follows the pointer even while dragging a selection:
+            # the beam is only over glyphs, never over empty space of the drag.
+            self._update_hover_cursor(event.position())
         if self._dragging and self._selectable:
             self._extend_selection_to(self._hit(event.position()))
             event.accept()
             return
-        if self._selectable:
-            self._update_hover_cursor(event.position())
         super().mouseMoveEvent(event)
 
     def _update_hover_cursor(self, position: QPointF) -> None:

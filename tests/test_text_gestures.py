@@ -163,6 +163,31 @@ def test_hand_jitter_below_the_platform_threshold_is_still_a_click(qapp):
     assert engine._doc_selection.range() is None, "the same jitter started a selection"
 
 
+def test_a_press_in_empty_space_starts_a_document_selection_drag(qapp):
+    """A drag started past the text anchors at the nearest glyph boundary.
+
+    The strict glyph hit-test governs the cursor promise only (Arrow off the
+    glyphs, including during the drag); it must not refuse to start a
+    selection gesture.
+    """
+    _theme(qapp)
+    widget, engine = _document(qapp)
+    point = _link_point(engine)
+    empty = QPointF(550.0, point.y())
+    left = QPointF(20.0, point.y())
+
+    _send(engine, QMouseEvent.Type.MouseMove, empty, qapp, buttons=Qt.MouseButton.NoButton)
+    assert engine.cursor().shape() == Qt.CursorShape.ArrowCursor
+
+    _send(engine, QMouseEvent.Type.MouseButtonPress, empty, qapp)
+    _send(engine, QMouseEvent.Type.MouseMove, left, qapp)
+    assert engine._doc_selection.range() is not None, "a drag from empty space selected nothing"
+    assert engine.cursor().shape() == Qt.CursorShape.IBeamCursor, "the beam follows glyphs during a drag"
+    _send(engine, QMouseEvent.Type.MouseMove, empty, qapp)
+    assert engine.cursor().shape() == Qt.CursorShape.ArrowCursor, "the beam must not stay over empty space"
+    _send(engine, QMouseEvent.Type.MouseButtonRelease, empty, qapp)
+
+
 def test_a_drag_past_the_threshold_selects_and_does_not_follow_the_link(qapp):
     _theme(qapp)
     widget, engine = _document(qapp)
@@ -237,9 +262,30 @@ def test_the_console_hover_is_a_beam_over_text_and_an_arrow_outside(qapp):
     view = _console(qapp)
     _send(view, QMouseEvent.Type.MouseMove, _console_point(view, 1), qapp, buttons=Qt.MouseButton.NoButton)
     assert view.cursor().shape() == Qt.CursorShape.IBeamCursor
+    # Same row, past the glyphs: the beam is a glyph promise, not the full row width.
+    _send(view, QMouseEvent.Type.MouseMove, QPointF(580, _console_point(view, 1).y()), qapp,
+          buttons=Qt.MouseButton.NoButton)
+    assert view.cursor().shape() == Qt.CursorShape.ArrowCursor, "the console promises a beam past the line end"
     _send(view, QMouseEvent.Type.MouseMove, QPointF(40, view.height() - 2), qapp,
           buttons=Qt.MouseButton.NoButton)
     assert view.cursor().shape() == Qt.CursorShape.ArrowCursor, "the console keeps an I-beam outside its text"
+
+
+def test_the_console_press_in_empty_space_starts_a_selection_drag(qapp):
+    """A press in empty space anchors at the nearest text and drags a selection."""
+    _theme(qapp)
+    view = _console(qapp)
+    point = _console_point(view, 1)
+    empty = QPointF(580, view.height() - 4)
+    _send(view, QMouseEvent.Type.MouseMove, empty, qapp, buttons=Qt.MouseButton.NoButton)
+    assert view.cursor().shape() == Qt.CursorShape.ArrowCursor
+    _send(view, QMouseEvent.Type.MouseButtonPress, empty, qapp)
+    _send(view, QMouseEvent.Type.MouseMove, point, qapp)
+    assert view.has_selection(), "a drag from empty console space selected nothing"
+    assert view.cursor().shape() == Qt.CursorShape.IBeamCursor
+    _send(view, QMouseEvent.Type.MouseMove, empty, qapp)
+    assert view.cursor().shape() == Qt.CursorShape.ArrowCursor, "the beam must not freeze over empty space during drag"
+    _send(view, QMouseEvent.Type.MouseButtonRelease, empty, qapp)
 
 
 def test_the_console_click_with_jitter_selects_nothing(qapp):
@@ -285,6 +331,24 @@ def test_the_console_double_click_word_and_triple_click_line(qapp):
 
 
 # --- the plain label ------------------------------------------------------------------------------------------------
+
+def test_the_plain_label_drag_cursor_follows_glyphs(qapp):
+    _theme(qapp)
+    widget = Text("hello world", selectable=True)
+    widget.resize(260, 40)
+    widget.show()
+    _settle(qapp)
+    over = QPointF(12, 12)
+    far = QPointF(240, 12)
+    _send(widget, QMouseEvent.Type.MouseMove, over, qapp, buttons=Qt.MouseButton.NoButton)
+    assert widget.cursor().shape() == Qt.CursorShape.IBeamCursor
+    _send(widget, QMouseEvent.Type.MouseButtonPress, over, qapp)
+    _send(widget, QMouseEvent.Type.MouseMove, far, qapp)
+    assert widget.cursor().shape() == Qt.CursorShape.ArrowCursor, "plain drag keeps the beam past the glyphs"
+    _send(widget, QMouseEvent.Type.MouseMove, over, qapp)
+    assert widget.cursor().shape() == Qt.CursorShape.IBeamCursor
+    _send(widget, QMouseEvent.Type.MouseButtonRelease, over, qapp)
+
 
 def test_the_plain_label_reaches_the_paragraph_on_the_third_click(qapp):
     _theme(qapp)

@@ -264,9 +264,10 @@ class HelpDocumentBodyCore(QWidget, TokenOverrideMixin):
     def _doc_press(self, event: QMouseEvent) -> None:
         """One press path for mousePressEvent and mouseDoubleClickEvent: the
         unified selection's chain counter resolves double = word, triple =
-        paragraph."""
+        paragraph. The anchor clamps to the nearest painted offset so a press
+        in the margin or past the last glyph still starts a drag selection."""
         pos = QPointF(event.position())
-        offset = hit_test_text_offset(self._layout, pos)
+        offset = nearest_text_offset(self._layout, pos)
         shift = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
         self._selection.press(
             offset,

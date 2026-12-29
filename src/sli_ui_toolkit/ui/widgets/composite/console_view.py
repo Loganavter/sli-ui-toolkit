@@ -324,7 +324,10 @@ class ConsoleView(ContextMenuMixin, QWidget, TokenOverrideMixin):
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)
         self.setAutoFillBackground(False)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.setCursor(Qt.CursorShape.IBeamCursor)
+        # No widget-wide I-beam promise: the shape is set by the pointer's own
+        # glyph hit-test (arrow in the padding, past line ends, and outside the
+        # body) and refreshed during a drag as well as on hover.
+        self.setCursor(Qt.CursorShape.ArrowCursor)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 
         self._vbar = MinimalistScrollBar(Qt.Orientation.Vertical, self)
@@ -938,6 +941,10 @@ class ConsoleView(ContextMenuMixin, QWidget, TokenOverrideMixin):
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         position = event.position()
+        # The beam follows the real glyph hit-test on every move, including a
+        # selection drag: it must not freeze at the press's shape or promise
+        # text across the full body width.
+        self._update_hover_cursor(position)
         if self._selection.press_point is not None and (event.buttons() & Qt.MouseButton.LeftButton):
             if not self._selection.dragged:
                 # The browser rule: inside the platform drag distance this is still a click, so no selection yet.
@@ -952,31 +959,31 @@ class ConsoleView(ContextMenuMixin, QWidget, TokenOverrideMixin):
                 self.update()
             super().mouseMoveEvent(event)
             return
-        self._update_hover_cursor(position)
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         self._selection.end_gesture()
         self._dragging = False
+        self._update_hover_cursor(event.position())
         super().mouseReleaseEvent(event)
 
     def _update_hover_cursor(self, position) -> None:
-        """An I-beam over the body, the arrow outside it: a console is text, not a link surface."""
-        shape = (Qt.CursorShape.IBeamCursor if self._over_body(position.y())
+        """An I-beam only over painted glyphs, the arrow everywhere else."""
+        x = float(position.x()) if hasattr(position, "x") else float(position)
+        y = float(position.y()) if hasattr(position, "y") else float(position)
+        shape = (Qt.CursorShape.IBeamCursor
+                 if self._strict_offset_at(x, y) is not None
                  else Qt.CursorShape.ArrowCursor)
         if self.cursor().shape() != shape:
             self.setCursor(shape)
 
+    def enterEvent(self, event) -> None:  # noqa: N802
+        self._update_hover_cursor(self.mapFromGlobal(self.cursor().pos()))
+        super().enterEvent(event)
+
     def leaveEvent(self, event) -> None:  # noqa: N802
         self.unsetCursor()
         super().leaveEvent(event)
-
-    def _over_body(self, y: float) -> bool:
-        self._ensure_layout()
-        if self._row_count <= 0:
-            return False
-        top = self._pad - self._vbar.value()
-        return top <= y <= top + self._total_height
 
     def build_context_menu(
         self,
@@ -1522,6 +1529,32 @@ class ConsoleView(ContextMenuMixin, QWidget, TokenOverrideMixin):
         row = max(0, min(int(row), len(self._visual_sources) - 1))
         return self._visual_sources[row]
 
+    def _strict_offset_at(self, x: float, y: float) -> int | None:
+        """Painted-text offset under the pointer, or None on empty space.
+
+        Strict glyph hit-test on the visual row under *y*: the cursor beam
+        promises characters, not the full row width / padding / area below.
+        """
+        self._ensure_layout()
+        if not self._rows or not self._visual_tops:
+            return None
+        content_y = y + self._vbar.value()
+        row = bisect.bisect_right(self._visual_tops, content_y) - 1
+        if row < 0 or row >= self._row_count:
+            return None
+        index = self._fragment_at_row(row)
+        fragment = self._row_fragment(index)
+        return hit_test_text_offset(
+            LayoutResult(
+                width=fragment.rect.width(),
+                height=fragment.rect.height(),
+                text_fragments=(fragment,),
+                pixmaps=(),
+                anchors={},
+            ),
+            QPointF(float(x), float(content_y)),
+        )
+
     def _point_at(self, x: float, y: float) -> tuple[int, int] | None:
         """(source line, char) under a widget point, through the layout's own mapping."""
         self._ensure_layout()
@@ -1534,16 +1567,7 @@ class ConsoleView(ContextMenuMixin, QWidget, TokenOverrideMixin):
         row = self._row_at(y)
         index = self._fragment_at_row(row)
         fragment = self._row_fragment(index)
-        offset = hit_test_text_offset(
-            LayoutResult(
-                width=fragment.rect.width(),
-                height=fragment.rect.height(),
-                text_fragments=(fragment,),
-                pixmaps=(),
-                anchors={},
-            ),
-            QPointF(float(x), float(content_y)),
-        )
+        offset = self._strict_offset_at(x, y)
         if offset is None:
             # Empty space (past the last glyph, below the body): land on the
             # nearest row's cursor instead of dropping the gesture.

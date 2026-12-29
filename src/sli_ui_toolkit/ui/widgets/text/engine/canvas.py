@@ -157,9 +157,9 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
         self._lines = text.split("\n") if text else [""]
         self._editing = False
         self._cursor: Position = (0, 0)
-        # The caret paints only while placed: an empty-space click clears
-        # the selection and drops the caret instead of jumping it to the
-        # nearest position; any text click / edit / arrow move re-places it.
+        # The caret paints only while placed: a press anywhere in the canvas
+        # anchors at the nearest painted boundary and places the caret; the
+        # selection-clearing legacy path is gone (owner report 2026-12-29).
         self._caret_placed = True
         # Caret blink (CustomLineEdit parity): toggled on a timer while
         # focused + editing; the paint gate additionally requires it.
@@ -704,12 +704,25 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
             self._document_layout, self._doc_layout_pos(event.position().toPoint())
         )
 
+    def _doc_press_offset_at(self, event) -> int | None:
+        """The press anchor: nearest painted offset, even from empty space.
+
+        The strict glyph hit-test (``_doc_offset_at``) answers the cursor
+        promise; a selection gesture starts anywhere, clamping to the nearest
+        line boundary so a drag from the margin / past line end selects text.
+        """
+        if self._document_layout is None:
+            return None
+        return nearest_text_offset(
+            self._document_layout, self._doc_layout_pos(event.position().toPoint())
+        )
+
     def _document_mouse_press(self, event) -> None:
         """Press/double-click in document mode: one handler for both, the
         unified chain counter resolves double = word, triple = segment."""
         shift = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
         self._doc_selection.press(
-            self._doc_offset_at(event),
+            self._doc_press_offset_at(event),
             event.position().toPoint(),
             extend=shift,
             caret=self._doc_selection.caret(),

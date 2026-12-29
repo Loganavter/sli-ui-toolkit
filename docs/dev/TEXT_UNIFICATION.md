@@ -124,8 +124,8 @@ alignment, minimum_width/expanding): option names do not change, so
 | Divergence | Kept | Dropped |
 |---|---|---|
 | Selection state | shared `DocumentSelection` / `TextSelection` | per-viewer machines (none remain) |
-| Hit-test | strict glyph (`hit_test.py`, #57; whitespace counts) | full-block-width + clamp-to-nearest |
-| Empty click | clear selection + drop caret (#56 code, doc already clears) | jump-to-nearest |
+| Hit-test | strict glyph (`hit_test.py`, #57; whitespace counts) for cursor/link promises; presses clamp to `nearest_text_offset` to start a selection from anywhere | full-block-width cursor hit; refusing a press off-glyph |
+| Empty click | anchor at the nearest painted boundary (`nearest_text_offset`), so a press/drag from a margin, past line end or below the body still starts selection | clear selection + drop caret / jump-to-nearest only after a strict hit |
 | Caret | blink while focused + editing (500 ms, `CustomLineEdit` parity, #56); rich modes paint none | solid caret |
 | Hover cursor | I-beam iff glyph hit, Arrow otherwise (#56 code; #57 doc via shared hit-test) | widget-wide I-beam |
 | Tab-accept/Enter-submit | toolkit submit preset on the input side (#55); display widget has no submit | hand-rolled per-surface |
