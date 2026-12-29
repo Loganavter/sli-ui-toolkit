@@ -19,7 +19,7 @@ This page is generated from the repository's own guard modules under `tests/`. I
 - Name the module `test_<area>_contract.py` or `test_<area>_guard.py`, or place the static AST/source scan in any `test_*.py`; the generator discovers it by name or by its use of `ast` / file scanning.
 - Regenerate with `python3 scripts/gen_ast_guards_docs.py --write` and keep `--check` green in CI/tests.
 
-_Discovered guard modules: 41._
+_Discovered guard modules: 44._
 
 ## Quick reference
 
@@ -63,6 +63,7 @@ _Discovered guard modules: 41._
 | [tests/test_text_paint_scan.py](#tests-test-text-paint-scan-py) | Static scan: every painted text in the toolkit must be scale-resolved. | 3 | 3 |
 | [tests/test_text_scroll_contract.py](#tests-test-text-scroll-contract-py) | ``TextScrollArea`` speaks the same anchor/copy protocol as ``Text``. | 8 | 0 |
 | [tests/test_theme_tokens.py](#tests-test-theme-tokens-py) | Task 3 (tokens/docs) regression tests. | 5 | 0 |
+| [tests/test_tile_deck_shell.py](#tests-test-tile-deck-shell-py) | The deck's shell, face and stage follow the mockup's geometry and contrast. | 18 | 0 |
 | [tests/test_timeline_paint_contract.py](#tests-test-timeline-paint-contract-py) | Phase A paint-contract regression tests for TimelineWidget. | 28 | 0 |
 | [tests/test_timeline_tokens.py](#tests-test-timeline-tokens-py) | Timeline colors resolve through ThemeManager ``timeline.*`` tokens. | 33 | 0 |
 | [tests/test_timeline_window_contract.py](#tests-test-timeline-window-contract-py) | Widget-side visible-window contract (Phase 4 D). | 24 | 0 |
@@ -1765,6 +1766,50 @@ _None._
 
 ```bash
 QT_QPA_PLATFORM=offscreen PYTHONPATH="$PWD/src" python3 -m pytest tests/test_theme_tokens.py -q -o addopts="" -p no:cacheprovider
+```
+
+<a id="tests-test-tile-deck-shell-py"></a>
+### `tests/test_tile_deck_shell.py`
+
+> The deck's shell, face and stage follow the mockup's geometry and contrast.
+
+#### Contract
+
+The deck's shell, face and stage follow the mockup's geometry and contrast.
+
+Offscreen rows only: the live browser mockup needs a real window, but every number and every painted edge here is
+sampled from the widget's own paint device. The two red-before rows are `border` and `scroll` - revert deck.py to
+its base commit and they fail, restore it and they pass.
+
+#### Tests (18)
+
+- `test_a_host_that_fills_its_panel_on_opened_gets_a_tall_enough_stage` — `opened` is where a host adds the rows it kept back; the stage must re-measure after that work. Red-before (2026-12-04, live): the stage height was measured before the host's `opened` handler ran, so the cards' rows were compressed to zero and the card looked empty. The deck re-measures ONE turn later.
+- `test_a_panel_taller_than_the_cap_scrolls_instead_of_being_clipped` — RED-BEFORE: the base sets the panel's geometry to the body box, cutting every row past the stage bottom.
+- `test_a_picture_slot_is_local_to_its_tile_not_the_deck` — The slot is handed to `setGeometry` on the tile's CHILD, so it must be in tile coordinates. Red-before (2026-12-04, live): the slot was built from `_final_geometry`, which is in DECK coordinates, so every tile except the first placed its preview at its own deck X inside itself and the preview was clipped away - four of five faces painted only the back plate while their movies played on.
+- `test_a_rail_mini_asks_a_square_picture_slot` — The slot INSIDE the rail plate is square too - the plate's 8 px pads must not skew it.
+- `test_a_tile_reports_the_pointer_entering_and_leaving` — A host plays the card's artwork only while it is pointed at, so the tile must say when that starts and stops.
+- `test_both_picture_slots_keep_the_shipped_renders_ratios` — The header slot is 3:2 and the mini is 1:1 - the shipped renders' OWN ratios (240x160, 240x240 / 96x96). Owner decision 2026-12-07: the video assets did not fit the header or the rail column, which lacked height and was not square. A covering fit at 128x80 (1.6) threw away 5 px of the wide clip's height, and a 96x88 rail card cut 8 px off a square one; with the slots at the renders' own ratios the one uniform scale is the crop-free size. Numbers, not a widget: a slot that drifts off its render's ratio must fail here before it reaches a screenshot.
+- `test_deck_hover_uses_local_events_and_a_static_cursor` — Hover is local widget state; the card never reads the global pointer or swaps its cursor per state.
+- `test_only_one_tile_can_hold_the_hover` — A missed Leave on the previous card must not leave two cards hovered/playing at once. Entering a second tile claims the deck's single hover owner and closes the first one (owner report 2026-12-29).
+- `test_the_card_box_follows_the_ui_factor_not_the_column_width` — Owner, 2026-12-04: the cards must not scale with the window - only the UI factor may resize them. Replaces the previous row, which pinned the retired behaviour (a narrow column gave shorter cards by scaling HEIGHT with the width). The card is one fixed design box now; the column width only decides how many of them fit and how much margin is left.
+- `test_the_cards_survive_a_width_sweep_with_a_stage_open` — Cards must survive a width sweep with a stage open (owner decision 2026-12-04). The deck reflows on resize (columns, tile height from the width, the stage, both picture slots). This sweeps the width from wide to narrow with one stage open and asserts the invariants that would read as "broken": every tile inside the deck, no overlapping cards in the grid, the open stage as wide as its slot, and each picture inside the tile it belongs to.
+- `test_the_face_and_header_pictures_have_boxes_only_in_their_own_state`
+- `test_the_face_caption_sits_below_the_picture_slot`
+- `test_the_header_band_contrasts_with_the_body_fill`
+- `test_the_mockup_geometry_is_applied_to_the_tiles_and_the_band`
+- `test_the_open_tile_strokes_one_border_pixel_on_all_four_edges` — RED-BEFORE: the base paints the top border, then fills the header band over it (0 px top, 1 px sides).
+- `test_the_stage_body_keeps_twenty_px_of_padding`
+- `test_the_stage_cap_can_be_overridden_by_the_host`
+- `test_tile_cursor_shape_never_follows_state_or_hover` — One static card cursor: grid, open, mini, hovered and left all keep the same shape.
+
+#### Allowlists and exemptions
+
+_None._
+
+#### Run
+
+```bash
+QT_QPA_PLATFORM=offscreen PYTHONPATH="$PWD/src" python3 -m pytest tests/test_tile_deck_shell.py -q -o addopts="" -p no:cacheprovider
 ```
 
 <a id="tests-test-timeline-paint-contract-py"></a>
