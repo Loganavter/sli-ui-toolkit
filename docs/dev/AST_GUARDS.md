@@ -19,7 +19,7 @@ This page is generated from the repository's own guard modules under `tests/`. I
 - Name the module `test_<area>_contract.py` or `test_<area>_guard.py`, or place the static AST/source scan in any `test_*.py`; the generator discovers it by name or by its use of `ast` / file scanning.
 - Regenerate with `python3 scripts/gen_ast_guards_docs.py --write` and keep `--check` green in CI/tests.
 
-_Discovered guard modules: 40._
+_Discovered guard modules: 41._
 
 ## Quick reference
 
@@ -40,7 +40,7 @@ _Discovered guard modules: 40._
 | [tests/test_focus_ring_resolver.py](#tests-test-focus-ring-resolver-py) | Focus-ring resolver contract (4.2.4 unification). | 8 | 0 |
 | [tests/test_font_resolution_contract.py](#tests-test-font-resolution-contract-py) | Contract: a font copy handed to a widget must have its size asserted. | 3 | 1 |
 | [tests/test_gates.py](#tests-test-gates-py) | Host gates: each rule fires on the bad shape and stays quiet on the good one. | 60 | 34 |
-| [tests/test_gates_self.py](#tests-test-gates-self-py) | The host gates enforced on the toolkit's own source against a shrink-only baseline. | 3 | 119 |
+| [tests/test_gates_self.py](#tests-test-gates-self-py) | The host gates enforced on the toolkit's own source against a shrink-only baseline. | 3 | 118 |
 | [tests/test_inspector_contract.py](#tests-test-inspector-contract-py) | Inspector contract: dataclasses + kind detection + extraction helpers. | 10 | 0 |
 | [tests/test_inspector_qss_scan.py](#tests-test-inspector-qss-scan-py) | QSS scanning: candidate rules + dead-selector analysis. | 6 | 0 |
 | [tests/test_message_dialog.py](#tests-test-message-dialog-py) | MessageDialog / DialogActionBar — result plumbing, keyboard paths, surface. | 16 | 0 |
@@ -54,6 +54,7 @@ _Discovered guard modules: 40._
 | [tests/test_rounded_path_crisp_helpers.py](#tests-test-rounded-path-crisp-helpers-py) | F3/F4 rounded-path, clip and crisp-stroke helper contract. | 13 | 8 |
 | [tests/test_settle_gate.py](#tests-test-settle-gate-py) | (no module docstring) | 3 | 0 |
 | [tests/test_text_cost_contract.py](#tests-test-text-cost-contract-py) | Deterministic structural cost contract for markdown display and copy paths. | 4 | 0 |
+| [tests/test_text_cursor_guard.py](#tests-test-text-cursor-guard-py) | Guard: one shared cursor policy for the painted text engine. | 4 | 0 |
 | [tests/test_text_engine_contract_edges.py](#tests-test-text-engine-contract-edges-py) | Engine and Text API contract edges. | 21 | 0 |
 | [tests/test_text_input_dialog.py](#tests-test-text-input-dialog-py) | TextInputDialog — QInputDialog.getText shape, validator gate, surface. | 11 | 0 |
 | [tests/test_text_layout_gate.py](#tests-test-text-layout-gate-py) | AST ratchet against new raw text layout/paint copies outside ``ui/widgets/text``. | 16 | 21 |
@@ -870,7 +871,7 @@ by a path exclusion.
 
 **Referenced baseline / allowlist files**
 
-- `tests/fixtures/gates_self_baseline.json` (path constant `SELF_BASELINE`) — 116 entries
+- `tests/fixtures/gates_self_baseline.json` (path constant `SELF_BASELINE`) — 115 entries
 
 #### Run
 
@@ -1405,6 +1406,38 @@ _None._
 
 ```bash
 QT_QPA_PLATFORM=offscreen PYTHONPATH="$PWD/src" python3 -m pytest tests/test_text_cost_contract.py -q -o addopts="" -p no:cacheprovider
+```
+
+<a id="tests-test-text-cursor-guard-py"></a>
+### `tests/test_text_cursor_guard.py`
+
+> Guard: one shared cursor policy for the painted text engine.
+
+#### Contract
+
+Guard: one shared cursor policy for the painted text engine.
+
+The engine's document canvas, editing events and legacy document body used
+private cursor policy methods with drifted caches and reset shapes. They must
+go through ``ui/widgets/text/engine/cursor.py``: no engine module outside that
+helper may define the forbidden private cursor policy methods or call
+``setCursor`` / ``unsetCursor`` directly.
+
+#### Tests (4)
+
+- `test_engine_sets_cursor_only_through_shared_helper`
+- `test_guard_catches_base_commit_cursor_policy_snippets`
+- `test_no_duplicate_cursor_policy_methods_outside_shared_helper`
+- `test_shared_cursor_helper_exists`
+
+#### Allowlists and exemptions
+
+_None._
+
+#### Run
+
+```bash
+QT_QPA_PLATFORM=offscreen PYTHONPATH="$PWD/src" python3 -m pytest tests/test_text_cursor_guard.py -q -o addopts="" -p no:cacheprovider
 ```
 
 <a id="tests-test-text-engine-contract-edges-py"></a>

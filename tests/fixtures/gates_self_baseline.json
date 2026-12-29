@@ -106,7 +106,6 @@
       "src/sli_ui_toolkit/ui/widgets/overlays/drag_drop_overlay.py": 2,
       "src/sli_ui_toolkit/ui/widgets/overlays/marquee_state.py": 5,
       "src/sli_ui_toolkit/ui/widgets/text/engine/canvas.py": 12,
-      "src/sli_ui_toolkit/ui/widgets/text/engine/events.py": 1,
       "src/sli_ui_toolkit/ui/widgets/text/engine/selection.py": 2,
       "src/sli_ui_toolkit/ui/windows/csd_helpers.py": 5,
       "src/sli_ui_toolkit/ui/windows/custom_title_bar/drag.py": 2,

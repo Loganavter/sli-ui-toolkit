@@ -13,15 +13,16 @@ from __future__ import annotations
 
 import logging
 import time
-from typing import Any, Callable
+from typing import Any, Callable, cast
 
 from sli_ui_toolkit.core.debug_flags import any_flag
 
-from PySide6.QtCore import QEvent, QRect, Qt
+from PySide6.QtCore import QEvent, QPointF, QRect, Qt
 from PySide6.QtGui import QFont, QFontMetrics, QKeySequence
 from PySide6.QtWidgets import QWidget
 
 from . import constants
+from .cursor import CursorTarget, HoverCursor
 from .editing import Position
 from .layout.single_line import single_line as _painted_line
 from .selection import TextSelection
@@ -64,15 +65,14 @@ class _CanvasEventsApi:
     copy_selection: Callable[[], bool]
     _press_point: Any
     _drag_extending: bool
-    _hover_ibeam: bool | None
-    setCursor: Any
+    _hover_cursor: HoverCursor
+    _cursor_target_at: Callable[[QPointF], CursorTarget]
     _document_layout: Any
     update: Any
     setFocus: Any
     _document_mouse_press: Callable[..., None]
     _document_mouse_move: Callable[..., None]
     _document_mouse_release: Callable[..., None]
-    _document_hover_cursor: Callable[..., None]
     _document_key: Callable[..., bool]
     _copy_selection: Callable[[], None]
     select_all: Callable[[], None]
@@ -227,30 +227,6 @@ class _CanvasEventsApi:
         self._drag_extending = False
         self.update()
 
-    def _update_editing_hover_cursor(self, point) -> None:
-        """I-beam only over glyphs; refreshed on every move, drag included.
-
-        The hit-test answers a cursor promise, not whether a press may start a
-        selection: a selection drags across empty space while the beam turns
-        into an arrow outside the glyphs.
-        """
-        try:
-            want_beam = bool(
-                self._editing and self._hit_text(point)
-            )
-        except Exception:
-            want_beam = False
-        try:
-            if want_beam != getattr(self, "_hover_ibeam", None):
-                self._hover_ibeam = want_beam
-                self.setCursor(
-                    Qt.CursorShape.IBeamCursor
-                    if want_beam
-                    else Qt.CursorShape.ArrowCursor
-                )
-        except Exception:
-            pass
-
     def mouseMoveEvent(self, event) -> None:  # noqa: N802
         # Single debug check per move — logger only, no file IO (hot path)
         dbg = _textview_debug_enabled()
@@ -262,15 +238,20 @@ class _CanvasEventsApi:
                 event.buttons(),
                 event.position().toPoint(),
             )
+        point = event.position()
+        self._hover_cursor.move(
+            cast(QWidget, self),
+            point,
+            self._cursor_target_at(point),
+            glyph_ibeam=self._document_layout is not None or self._editing,
+        )
         if self._document_layout is not None:
             # Cursor follows the pointer even while dragging a selection: the
             # beam promises glyphs, not the whole pane or the gesture's origin.
-            self._document_hover_cursor(event)
             if event.buttons() & Qt.MouseButton.LeftButton:
                 self._document_mouse_move(event)
             QWidget.mouseMoveEvent(self, event)  # type: ignore[arg-type]
             return
-        self._update_editing_hover_cursor(event.position().toPoint())
         if not (event.buttons() & Qt.MouseButton.LeftButton):
             QWidget.mouseMoveEvent(self, event)  # type: ignore[arg-type]
             return
