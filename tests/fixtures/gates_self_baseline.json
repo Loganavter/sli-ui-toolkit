@@ -43,7 +43,7 @@
       "src/sli_ui_toolkit/ui/inspector/overlay_state.py": 3,
       "src/sli_ui_toolkit/ui/inspector/rendering.py": 1,
       "src/sli_ui_toolkit/ui/inspector/spec.py": 1,
-      "src/sli_ui_toolkit/ui/inspector/tree.py": 23,
+      "src/sli_ui_toolkit/ui/inspector/tree.py": 21,
       "src/sli_ui_toolkit/ui/managers/auto_preview.py": 9,
       "src/sli_ui_toolkit/ui/managers/flyout_manager.py": 4,
       "src/sli_ui_toolkit/ui/managers/flyout_policy.py": 1,
