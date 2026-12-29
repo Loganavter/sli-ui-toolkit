@@ -109,18 +109,7 @@ def test_rounded_rect_path_preserves_per_corner_and_square_contracts():
 
 
 def test_oversized_radius_clamp_differs_from_qt_and_production_geometry_stays_safe():
-    """Pin the documented clamp caveat and the two production-safe bounds (§I)."""
-    from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
-    from sli_ui_toolkit.ui.widgets.composite.deck import (
-        MINI_HEIGHT,
-        MINI_SIZE,
-        STAGE_MIN_HEIGHT,
-        STAGE_MIN_WIDTH,
-        TILE_HEIGHT,
-        TILE_RADIUS,
-        TILE_WIDTH,
-    )
-
+    """Pin the documented clamp caveat and the production-safe underline bound (§I)."""
     oversized = QRectF(0, 0, 20, 10)
     qt_elliptical = QPainterPath()
     qt_elliptical.addRoundedRect(oversized, 9.0, 9.0)
@@ -130,26 +119,6 @@ def test_oversized_radius_clamp_differs_from_qt_and_production_geometry_stays_sa
 
     for factor in (1.0, 1.25, 1.5):
         UiScale.get_instance().set_factor(factor)
-        radius = float(scaled_px(TILE_RADIUS))
-        boxes = [
-            (scaled_px(TILE_WIDTH), scaled_px(TILE_HEIGHT)),
-            (scaled_px(MINI_SIZE), scaled_px(MINI_HEIGHT)),
-            (scaled_px(STAGE_MIN_WIDTH), scaled_px(STAGE_MIN_HEIGHT)),
-        ]
-        for width, height in boxes:
-            outer = QRectF(0.0, 0.0, width, height)
-            inner = outer.adjusted(1.0, 1.0, -1.0, -1.0)
-            inner_radius = max(0.0, radius - 1.0)
-            assert radius <= min(outer.width(), outer.height()) / 2.0
-            assert inner_radius <= min(inner.width(), inner.height()) / 2.0
-            for rect, r in ((outer, radius), (inner, inner_radius)):
-                qt = QPainterPath()
-                qt.addRoundedRect(rect, r, r)
-                size = (int(width) + 2, int(height) + 2)
-                assert bytes(_render_path(rounded_rect_path(rect, (r,) * 4), size).constBits()) == bytes(
-                    _render_path(qt, size).constBits()
-                )
-
         # Default underline geometry (inset_x == 0) stays inside both bounds.
         cfg = UnderlineConfig()
         band = QRectF(0.0, 0.0, 160.0, 34.0)

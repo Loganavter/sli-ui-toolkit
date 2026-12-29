@@ -143,14 +143,13 @@ PySide6, so it is not a substitute. Use the sanctioned AA paths instead:
   (`ui/widgets/helpers/rounded_clip.py:10`, attached once in
   `ui/widgets/composite/base_flyout/widget.py:158`); or
 - clip a painter inside `paintEvent` with `set_rounded_clip`
-  (`console_view.py:962`, `deck.py:2056`, `slider.py:502`,
+  (`console_view.py:962`, `slider.py:502`,
   `text_list_widget.py:62`, `minimalist_scrollbar.py:611`).
 
 Binary masks remain valid only for **opaque child hosts** behind an
 AA-painted shell (rule D): `mask_widget_to_rounded_path` in
-`rounded_body.py`, and the deck's host-preview mask path, which explicitly skips
-any child declaring `paints_own_corners` (`deck.py:864-879`). The static gate
-allowlists those sites with reasons; any new `setMask` fails the gate.
+`rounded_body.py`. The static gate allows that site with a reason; any new
+`setMask` fails the gate.
 
 ## F. At most one graphics effect per subtree
 
@@ -165,9 +164,6 @@ instead of adding another `QGraphicsEffect`:
   paint has no effect of its own;
 - `ui/widgets/composite/base_flyout/animation.py` and `style.py:96` fade via a
   pre-rendered snapshot, not `QGraphicsOpacityEffect`;
-- `ui/widgets/composite/deck/deck.py:1007` uses a temporary opacity-0 effect
-  only on the live panel while a snapshot covers it, and releases it in
-  `_release_panel_paint`; it never nests effects under the tile;
 - `ui/widgets/atomic/minimalist_scrollbar.py:520` explains why the edge fade
   is a painted overlay, not an effect on the viewport (an offscreen whole-log
   pixmap per paint froze the GUI).
@@ -235,17 +231,6 @@ clip must survive.
 
 Oversized-radius caveat (clamp behaviour is intentionally unchanged):
 
-- `composite/deck/deck.py::paintEvent` builds `inner_path` via
-  `rounded_rect_path`, while the border and inner fill use Qt
-  `drawRoundedRect(outer, radius, radius)` and
-  `drawRoundedRect(inner, inner_radius, inner_radius)`. If `radius` exceeded
-  `min(outer.width(), outer.height()) / 2` (or `inner_radius` exceeded
-  `min(inner.width(), inner.height()) / 2`), the clip path would clamp both axes
-  to the shorter half-side while the draws clamped elliptically. Production
-  deck geometry stays inside both bounds: the largest design radius
-  (`TILE_RADIUS = 24`) is under half of the smallest scaled tile box
-  (`MINI_SIZE = 96` / `MINI_HEIGHT = 96`, `STAGE_MIN_WIDTH = 180`,
-  `STAGE_MIN_HEIGHT = 176`) at every UiScale.
 - `helpers/underline_painter.py::_build_band_path` relies on the same equality
   for its outer and inner rounded-rect paths. `_resolve_metrics` clamps
   `arc_radius` against the *uninset* rect, so a large `inset_x` can shrink the
@@ -257,7 +242,7 @@ Uniform-radius paths and rounded clips are routed through these helpers across
 `ui/inspector/code/preview.py`, `helpers/underline_painter.py`,
 `helpers/rounded_clip.py`, `atomic/minimalist_scrollbar.py`, `atomic/slider.py`,
 `buttons/content.py`, `buttons/layers/{background,ripple}.py`,
-`composite/console_view.py`, `composite/deck/deck.py`,
+`composite/console_view.py`,
 `composite/text_list_widget.py`, `composite/text_scroll.py`,
 `composite/top_tab_bar/tab_button.py`, `overlays/drag_drop_overlay.py` and
 `windows/rounded_body.py`. Centred stroke insets are routed through
@@ -282,7 +267,7 @@ Documented exceptions (do not force-fit):
 
 The machine gate `tests/test_rounded_path_crisp_helpers.py` pins pixel/geometry
 parity at UiScale 1.0 / 1.25 / 1.5 (including the preview well and the
-oversized-radius clamp caveat with its production-safe deck/underline bounds)
+oversized-radius clamp caveat with its production-safe underline bound)
 and enforces three AST ratchets (raw `addRoundedRect`, direct `setClipPath`,
 manual half-pen inset) with a shrink-only `(path, function, reason)` allowlist;
 the manual-inset detector resolves names bound once to a plain numeric literal

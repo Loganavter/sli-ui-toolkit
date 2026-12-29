@@ -70,7 +70,7 @@ def test_generator_discovers_known_guards_and_renders_tables():
     assert "by design: this rasterizes an icon-like value at 256 px" in generated
     assert "by design: sizeHint() QSize(1, 1) is a degenerate placeholder" in generated
     assert "**`EXEMPTIONS`** — 11 entries (from `tests/px_scaling_allowlist.py`)" in generated
-    assert "`tests/test_text_layout_allowlist.txt` (path constant `ALLOWLIST`) — 21 entries" in generated
+    assert "`tests/test_text_layout_allowlist.txt` (path constant `ALLOWLIST`) — 20 entries" in generated
 
 
 def test_generator_rejects_stale_doc(tmp_path):

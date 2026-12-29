@@ -506,41 +506,6 @@ def test_adaptive_tab_strip_widths_and_paint_parity(scale, qapp):
         strip.deleteLater()
 
 
-# --------------------------------------------------------- composite/deck/deck.py
-
-
-def test_deck_tile_face_and_header_paint_parity(scale):
-    from sli_ui_toolkit.ui.widgets.composite.deck.deck import (
-        DeckTile,
-        _GRID_FORM,
-        _OPEN_FORM,
-    )
-
-    module = "sli_ui_toolkit.ui.widgets.composite.deck.deck"
-    for factor in (1.0, 1.5):
-        scale.set_factor(factor)
-        tile = DeckTile("tile")
-        tile.resize(180, 220)
-        tile.set_title(_LONG)
-        tile.set_detail("Подробное описание элемента для проверки")
-        accent = QColor("#4466ff")
-        assert tile._name_font == tile._name_font  # font resolved on construction
-        name_h = QFontMetrics(tile._name_font).height()
-        assert name_h > 0
-
-        for method, form in ((tile._paint_face, _GRID_FORM), (tile._paint_header, _OPEN_FORM)):
-            def draw(p, *, method=method, form=form):
-                method(p, QRect(0, 0, 180, 220), accent, form)
-
-            def oracle(p, *, method=method, form=form):
-                with _raw_oracle(module):
-                    draw(p, method=method, form=form)
-
-            assert _pixel_diff(_grab(180, 220, draw), _grab(180, 220, oracle)) == 0
-            assert _ink_count(_grab(180, 220, draw)) > 0
-        tile.deleteLater()
-
-
 # ------------------------------------------- composite/text_list_widget.py
 
 

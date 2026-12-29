@@ -124,7 +124,6 @@ from sli_ui_toolkit.ui.widgets.text import (
     parse_html_blocks,
     parse_markdown_blocks,
 )
-from sli_ui_toolkit.ui.widgets.composite.deck import DeckTile, TileDeck
 from sli_ui_toolkit.ui.widgets.composite import (
     python_line_spans,
     python_span_colors,
@@ -444,8 +443,6 @@ __all__ = [
     "set_scrollbar_behavior",
     "set_scrollbar_policy",
     "ScrollableComboBox",
-    "DeckTile",
-    "TileDeck",
     "ScrollableDialogPage",
     "SimpleOptionsFlyout",
     "Splitter",

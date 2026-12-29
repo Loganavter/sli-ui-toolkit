@@ -439,25 +439,8 @@ def test_top_tab_bar_and_adaptive_tab_strip_override(qapp, qtbot):
     assert _count(_render(over_strip.tab_bar), OVERRIDE) == 0
 
 
-def test_tile_deck_and_sunburst_override(qapp, qtbot):
-    from sli_ui_toolkit.ui.widgets.composite.deck import TileDeck
+def test_sunburst_override(qapp, qtbot):
     from sli_ui_toolkit.ui.widgets.composite.sunburst_chart.chart_widget import SunburstChartWidget
-
-    def make_tile():
-        deck = TileDeck()
-        deck.set_animated(False)
-        tile = deck.add_tile("a", title="Tile", detail="1x")
-        deck.resize(260, 260)
-        return deck, tile
-
-    sibling_deck, sibling_tile = make_tile()
-    over_deck, over_tile = make_tile()
-    _show(qtbot, sibling_deck, 260, 260)
-    _show(qtbot, over_deck, 260, 260)
-    over_tile.set_token_overrides({"surface.background": OVERRIDE})
-    assert _count(_render(over_tile), OVERRIDE) > 0
-    assert _count(_render(sibling_tile), OVERRIDE) == 0
-    over_tile.clear_token_overrides()
 
     sibling_chart = SunburstChartWidget()
     over_chart = SunburstChartWidget()

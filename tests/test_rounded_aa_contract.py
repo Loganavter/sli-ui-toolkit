@@ -377,18 +377,6 @@ _MASK_ALLOWLIST: dict[tuple[str, str], str] = {
         "ui/windows/rounded_body.py",
         "mask_widget_to_rounded_path",
     ): "opaque-child CSD corner contract (rule D): masks only children behind an AA-painted shell",
-    (
-        "ui/widgets/composite/deck/deck.py",
-        "_clip_picture",
-    ): "host-owned child preview; opts out when the child paints its own AA corners",
-    (
-        "ui/widgets/composite/deck/deck.py",
-        "_show_panel_snapshot",
-    ): "deck transient frame workaround: masks the live scroller while the snapshot paints",
-    (
-        "ui/widgets/composite/deck/deck.py",
-        "_apply_blend_mask",
-    ): "deck transient frame workaround: masks the live frame/snapshot during morph",
 }
 
 
