@@ -104,23 +104,6 @@ class SpinBox(WheelScrollPolicyMixin, StepButtonsMixin, CustomLineEdit):
         self.updateGeometry()
         self.update()
 
-    def mouseMoveEvent(self, event):  # noqa: N802 - Qt spelling
-        super().mouseMoveEvent(event)
-        self._sync_hover_cursor(event.position().x())
-
-    def _sync_hover_cursor(self, x: float) -> None:
-        """I-beam over the text, arrow over the step gutter - Qt's own ``QSpinBox`` split.
-
-        The base line edit is a text field, so it pins an I-beam on the whole widget, and the gutter is part of that
-        widget while being no text at all. Deciding by region (not only by the button children) also covers the pixels
-        of painted gutter that no button overlaps, where the cursor used to flip back to a beam. Over a step button the
-        button's own arrow applies; this handles the text and the gutter's edges.
-        """
-        over_gutter = self._show_step_buttons and x >= self._button_area_rect().left()
-        want = Qt.CursorShape.ArrowCursor if over_gutter or self.isReadOnly() else Qt.CursorShape.IBeamCursor
-        if self.cursor().shape() != want:
-            self.setCursor(want)
-
     # -- stepping -----------------------------------------------------------
 
     def singleStep(self) -> int:

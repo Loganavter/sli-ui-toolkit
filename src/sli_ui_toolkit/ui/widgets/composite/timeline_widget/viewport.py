@@ -213,6 +213,9 @@ def update_vertical_scrollbar(widget) -> None:
             dirty = QRect(new_geometry)
         if not dirty.isNull():
             widget.update(dirty.adjusted(-4, -4, 4, 4))
+    callback = getattr(widget, "_resync_sb_hover", None)
+    if callable(callback):
+        callback()
 
 THUMB_ASPECT_FALLBACK = 16.0 / 9.0
 """Frozen tile aspect when snapshots carry no size metadata (I1).
@@ -728,6 +731,9 @@ def commit_zoom(
         widget.repaint(gutter_band_rect(widget, sync_scroll))
     except Exception:
         pass
+    callback = getattr(widget, "_resync_sb_hover", None)
+    if callable(callback):
+        callback()
 
 
 def _strip_visible_span(widget) -> tuple[float, float, float] | None:
@@ -903,6 +909,9 @@ def fit_view(widget) -> None:
         pass
     update_fixed_width(widget)
     widget.update()
+    callback = getattr(widget, "_resync_sb_hover", None)
+    if callable(callback):
+        callback()
 
 def update_fixed_width(widget, zoom: float | None = None) -> None:
     """Sync the content widget's fixed width to *zoom* (default: live zoom).
@@ -1116,7 +1125,7 @@ def draw_inner_scrollbar(
         hover_color = timeline_theme.scrollbar_hover_color(widget)
     if widget._sb_dragging:
         color = resolve_accent_color(widget)
-    elif sb_rect.contains(QPointF(widget.mapFromGlobal(widget.cursor().pos()))):
+    elif getattr(widget, "_sb_hover", False):
         color = hover_color
     else:
         color = idle_color

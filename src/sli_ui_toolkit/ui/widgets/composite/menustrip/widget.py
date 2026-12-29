@@ -696,8 +696,14 @@ class MenuStrip(QWidget, TokenOverrideMixin):
         super().mouseReleaseEvent(event)
 
     def leaveEvent(self, event):  # noqa: N802 - Qt API
+        changed = False
         if self._hover_index != -1:
             self._hover_index = -1
+            changed = True
+        if self._pressed_index != -1:
+            self._pressed_index = -1
+            changed = True
+        if changed:
             self.update()
         super().leaveEvent(event)
 

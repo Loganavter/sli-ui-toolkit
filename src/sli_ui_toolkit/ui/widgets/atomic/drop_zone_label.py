@@ -219,10 +219,19 @@ class DropZoneLabel(Label):
         event.acceptProposedAction()
         event.accept()
 
+    def _set_hovered(self, hovered: bool) -> None:
+        hovered = bool(hovered)
+        if hovered == self._hovered:
+            return
+        self._hovered = hovered
+        self.drop_zone_hover_state_changed.emit(hovered)
+
     def enterEvent(self, event):
+        self._set_hovered(True)
         super().enterEvent(event)
 
     def leaveEvent(self, event):
+        self._set_hovered(False)
         super().leaveEvent(event)
 
 DropZoneLabel.inspect_spec = InspectSpec(

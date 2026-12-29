@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, ClassVar, Literal, cast
 from PySide6.QtCore import (
     QEvent,
     QMargins,
+    QPoint,
     QPointF,
     QRect,
     QRectF,
@@ -128,6 +129,51 @@ def _multi_click_distance_px() -> int:
     except Exception:
         pass
     return _MULTI_CLICK_DISTANCE_PX
+
+
+def value_edit_default_cursor(widget) -> Qt.CursorShape:
+    """Mode cursor for a value/text field: arrow when read-only, I-beam otherwise."""
+    is_read_only = getattr(widget, "isReadOnly", None)
+    if callable(is_read_only) and is_read_only():
+        return Qt.CursorShape.ArrowCursor
+    return Qt.CursorShape.IBeamCursor
+
+
+def value_edit_cursor_shape(widget, point) -> Qt.CursorShape:
+    """Resolve the field cursor for a local *point*: non-text parts get the arrow.
+
+    Shared by every ``CustomLineEdit`` subclass (SpinBox, Stepper,
+    TimeLineEdit): the step gutter and the clear button are controls, not
+    text, while the editable body keeps the I-beam and read-only keeps the
+    arrow.
+    """
+    if value_edit_default_cursor(widget) == Qt.CursorShape.ArrowCursor:
+        return Qt.CursorShape.ArrowCursor
+    local = point.toPoint() if hasattr(point, "toPoint") else point
+    if getattr(widget, "_show_step_buttons", False):
+        button_area = getattr(widget, "_button_area_rect", None)
+        if callable(button_area) and local.x() >= button_area().left():
+            return Qt.CursorShape.ArrowCursor
+    show_clear = getattr(widget, "_show_clear_button", None)
+    clear_rect = getattr(widget, "_clear_button_rect", None)
+    if callable(show_clear) and callable(clear_rect) and show_clear():
+        if clear_rect().contains(local):
+            return Qt.CursorShape.ArrowCursor
+    return Qt.CursorShape.IBeamCursor
+
+
+def sync_value_edit_cursor(widget, point) -> Qt.CursorShape:
+    want = value_edit_cursor_shape(widget, point)
+    if widget.cursor().shape() != want:
+        widget.setCursor(want)
+    return want
+
+
+def reset_value_edit_cursor(widget) -> Qt.CursorShape:
+    want = value_edit_default_cursor(widget)
+    if widget.cursor().shape() != want:
+        widget.setCursor(want)
+    return want
 
 
 class EchoMode:
@@ -242,6 +288,7 @@ class CustomLineEdit(QWidget, TokenOverrideMixin):
         self._validator: QValidator | None = None
         self._clear_button_enabled = False
         self._clear_button_hover = False
+        self._last_pointer_global: QPoint | None = None
         self._h_offset = 0.0
         self._undo: list[tuple[str, int]] = []
         self._redo: list[tuple[str, int]] = []
@@ -257,6 +304,7 @@ class CustomLineEdit(QWidget, TokenOverrideMixin):
         self.setAutoFillBackground(False)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAttribute(Qt.WidgetAttribute.WA_InputMethodEnabled, True)
+        self.setMouseTracking(True)
         self.setCursor(Qt.CursorShape.IBeamCursor)
         self.setFixedHeight(scaled_px(self.HEIGHT))
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
@@ -344,9 +392,7 @@ class CustomLineEdit(QWidget, TokenOverrideMixin):
 
     def setReadOnly(self, read_only: bool) -> None:  # noqa: N802
         self._read_only = bool(read_only)
-        self.setCursor(
-            Qt.CursorShape.ArrowCursor if self._read_only else Qt.CursorShape.IBeamCursor
-        )
+        reset_value_edit_cursor(self)
         self.update()
 
     def isReadOnly(self) -> bool:  # noqa: N802
@@ -1334,12 +1380,43 @@ class CustomLineEdit(QWidget, TokenOverrideMixin):
         self.update()
         event.accept()
 
+    def _update_clear_button_hover(self, point) -> None:
+        local = point.toPoint() if hasattr(point, "toPoint") else point
+        hover = bool(self._show_clear_button() and self._clear_button_rect().contains(local))
+        if hover != self._clear_button_hover:
+            self._clear_button_hover = hover
+            self.update()
+
+    def _refresh_pointer_state(self, point) -> None:
+        self._update_clear_button_hover(point)
+        sync_value_edit_cursor(self, point)
+
+    def _refresh_pointer_state_from_last(self) -> None:
+        if self._last_pointer_global is None:
+            return
+        self._refresh_pointer_state(self.mapFromGlobal(self._last_pointer_global))
+
+    def _record_pointer_event(self, event) -> None:
+        global_position = getattr(event, "globalPosition", None)
+        if callable(global_position):
+            self._last_pointer_global = global_position().toPoint()
+
+    def enterEvent(self, event) -> None:  # noqa: N802
+        global_position = getattr(event, "globalPosition", None)
+        if callable(global_position):
+            self._last_pointer_global = global_position().toPoint()
+            self._refresh_pointer_state(self.mapFromGlobal(self._last_pointer_global))
+        else:
+            position = getattr(event, "position", None)
+            if callable(position):
+                point = position().toPoint()
+                self._last_pointer_global = self.mapToGlobal(point)
+                self._refresh_pointer_state(point)
+        super().enterEvent(event)
+
     def mouseMoveEvent(self, event: QMouseEvent) -> None:  # noqa: N802
-        if self._clear_button_enabled and self._show_clear_button():
-            hover = self._clear_button_rect().contains(event.position().toPoint())
-            if hover != self._clear_button_hover:
-                self._clear_button_hover = hover
-                self.update()
+        self._record_pointer_event(event)
+        self._refresh_pointer_state(event.position())
         if event.buttons() & Qt.MouseButton.LeftButton and self._press_pos is not None:
             if not self._dragging:
                 if (event.position() - self._press_pos).manhattanLength() < 4:
@@ -1606,12 +1683,19 @@ class CustomLineEdit(QWidget, TokenOverrideMixin):
             self._ensure_caret_visible()
         else:
             self._rest_view_at_start()
+        self._refresh_pointer_state_from_last()
         self.update()
 
+    def moveEvent(self, event) -> None:  # noqa: N802
+        super().moveEvent(event)
+        self._refresh_pointer_state_from_last()
+
     def leaveEvent(self, event) -> None:  # noqa: N802
+        self._last_pointer_global = None
         if self._clear_button_hover:
             self._clear_button_hover = False
             self.update()
+        reset_value_edit_cursor(self)
         super().leaveEvent(event)
 
     # -- helper -------------------------------------------------------------

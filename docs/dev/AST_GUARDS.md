@@ -19,7 +19,7 @@ This page is generated from the repository's own guard modules under `tests/`. I
 - Name the module `test_<area>_contract.py` or `test_<area>_guard.py`, or place the static AST/source scan in any `test_*.py`; the generator discovers it by name or by its use of `ast` / file scanning.
 - Regenerate with `python3 scripts/gen_ast_guards_docs.py --write` and keep `--check` green in CI/tests.
 
-_Discovered guard modules: 44._
+_Discovered guard modules: 45._
 
 ## Quick reference
 
@@ -42,6 +42,7 @@ _Discovered guard modules: 44._
 | [tests/test_font_resolution_contract.py](#tests-test-font-resolution-contract-py) | Contract: a font copy handed to a widget must have its size asserted. | 3 | 1 |
 | [tests/test_gates.py](#tests-test-gates-py) | Host gates: each rule fires on the bad shape and stays quiet on the good one. | 60 | 34 |
 | [tests/test_gates_self.py](#tests-test-gates-self-py) | The host gates enforced on the toolkit's own source against a shrink-only baseline. | 3 | 118 |
+| [tests/test_hover_no_global_cursor_guard.py](#tests-test-hover-no-global-cursor-guard-py) | Guard: scoped controls keep hover ownership out of the global cursor. | 3 | 0 |
 | [tests/test_inspector_contract.py](#tests-test-inspector-contract-py) | Inspector contract: dataclasses + kind detection + extraction helpers. | 10 | 0 |
 | [tests/test_inspector_hover_contract.py](#tests-test-inspector-hover-contract-py) | Guard: inspector tree hover is tree-filtered and row signals stay off. | 6 | 0 |
 | [tests/test_inspector_qss_scan.py](#tests-test-inspector-qss-scan-py) | QSS scanning: candidate rules + dead-selector analysis. | 6 | 0 |
@@ -910,6 +911,41 @@ by a path exclusion.
 
 ```bash
 QT_QPA_PLATFORM=offscreen PYTHONPATH="$PWD/src" python3 -m pytest tests/test_gates_self.py -q -o addopts="" -p no:cacheprovider
+```
+
+<a id="tests-test-hover-no-global-cursor-guard-py"></a>
+### `tests/test_hover_no_global_cursor_guard.py`
+
+> Guard: scoped controls keep hover ownership out of the global cursor.
+
+#### Contract
+
+Guard: scoped controls keep hover ownership out of the global cursor.
+
+The scanner is AST-based and resolves import aliases
+(``from PySide6.QtGui import QCursor as C``, ``import PySide6.QtGui as G``),
+attribute chains and local cursor bindings (``c = widget.cursor(); c.pos()``).
+It forbids global-cursor hover reads/moves, paint-time cursor reads and raw
+private Button hover/press-region access across the full scoped module set.
+Allowlist is deliberately empty; selftest snippets prove each alias/attribute
+form is caught.
+
+#### Tests (3)
+
+- `test_scanner_allows_event_global_position_and_cursor_shape`
+- `test_scanner_catches_alias_and_attribute_forms`
+- `test_scoped_hover_modules_have_no_global_cursor_or_private_region_access`
+
+#### Allowlists and exemptions
+
+**`ALLOWLIST`** — 0 entries
+
+_No entries (empty)._
+
+#### Run
+
+```bash
+QT_QPA_PLATFORM=offscreen PYTHONPATH="$PWD/src" python3 -m pytest tests/test_hover_no_global_cursor_guard.py -q -o addopts="" -p no:cacheprovider
 ```
 
 <a id="tests-test-inspector-contract-py"></a>
