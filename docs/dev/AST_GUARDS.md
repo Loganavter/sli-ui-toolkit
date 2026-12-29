@@ -43,6 +43,7 @@ _Discovered guard modules: 41._
 | [tests/test_gates.py](#tests-test-gates-py) | Host gates: each rule fires on the bad shape and stays quiet on the good one. | 60 | 34 |
 | [tests/test_gates_self.py](#tests-test-gates-self-py) | The host gates enforced on the toolkit's own source against a shrink-only baseline. | 3 | 118 |
 | [tests/test_inspector_contract.py](#tests-test-inspector-contract-py) | Inspector contract: dataclasses + kind detection + extraction helpers. | 10 | 0 |
+| [tests/test_inspector_hover_contract.py](#tests-test-inspector-hover-contract-py) | Guard: inspector tree hover is tree-filtered and row signals stay off. | 6 | 0 |
 | [tests/test_inspector_qss_scan.py](#tests-test-inspector-qss-scan-py) | QSS scanning: candidate rules + dead-selector analysis. | 6 | 0 |
 | [tests/test_message_dialog.py](#tests-test-message-dialog-py) | MessageDialog / DialogActionBar — result plumbing, keyboard paths, surface. | 16 | 0 |
 | [tests/test_nav_arrow_key_contract.py](#tests-test-nav-arrow-key-contract-py) | Widget-level trial-dispatch contract: Up/Down must stay unaccepted while | 4 | 5 |
@@ -940,6 +941,39 @@ _None._
 
 ```bash
 QT_QPA_PLATFORM=offscreen PYTHONPATH="$PWD/src" python3 -m pytest tests/test_inspector_contract.py -q -o addopts="" -p no:cacheprovider
+```
+
+<a id="tests-test-inspector-hover-contract-py"></a>
+### `tests/test_inspector_hover_contract.py`
+
+> Guard: inspector tree hover is tree-filtered and row signals stay off.
+
+#### Contract
+
+Guard: inspector tree hover is tree-filtered and row signals stay off.
+
+The inspector tree overlay hover must be driven by one ``_TreeHoverFilter``
+per tree (tree-level ``WA_Hover``/``childAt`` hit-test), not per-row
+enter/leave hover signals or dead filter comments. The controller's
+Shift-held pointer pick stays independent of row hover.
+
+#### Tests (6)
+
+- `test_adjacent_row_hover_switch_has_no_intermediate_clear`
+- `test_controller_keeps_shift_pointer_pick`
+- `test_inspector_tree_hover_has_no_row_signal_wiring`
+- `test_shift_pick_keeps_global_pointer_pick_and_does_not_clobber_row_hover`
+- `test_single_row_hover_matches_button_hovered_state`
+- `test_tree_hover_filter_is_instantiated_once_per_tree`
+
+#### Allowlists and exemptions
+
+_None._
+
+#### Run
+
+```bash
+QT_QPA_PLATFORM=offscreen PYTHONPATH="$PWD/src" python3 -m pytest tests/test_inspector_hover_contract.py -q -o addopts="" -p no:cacheprovider
 ```
 
 <a id="tests-test-inspector-qss-scan-py"></a>
