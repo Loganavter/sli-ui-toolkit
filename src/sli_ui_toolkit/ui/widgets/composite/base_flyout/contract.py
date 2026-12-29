@@ -54,6 +54,16 @@ class _FlyoutManagerApi:
         anchor = getattr(self, "_anchor_widget", None)
         return (anchor,) if isinstance(anchor, QWidget) else ()
 
+    def hover_anchor_widget(self) -> QWidget | None:
+        """Anchor whose hover chain this in-window surface extends.
+
+        ``HoverCoordinator`` treats it as a second hover target while the
+        pointer is over the reparented overlay, so the widgets beneath the
+        anchor (e.g. an ``OverlayScrollArea`` holding it) keep content hover.
+        """
+        anchor = getattr(self, "_anchor_widget", None)
+        return anchor if isinstance(anchor, QWidget) else None
+
     def trigger_widgets(self) -> tuple[QWidget, ...]:
         """Widgets whose click toggles this flyout closed while it's open.
 
