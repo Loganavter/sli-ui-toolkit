@@ -354,14 +354,15 @@ class HoverCoordinator(QObject):
     def _global_pos_from_event(event: QEvent) -> QPoint | None:
         # Mouse moves and hover moves carry the physical pointer position Qt
         # stamped on the event; use it instead of re-reading the live cursor.
-        # HoverEnter reaches this app-wide filter with a placeholder (-1, -1)
-        # (measured), so that delivery is skipped instead of clearing hover.
-        # Enter/other deliveries keep the historical cursor fallback.
+        # Enter and HoverEnter reach this app-wide filter without a usable
+        # global position (HoverEnter placeholder measured (-1, -1); Qt also
+        # synthesizes Enter after a MouseMove with no globalPosition), so
+        # those deliveries are skipped instead of reconciling against a parked
+        # cursor and clearing hover the mouse move just set.
         event_type = event.type()
-        if isinstance(event, QMouseEvent) or event_type in (
-            QEvent.Type.HoverEnter,
-            QEvent.Type.HoverMove,
-        ):
+        if event_type in (QEvent.Type.Enter, QEvent.Type.HoverEnter):
+            return None
+        if isinstance(event, QMouseEvent) or event_type == QEvent.Type.HoverMove:
             position = getattr(event, "globalPosition", None)
             if not callable(position):
                 return None

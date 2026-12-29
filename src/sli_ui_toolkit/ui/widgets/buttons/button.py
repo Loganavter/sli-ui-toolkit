@@ -1427,13 +1427,18 @@ class Button(QWidget, WheelScrollPolicyMixin, TokenOverrideMixin, _ButtonStyleAp
     def _cancel_transient_effects(self) -> None:
         """A layout reflow can reposition this button out from under the
         cursor without Qt sending enter/leave events (those only fire on
-        actual pointer movement). Drop hover/press state, region pointers,
-        repeat and long-press gestures cleanly; the next pointer event or
-        coordinator reconcile lights the button at its new location."""
+        actual pointer movement). Cancel ripples and stop press/gesture state;
+        hover ownership belongs to HoverCoordinator and the next pointer
+        event, so a stationary programmatic move must not clear hover state
+        behind the cursor's back."""
         for ripple in list(self._region_ripple.values()):
             if ripple is not None and ripple.is_active():
                 ripple.cancel()
-        self._end_pointer_interaction()
+        if self._pressed_region is not None or self._auto_repeat_holding:
+            self._end_pointer_interaction()
+        else:
+            self._pressed_region = None
+            self._auto_repeat_stop()
 
     def hideEvent(self, event) -> None:  # noqa: N802
         driver = getattr(self, "_marquee_driver", None)
