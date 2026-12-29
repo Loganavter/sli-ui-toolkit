@@ -149,12 +149,25 @@ def test_close_button_hover_keeps_parent_tab_hovered(qapp):
     strip.show()
     qapp.processEvents()
 
+    from PySide6.QtCore import QEvent
+    from PySide6.QtGui import QMouseEvent
+
+    bar = strip.tab_bar
     slot = strip.tabButton(1, QTabBar.ButtonPosition.RightSide)
-    global_pos = slot.button.mapToGlobal(slot.button.rect().center())
+    center = slot.button.geometry().center()
+    qapp.sendEvent(
+        bar,
+        QMouseEvent(
+            QEvent.Type.MouseMove,
+            QPointF(center),
+            QPointF(bar.mapToGlobal(center)),
+            Qt.MouseButton.NoButton,
+            Qt.MouseButton.NoButton,
+            Qt.KeyboardModifier.NoModifier,
+        ),
+    )
 
-    strip.tab_bar.set_hover_from_global(global_pos)
-
-    assert strip.tab_bar._hover_index == 1
+    assert bar._hover_index == 1
 
 
 def test_close_slot_and_button_are_transparent_for_hover_layering(qapp):

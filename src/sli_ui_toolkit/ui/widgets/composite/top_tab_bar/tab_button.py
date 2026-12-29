@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QEvent, QRect, QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QCursor, QFontMetrics, QPainter, QPainterPath, QPen
+from PySide6.QtCore import QRect, QRectF, QSize, Qt
+from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
@@ -195,7 +195,6 @@ class TopTabButton(Button):
         self._close_button = button
         button.setParent(self)
         button.show()
-        button.installEventFilter(self)
         self._layout_close_button()
 
     def _layout_close_button(self) -> None:
@@ -210,27 +209,29 @@ class TopTabButton(Button):
         super().resizeEvent(event)
         self._layout_close_button()
 
-    def eventFilter(self, watched, event) -> bool:  # noqa: N802
-        # Forward hover over the close button to the tab bar (the adaptive
-        # close-slot contract): the bar owns the hover index and re-paints
-        # the tab + slot states from it.
-        if watched is self._close_button and event.type() in (
-            QEvent.Type.Enter,
-            QEvent.Type.MouseMove,
-            QEvent.Type.Leave,
-        ):
-            if event.type() == QEvent.Type.Leave:
-                global_pos = QCursor.pos()
-            elif hasattr(event, "globalPosition"):
-                global_pos = event.globalPosition().toPoint()
-            else:
-                global_pos = cast(QWidget, watched).mapToGlobal(event.position().toPoint())
-            bar = self.parentWidget()
-            while bar is not None and not hasattr(bar, "set_hover_from_global"):
-                bar = bar.parentWidget()
-            if bar is not None:
-                bar.set_hover_from_global(global_pos)
-        return super().eventFilter(watched, event)
+    def _is_hovered(self) -> bool:
+        return ButtonState.HOVERED in self.region_states("_main")
+
+    def _sync_close_hover(self, was_hovered: bool) -> None:
+        if self._close_button is None:
+            return
+        if self._is_hovered() != was_hovered:
+            self._close_button.update()
+
+    def setHoverActive(self, active: bool) -> None:
+        was_hovered = self._is_hovered()
+        super().setHoverActive(active)
+        self._sync_close_hover(was_hovered)
+
+    def enterEvent(self, event) -> None:  # noqa: N802
+        was_hovered = self._is_hovered()
+        super().enterEvent(event)
+        self._sync_close_hover(was_hovered)
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802
+        was_hovered = self._is_hovered()
+        super().mouseMoveEvent(event)
+        self._sync_close_hover(was_hovered)
 
     def _build_content(self):
         return TopTabContent(

@@ -7,7 +7,7 @@ from collections.abc import Callable
 from typing import Any, Iterable
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QCursor, QFont, QFontMetrics, QHelpEvent, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QHelpEvent, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QHBoxLayout, QSizePolicy, QToolTip, QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
@@ -18,6 +18,7 @@ from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_FONT, AXIS_SCALE, connect
 from sli_ui_toolkit.ui.managers.ui_scale import UiScale, scaled_px
 from sli_ui_toolkit.ui.widgets.buttons import DrawContext, Layer
 from sli_ui_toolkit.ui.widgets.buttons.button import Button
+from sli_ui_toolkit.ui.widgets.buttons.state import ButtonState
 from sli_ui_toolkit.ui.widgets.helpers.paint_contract import (
     crisp_stroke_rect,
     rounded_rect_path,
@@ -61,12 +62,25 @@ class _CloseXLayer(Layer):
         p.drawLine(QPointF(x0, y1), QPointF(x1, y0))
 
 
+def _button_is_hovered(widget) -> bool:
+    """True when *widget* is a toolkit Button in the explicit HOVERED state."""
+    region_states = getattr(widget, "region_states", None)
+    if not callable(region_states):
+        return False
+    try:
+        return ButtonState.HOVERED in region_states("_main")
+    except Exception:
+        return False
+
+
 class _CloseSlotBackgroundLayer(Layer):
     """Close-slot background following the TAB BAR's state (the adaptive-tab
     ``close_slot_background_color`` contract): selected tabs use the tab
     background, the hovered tab the hover token, otherwise transparent. When
-    the cursor is directly over the X the slot darkens one step, so the
-    close button reacts visibly even while its tab is already hovered."""
+    the close button itself is hovered the slot darkens one step, so the X
+    reacts visibly even while its tab is already hovered. Both states are
+    explicit ButtonState values owned by Button/HoverCoordinator; paint never
+    reads the global cursor."""
 
     def draw(self, ctx: DrawContext, tm: ThemeManager) -> None:
         bar = ctx.widget.parentWidget()
@@ -77,10 +91,7 @@ class _CloseSlotBackgroundLayer(Layer):
         color = bar.close_slot_background_color_for(ctx.widget.parentWidget())
         if color is None or color.alpha() <= 0:
             return
-        over = ctx.widget.rect().contains(
-            ctx.widget.mapFromGlobal(QCursor.pos())
-        )
-        if over:
+        if _button_is_hovered(ctx.widget):
             color = QColor(color).darker(115)
         p = ctx.painter
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -127,12 +138,16 @@ class _PaintedTabHandle:
     folder-tab join cover and close slot stay in sync with what was painted.
     """
 
-    __slots__ = ("_bar", "_index", "_hovered")
+    __slots__ = ("_bar", "_index")
 
     def __init__(self, bar: "TopTabBar", index: int) -> None:
         self._bar = bar
         self._index = index
-        self._hovered = False
+
+    @property
+    def _hovered(self) -> bool:
+        """Painted hover mirror, derived from the bar's widget-local index."""
+        return self._bar._hover_index == self._index
 
     # -- TabItem contract ---------------------------------------------------
     def setText(self, text: str) -> None:  # noqa: N802 - Qt-style spelling
@@ -315,6 +330,7 @@ class TopTabBar(QWidget, TokenOverrideMixin):
 
         self._h_offset = 0
         self._hovering = False
+        self._hovered_widgets: set[QWidget] = set()
         self.setMouseTracking(True)
         self._h_scroll = MinimalistScrollBar(Qt.Orientation.Horizontal, self)
         self._h_scroll.set_animated_visible(False)
@@ -446,6 +462,9 @@ class TopTabBar(QWidget, TokenOverrideMixin):
     def clear(self) -> None:
         if not self._painted_tabs:
             for tab in self._tabs:
+                self._hovered_widgets.discard(tab.button)
+                if tab.close_button is not None:
+                    self._hovered_widgets.discard(tab.close_button)
                 tab.button.hide()
                 tab.button.setParent(None)
                 tab.button.deleteLater()
@@ -454,6 +473,7 @@ class TopTabBar(QWidget, TokenOverrideMixin):
                     close_button.hide()
                     close_button.setParent(None)
                     close_button.deleteLater()
+            self._hovering = bool(self._hovered_widgets)
         self._tabs.clear()
         prev = self._current_index
         self._current_index = -1
@@ -624,49 +644,55 @@ class TopTabBar(QWidget, TokenOverrideMixin):
         return -1
 
     def _set_hover_index(self, index: int) -> None:
+        # Painted tabs have no child Button, so the bar owns their single
+        # widget-local hover index. Real child tabs are hovered by Button +
+        # HoverCoordinator and must not be written from here.
+        if not self._painted_tabs:
+            return
         if index == self._hover_index:
             return
         self._hover_index = index
-        for i, tab in enumerate(self._tabs):
-            # Force the tab's visual hover (the Button hover API only clears;
-            # direct property assignment is the reliable setter here).
-            tab.button._hovered = i == index
-            close_button = tab.close_button
-            if close_button is not None:
-                close_button.update()
-        if self._painted_tabs:
-            self.update()
+        self.update()
 
-    def set_hover_from_global(self, global_pos) -> None:
-        local = self.mapFromGlobal(global_pos)
-        index = self._tab_at(local) if self.rect().contains(local) else -1
+    def _update_hover_at(self, local_pos: QPoint) -> None:
+        if not self._painted_tabs:
+            return
+        index = (
+            self._tab_at(local_pos)
+            if self.rect().contains(local_pos)
+            else -1
+        )
         self._set_hover_index(index)
-        close_index = index if index >= 0 and self._close_hit(index, local) else -1
+        close_index = (
+            index if index >= 0 and self._close_hit(index, local_pos) else -1
+        )
         if close_index != self._hover_close_index:
             self._hover_close_index = close_index
             self.update()
 
     def mouseMoveEvent(self, event) -> None:  # noqa: N802
-        pos = event.position().toPoint()
-        index = self._tab_at(pos)
-        self._set_hover_index(index)
-        close_index = index if index >= 0 and self._close_hit(index, pos) else -1
-        if close_index != self._hover_close_index:
-            self._hover_close_index = close_index
-            self.update()
+        if self._painted_tabs:
+            self._update_hover_at(event.position().toPoint())
         super().mouseMoveEvent(event)
 
+    @staticmethod
+    def _tab_button_is_hovered(tab: TabSpec) -> bool:
+        button = tab.button
+        region_states = getattr(button, "region_states", None)
+        if callable(region_states):
+            return ButtonState.HOVERED in region_states("_main")
+        return bool(getattr(button, "_hovered", False))
+
     def close_slot_background_color_for(self, tab_button) -> QColor | None:
-        """Slot fill derived from the BAR's state (selected/hovered/other)."""
+        """Slot fill derived from the tab's selected/hovered state."""
         for index, tab in enumerate(self._tabs):
             if tab.button is not tab_button:
                 continue
-            tm = ThemeManager.get_instance()
             if index == self.currentIndex():
                 color = resolve_optional_token(self, "surface.background")
                 if color is None:
                     color = resolve_optional_token(self, "Window")
-            elif index == self._hover_index:
+            elif self._tab_button_is_hovered(tab):
                 color = resolve_optional_token(self, "button.toggle.background.hover")
                 if color is None:
                     color = resolve_optional_token(self, "list_item.background.hover")
@@ -709,20 +735,31 @@ class TopTabBar(QWidget, TokenOverrideMixin):
         super().showEvent(event)
         self._sync_h_scroll()
 
+    def _set_subtree_hovered(self, widget: QWidget, hovered: bool) -> None:
+        if hovered:
+            self._hovered_widgets.add(widget)
+        else:
+            self._hovered_widgets.discard(widget)
+        was_hovering = self._hovering
+        self._hovering = bool(self._hovered_widgets)
+        if self._hovering != was_hovering:
+            self._sync_h_scroll()
+
     def enterEvent(self, event) -> None:  # noqa: N802 - Qt API
-        self._hovering = True
+        self._set_subtree_hovered(self, True)
         if self._painted_tabs:
-            self.set_hover_from_global(QCursor.pos())
-        self._sync_h_scroll()
+            position = getattr(event, "position", None)
+            if callable(position):
+                self._update_hover_at(position().toPoint())
         super().enterEvent(event)
 
     def leaveEvent(self, event) -> None:  # noqa: N802 - Qt API
-        self._hovering = False
+        self._set_subtree_hovered(self, False)
         if self._painted_tabs:
             self._set_hover_index(-1)
-            self._hover_close_index = -1
-            self.update()
-        self._sync_h_scroll()
+            if self._hover_close_index != -1:
+                self._hover_close_index = -1
+                self.update()
         super().leaveEvent(event)
 
     def event(self, event) -> bool:  # noqa: N802 - Qt API
@@ -744,14 +781,13 @@ class TopTabBar(QWidget, TokenOverrideMixin):
         if watched is self._h_scroll and event.type() == QEvent.Type.Wheel:
             self.wheelEvent(event)
             return bool(event.isAccepted())
-        # A tab is a CHILD: hovering it sends the bar a `Leave`, so the strip would drop its hover the moment the pointer
-        # is on a tab. The buttons report their own enter/leave instead.
+        # A tab is a CHILD: hovering it sends the bar a `Leave`, so the strip
+        # tracks each child's own Enter/Leave and only clears the child that
+        # actually left (leaving one child never clears another hovered one).
         if watched is not self and event.type() == QEvent.Type.Enter:
-            self._hovering = True
-            self._sync_h_scroll()
+            self._set_subtree_hovered(watched, True)
         elif watched is not self and event.type() == QEvent.Type.Leave:
-            self._hovering = False
-            self._sync_h_scroll()
+            self._set_subtree_hovered(watched, False)
         elif watched is not self and event.type() == QEvent.Type.FocusIn:
             # A tab can also receive focus directly (Tab key); keep the
             # stripped index in sync so the next arrow starts from there.
@@ -1307,7 +1343,7 @@ class TopTabBar(QWidget, TokenOverrideMixin):
         maximum = max(0, self.required_width() - self.width())
         bar_h = scaled_px(self.SCROLL_STRIP_H)
         tab_height = self._scaled_tab_height()
-        hovering = bool(self._hovering or self._strip.underMouse() or self.underMouse())
+        hovering = bool(self._hovering)
         if policy != Qt.ScrollBarPolicy.ScrollBarAlwaysOn and not hovering:
             # The bar is a HOVER affordance: it appears while the pointer is over the strip and disappears otherwise.
             self._h_scroll.set_animated_visible(False)

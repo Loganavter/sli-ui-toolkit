@@ -214,8 +214,8 @@ def test_close_buttons_widen_the_strip(qapp):
 
 
 def test_close_button_lives_inside_the_tab(qapp):
-    from PySide6.QtCore import QEvent, QPoint, QPointF
-    from PySide6.QtGui import QEnterEvent
+    from PySide6.QtCore import QEvent, QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
 
     from sli_ui_toolkit.ui.widgets.composite.adaptive_tab_strip import (
         CloseButtonPolicy,
@@ -234,18 +234,29 @@ def test_close_button_lives_inside_the_tab(qapp):
     assert close.parentWidget() is tab
     assert tab.rect().contains(close.geometry().center())
     assert close.geometry().right() <= tab.width() - 4
-    # hovering the close button keeps the tab itself hovered
-    over_tab = tab.mapToGlobal(QPoint(10, 10))
-    qapp.sendEvent(
-        close,
-        QEnterEvent(QPointF(5, 5), QPointF(5, 5), QPointF(over_tab)),
+    # A pointer over the embedded close region keeps the whole tab hovered
+    # (the close button sits inside the tab's own rect).
+    local = close.mapTo(tab, close.rect().center())
+    tab.mouseMoveEvent(
+        QMouseEvent(
+            QEvent.Type.MouseMove,
+            QPointF(local),
+            QPointF(tab.mapToGlobal(local)),
+            Qt.MouseButton.NoButton,
+            Qt.MouseButton.NoButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
     )
+    assert ButtonState.HOVERED in tab.region_states("_main")
+    assert tab._hovered_region == "_main"
     assert tab._hovered is True
-    qapp.sendEvent(close, QEvent(QEvent.Type.Leave))
     bar.deleteLater()
 
 
 def test_close_slot_background_follows_bar_state(qapp):
+    from PySide6.QtCore import QEvent, QPointF
+    from PySide6.QtGui import QEnterEvent
+
     from sli_ui_toolkit.theme import ThemeManager
 
     tm = ThemeManager.get_instance()
@@ -271,15 +282,25 @@ def test_close_slot_background_follows_bar_state(qapp):
 
     bar = TopTabBar(close_policy=CloseButtonPolicy.ALL)
     bar.add_item("One")
+    bar.resize(bar.sizeHint())
+    bar.show()
+    qapp.processEvents()
     tab = bar._tabs[0].button
+    tab.setHoverActive(False)
     # unselected, unhovered -> transparent slot
     assert bar.close_slot_background_color_for(tab) is None
-    # bar hover -> hover token
-    bar._set_hover_index(0)
+    # explicit hover state owned by Button/HoverCoordinator -> hover token
+    center = tab.rect().center()
+    qapp.sendEvent(
+        tab,
+        QEnterEvent(QPointF(center), QPointF(center), QPointF(tab.mapToGlobal(center))),
+    )
+    assert ButtonState.HOVERED in tab.region_states("_main")
     assert bar.close_slot_background_color_for(tab).name() == "#654321"
     assert tab._hovered is True
-    bar._set_hover_index(-1)
-    assert tab._hovered is False
+    qapp.sendEvent(tab, QEvent(QEvent.Type.Leave))
+    assert ButtonState.HOVERED not in tab.region_states("_main")
+    assert bar.close_slot_background_color_for(tab) is None
     # selected -> tab background token
     bar.setCurrentIndex(0)
     assert bar.close_slot_background_color_for(tab).name() == "#123456"
