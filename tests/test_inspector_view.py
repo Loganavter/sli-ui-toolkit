@@ -382,7 +382,7 @@ def test_tree_row_hover_emits_widget_signals(qapp):
     win._shell.sidebar.setCurrentRow(layout_index)
     win.show()
     qapp.processEvents()
-    # find tree container (Button per-row hover, no _hover_filter)
+    # find tree container (one tree-level _TreeHoverFilter per tree)
     page = win._pages["Layout"]
     rows = page.content_widget.findChildren(_TreeNodeRow)
     assert rows

@@ -32,7 +32,6 @@ from sli_ui_toolkit.ui.widgets.buttons.specs import ButtonSpec
 from sli_ui_toolkit.ui.widgets.buttons.state import ButtonState
 from sli_ui_toolkit.ui.widgets.buttons.style_api import normalize_content_padding
 from sli_ui_toolkit.ui.widgets.buttons.variants import VariantSpec, register_variant
-from sli_ui_toolkit.ui.widgets.helpers import register_hover_widget
 
 
 _TRANSPARENT = QColor(0, 0, 0, 0)
@@ -216,8 +215,6 @@ class _CompositeRowButton(Button):
         self._region_rects_token = None
         self._regions_version = 0
         self._region_ripple: dict[str, RippleEffect] = {}
-        self._hovered_region = None
-        self._pressed_region = None
         self._icon_unchecked = icon
         self._icon_checked = icon
         self._has_toggle = bool(toggle)
@@ -266,8 +263,8 @@ class _CompositeRowButton(Button):
         self._badge = None
         self._text_key = None
         self._badge_key = None
-        self._flyout_open = False
         self._defer_click_ms = coerce_defer_click_ms(get_default_defer_click())
+        self._init_hover_contract()
 
         w, h = size
         self._design_fixed_size = (0, 0)
@@ -287,8 +284,6 @@ class _CompositeRowButton(Button):
             self.setFixedWidth(scaled_px(w))
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.hover_host = None
-        register_hover_widget(self)
         self.theme_manager = ThemeManager.get_instance()
         theme_sig = self.theme_manager.theme_changed
         scale_sig = UiScale.get_instance().scale_changed

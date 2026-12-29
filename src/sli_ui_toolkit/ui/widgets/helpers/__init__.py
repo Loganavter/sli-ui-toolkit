@@ -8,6 +8,14 @@ from sli_ui_toolkit.ui.widgets.helpers.marquee_text import (
     draw_marquee_text,
     ensure_marquee_driver,
 )
+from sli_ui_toolkit.ui.widgets.helpers.motion import (
+    motion_duration_from_hint,
+    motion_duration_ms,
+)
+from sli_ui_toolkit.ui.widgets.helpers.snapshot_alpha import (
+    SnapshotAlphaOverlay,
+    render_widget_snapshot,
+)
 from sli_ui_toolkit.ui.widgets.helpers.edge_fade import (
     EDGE_FADE_LINE_FACTOR,
     EDGE_FADE_MAX_HEIGHT,
@@ -86,6 +94,7 @@ __all__ = [
     "paint_edge_fade_ramps",
     "resolve_edge_fade_colour",
     "MarqueeDriver",
+    "SnapshotAlphaOverlay",
     "NEUTRAL_TOKEN_FALLBACK",
     "TokenOverrideMixin",
     "TriggeredCallback",
@@ -101,6 +110,9 @@ __all__ = [
     "draw_marquee_text",
     "draw_rounded_shadow",
     "ensure_marquee_driver",
+    "motion_duration_from_hint",
+    "motion_duration_ms",
+    "render_widget_snapshot",
     "RoundedClipEffect",
     "ScrollbarBehavior",
     "ScrollbarPolicy",

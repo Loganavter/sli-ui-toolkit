@@ -293,6 +293,10 @@ class _DropdownOverlay(BaseFlyout):
         # focus the gesture did not ask for — see ``_restore_focus_policies``.
         self._field_focus_was_deliberate = True
 
+    def hover_anchor_widget(self) -> QWidget:
+        """The dropdown extends its owner combo's hover chain."""
+        return self._owner
+
     def _item_height(self) -> int:
         return self._owner._item_height()
 

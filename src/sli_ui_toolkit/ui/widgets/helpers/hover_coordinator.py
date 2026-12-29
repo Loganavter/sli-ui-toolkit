@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 from weakref import WeakKeyDictionary, ref
 
 import shiboken6
@@ -45,11 +46,11 @@ class HoverCoordinator(QObject):
 
     def __init__(self) -> None:
         super().__init__()
-        # Value is (has_hoverHitTest, has_setHoverActive), resolved once at
-        # registration instead of via hasattr() on every reconcile — these
-        # are fixed per widget class and reconcile() runs on every MouseMove
-        # in the whole application.
-        self._widgets: WeakKeyDictionary[QWidget, tuple[bool, bool]] = (
+        # Value is (has_hoverHitTest, has_setHoverActive, accepts_hover_pos),
+        # resolved once at registration instead of via hasattr()/signature
+        # inspection on every reconcile — these are fixed per widget class and
+        # reconcile() runs on every MouseMove in the whole application.
+        self._widgets: WeakKeyDictionary[QWidget, tuple[bool, bool, bool]] = (
             WeakKeyDictionary()
         )
         self._installed_app: QCoreApplication | None = None
@@ -69,11 +70,23 @@ class HoverCoordinator(QObject):
         self._widgets[widget] = (
             hasattr(widget, "hoverHitTest"),
             hasattr(widget, "setHoverActive"),
+            self._accepts_hover_position(widget),
         )
         widget.setMouseTracking(True)
         widget.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
         widget_ref = ref(widget)
         widget.destroyed.connect(lambda *_: self._discard_ref(widget_ref))
+
+    @staticmethod
+    def _accepts_hover_position(widget: QWidget) -> bool:
+        method = getattr(widget, "setHoverActive", None)
+        if not callable(method):
+            return False
+        try:
+            parameters = inspect.signature(method).parameters
+        except (TypeError, ValueError):
+            return False
+        return "pos" in parameters
 
     def unregister(self, widget: QWidget) -> None:
         self._widgets.pop(widget, None)
@@ -88,7 +101,9 @@ class HoverCoordinator(QObject):
         global_pos: QPoint | None = None,
         source_window: QWidget | None = None,
     ) -> None:
-        pos = global_pos or QCursor.pos()
+        pos = global_pos if global_pos is not None else QCursor.pos()
+        if hasattr(pos, "toPoint"):
+            pos = pos.toPoint()
         # One widgetAt() hit-test for the whole reconcile pass, not one per
         # registered widget: with N hover-tracked buttons in a window, doing
         # a per-widget mapFromGlobal()+rect-contains()+widgetAt() on every
@@ -96,31 +111,44 @@ class HoverCoordinator(QObject):
         # including ones with nothing to do with these buttons) made hover
         # tracking O(N) expensive-Qt-call work per mouse pixel moved.
         top_widget = QApplication.widgetAt(pos)
-        for widget, (has_hit_test, has_set_hover) in list(self._widgets.items()):
+        hover_anchors = self._overlay_hover_anchors(top_widget)
+        for widget, (has_hit_test, has_set_hover, accepts_pos) in list(
+            self._widgets.items()
+        ):
             if not _is_alive(widget):
                 self._widgets.pop(widget, None)
                 continue
             if source_window is not None and widget.window() is not source_window:
-                self._set_hover(widget, has_set_hover, False)
+                self._set_hover(widget, has_set_hover, accepts_pos, False)
                 continue
-            self._reconcile_widget(widget, pos, top_widget, has_hit_test, has_set_hover)
+            self._reconcile_widget(
+                widget,
+                pos,
+                top_widget,
+                hover_anchors,
+                has_hit_test,
+                has_set_hover,
+                accepts_pos,
+            )
 
     def clear_all(self) -> None:
-        for widget, (_, has_set_hover) in list(self._widgets.items()):
+        for widget, (_, has_set_hover, accepts_pos) in list(self._widgets.items()):
             if not _is_alive(widget):
                 self._widgets.pop(widget, None)
                 continue
-            self._set_hover(widget, has_set_hover, False)
+            self._set_hover(widget, has_set_hover, accepts_pos, False)
 
     def clear_descendants(self, root: QWidget) -> None:
         if not _is_alive(root):
             return
-        for widget, (_, has_set_hover) in list(self._widgets.items()):
+        for widget, (_, has_set_hover, accepts_pos) in list(
+            self._widgets.items()
+        ):
             if not _is_alive(widget):
                 self._widgets.pop(widget, None)
                 continue
             if widget is root or root.isAncestorOf(widget):
-                self._set_hover(widget, has_set_hover, False)
+                self._set_hover(widget, has_set_hover, accepts_pos, False)
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         event_type = event.type()
@@ -128,14 +156,14 @@ class HoverCoordinator(QObject):
             source_window = (
                 watched.window() if isinstance(watched, QWidget) else None
             )
+            global_pos = self._global_pos_from_event(event)
+            if global_pos is None:
+                return False
             key = self._physical_event_key(event, source_window)
             if key is not None and key == self._last_event_key:
                 return False
             self._last_event_key = key
-            self.reconcile(
-                self._global_pos_from_event(event),
-                source_window=source_window,
-            )
+            self.reconcile(global_pos, source_window=source_window)
         elif event_type in _CLEAR_EVENT_TYPES:
             if isinstance(watched, QWidget):
                 self.clear_descendants(watched)
@@ -159,24 +187,81 @@ class HoverCoordinator(QObject):
         widget: QWidget,
         global_pos: QPoint,
         top_widget: QWidget | None,
+        hover_anchors: tuple[QWidget, ...],
         has_hit_test: bool,
         has_set_hover: bool,
+        accepts_pos: bool = False,
     ) -> None:
         if not self._is_reconcilable(widget):
-            self._set_hover(widget, has_set_hover, False)
+            self._set_hover(widget, has_set_hover, accepts_pos, False)
             return
 
         in_host = self._in_hover_host(widget, top_widget)
         active = top_widget is not None and (
             top_widget is widget or widget.isAncestorOf(top_widget) or in_host
         )
+        # An in-window overlay is reparented onto the window overlay layer, so
+        # Qt's top widget is the overlay/row, no longer a descendant of the
+        # anchor's host. Its anchor chain is the second hover target that keeps
+        # widgets beneath the overlay (e.g. a scroll area with content-hover
+        # bars) lit while the overlay's own controls match the first target.
+        for anchor in hover_anchors:
+            if anchor is widget or widget.isAncestorOf(anchor):
+                active = True
+                break
+            if self._in_hover_host(widget, anchor):
+                in_host = True
+                active = True
+                break
         # A host-lit widget is hovered because the pointer is somewhere on its
         # host card, which may be outside its own regions — the strict
         # hit-test would clear it, so it is skipped while on the host.
         if active and has_hit_test and not in_host:
             local = widget.mapFromGlobal(global_pos)
             active = bool(widget.hoverHitTest(QPointF(local)))  # type: ignore[attr-defined]
-        self._set_hover(widget, has_set_hover, active)
+        self._set_hover(widget, has_set_hover, accepts_pos, active, global_pos)
+
+    @classmethod
+    def _overlay_hover_anchors(
+        cls, top_widget: QWidget | None
+    ) -> tuple[QWidget, ...]:
+        """Anchor chain of an in-window overlay under the pointer.
+
+        Surfaces attached to the host window overlay declare their semantic
+        target through ``hover_anchor_widget()`` (``BaseFlyout`` returns its
+        anchor, the ComboBox dropdown its owner). Following the chain keeps
+        hover ownership for the widgets beneath the overlay while leaving the
+        overlay's own controls to the direct top-widget match.
+        """
+        anchors: list[QWidget] = []
+        seen: set[int] = set()
+        target = top_widget
+        for _ in range(8):
+            anchor = cls._nearest_overlay_anchor(target)
+            if anchor is None or id(anchor) in seen or anchor is top_widget:
+                break
+            seen.add(id(anchor))
+            anchors.append(anchor)
+            target = anchor
+        return tuple(anchors)
+
+    @staticmethod
+    def _nearest_overlay_anchor(widget: QWidget | None) -> QWidget | None:
+        node = widget
+        while isinstance(node, QWidget) and _is_alive(node):
+            accessor = getattr(node, "hover_anchor_widget", None)
+            if callable(accessor):
+                try:
+                    anchor = accessor()
+                except Exception:
+                    anchor = None
+                if isinstance(anchor, QWidget) and _is_alive(anchor):
+                    return anchor
+            try:
+                node = node.parentWidget()
+            except RuntimeError:
+                break
+        return None
 
     @staticmethod
     def _in_hover_host(widget: QWidget, top_widget: QWidget | None) -> bool:
@@ -185,14 +270,24 @@ class HoverCoordinator(QObject):
         A composite card declares ``hover_host`` on an embedded action button
         (``Button.setHoverHost``) so hovering anywhere on the card lights the
         button, mirroring the ``widget.isAncestorOf(top_widget)`` rule that
-        keeps a card lit while the pointer is over its children.
+        keeps a card lit while the pointer is over its children. Family
+        membership declares extra peer hosts through ``hover_hosts``.
         """
         if top_widget is None:
             return False
+        hosts: list[object] = []
         host = getattr(widget, "hover_host", None)
-        if not isinstance(host, QWidget) or not _is_alive(host):
-            return False
-        return host is top_widget or host.isAncestorOf(top_widget)
+        if isinstance(host, QWidget):
+            hosts.append(host)
+        extra = getattr(widget, "hover_hosts", None)
+        if extra:
+            hosts.extend(extra)
+        for target in hosts:
+            if not isinstance(target, QWidget) or not _is_alive(target):
+                continue
+            if target is top_widget or target.isAncestorOf(top_widget):
+                return True
+        return False
 
     @staticmethod
     def _is_reconcilable(widget: QWidget) -> bool:
@@ -201,11 +296,23 @@ class HoverCoordinator(QObject):
         return bool(widget.isVisible() and widget.isEnabled())
 
     @staticmethod
-    def _set_hover(widget: QWidget, has_set_hover: bool, active: bool) -> None:
+    def _set_hover(
+        widget: QWidget,
+        has_set_hover: bool,
+        accepts_pos: bool,
+        active: bool,
+        global_pos: QPoint | None = None,
+    ) -> None:
         if not has_set_hover or not _is_alive(widget):
             return
         try:
-            widget.setHoverActive(active)  # type: ignore[attr-defined]
+            if active and accepts_pos and global_pos is not None:
+                try:
+                    widget.setHoverActive(True, QPointF(global_pos))  # type: ignore[attr-defined]
+                except TypeError:
+                    widget.setHoverActive(active)  # type: ignore[attr-defined]
+            else:
+                widget.setHoverActive(active)  # type: ignore[attr-defined]
         except RuntimeError:
             # The wrapper is valid but something INSIDE the widget is already torn down (a child, a timer its paint
             # path touches). A teardown sweep must not raise out of an application-wide event filter: the exception
@@ -226,15 +333,18 @@ class HoverCoordinator(QObject):
         timestamp = getattr(event, "timestamp", None)
         if not callable(timestamp):
             return None
+        event_timestamp = int(timestamp())
+        if event_timestamp == 0:
+            # Synthetic/offscreen events carry timestamp 0; deduping equal
+            # keys would skip a later real event reusing the widget address.
+            return None
         position = getattr(event, "globalPosition", None)
-        point = (
-            position().toPoint()
-            if callable(position)
-            else QCursor.pos()
-        )
+        point = position().toPoint() if callable(position) else None
+        if point is None:
+            return None
         return (
             int(event.type().value),
-            int(timestamp()),
+            event_timestamp,
             int(point.x()),
             int(point.y()),
             id(source_window),
@@ -242,13 +352,27 @@ class HoverCoordinator(QObject):
 
     @staticmethod
     def _global_pos_from_event(event: QEvent) -> QPoint | None:
-        # Only a real mouse event carries a trustworthy global position: Qt
-        # stamps it from the pointer that produced the press/move. HoverEnter
-        # reaches this app-wide filter with a placeholder position (measured
-        # (-1, -1)), so reconciling against it clears hover the cursor holds.
-        # Keep non-mouse events on the cursor position.
-        if isinstance(event, QMouseEvent):
-            return event.globalPosition().toPoint()
+        # Mouse moves and hover moves carry the physical pointer position Qt
+        # stamped on the event; use it instead of re-reading the live cursor.
+        # Enter and HoverEnter reach this app-wide filter without a usable
+        # global position (HoverEnter placeholder measured (-1, -1); Qt also
+        # synthesizes Enter after a MouseMove with no globalPosition), so
+        # those deliveries are skipped instead of reconciling against a parked
+        # cursor and clearing hover the mouse move just set.
+        event_type = event.type()
+        if event_type in (QEvent.Type.Enter, QEvent.Type.HoverEnter):
+            return None
+        if isinstance(event, QMouseEvent) or event_type == QEvent.Type.HoverMove:
+            position = getattr(event, "globalPosition", None)
+            if not callable(position):
+                return None
+            try:
+                point = position().toPoint()
+            except (AttributeError, RuntimeError, TypeError):
+                return None
+            if point.x() == -1 and point.y() == -1:
+                return None
+            return point
         return QCursor.pos()
 
 

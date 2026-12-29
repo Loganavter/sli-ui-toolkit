@@ -189,3 +189,76 @@ def test_geometry_changed_on_member_move(qtbot):
     before = fam.unionRect()
     b1.move(10, 10)
     assert fam.unionRect() != before
+
+
+def test_shared_hover_survives_member_moves_without_poll_or_cursor(qtbot, monkeypatch):
+    from sli_ui_toolkit.ui.widgets.buttons import events as button_events
+
+    class _StaleCursor:
+        @staticmethod
+        def pos() -> QPoint:
+            return QPoint(-5000, -5000)
+
+    monkeypatch.setattr(button_events, "QCursor", _StaleCursor)
+
+    host, b1, b2 = _pair(qtbot)
+    fam = ButtonFamily()
+    fam.setSharedHover(True)
+    fam.addButton(b1)
+    fam.addButton(b2)
+    assert not getattr(fam, "_poll_timer_id", 0)
+
+    qtbot.mouseMove(b1, QPoint(30, 14))
+    assert _hovered(b1) and _hovered(b2)
+
+    # Moving between members keeps the whole family lit without any poll or
+    # cursor read: the coordinator re-derives both from the event position.
+    qtbot.mouseMove(b2, QPoint(30, 14))
+    assert _hovered(b1) and _hovered(b2)
+
+    qtbot.mouseMove(host, QPoint(290, 90))
+    assert not _hovered(b1)
+    assert not _hovered(b2)
+
+
+def test_programmatic_member_state_change_does_not_desync_shared_hover(qtbot):
+    host, b1, b2 = _pair(qtbot)
+    fam = ButtonFamily()
+    fam.setSharedHover(True)
+    fam.addButton(b1)
+    fam.addButton(b2)
+
+    qtbot.mouseMove(b1, QPoint(30, 14))
+    assert _hovered(b1) and _hovered(b2)
+
+    # A direct state flip on one member is not a shadow copy the family keeps;
+    # the next pointer event re-derives every member from the coordinator.
+    b2._hovered = False
+    assert not _hovered(b2)
+    qtbot.mouseMove(b1, QPoint(32, 14))
+    assert _hovered(b1) and _hovered(b2)
+
+    b1._hovered = False
+    assert not _hovered(b1)
+    qtbot.mouseMove(b1, QPoint(34, 14))
+    assert _hovered(b1) and _hovered(b2)
+
+
+def test_button_family_source_has_no_timer_or_cursor_polling():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    source = (
+        root / "src/sli_ui_toolkit/ui/widgets/buttons/family.py"
+    ).read_text(encoding="utf-8")
+    for forbidden in (
+        "QCursor",
+        "QTimer",
+        "timerEvent",
+        "startTimer",
+        "killTimer",
+        "controller.set_state",
+    ):
+        assert forbidden not in source, (
+            f"ButtonFamily must not own hover polling or direct state writes: {forbidden}"
+        )

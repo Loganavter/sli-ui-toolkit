@@ -33,7 +33,7 @@ import shiboken6 as sip
 logger = logging.getLogger(__name__)
 _last_button_paint_error_ts: float = 0.0
 _BUTTON_PAINT_ERROR_THROTTLE_S = 5.0
-from PySide6.QtGui import QColor, QCursor, QPainter, QPainterPath, QPixmap
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
@@ -260,6 +260,19 @@ class Button(QWidget, WheelScrollPolicyMixin, TokenOverrideMixin, _ButtonStyleAp
         """
         return max(0, int(self._corner_radius_px))
 
+    def _init_hover_contract(self) -> None:
+        """Initialize HoverCoordinator hover fields and register this widget.
+
+        Both ``Button.__init__`` and the lighter composite-row constructor call
+        this one hook so new hover fields cannot be missed by one path.
+        """
+        self._hovered_region = None
+        self._pressed_region = None
+        self._flyout_open = False
+        self.hover_host: QWidget | None = None
+        self.hover_hosts: tuple[QWidget, ...] = ()
+        register_hover_widget(self)
+
     @staticmethod
     def _drop_singleton_slots(pairs) -> None:
         """Drop app-lifetime singleton connections at C++ destruction.
@@ -452,8 +465,6 @@ class Button(QWidget, WheelScrollPolicyMixin, TokenOverrideMixin, _ButtonStyleAp
         self._region_rects_token: tuple[Any, ...] | None = None
         self._regions_version = 0
         self._region_ripple: dict[str, RippleEffect] = {}
-        self._hovered_region: str | None = None
-        self._pressed_region: str | None = None
 
         if isinstance(icon, (tuple, list)) and len(icon) >= 2:
             self._icon_unchecked, self._icon_checked = icon[0], icon[1]
@@ -535,7 +546,7 @@ class Button(QWidget, WheelScrollPolicyMixin, TokenOverrideMixin, _ButtonStyleAp
         self._badge = badge
         self._text_key: str | None = None
         self._badge_key: str | None = None
-        self._flyout_open = False
+        self._init_hover_contract()
 
         if underline_color is not None:
             self.setProperty("underlineColor", underline_color)
@@ -563,11 +574,6 @@ class Button(QWidget, WheelScrollPolicyMixin, TokenOverrideMixin, _ButtonStyleAp
 
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        # Hover host (HoverCoordinator contract): an embedded action button
-        # inside a composite card sets it via setHoverHost() so the whole card
-        # is one hover surface. None → normal per-widget hover.
-        self.hover_host: QWidget | None = None
-        register_hover_widget(self)
         self.theme_manager = ThemeManager.get_instance()
         theme_sig = self.theme_manager.theme_changed
         scale_sig = UiScale.get_instance().scale_changed
@@ -1421,23 +1427,18 @@ class Button(QWidget, WheelScrollPolicyMixin, TokenOverrideMixin, _ButtonStyleAp
     def _cancel_transient_effects(self) -> None:
         """A layout reflow can reposition this button out from under the
         cursor without Qt sending enter/leave events (those only fire on
-        actual pointer movement). Left alone, hover glow and an in-flight
-        ripple would keep animating at the button's new location even
-        though the pointer never actually entered it there."""
-        changed = False
+        actual pointer movement). Cancel ripples and stop press/gesture state;
+        hover ownership belongs to HoverCoordinator and the next pointer
+        event, so a stationary programmatic move must not clear hover state
+        behind the cursor's back."""
         for ripple in list(self._region_ripple.values()):
             if ripple is not None and ripple.is_active():
                 ripple.cancel()
-                changed = True
-        under_cursor = self.rect().contains(self.mapFromGlobal(QCursor.pos()))
-        if not under_cursor:
-            for states in list(self._region_states.values()):
-                if ButtonState.HOVERED in states or ButtonState.PRESSED in states:
-                    states.discard(ButtonState.HOVERED)
-                    states.discard(ButtonState.PRESSED)
-                    changed = True
-        if changed:
-            self.update()
+        if self._pressed_region is not None or self._auto_repeat_holding:
+            self._end_pointer_interaction()
+        else:
+            self._pressed_region = None
+            self._auto_repeat_stop()
 
     def hideEvent(self, event) -> None:  # noqa: N802
         driver = getattr(self, "_marquee_driver", None)
@@ -1476,6 +1477,16 @@ class Button(QWidget, WheelScrollPolicyMixin, TokenOverrideMixin, _ButtonStyleAp
 
 # Backwards-compat: ButtonRow re-exported from button module.
 __all__ = ["Button", "ButtonConfig", "ButtonRow"]
+
+
+def _button_set_hover_active(self, active: bool, pos=None) -> None:
+    self._apply_hover_active(active, pos)
+
+
+# Attach the position-aware overload on Button only: atomic subclasses
+# (RadioButton, CheckBox) override setHoverActive(active) and stay compatible
+# with the unary mixin signature mypy checks.
+setattr(Button, "setHoverActive", _button_set_hover_active)
 
 Button.inspect_spec = InspectSpec(
     family="Button",
