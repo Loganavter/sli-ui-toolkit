@@ -251,52 +251,141 @@ def test_adaptive_compat_close_button_hover_and_click_still_work(qapp):
     strip.deleteLater()
 
 
+_ALLOWLIST: dict[str, tuple[str, ...]] = {}
+
+
+def _scan_tab_hover_source(source: str, filename: str = "<module>") -> list[str]:
+    """AST-only scan for forbidden hover hacks in *source* (empty allowlist).
+
+    Comments and string literals never trigger; aliases, whitespace and
+    attribute forms do. ``_ALLOWLIST`` exists solely so the empty allowlist
+    is an explicit contract.
+    """
+    tree = ast.parse(source, filename=filename)
+    offenders: list[str] = []
+    assert _ALLOWLIST.get(filename, ()) == ()
+
+    def add(reason: str, lineno: int) -> None:
+        offenders.append(f"{filename}:{lineno}: {reason}")
+
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            names = [alias.name for alias in node.names]
+            if isinstance(node, ast.ImportFrom) and node.module:
+                names.append(node.module)
+            for token in names:
+                if token == "QCursor" or token.endswith(".QCursor"):
+                    add("QCursor import", node.lineno)
+        elif isinstance(node, ast.Attribute):
+            if node.attr == "_hovered" and isinstance(node.ctx, (ast.Store, ast.Del)):
+                add("direct ._hovered assignment", node.lineno)
+            if node.attr in {"_update_hover_region", "set_hover_from_global"}:
+                add(f"forbidden attribute {node.attr}", node.lineno)
+            if node.attr == "pos" and isinstance(node.value, ast.Call):
+                callee = node.value.func
+                if (
+                    isinstance(callee, ast.Attribute)
+                    and callee.attr == "QCursor"
+                ) or (isinstance(callee, ast.Name) and callee.id == "QCursor"):
+                    add("QCursor.pos()", node.lineno)
+                elif (
+                    isinstance(callee, ast.Attribute)
+                    and callee.attr == "cursor"
+                    and isinstance(callee.value, ast.Name)
+                ) or (isinstance(callee, ast.Name) and callee.id == "cursor"):
+                    add("cursor().pos()", node.lineno)
+            if node.attr == "pos" and isinstance(node.value, ast.Name):
+                if node.value.id in {"q", "cursor"}:
+                    add("QCursor.pos() alias", node.lineno)
+        elif isinstance(node, ast.Call):
+            func = node.func
+            if isinstance(func, ast.Name) and func.id == "setattr" and len(node.args) >= 2:
+                target = node.args[1]
+                if isinstance(target, ast.Constant) and target.value in {
+                    "_hovered",
+                    "_update_hover_region",
+                }:
+                    add("setattr private poke", node.lineno)
+            if isinstance(func, ast.Name) and func.id == "update_hover_region":
+                add("private _update_hover_region call", node.lineno)
+            if isinstance(func, ast.Name) and func.id == "set_hover_from_global":
+                add("set_hover_from_global call", node.lineno)
+            if isinstance(func, ast.Attribute):
+                if func.attr == "pos":
+                    base = func.value
+                    if isinstance(base, ast.Name) and base.id.startswith("QCursor"):
+                        add("QCursor.pos()", node.lineno)
+                    elif isinstance(base, ast.Attribute) and base.attr == "QCursor":
+                        add("QCursor.pos()", node.lineno)
+                elif func.attr in {"update_hover_region", "set_hover_from_global"}:
+                    base = func.value
+                    base_name = (
+                        base.id
+                        if isinstance(base, ast.Name)
+                        else base.attr
+                        if isinstance(base, ast.Attribute)
+                        else None
+                    )
+                    if func.attr == "set_hover_from_global" or base_name in {
+                        "_update_hover_region",
+                        "update_hover_region",
+                        "set_hover_from_global",
+                    }:
+                        add(f"forbidden call {func.attr}", node.lineno)
+    return offenders
+
+
 def test_scoped_tab_hover_modules_forbid_global_cursor_and_private_pokes():
     """Guard the scoped modules against reintroducing the removed hacks."""
+    assert _ALLOWLIST == {}, "the tab hover guard allowlist must stay empty"
     root = Path(__file__).resolve().parent.parent
     offenders: list[str] = []
-
     for relative in _SCOPED_MODULES:
-        path = root / relative
-        source = path.read_text(encoding="utf-8")
-        tree = ast.parse(source, filename=relative)
-
-        if re.search(r"\bQCursor\b", source) or re.search(
-            r"\.\s*_hovered\s*=", source
-        ):
-            offenders.append(f"{relative}: QCursor or direct ._hovered assignment")
-        if "_update_hover_region" in source:
-            offenders.append(f"{relative}: private _update_hover_region usage")
-        if "set_hover_from_global" in source:
-            offenders.append(f"{relative}: set_hover_from_global forwarding")
-
-        for node in ast.walk(tree):
-            if isinstance(node, (ast.Import, ast.ImportFrom)):
-                names = [alias.name for alias in node.names]
-                if isinstance(node, ast.ImportFrom) and node.module:
-                    names.append(node.module)
-                if any(token == "QCursor" or token.endswith(".QCursor") for token in names):
-                    offenders.append(f"{relative}:{node.lineno}: QCursor import")
-            if isinstance(node, ast.Attribute):
-                if node.attr in {"_hovered", "_update_hover_region"}:
-                    if isinstance(node.ctx, (ast.Store, ast.Del)):
-                        offenders.append(
-                            f"{relative}:{node.lineno}: attribute write {node.attr}"
-                        )
-                if node.attr == "set_hover_from_global":
-                    offenders.append(
-                        f"{relative}:{node.lineno}: set_hover_from_global reference"
-                    )
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
-                if node.func.id == "setattr" and len(node.args) >= 2:
-                    target = node.args[1]
-                    if isinstance(target, ast.Constant) and target.value in {
-                        "_hovered",
-                        "_update_hover_region",
-                    }:
-                        offenders.append(f"{relative}:{node.lineno}: setattr private poke")
-            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
-                if node.value.id == "QCursor" and node.attr == "pos":
-                    offenders.append(f"{relative}:{node.lineno}: QCursor.pos()")
-
+        offenders.extend(_scan_tab_hover_source((root / relative).read_text(encoding="utf-8"), relative))
     assert offenders == [], "\n".join(offenders)
+
+
+@pytest.mark.parametrize(
+    "source",
+    (
+        "QCursor.pos()",
+        "from PySide6.QtGui import QCursor\nx = QCursor.pos()",
+        "QtGui.QCursor.pos()",
+        "q = QtGui.QCursor; q.pos()",
+        "cursor = QCursor\ncursor.pos()",
+        "self.cursor().pos()",
+        "widget.cursor().pos()",
+        "tab.button._hovered = True",
+        "tab . _hovered = False",
+        "setattr(tab.button, '_hovered', True)",
+        "del tab.button._hovered",
+        "self.button._update_hover_region(pos)",
+        "setattr(button, '_update_hover_region', fn)",
+        "update_hover_region = self.button._update_hover_region",
+        "update_hover_region(pos)",
+        "bar.set_hover_from_global(pos)",
+        "set_hover_from_global = bar.set_hover_from_global",
+        "set_hover_from_global(pos)",
+    ),
+)
+def test_guard_selftest_catches_forbidden_hover_forms(source):
+    """Synthetic red fixtures prove the guard catches alias/whitespace forms."""
+    assert _scan_tab_hover_source(source), f"guard missed: {source!r}"
+
+
+@pytest.mark.parametrize(
+    "source",
+    (
+        "self._hovered_region = None",
+        "# comment only: no forbidden hover calls",
+        "text = 'plain label'",
+        "hovered = self.is_hovered()",
+        "self._set_hover_index.__name__",
+        "self._set_hover_index(1)",
+        "self.update()",
+        "def setHoverActive(self, active): pass",
+    ),
+)
+def test_guard_selftest_accepts_clean_hover_forms(source):
+    """Clean code and harmless mentions must not trip the guard."""
+    assert _scan_tab_hover_source(source) == [], f"guard false-positive: {source!r}"

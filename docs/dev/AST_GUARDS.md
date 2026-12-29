@@ -19,7 +19,7 @@ This page is generated from the repository's own guard modules under `tests/`. I
 - Name the module `test_<area>_contract.py` or `test_<area>_guard.py`, or place the static AST/source scan in any `test_*.py`; the generator discovers it by name or by its use of `ast` / file scanning.
 - Regenerate with `python3 scripts/gen_ast_guards_docs.py --write` and keep `--check` green in CI/tests.
 
-_Discovered guard modules: 40._
+_Discovered guard modules: 41._
 
 ## Quick reference
 
@@ -53,6 +53,7 @@ _Discovered guard modules: 40._
 | [tests/test_rounded_aa_contract.py](#tests-test-rounded-aa-contract-py) | Rounded paint / AA / crisp-line contract ([docs/dev/ROUNDED_AA_CONTRACT.md](ROUNDED_AA_CONTRACT.md)). | 15 | 4 |
 | [tests/test_rounded_path_crisp_helpers.py](#tests-test-rounded-path-crisp-helpers-py) | F3/F4 rounded-path, clip and crisp-stroke helper contract. | 13 | 8 |
 | [tests/test_settle_gate.py](#tests-test-settle-gate-py) | (no module docstring) | 3 | 0 |
+| [tests/test_tab_hover_clean.py](#tests-test-tab-hover-clean-py) | Hover-ownership regression gates for the tab widgets. | 8 | 0 |
 | [tests/test_text_cost_contract.py](#tests-test-text-cost-contract-py) | Deterministic structural cost contract for markdown display and copy paths. | 4 | 0 |
 | [tests/test_text_engine_contract_edges.py](#tests-test-text-engine-contract-edges-py) | Engine and Text API contract edges. | 21 | 0 |
 | [tests/test_text_input_dialog.py](#tests-test-text-input-dialog-py) | TextInputDialog — QInputDialog.getText shape, validator gate, surface. | 11 | 0 |
@@ -1375,6 +1376,43 @@ _None._
 
 ```bash
 QT_QPA_PLATFORM=offscreen PYTHONPATH="$PWD/src" python3 -m pytest tests/test_settle_gate.py -q -o addopts="" -p no:cacheprovider
+```
+
+<a id="tests-test-tab-hover-clean-py"></a>
+### `tests/test_tab_hover_clean.py`
+
+> Hover-ownership regression gates for the tab widgets.
+
+#### Contract
+
+Hover-ownership regression gates for the tab widgets.
+
+Real widget tabs/close buttons are hovered by Button + HoverCoordinator.
+Painted tabs keep one widget-local hover index driven by their own mouse
+events. Paint/leave logic never reads the global cursor, and a child Leave
+never clears a sibling that is still hovered.
+
+#### Tests (8)
+
+- `test_adaptive_compat_close_button_hover_and_click_still_work` — The real-widget compatibility close slot stays hoverable and clickable.
+- `test_child_leave_does_not_clear_another_hovered_child` — Entering a sibling and then leaving the previous one keeps hover lit.
+- `test_close_child_leave_does_not_clear_other_tab_hover` — A Leave from one tab's close child must not touch another tab's hover. Old path: the close child's Leave read the global cursor and forced the bar to clear every real tab's HOVERED state.
+- `test_close_slot_darkening_follows_explicit_hover_not_global_cursor` — Paint darkens from ButtonState.HOVERED only, never from QCursor.pos().
+- `test_guard_selftest_accepts_clean_hover_forms` — Clean code and harmless mentions must not trip the guard.
+- `test_guard_selftest_catches_forbidden_hover_forms` — Synthetic red fixtures prove the guard catches alias/whitespace forms.
+- `test_real_tab_hover_state_stays_consistent_with_coordinator` — The bar's bookkeeping must not fabricate Button hover behind its back. Setting HOVERED directly left ``_hovered_region`` at None, so the coordinator's next clear saw "nothing hovered" and the state stuck.
+- `test_scoped_tab_hover_modules_forbid_global_cursor_and_private_pokes` — Guard the scoped modules against reintroducing the removed hacks.
+
+#### Allowlists and exemptions
+
+**`_ALLOWLIST`** — 0 entries
+
+_No entries (empty)._
+
+#### Run
+
+```bash
+QT_QPA_PLATFORM=offscreen PYTHONPATH="$PWD/src" python3 -m pytest tests/test_tab_hover_clean.py -q -o addopts="" -p no:cacheprovider
 ```
 
 <a id="tests-test-text-cost-contract-py"></a>
