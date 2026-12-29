@@ -4,7 +4,7 @@ from sli_ui_toolkit.ui.inspector.spec import InspectSpec, SpecField  # noqa: E40
 from typing import TYPE_CHECKING, ClassVar
 
 from PySide6.QtCore import QEasingCurve, QPropertyAnimation, QRect, QRectF, QSize, Qt, Property, Signal
-from PySide6.QtGui import QBrush, QColor, QCursor, QPainter, QPen
+from PySide6.QtGui import QBrush, QColor, QPainter, QPen
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from sli_ui_toolkit.i18n import get_current_language, tr, translation_events
@@ -59,6 +59,7 @@ class Switch(QWidget, TokenOverrideMixin):
         self._checked: bool = False
         self._hover: float = 0.0
         self._hover_active: bool = False
+        self._pointer_inside: bool = False
         self._progress: float = 0.0
         # Keyboard-focus ring modality (see focusInEvent): the switch paints its
         # own ring, so with no flag it showed NO focus indication at all — the
@@ -268,12 +269,13 @@ class Switch(QWidget, TokenOverrideMixin):
         return self.rect().contains(point)
 
     def setHoverActive(self, active: bool) -> None:
+        active = bool(active)
+        self._pointer_inside = active
         if self._checked:
             self._hover_active = False
             if self._hover > 0.01:
                 self._animate_hover(False)
             return
-        active = bool(active)
         if self._hover_active == active:
             return
         self._hover_active = active
@@ -397,7 +399,7 @@ class Switch(QWidget, TokenOverrideMixin):
         self._anim.setEndValue(target)
         self._anim.start()
 
-        if not checked and self.hoverHitTest(self.mapFromGlobal(QCursor.pos())):
+        if not checked and self._pointer_inside:
             self.setHoverActive(True)
 
     def _animate_hover(self, on: bool):

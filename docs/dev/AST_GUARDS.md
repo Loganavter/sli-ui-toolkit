@@ -19,13 +19,14 @@ This page is generated from the repository's own guard modules under `tests/`. I
 - Name the module `test_<area>_contract.py` or `test_<area>_guard.py`, or place the static AST/source scan in any `test_*.py`; the generator discovers it by name or by its use of `ast` / file scanning.
 - Regenerate with `python3 scripts/gen_ast_guards_docs.py --write` and keep `--check` green in CI/tests.
 
-_Discovered guard modules: 41._
+_Discovered guard modules: 46._
 
 ## Quick reference
 
 | Guard | What it enforces | Tests | Exemptions |
 | --- | --- | --- | --- |
 | [tests/test_ast_guards_docs.py](#tests-test-ast-guards-docs-py) | Guard: [docs/dev/AST_GUARDS.md](AST_GUARDS.md) is generated from the static guard modules. | 4 | 0 |
+| [tests/test_button_hover_contract.py](#tests-test-button-hover-contract-py) | Hover state contract: flyout close, move teardown, position handoff, row parity. | 8 | 0 |
 | [tests/test_combo_size_contract.py](#tests-test-combo-size-contract-py) | ComboBox owns its design height and can cap its width to the row and pane. | 10 | 0 |
 | [tests/test_context_menu_forward_guard.py](#tests-test-context-menu-forward-guard-py) | Guard ``isAncestorOf`` against non-widget objects in the submenu filter. | 3 | 0 |
 | [tests/test_control_row.py](#tests-test-control-row-py) | ``ControlRow``: the labelled control row both hosts were assembling by hand. | 17 | 0 |
@@ -40,8 +41,10 @@ _Discovered guard modules: 41._
 | [tests/test_focus_ring_resolver.py](#tests-test-focus-ring-resolver-py) | Focus-ring resolver contract (4.2.4 unification). | 8 | 0 |
 | [tests/test_font_resolution_contract.py](#tests-test-font-resolution-contract-py) | Contract: a font copy handed to a widget must have its size asserted. | 3 | 1 |
 | [tests/test_gates.py](#tests-test-gates-py) | Host gates: each rule fires on the bad shape and stays quiet on the good one. | 60 | 34 |
-| [tests/test_gates_self.py](#tests-test-gates-self-py) | The host gates enforced on the toolkit's own source against a shrink-only baseline. | 3 | 119 |
+| [tests/test_gates_self.py](#tests-test-gates-self-py) | The host gates enforced on the toolkit's own source against a shrink-only baseline. | 3 | 118 |
+| [tests/test_hover_no_global_cursor_guard.py](#tests-test-hover-no-global-cursor-guard-py) | Guard: scoped controls keep hover ownership out of the global cursor. | 3 | 0 |
 | [tests/test_inspector_contract.py](#tests-test-inspector-contract-py) | Inspector contract: dataclasses + kind detection + extraction helpers. | 10 | 0 |
+| [tests/test_inspector_hover_contract.py](#tests-test-inspector-hover-contract-py) | Guard: inspector tree hover is tree-filtered and row signals stay off. | 6 | 0 |
 | [tests/test_inspector_qss_scan.py](#tests-test-inspector-qss-scan-py) | QSS scanning: candidate rules + dead-selector analysis. | 6 | 0 |
 | [tests/test_message_dialog.py](#tests-test-message-dialog-py) | MessageDialog / DialogActionBar — result plumbing, keyboard paths, surface. | 16 | 0 |
 | [tests/test_nav_arrow_key_contract.py](#tests-test-nav-arrow-key-contract-py) | Widget-level trial-dispatch contract: Up/Down must stay unaccepted while | 4 | 5 |
@@ -55,12 +58,14 @@ _Discovered guard modules: 41._
 | [tests/test_settle_gate.py](#tests-test-settle-gate-py) | (no module docstring) | 3 | 0 |
 | [tests/test_tab_hover_clean.py](#tests-test-tab-hover-clean-py) | Hover-ownership regression gates for the tab widgets. | 8 | 0 |
 | [tests/test_text_cost_contract.py](#tests-test-text-cost-contract-py) | Deterministic structural cost contract for markdown display and copy paths. | 4 | 0 |
+| [tests/test_text_cursor_guard.py](#tests-test-text-cursor-guard-py) | Guard: one shared cursor policy for the painted text engine. | 4 | 0 |
 | [tests/test_text_engine_contract_edges.py](#tests-test-text-engine-contract-edges-py) | Engine and Text API contract edges. | 21 | 0 |
 | [tests/test_text_input_dialog.py](#tests-test-text-input-dialog-py) | TextInputDialog — QInputDialog.getText shape, validator gate, surface. | 11 | 0 |
 | [tests/test_text_layout_gate.py](#tests-test-text-layout-gate-py) | AST ratchet against new raw text layout/paint copies outside ``ui/widgets/text``. | 16 | 21 |
 | [tests/test_text_paint_scan.py](#tests-test-text-paint-scan-py) | Static scan: every painted text in the toolkit must be scale-resolved. | 3 | 3 |
 | [tests/test_text_scroll_contract.py](#tests-test-text-scroll-contract-py) | ``TextScrollArea`` speaks the same anchor/copy protocol as ``Text``. | 8 | 0 |
 | [tests/test_theme_tokens.py](#tests-test-theme-tokens-py) | Task 3 (tokens/docs) regression tests. | 5 | 0 |
+| [tests/test_tile_deck_shell.py](#tests-test-tile-deck-shell-py) | The deck's shell, face and stage follow the mockup's geometry and contrast. | 18 | 0 |
 | [tests/test_timeline_paint_contract.py](#tests-test-timeline-paint-contract-py) | Phase A paint-contract regression tests for TimelineWidget. | 28 | 0 |
 | [tests/test_timeline_tokens.py](#tests-test-timeline-tokens-py) | Timeline colors resolve through ThemeManager ``timeline.*`` tokens. | 33 | 0 |
 | [tests/test_timeline_window_contract.py](#tests-test-timeline-window-contract-py) | Widget-side visible-window contract (Phase 4 D). | 24 | 0 |
@@ -98,6 +103,36 @@ _None._
 
 ```bash
 QT_QPA_PLATFORM=offscreen PYTHONPATH="$PWD/src" python3 -m pytest tests/test_ast_guards_docs.py -q -o addopts="" -p no:cacheprovider
+```
+
+<a id="tests-test-button-hover-contract-py"></a>
+### `tests/test_button_hover_contract.py`
+
+> Hover state contract: flyout close, move teardown, position handoff, row parity.
+
+#### Contract
+
+Hover state contract: flyout close, move teardown, position handoff, row parity.
+
+#### Tests (8)
+
+- `test_button_set_hover_active_uses_passed_position_not_cursor`
+- `test_composite_row_button_hover_contract_matches_plain_button`
+- `test_coordinator_passes_position_through_to_button_region_hit_test`
+- `test_family_shared_hover_lights_all_regions_and_tracks_coordinator`
+- `test_flyout_close_resets_hover_without_reading_global_cursor`
+- `test_hover_host_lights_with_passed_position_not_cursor`
+- `test_move_clears_hover_press_regions_auto_repeat_and_long_press`
+- `test_synthetic_mouse_move_lights_region_with_cursor_parked_elsewhere`
+
+#### Allowlists and exemptions
+
+_None._
+
+#### Run
+
+```bash
+QT_QPA_PLATFORM=offscreen PYTHONPATH="$PWD/src" python3 -m pytest tests/test_button_hover_contract.py -q -o addopts="" -p no:cacheprovider
 ```
 
 <a id="tests-test-combo-size-contract-py"></a>
@@ -871,12 +906,47 @@ by a path exclusion.
 
 **Referenced baseline / allowlist files**
 
-- `tests/fixtures/gates_self_baseline.json` (path constant `SELF_BASELINE`) — 116 entries
+- `tests/fixtures/gates_self_baseline.json` (path constant `SELF_BASELINE`) — 115 entries
 
 #### Run
 
 ```bash
 QT_QPA_PLATFORM=offscreen PYTHONPATH="$PWD/src" python3 -m pytest tests/test_gates_self.py -q -o addopts="" -p no:cacheprovider
+```
+
+<a id="tests-test-hover-no-global-cursor-guard-py"></a>
+### `tests/test_hover_no_global_cursor_guard.py`
+
+> Guard: scoped controls keep hover ownership out of the global cursor.
+
+#### Contract
+
+Guard: scoped controls keep hover ownership out of the global cursor.
+
+The scanner is AST-based and resolves import aliases
+(``from PySide6.QtGui import QCursor as C``, ``import PySide6.QtGui as G``),
+attribute chains and local cursor bindings (``c = widget.cursor(); c.pos()``).
+It forbids global-cursor hover reads/moves, paint-time cursor reads and raw
+private Button hover/press-region access across the full scoped module set.
+Allowlist is deliberately empty; selftest snippets prove each alias/attribute
+form is caught.
+
+#### Tests (3)
+
+- `test_scanner_allows_event_global_position_and_cursor_shape`
+- `test_scanner_catches_alias_and_attribute_forms`
+- `test_scoped_hover_modules_have_no_global_cursor_or_private_region_access`
+
+#### Allowlists and exemptions
+
+**`ALLOWLIST`** — 0 entries
+
+_No entries (empty)._
+
+#### Run
+
+```bash
+QT_QPA_PLATFORM=offscreen PYTHONPATH="$PWD/src" python3 -m pytest tests/test_hover_no_global_cursor_guard.py -q -o addopts="" -p no:cacheprovider
 ```
 
 <a id="tests-test-inspector-contract-py"></a>
@@ -909,6 +979,39 @@ _None._
 
 ```bash
 QT_QPA_PLATFORM=offscreen PYTHONPATH="$PWD/src" python3 -m pytest tests/test_inspector_contract.py -q -o addopts="" -p no:cacheprovider
+```
+
+<a id="tests-test-inspector-hover-contract-py"></a>
+### `tests/test_inspector_hover_contract.py`
+
+> Guard: inspector tree hover is tree-filtered and row signals stay off.
+
+#### Contract
+
+Guard: inspector tree hover is tree-filtered and row signals stay off.
+
+The inspector tree overlay hover must be driven by one ``_TreeHoverFilter``
+per tree (tree-level ``WA_Hover``/``childAt`` hit-test), not per-row
+enter/leave hover signals or dead filter comments. The controller's
+Shift-held pointer pick stays independent of row hover.
+
+#### Tests (6)
+
+- `test_adjacent_row_hover_switch_has_no_intermediate_clear`
+- `test_controller_keeps_shift_pointer_pick`
+- `test_inspector_tree_hover_has_no_row_signal_wiring`
+- `test_shift_pick_keeps_global_pointer_pick_and_does_not_clobber_row_hover`
+- `test_single_row_hover_matches_button_hovered_state`
+- `test_tree_hover_filter_is_instantiated_once_per_tree`
+
+#### Allowlists and exemptions
+
+_None._
+
+#### Run
+
+```bash
+QT_QPA_PLATFORM=offscreen PYTHONPATH="$PWD/src" python3 -m pytest tests/test_inspector_hover_contract.py -q -o addopts="" -p no:cacheprovider
 ```
 
 <a id="tests-test-inspector-qss-scan-py"></a>
@@ -1445,6 +1548,38 @@ _None._
 QT_QPA_PLATFORM=offscreen PYTHONPATH="$PWD/src" python3 -m pytest tests/test_text_cost_contract.py -q -o addopts="" -p no:cacheprovider
 ```
 
+<a id="tests-test-text-cursor-guard-py"></a>
+### `tests/test_text_cursor_guard.py`
+
+> Guard: one shared cursor policy for the painted text engine.
+
+#### Contract
+
+Guard: one shared cursor policy for the painted text engine.
+
+The engine's document canvas, editing events and legacy document body used
+private cursor policy methods with drifted caches and reset shapes. They must
+go through ``ui/widgets/text/engine/cursor.py``: no engine module outside that
+helper may define the forbidden private cursor policy methods or call
+``setCursor`` / ``unsetCursor`` directly.
+
+#### Tests (4)
+
+- `test_engine_sets_cursor_only_through_shared_helper`
+- `test_guard_catches_base_commit_cursor_policy_snippets`
+- `test_no_duplicate_cursor_policy_methods_outside_shared_helper`
+- `test_shared_cursor_helper_exists`
+
+#### Allowlists and exemptions
+
+_None._
+
+#### Run
+
+```bash
+QT_QPA_PLATFORM=offscreen PYTHONPATH="$PWD/src" python3 -m pytest tests/test_text_cursor_guard.py -q -o addopts="" -p no:cacheprovider
+```
+
 <a id="tests-test-text-engine-contract-edges-py"></a>
 ### `tests/test_text_engine_contract_edges.py`
 
@@ -1705,6 +1840,50 @@ _None._
 
 ```bash
 QT_QPA_PLATFORM=offscreen PYTHONPATH="$PWD/src" python3 -m pytest tests/test_theme_tokens.py -q -o addopts="" -p no:cacheprovider
+```
+
+<a id="tests-test-tile-deck-shell-py"></a>
+### `tests/test_tile_deck_shell.py`
+
+> The deck's shell, face and stage follow the mockup's geometry and contrast.
+
+#### Contract
+
+The deck's shell, face and stage follow the mockup's geometry and contrast.
+
+Offscreen rows only: the live browser mockup needs a real window, but every number and every painted edge here is
+sampled from the widget's own paint device. The two red-before rows are `border` and `scroll` - revert deck.py to
+its base commit and they fail, restore it and they pass.
+
+#### Tests (18)
+
+- `test_a_host_that_fills_its_panel_on_opened_gets_a_tall_enough_stage` — `opened` is where a host adds the rows it kept back; the stage must re-measure after that work. Red-before (2026-12-04, live): the stage height was measured before the host's `opened` handler ran, so the cards' rows were compressed to zero and the card looked empty. The deck re-measures ONE turn later.
+- `test_a_panel_taller_than_the_cap_scrolls_instead_of_being_clipped` — RED-BEFORE: the base sets the panel's geometry to the body box, cutting every row past the stage bottom.
+- `test_a_picture_slot_is_local_to_its_tile_not_the_deck` — The slot is handed to `setGeometry` on the tile's CHILD, so it must be in tile coordinates. Red-before (2026-12-04, live): the slot was built from `_final_geometry`, which is in DECK coordinates, so every tile except the first placed its preview at its own deck X inside itself and the preview was clipped away - four of five faces painted only the back plate while their movies played on.
+- `test_a_rail_mini_asks_a_square_picture_slot` — The slot INSIDE the rail plate is square too - the plate's 8 px pads must not skew it.
+- `test_a_tile_reports_the_pointer_entering_and_leaving` — A host plays the card's artwork only while it is pointed at, so the tile must say when that starts and stops.
+- `test_both_picture_slots_keep_the_shipped_renders_ratios` — The header slot is 3:2 and the mini is 1:1 - the shipped renders' OWN ratios (240x160, 240x240 / 96x96). Owner decision 2026-12-07: the video assets did not fit the header or the rail column, which lacked height and was not square. A covering fit at 128x80 (1.6) threw away 5 px of the wide clip's height, and a 96x88 rail card cut 8 px off a square one; with the slots at the renders' own ratios the one uniform scale is the crop-free size. Numbers, not a widget: a slot that drifts off its render's ratio must fail here before it reaches a screenshot.
+- `test_deck_hover_uses_local_events_and_a_static_cursor` — Hover is local widget state; the card never reads the global pointer or swaps its cursor per state.
+- `test_only_one_tile_can_hold_the_hover` — A missed Leave on the previous card must not leave two cards hovered/playing at once. Entering a second tile claims the deck's single hover owner and closes the first one (owner report 2026-12-29).
+- `test_the_card_box_follows_the_ui_factor_not_the_column_width` — Owner, 2026-12-04: the cards must not scale with the window - only the UI factor may resize them. Replaces the previous row, which pinned the retired behaviour (a narrow column gave shorter cards by scaling HEIGHT with the width). The card is one fixed design box now; the column width only decides how many of them fit and how much margin is left.
+- `test_the_cards_survive_a_width_sweep_with_a_stage_open` — Cards must survive a width sweep with a stage open (owner decision 2026-12-04). The deck reflows on resize (columns, tile height from the width, the stage, both picture slots). This sweeps the width from wide to narrow with one stage open and asserts the invariants that would read as "broken": every tile inside the deck, no overlapping cards in the grid, the open stage as wide as its slot, and each picture inside the tile it belongs to.
+- `test_the_face_and_header_pictures_have_boxes_only_in_their_own_state`
+- `test_the_face_caption_sits_below_the_picture_slot`
+- `test_the_header_band_contrasts_with_the_body_fill`
+- `test_the_mockup_geometry_is_applied_to_the_tiles_and_the_band`
+- `test_the_open_tile_strokes_one_border_pixel_on_all_four_edges` — RED-BEFORE: the base paints the top border, then fills the header band over it (0 px top, 1 px sides).
+- `test_the_stage_body_keeps_twenty_px_of_padding`
+- `test_the_stage_cap_can_be_overridden_by_the_host`
+- `test_tile_cursor_shape_never_follows_state_or_hover` — One static card cursor: grid, open, mini, hovered and left all keep the same shape.
+
+#### Allowlists and exemptions
+
+_None._
+
+#### Run
+
+```bash
+QT_QPA_PLATFORM=offscreen PYTHONPATH="$PWD/src" python3 -m pytest tests/test_tile_deck_shell.py -q -o addopts="" -p no:cacheprovider
 ```
 
 <a id="tests-test-timeline-paint-contract-py"></a>

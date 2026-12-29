@@ -12,7 +12,7 @@ import pytest
 pytest.importorskip("PySide6")
 
 from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QPointF, QRect, QRectF, Qt
-from PySide6.QtGui import QColor, QCursor, QEnterEvent, QFocusEvent, QImage, QKeyEvent, QPainter, QPainterPath
+from PySide6.QtGui import QColor, QEnterEvent, QFocusEvent, QImage, QKeyEvent, QMouseEvent, QPainter, QPainterPath
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (QApplication, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QPushButton, QVBoxLayout,
                                QWidget)
@@ -32,6 +32,19 @@ def _theme() -> None:
     tm = ThemeManager.get_instance()
     tm.register_palettes(FLUENT_LIGHT, FLUENT_DARK)
     tm.set_theme("light")
+
+
+def _reset_hover(tile) -> None:
+    tile._hover = False                     # noqa: SLF001 - a known local hover state, independent of the platform
+    tile._hover_card = False                # noqa: SLF001
+    tile._hover_add = False                 # noqa: SLF001
+    tile._sync_add_visibility()             # noqa: SLF001
+
+
+def _mouse_move(widget, pos: QPoint) -> None:
+    event = QMouseEvent(QEvent.Type.MouseMove, QPointF(pos), QPointF(pos),
+                        Qt.MouseButton.NoButton, Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier)
+    QApplication.sendEvent(widget, event)
 
 
 def _deck(qtbot, count: int = 5, width: int = 900) -> TileDeck:
@@ -1583,11 +1596,8 @@ def test_a_rail_card_offers_an_add_control_on_hover_and_it_stacks(qtbot):
     control = tile.add_control()
     assert control is not None, "every card owns the control; its state decides whether it shows"
     assert tile.state() == "mini"
-    # Start from a KNOWN pointer state: offscreen Qt sends Enter to whatever card ends up under the screen's cursor, and
-    # another test in the suite can leave it there. The point of this assertion is that no hover was ASKED for here, so
-    # the state is stated outright rather than inferred from the platform's pointer.
-    tile._hover = False                      # noqa: SLF001 - the rail is a painted state, the pointer is not
-    tile._sync_add_visibility()              # noqa: SLF001
+    # Start from a KNOWN local hover state: no Enter was asked for here, so state it outright.
+    _reset_hover(tile)
     assert not control.isVisible(), "a rail card states nothing until the pointer is on it"
 
     QApplication.sendEvent(tile, QEvent(QEvent.Type.Enter))
@@ -1635,13 +1645,8 @@ def test_a_closing_card_does_not_force_its_add_control_on(qtbot):
     qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=3000)
     assert control.isVisible(), "once it has landed in the rail, the hovered card states it again"
 
-    # The pointer really LEAVES: the tile keeps its hover while the cursor is on the card or its add control, so the test
-    # moves the cursor out before sending Leave - and puts it back, or the next test's cards inherit this position on show.
-    parking = QCursor.pos()
-    QCursor.setPos(tile.mapToGlobal(QPoint(tile.width() + 40, tile.height() + 40)))
     QApplication.sendEvent(tile, QEvent(QEvent.Type.Leave))
     assert not control.isVisible(), "and the pointer leaving takes it away"
-    QCursor.setPos(parking)
 
 
 def test_rail_add_control_stays_visible_returning_from_control_to_card(qtbot):
@@ -1658,65 +1663,57 @@ def test_rail_add_control_stays_visible_returning_from_control_to_card(qtbot):
     qtbot.wait(20)
     tile = deck.tile("t1")
     control = tile.add_control()
-    tile._hover = False                      # noqa: SLF001 - a known pointer state, independent of the platform
-    tile._sync_add_visibility()              # noqa: SLF001
+    _reset_hover(tile)
     assert not control.isVisible()
     seen: list[bool] = []
     tile.hovered_changed.connect(seen.append)
 
-    parking = QCursor.pos()
-    try:
-        card_point = tile.rect().center()
-        interior = tile.mapToGlobal(card_point)
-        add_point = control.rect().center()
-        on_add = control.mapToGlobal(add_point)
-        outside = tile.mapToGlobal(QPoint(tile.width() + 40, tile.height() + 40))
+    interior = tile.rect().center()
+    add_point = control.rect().center()
+    enter_add = QEnterEvent(QPointF(add_point), QPointF(add_point), QPointF(add_point))
 
-        # The real parent/child hover sandwich, delivered in Qt's order: the tile is left as the pointer steps onto
-        # its child control, the control is entered, then left as the pointer returns to the card interior.
-        QApplication.sendEvent(tile, QEvent(QEvent.Type.Enter))
-        assert control.isVisible(), "entering the card shows the add control"
+    # Card hover, then the parent/child sandwich driven only by local events.
+    QApplication.sendEvent(tile, QEvent(QEvent.Type.Enter))
+    assert control.isVisible(), "entering the card shows the add control"
+    assert seen == [True]
 
-        QCursor.setPos(on_add)
-        QApplication.sendEvent(tile, QEvent(QEvent.Type.Leave))
-        enter = QEnterEvent(QPointF(add_point), QPointF(on_add), QPointF(on_add))
-        QApplication.sendEvent(control, enter)
-        assert control.isVisible(), "stepping onto the control keeps the card hovered"
+    QApplication.sendEvent(control, enter_add)
+    assert tile._hover is True and control.isVisible(), "stepping onto the control keeps the card hovered"
+    assert seen == [True], "the control is part of the card's hover, not a second edge"
 
-        QCursor.setPos(interior)
-        QApplication.sendEvent(control, QEvent(QEvent.Type.Leave))
-        assert tile._hover is True, "returning onto the card interior keeps the card hovered"
-        assert control.isVisible(), "the add control stays visible while the card is hovered"
+    QApplication.sendEvent(control, QEvent(QEvent.Type.Leave))
+    _mouse_move(tile, interior)
+    assert tile._hover is True, "returning onto the card interior keeps the card hovered"
+    assert control.isVisible(), "the add control stays visible while the card is hovered"
+    assert seen == [True]
 
-        # Leaving the control toward OUTSIDE the card ends the hover and hides the control.
-        QCursor.setPos(outside)
-        QApplication.sendEvent(control, QEvent(QEvent.Type.Leave))
-        assert not tile._hover, "leaving the control to outside the card ends the hover"
-        assert not control.isVisible(), "and takes the add control away"
-        assert seen == [True, True, False], (
-            f"the host hears hover throughout the sandwich and one False on the real exit: {seen}")
+    # Enter the control, leave the tile (child takeover), then leave the control: the card ends once.
+    QApplication.sendEvent(control, enter_add)
+    QApplication.sendEvent(tile, QEvent(QEvent.Type.Leave))
+    assert tile._hover is True and control.isVisible(), "the control keeps the card hovered after the tile Leave"
+    QApplication.sendEvent(control, QEvent(QEvent.Type.Leave))
+    assert not tile._hover, "leaving the control toward outside ends the hover"
+    assert not control.isVisible(), "and takes the add control away"
+    assert seen == [True, False], (
+        f"the host hears one True and one False across the sandwich: {seen}")
 
-        # Leaving the card directly (when not over the control) also hides it as before.
-        QCursor.setPos(interior)
-        QApplication.sendEvent(tile, QEvent(QEvent.Type.Enter))
-        assert control.isVisible()
-        QCursor.setPos(outside)
-        QApplication.sendEvent(tile, QEvent(QEvent.Type.Leave))
-        assert not tile._hover and not control.isVisible()
+    # Leaving the card directly (when not over the control) also hides it as before.
+    QApplication.sendEvent(tile, QEvent(QEvent.Type.Enter))
+    _mouse_move(tile, interior)
+    assert control.isVisible()
+    QApplication.sendEvent(tile, QEvent(QEvent.Type.Leave))
+    assert not tile._hover and not control.isVisible()
+    assert seen == [True, False, True, False]
 
-        # Return from the control onto the card again, then click it: stacking still works.
-        QCursor.setPos(interior)
-        QApplication.sendEvent(tile, QEvent(QEvent.Type.Enter))
-        QCursor.setPos(on_add)
-        QApplication.sendEvent(tile, QEvent(QEvent.Type.Leave))
-        QApplication.sendEvent(control, QEnterEvent(QPointF(add_point), QPointF(on_add), QPointF(on_add)))
-        QCursor.setPos(interior)
-        QApplication.sendEvent(control, QEvent(QEvent.Type.Leave))
-        assert control.isVisible(), "the control survived the second round trip"
-        control.click()
-        assert deck.open_stages() == ["t0", "t1"], "the visible control is clickable after the return"
-    finally:
-        QCursor.setPos(parking)
+    # Return from the control onto the card again, then click it: stacking still works.
+    QApplication.sendEvent(tile, QEvent(QEvent.Type.Enter))
+    QApplication.sendEvent(control, enter_add)
+    QApplication.sendEvent(tile, QEvent(QEvent.Type.Leave))
+    _mouse_move(tile, interior)
+    QApplication.sendEvent(control, QEvent(QEvent.Type.Leave))
+    assert tile._hover is True and control.isVisible(), "the control survived the second round trip"
+    control.click()
+    assert deck.open_stages() == ["t0", "t1"], "the visible control is clickable after the return"
 
 
 def test_a_card_with_no_body_to_render_takes_no_painter(qtbot):
@@ -2074,7 +2071,7 @@ def test_first_open_builds_and_settles_chrome_and_close_reopen_retains_state(qtb
     # Offscreen Qt can hover whichever card the pointer happens to sit over; start from a known idle pointer so the
     # rail's add control is built by the explicit hover below, not by a stray Enter from the platform.
     for other in deck.tiles():
-        other._hover = False
+        _reset_hover(other)
     assert tile._scroll is None and tile._close is None
 
     deck.open("t1")

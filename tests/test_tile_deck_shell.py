@@ -276,14 +276,14 @@ def test_a_host_that_fills_its_panel_on_opened_gets_a_tall_enough_stage(qapp):
 
 def test_a_tile_reports_the_pointer_entering_and_leaving(qtbot):
     """A host plays the card's artwork only while it is pointed at, so the tile must say when that starts and stops."""
-    from PySide6.QtCore import QEvent
-
     deck = _deck(qtbot, 1, 600)
     tile = deck.tile("t0")
+    tile._hover = False                       # noqa: SLF001 - known local state, independent of the platform pointer
+    tile._hover_card = False                  # noqa: SLF001
+    tile._hover_add = False                   # noqa: SLF001
+    tile._sync_add_visibility()               # noqa: SLF001
     seen: list[bool] = []
     tile.hovered_changed.connect(seen.append)
-    from PySide6.QtGui import QCursor
-    QCursor.setPos(-10000, -10000)  # a real Leave means the pointer is no longer on the card
     QApplication.sendEvent(tile, QEvent(QEvent.Type.Enter))
     QApplication.sendEvent(tile, QEvent(QEvent.Type.Leave))
     assert seen == [True, False], "the tile must report both edges of the hover"
@@ -296,6 +296,11 @@ def test_only_one_tile_can_hold_the_hover(qtbot):
     """
     deck = _deck(qtbot, 3, 900)
     first, second = deck.tile("t0"), deck.tile("t1")
+    for tile in deck.tiles():
+        tile._hover = False                   # noqa: SLF001 - known local state, independent of the platform pointer
+        tile._hover_card = False              # noqa: SLF001
+        tile._hover_add = False               # noqa: SLF001
+        tile._sync_add_visibility()           # noqa: SLF001
     seen: list[tuple[str, bool]] = []
     first.hovered_changed.connect(lambda hovered: seen.append(("t0", hovered)))
     second.hovered_changed.connect(lambda hovered: seen.append(("t1", hovered)))
@@ -306,6 +311,92 @@ def test_only_one_tile_can_hold_the_hover(qtbot):
     assert second._hover is True
     assert seen == [("t0", True), ("t0", False), ("t1", True)], seen
     assert sum(1 for tile in deck.tiles() if tile._hover) == 1
+
+
+def test_deck_hover_uses_local_events_and_a_static_cursor():
+    """Hover is local widget state; the card never reads the global pointer or swaps its cursor per state."""
+    import ast
+    from pathlib import Path
+
+    import sli_ui_toolkit.ui.widgets.composite.deck.deck as deck_module
+
+    tree = ast.parse(Path(deck_module.__file__).read_text(encoding="utf-8"))
+    forbidden: list[tuple[str, int]] = []
+    set_cursor_sites: list[tuple[tuple[str, ...], int, int]] = []
+    global_pointer_attrs = {"mapFromGlobal", "underMouse", "widgetAt", "globalPosition"}
+
+    class Audit(ast.NodeVisitor):
+        def __init__(self) -> None:
+            self.scopes: list[str] = []
+            self.conditional = 0
+
+        def visit_ClassDef(self, node):  # noqa: N802 - AST API
+            self.scopes.append(node.name)
+            self.generic_visit(node)
+            self.scopes.pop()
+
+        def visit_FunctionDef(self, node):  # noqa: N802 - AST API
+            self.scopes.append(node.name)
+            self.generic_visit(node)
+            self.scopes.pop()
+
+        visit_AsyncFunctionDef = visit_FunctionDef
+
+        def visit_If(self, node):  # noqa: N802 - AST API
+            self.conditional += 1
+            self.generic_visit(node)
+            self.conditional -= 1
+
+        def visit_IfExp(self, node):  # noqa: N802 - AST API
+            self.conditional += 1
+            self.generic_visit(node)
+            self.conditional -= 1
+
+        def visit_ImportFrom(self, node):  # noqa: N802 - AST API
+            if any(alias.name == "QCursor" for alias in node.names):
+                forbidden.append(("QCursor", node.lineno))
+            self.generic_visit(node)
+
+        def visit_Name(self, node):  # noqa: N802 - AST API
+            if node.id == "QCursor":
+                forbidden.append((node.id, node.lineno))
+
+        def visit_Attribute(self, node):  # noqa: N802 - AST API
+            if node.attr == "QCursor" or node.attr in global_pointer_attrs:
+                forbidden.append((node.attr, node.lineno))
+            self.generic_visit(node)
+
+        def visit_Call(self, node):  # noqa: N802 - AST API
+            if isinstance(node.func, ast.Attribute) and node.func.attr == "setCursor":
+                set_cursor_sites.append((tuple(self.scopes), self.conditional, node.lineno))
+            self.generic_visit(node)
+
+    Audit().visit(tree)
+    assert not forbidden, f"deck.py must not read the global pointer or QCursor: {forbidden}"
+    assert len(set_cursor_sites) <= 1, f"the card owns at most one static cursor: {set_cursor_sites}"
+    if set_cursor_sites:
+        scopes, conditional, line = set_cursor_sites[0]
+        assert scopes == ("DeckTile", "__init__") and conditional == 0, (
+            f"setCursor must stay a static __init__ assignment, found in {scopes} at deck.py:{line}")
+    methods = {node.name for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    assert "_pointer_on_card" not in methods, "hover must not come back from a global-position helper"
+
+
+def test_tile_cursor_shape_never_follows_state_or_hover(qtbot):
+    """One static card cursor: grid, open, mini, hovered and left all keep the same shape."""
+    deck = _deck(qtbot, 3, 900)
+    tile = deck.tile("t0")
+    shape = tile.cursor().shape()
+    QApplication.sendEvent(tile, QEvent(QEvent.Type.Enter))
+    assert tile.cursor().shape() == shape, "hover must not change the cursor"
+    QApplication.sendEvent(tile, QEvent(QEvent.Type.Leave))
+    assert tile.cursor().shape() == shape, "leave must not change the cursor"
+    deck.open("t0")
+    qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=3000)
+    assert tile.state() == "open" and tile.cursor().shape() == shape, "open must not swap the cursor"
+    deck.open("t1")
+    qtbot.waitUntil(lambda: not deck.isAnimating(), timeout=3000)
+    assert tile.state() == "mini" and tile.cursor().shape() == shape, "rail mini must keep the same cursor"
 
 
 def test_the_cards_survive_a_width_sweep_with_a_stage_open(qtbot):

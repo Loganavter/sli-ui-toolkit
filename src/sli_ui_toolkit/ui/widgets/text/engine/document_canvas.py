@@ -42,10 +42,14 @@ from sli_ui_toolkit.ui.widgets.text.engine.layout.builder import (
 from sli_ui_toolkit.ui.widgets.text.engine.layout.constants import (
     PARAGRAPH_TAB_STOP_PX,
 )
+from sli_ui_toolkit.ui.widgets.text.engine.cursor import (
+    CursorTarget,
+    HoverCursor,
+    document_cursor_target,
+)
 from sli_ui_toolkit.ui.widgets.text.engine.layout.hit_test import (
     hit_test_link,
     hit_test_pixmap,
-    hit_test_text_offset,
     nearest_text_offset,
 )
 from sli_ui_toolkit.ui.widgets.text.engine.layout.paint import paint_layout
@@ -96,6 +100,7 @@ class HelpDocumentBodyCore(QWidget, TokenOverrideMixin):
         #: document mode): offset anchor/focus, multi-click chain (double =
         #: word, triple = paragraph), drag threshold, word/paragraph extend.
         self._selection = DocumentSelection()
+        self._hover_cursor = HoverCursor()
         self._press_shift = False
         self._anchor_markers: dict[str, _AnchorMarker] = {}
         self._last_layout_width: int = 0
@@ -292,7 +297,7 @@ class HelpDocumentBodyCore(QWidget, TokenOverrideMixin):
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         pos = QPointF(event.position())
-        self._update_hover_cursor(pos)
+        self._move_hover_cursor(pos)
         sel = self._selection
         if sel.press_point is None:
             event.accept()
@@ -312,7 +317,7 @@ class HelpDocumentBodyCore(QWidget, TokenOverrideMixin):
         if event.button() != Qt.MouseButton.LeftButton:
             return super().mouseReleaseEvent(event)
         pos = QPointF(event.position())
-        self._update_hover_cursor(pos)
+        self._move_hover_cursor(pos)
         sel = self._selection
         if not self._press_shift and not sel.dragged:
             href = hit_test_link(self._layout, pos)
@@ -331,7 +336,7 @@ class HelpDocumentBodyCore(QWidget, TokenOverrideMixin):
         event.accept()
 
     def leaveEvent(self, event) -> None:  # noqa: N802
-        self.unsetCursor()
+        self._hover_cursor.reset(self)
         super().leaveEvent(event)
 
     def _find_scroll_area(self):
@@ -432,13 +437,18 @@ class HelpDocumentBodyCore(QWidget, TokenOverrideMixin):
         # the user has a real selection (double-click word / drag / select all).
         self.textContextMenuRequested.emit(self.mapToGlobal(pos))
 
-    def _update_hover_cursor(self, pos: QPointF) -> None:
-        if hit_test_link(self._layout, pos) or hit_test_pixmap(self._layout, pos):
-            self.setCursor(Qt.CursorShape.PointingHandCursor)
-        elif hit_test_text_offset(self._layout, pos) is not None:
-            self.setCursor(Qt.CursorShape.IBeamCursor)
-        else:
-            self.unsetCursor()
+    def _cursor_target_at(self, pos: QPointF) -> CursorTarget:
+        return document_cursor_target(self._layout, pos)
+
+    def _move_hover_cursor(self, pos: QPointF) -> None:
+        self._hover_cursor.move(
+            self, pos, self._cursor_target_at(pos), glyph_ibeam=True
+        )
+
+    def _refresh_hover_cursor(self) -> None:
+        self._hover_cursor.refresh(
+            self, self._cursor_target_at, glyph_ibeam=True
+        )
 
     def _selection_range(self) -> tuple[int | None, int | None]:
         rng = self._selection.range()
@@ -462,6 +472,7 @@ class HelpDocumentBodyCore(QWidget, TokenOverrideMixin):
         rng = self._selection.range()
         if rng is not None and self._search_marker is not None:
             self._search_marker_at(rng[0])
+        self._refresh_hover_cursor()
         self.update()
 
     def _content_width(self) -> int:

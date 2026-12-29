@@ -258,6 +258,8 @@ class TimelineWidget(QWidget, TokenOverrideMixin):
         self._is_resizing_gutter = False
 
         self._sb_dragging = False
+        self._sb_hover = False
+        self._pointer_global_pos = None
         self._sb_drag_start_x = 0.0
         self._sb_drag_start_value = 0
         self._host_h_scrollbar: QScrollBar | None = None
@@ -331,6 +333,7 @@ class TimelineWidget(QWidget, TokenOverrideMixin):
         # Scroll and zoom both land here; the band's view follows the commit
         # (no-op without a band, one update() with one).
         self.sync_strip_band()
+        self._resync_sb_hover()
         return committed
 
     def resizeEvent(self, event: QResizeEvent):
@@ -345,6 +348,18 @@ class TimelineWidget(QWidget, TokenOverrideMixin):
         # (``_commitState`` / the trailing sync of the resize pass).
         if not self._suppress_resize_recalc:
             self.sync_strip_band()
+        self._resync_sb_hover()
+
+    def moveEvent(self, event):
+        super().moveEvent(event)
+        self._resync_sb_hover()
+
+    def enterEvent(self, event):
+        timeline_interaction.enter_event(self, event)
+        super().enterEvent(event)
+
+    def _resync_sb_hover(self) -> None:
+        timeline_interaction.resync_sb_hover(self)
 
     def _on_host_scroll(self, *_args) -> None:
         """Host scrollbar step (delegates to ``interaction.host_scroll``)."""
@@ -353,6 +368,7 @@ class TimelineWidget(QWidget, TokenOverrideMixin):
     def _on_vertical_scroll(self, _value: int = 0) -> None:
         """Vertical scroll moves the strip row; the band must follow it."""
         self.sync_strip_band()
+        self._resync_sb_hover()
         self.update()
 
     def _rebuild_row_layout(self):
@@ -672,6 +688,7 @@ class TimelineWidget(QWidget, TokenOverrideMixin):
         # resizeEvent no longer places the band (see ``resizeEvent``); this is
         # the authoritative place for the scale change.
         self.sync_strip_band()
+        self._resync_sb_hover()
         self.update()
 
     def _show_hover_tooltip(self) -> None:

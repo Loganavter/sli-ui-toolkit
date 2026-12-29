@@ -4,8 +4,8 @@ from sli_ui_toolkit.ui.inspector.spec import InspectSpec, SpecField  # noqa: E40
 import time
 from typing import TYPE_CHECKING, Callable, ClassVar
 
-from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QPointF, QPropertyAnimation, QRect, QRectF, QSize, Qt, Property
-from PySide6.QtGui import QBrush, QCursor, QKeyEvent, QPainter, QPen
+from PySide6.QtCore import QEasingCurve, QPoint, QPointF, QPropertyAnimation, QRect, QRectF, QSize, Qt, Property
+from PySide6.QtGui import QBrush, QKeyEvent, QPainter, QPen
 from PySide6.QtWidgets import QSlider
 
 from sli_ui_toolkit.theme import ThemeManager
@@ -108,7 +108,6 @@ class Slider(WheelScrollPolicyMixin, TokenOverrideMixin, QSlider):
         if self.maximum() == 99 and self.minimum() == 0:
             self.setMaximum(100)
 
-        self.valueChanged.connect(self._update_hover_from_cursor)
         register_hover_widget(self)
         connect_ui_metrics(self, self.on_scale_changed, axes=frozenset({AXIS_SCALE}))
 
@@ -249,23 +248,6 @@ class Slider(WheelScrollPolicyMixin, TokenOverrideMixin, QSlider):
             self._hovered = active
             self._animate_inner_to_target()
             self.update()
-
-    def _update_hover_from_cursor(self):
-        pos = self.mapFromGlobal(QCursor.pos())
-        new_hovered = self._is_point_in_thumb(pos)
-        if new_hovered != self._hovered:
-            self._hovered = new_hovered
-            self._animate_inner_to_target()
-            self.update()
-
-    def event(self, e):
-        if e.type() in (QEvent.Type.HoverEnter, QEvent.Type.HoverMove):
-            self.setHoverActive(self.hoverHitTest(e.position()))
-            return True
-        if e.type() == QEvent.Type.HoverLeave:
-            self.setHoverActive(False)
-            return True
-        return super().event(e)
 
     def _axis_coord(self, pos: QPoint) -> float:
         return pos.x() if self._is_horizontal() else pos.y()

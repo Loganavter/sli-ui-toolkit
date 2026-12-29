@@ -339,10 +339,9 @@ class StepButtonsMixin(_StepMixinBase):
     def setStepButtonsVisible(self, visible: bool) -> None:
         self._show_step_buttons = bool(visible)
         if not self._show_step_buttons:
-            self.unsetCursor()
             self._stop_repeat()
             self._clear_step_gutter()
-            self._step_hover_delta = 0
+            self._set_step_hover_delta(0)
             self._step_ripple_delta = 0
             if getattr(self, "_step_ripple", None) is not None:
                 self._step_ripple.cancel()
@@ -351,6 +350,16 @@ class StepButtonsMixin(_StepMixinBase):
         self._sync_step_buttons()
         self.updateGeometry()
         self.update()
+        if not self._show_step_buttons:
+            from sli_ui_toolkit.ui.widgets.atomic.custom_line_edit import (
+                reset_value_edit_cursor,
+            )
+
+            reset_value_edit_cursor(self)
+        refresh = getattr(self, "_refresh_pointer_state_from_last", None)
+        if callable(refresh):
+            refresh()
+        self._resync_step_hover_from_pointer()
 
     def stepButtonsVisible(self) -> bool:
         return self._show_step_buttons
@@ -415,6 +424,11 @@ class StepButtonsMixin(_StepMixinBase):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self._sync_step_buttons()
+        self._resync_step_hover_from_pointer()
+
+    def moveEvent(self, event):
+        super().moveEvent(event)
+        self._resync_step_hover_from_pointer()
 
     def setEnabled(self, enabled: bool) -> None:
         super().setEnabled(enabled)
@@ -424,7 +438,7 @@ class StepButtonsMixin(_StepMixinBase):
             # target or a hover/press state either.
             self._set_step_lit(False)
             self._clear_step_gutter()
-            self._step_hover_delta = 0
+            self._set_step_hover_delta(0)
             self._step_ripple_delta = 0
             self._stop_repeat()
             if getattr(self, "_step_ripple", None) is not None:
@@ -582,6 +596,25 @@ class StepButtonsMixin(_StepMixinBase):
             return 1
         return 0
 
+    def _set_step_hover_delta(self, hover: int) -> None:
+        if hover != self._step_hover_delta:
+            self._step_hover_delta = hover
+            self.update()
+
+    def _step_hover_at(self, point: QPoint) -> int:
+        delta = self._step_delta_at(point)
+        if delta and self.isEnabled() and self._step_button_enabled(delta):
+            return delta
+        return 0
+
+    def _resync_step_hover_from_pointer(self) -> None:
+        global_pos = getattr(self, "_last_pointer_global", None)
+        if global_pos is None:
+            return
+        self._set_step_hover_delta(
+            self._step_hover_at(self.mapFromGlobal(global_pos))
+        )
+
     def mousePressEvent(self, event):
         point = event.position().toPoint()
         delta = self._step_delta_at(point) if event.button() == Qt.MouseButton.LeftButton else 0
@@ -601,16 +634,19 @@ class StepButtonsMixin(_StepMixinBase):
         super().mouseMoveEvent(event)
         point = event.position().toPoint()
         delta = self._step_delta_at(point)
-        hover = delta if delta and self.isEnabled() and self._step_button_enabled(delta) else 0
-        if hover != self._step_hover_delta:
-            self._step_hover_delta = hover
-            self.update()
+        self._set_step_hover_delta(self._step_hover_at(point))
         held = self._step_repeat_delta
         if held and delta != held:
             # Leaving the pressed arrow mid-hold ends the repeat, the same
             # Leave-to-stop rule the child button's event filter enforced.
             self._stop_repeat()
             self._set_step_lit(False)
+
+    def enterEvent(self, event):
+        super().enterEvent(event)
+        position = getattr(event, "position", None)
+        if callable(position):
+            self._set_step_hover_delta(self._step_hover_at(position().toPoint()))
 
     def mouseReleaseEvent(self, event):
         if self._step_repeat_delta:
@@ -631,9 +667,7 @@ class StepButtonsMixin(_StepMixinBase):
     def leaveEvent(self, event):
         """The active look a step press lit is pointer-scoped: leaving ends it."""
         self._set_step_lit(False)
-        if self._step_hover_delta:
-            self._step_hover_delta = 0
-            self.update()
+        self._set_step_hover_delta(0)
         if self._step_repeat_delta:
             self._stop_repeat()
         super().leaveEvent(event)
