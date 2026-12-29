@@ -96,6 +96,7 @@ class HoverCoordinator(QObject):
         # including ones with nothing to do with these buttons) made hover
         # tracking O(N) expensive-Qt-call work per mouse pixel moved.
         top_widget = QApplication.widgetAt(pos)
+        hover_anchors = self._overlay_hover_anchors(top_widget)
         for widget, (has_hit_test, has_set_hover) in list(self._widgets.items()):
             if not _is_alive(widget):
                 self._widgets.pop(widget, None)
@@ -103,7 +104,9 @@ class HoverCoordinator(QObject):
             if source_window is not None and widget.window() is not source_window:
                 self._set_hover(widget, has_set_hover, False)
                 continue
-            self._reconcile_widget(widget, pos, top_widget, has_hit_test, has_set_hover)
+            self._reconcile_widget(
+                widget, pos, top_widget, hover_anchors, has_hit_test, has_set_hover
+            )
 
     def clear_all(self) -> None:
         for widget, (_, has_set_hover) in list(self._widgets.items()):
@@ -159,6 +162,7 @@ class HoverCoordinator(QObject):
         widget: QWidget,
         global_pos: QPoint,
         top_widget: QWidget | None,
+        hover_anchors: tuple[QWidget, ...],
         has_hit_test: bool,
         has_set_hover: bool,
     ) -> None:
@@ -170,6 +174,19 @@ class HoverCoordinator(QObject):
         active = top_widget is not None and (
             top_widget is widget or widget.isAncestorOf(top_widget) or in_host
         )
+        # An in-window overlay is reparented onto the window overlay layer, so
+        # Qt's top widget is the overlay/row, no longer a descendant of the
+        # anchor's host. Its anchor chain is the second hover target that keeps
+        # widgets beneath the overlay (e.g. a scroll area with content-hover
+        # bars) lit while the overlay's own controls match the first target.
+        for anchor in hover_anchors:
+            if anchor is widget or widget.isAncestorOf(anchor):
+                active = True
+                break
+            if self._in_hover_host(widget, anchor):
+                in_host = True
+                active = True
+                break
         # A host-lit widget is hovered because the pointer is somewhere on its
         # host card, which may be outside its own regions — the strict
         # hit-test would clear it, so it is skipped while on the host.
@@ -177,6 +194,48 @@ class HoverCoordinator(QObject):
             local = widget.mapFromGlobal(global_pos)
             active = bool(widget.hoverHitTest(QPointF(local)))  # type: ignore[attr-defined]
         self._set_hover(widget, has_set_hover, active)
+
+    @classmethod
+    def _overlay_hover_anchors(
+        cls, top_widget: QWidget | None
+    ) -> tuple[QWidget, ...]:
+        """Anchor chain of an in-window overlay under the pointer.
+
+        Surfaces attached to the host window overlay declare their semantic
+        target through ``hover_anchor_widget()`` (``BaseFlyout`` returns its
+        anchor, the ComboBox dropdown its owner). Following the chain keeps
+        hover ownership for the widgets beneath the overlay while leaving the
+        overlay's own controls to the direct top-widget match.
+        """
+        anchors: list[QWidget] = []
+        seen: set[int] = set()
+        target = top_widget
+        for _ in range(8):
+            anchor = cls._nearest_overlay_anchor(target)
+            if anchor is None or id(anchor) in seen or anchor is top_widget:
+                break
+            seen.add(id(anchor))
+            anchors.append(anchor)
+            target = anchor
+        return tuple(anchors)
+
+    @staticmethod
+    def _nearest_overlay_anchor(widget: QWidget | None) -> QWidget | None:
+        node = widget
+        while isinstance(node, QWidget) and _is_alive(node):
+            accessor = getattr(node, "hover_anchor_widget", None)
+            if callable(accessor):
+                try:
+                    anchor = accessor()
+                except Exception:
+                    anchor = None
+                if isinstance(anchor, QWidget) and _is_alive(anchor):
+                    return anchor
+            try:
+                node = node.parentWidget()
+            except RuntimeError:
+                break
+        return None
 
     @staticmethod
     def _in_hover_host(widget: QWidget, top_widget: QWidget | None) -> bool:
