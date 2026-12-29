@@ -14,7 +14,6 @@ src/sli_ui_toolkit/ui/widgets/comboboxes/scrollable_combobox.py	2	remaining sizi
 src/sli_ui_toolkit/ui/widgets/composite/calendar_widget/widget.py	2	font-unit QFontMetrics height for ui_font(pixel_size=12); cell text uses shared paint_plain_block
 src/sli_ui_toolkit/ui/widgets/composite/console_view.py	14	console QTextLayout canvas debt W5
 src/sli_ui_toolkit/ui/widgets/composite/context_menu/rows.py	4	remaining point-baseline/multi-line paint + metrics after W3
-src/sli_ui_toolkit/ui/widgets/composite/deck/deck.py	3	deck tab/row painter debt W5
 src/sli_ui_toolkit/ui/widgets/composite/markdown_help_dialog.py	2	help dialog metrics debt W5
 src/sli_ui_toolkit/ui/widgets/composite/menustrip/widget.py	2	menu strip painter debt W5
 src/sli_ui_toolkit/ui/widgets/composite/toast/notification.py	2	toast metrics debt W5

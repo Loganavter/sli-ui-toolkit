@@ -376,7 +376,7 @@ Semantics (the rationale is the `navigation_sections` module docstring's
       PageUp/PageDown) — the AST scan fails until you do.
 - [ ] Inner affordances are `NoFocus`, never stops of their own: a composite
       control is ONE row. A focusable child (a step gutter's ▲/▼, a row's close
-      button) becomes a separate landing target in the deck/grid leaf scans, so
+      button) becomes a separate landing target in the row/grid leaf scans, so
       Up/Down walk INTO the control instead of past it. Report the control's own
       answer with `nav_rows()` (`StepButtonsMixin` is the worked example) and
       keep the keyboard path on keys nothing else claims (PageUp/PageDown).
@@ -424,7 +424,6 @@ activation is Space/Return/Enter only, and arrival is never activation. The ring
 | widget | arrows | other keys | notes |
 |---|---|---|---|
 | `Button` + subclasses (`CheckBox`, `RadioButton`, tab buttons, menu rows) | — (yield) | Space / Return / Enter activate; auto-repeat suppressed | `buttons/events.py` |
-| `DeckTile` / `TileDeck` | Left/Right inside a row, Up/Down to the x-nearest tile of the next row, Home/End; rail Up/Down, Left into the stage, Right back | Space/Return/Enter open; Escape closes | `composite/deck/deck.py` |
 | `TextListWidget` | Up/Down (+Shift extends), Home/End, PageUp/PageDown by a visible page; Up ignored at the first row | Ctrl+A, Escape | `composite/text_list_widget.py` |
 | `ContextMenu` | Up/Down (wrap), Home/End, PageUp/PageDown | Enter activates, Escape closes, first-letter type-ahead (600 ms two-letter prefix) | `composite/context_menu/menu.py` |
 | `TopTabBar` | Left/Right move the cursor without activating, Home/End | Return/Enter/Space activate, Delete/Backspace request close | `composite/top_tab_bar/` |

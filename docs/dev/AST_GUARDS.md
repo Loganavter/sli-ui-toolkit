@@ -19,7 +19,7 @@ This page is generated from the repository's own guard modules under `tests/`. I
 - Name the module `test_<area>_contract.py` or `test_<area>_guard.py`, or place the static AST/source scan in any `test_*.py`; the generator discovers it by name or by its use of `ast` / file scanning.
 - Regenerate with `python3 scripts/gen_ast_guards_docs.py --write` and keep `--check` green in CI/tests.
 
-_Discovered guard modules: 46._
+_Discovered guard modules: 44._
 
 ## Quick reference
 
@@ -30,7 +30,6 @@ _Discovered guard modules: 46._
 | [tests/test_combo_size_contract.py](#tests-test-combo-size-contract-py) | ComboBox owns its design height and can cap its width to the row and pane. | 10 | 0 |
 | [tests/test_context_menu_forward_guard.py](#tests-test-context-menu-forward-guard-py) | Guard ``isAncestorOf`` against non-widget objects in the submenu filter. | 3 | 0 |
 | [tests/test_control_row.py](#tests-test-control-row-py) | ``ControlRow``: the labelled control row both hosts were assembling by hand. | 17 | 0 |
-| [tests/test_deck_one_painter.py](#tests-test-deck-one-painter-py) | One painter of the card's form, enforced by EXISTENCE - not by a runtime self-report. | 3 | 0 |
 | [tests/test_demo_gallery.py](#tests-test-demo-gallery-py) | Offscreen smoke and behaviour tests for the gallery demo. | 20 | 0 |
 | [tests/test_dpr_contract.py](#tests-test-dpr-contract-py) | AST contract: every HiDPI raster is allocated in DEVICE px, tagged, painted in logical px. | 8 | 11 |
 | [tests/test_dpr_contract_selftest.py](#tests-test-dpr-contract-selftest-py) | Every detector is red on REAL bad code — and green on the tree that fixed it. | 7 | 14 |
@@ -41,7 +40,7 @@ _Discovered guard modules: 46._
 | [tests/test_focus_ring_resolver.py](#tests-test-focus-ring-resolver-py) | Focus-ring resolver contract (4.2.4 unification). | 8 | 0 |
 | [tests/test_font_resolution_contract.py](#tests-test-font-resolution-contract-py) | Contract: a font copy handed to a widget must have its size asserted. | 3 | 1 |
 | [tests/test_gates.py](#tests-test-gates-py) | Host gates: each rule fires on the bad shape and stays quiet on the good one. | 60 | 34 |
-| [tests/test_gates_self.py](#tests-test-gates-self-py) | The host gates enforced on the toolkit's own source against a shrink-only baseline. | 3 | 118 |
+| [tests/test_gates_self.py](#tests-test-gates-self-py) | The host gates enforced on the toolkit's own source against a shrink-only baseline. | 3 | 117 |
 | [tests/test_hover_no_global_cursor_guard.py](#tests-test-hover-no-global-cursor-guard-py) | Guard: scoped controls keep hover ownership out of the global cursor. | 3 | 0 |
 | [tests/test_inspector_contract.py](#tests-test-inspector-contract-py) | Inspector contract: dataclasses + kind detection + extraction helpers. | 10 | 0 |
 | [tests/test_inspector_hover_contract.py](#tests-test-inspector-hover-contract-py) | Guard: inspector tree hover is tree-filtered and row signals stay off. | 6 | 0 |
@@ -53,7 +52,7 @@ _Discovered guard modules: 46._
 | [tests/test_painter_family_tokens.py](#tests-test-painter-family-tokens-py) | The remaining painters read their own family's keys, not a neighbour's. | 11 | 0 |
 | [tests/test_px_scaling_contract.py](#tests-test-px-scaling-contract-py) | AST contract: geometry must re-derive through ``scaled_px()``, not be baked. | 11 | 22 |
 | [tests/test_radius_scaling_contract.py](#tests-test-radius-scaling-contract-py) | Radius scaling through the canonical helpers, including explicit zero (F2). | 4 | 0 |
-| [tests/test_rounded_aa_contract.py](#tests-test-rounded-aa-contract-py) | Rounded paint / AA / crisp-line contract ([docs/dev/ROUNDED_AA_CONTRACT.md](ROUNDED_AA_CONTRACT.md)). | 15 | 4 |
+| [tests/test_rounded_aa_contract.py](#tests-test-rounded-aa-contract-py) | Rounded paint / AA / crisp-line contract ([docs/dev/ROUNDED_AA_CONTRACT.md](ROUNDED_AA_CONTRACT.md)). | 15 | 1 |
 | [tests/test_rounded_path_crisp_helpers.py](#tests-test-rounded-path-crisp-helpers-py) | F3/F4 rounded-path, clip and crisp-stroke helper contract. | 13 | 8 |
 | [tests/test_settle_gate.py](#tests-test-settle-gate-py) | (no module docstring) | 3 | 0 |
 | [tests/test_tab_hover_clean.py](#tests-test-tab-hover-clean-py) | Hover-ownership regression gates for the tab widgets. | 8 | 0 |
@@ -61,11 +60,10 @@ _Discovered guard modules: 46._
 | [tests/test_text_cursor_guard.py](#tests-test-text-cursor-guard-py) | Guard: one shared cursor policy for the painted text engine. | 4 | 0 |
 | [tests/test_text_engine_contract_edges.py](#tests-test-text-engine-contract-edges-py) | Engine and Text API contract edges. | 21 | 0 |
 | [tests/test_text_input_dialog.py](#tests-test-text-input-dialog-py) | TextInputDialog — QInputDialog.getText shape, validator gate, surface. | 11 | 0 |
-| [tests/test_text_layout_gate.py](#tests-test-text-layout-gate-py) | AST ratchet against new raw text layout/paint copies outside ``ui/widgets/text``. | 16 | 21 |
+| [tests/test_text_layout_gate.py](#tests-test-text-layout-gate-py) | AST ratchet against new raw text layout/paint copies outside ``ui/widgets/text``. | 16 | 20 |
 | [tests/test_text_paint_scan.py](#tests-test-text-paint-scan-py) | Static scan: every painted text in the toolkit must be scale-resolved. | 3 | 3 |
 | [tests/test_text_scroll_contract.py](#tests-test-text-scroll-contract-py) | ``TextScrollArea`` speaks the same anchor/copy protocol as ``Text``. | 8 | 0 |
 | [tests/test_theme_tokens.py](#tests-test-theme-tokens-py) | Task 3 (tokens/docs) regression tests. | 5 | 0 |
-| [tests/test_tile_deck_shell.py](#tests-test-tile-deck-shell-py) | The deck's shell, face and stage follow the mockup's geometry and contrast. | 18 | 0 |
 | [tests/test_timeline_paint_contract.py](#tests-test-timeline-paint-contract-py) | Phase A paint-contract regression tests for TimelineWidget. | 28 | 0 |
 | [tests/test_timeline_tokens.py](#tests-test-timeline-tokens-py) | Timeline colors resolve through ThemeManager ``timeline.*`` tokens. | 33 | 0 |
 | [tests/test_timeline_window_contract.py](#tests-test-timeline-window-contract-py) | Widget-side visible-window contract (Phase 4 D). | 24 | 0 |
@@ -264,44 +262,6 @@ _None._
 
 ```bash
 QT_QPA_PLATFORM=offscreen PYTHONPATH="$PWD/src" python3 -m pytest tests/test_control_row.py -q -o addopts="" -p no:cacheprovider
-```
-
-<a id="tests-test-deck-one-painter-py"></a>
-### `tests/test_deck_one_painter.py`
-
-> One painter of the card's form, enforced by EXISTENCE - not by a runtime self-report.
-
-#### Contract
-
-One painter of the card's form, enforced by EXISTENCE - not by a runtime self-report.
-
-The deck fades a card's form by compositing a picture of it (`_PanelSnapshot`) at an opacity. Everything the deck
-records about itself (`paint_violations`, `alpha_trace`, the mask it applies) is bookkeeping: it agrees with itself
-while the screen shows something else, and that is exactly how the fade was green in the harness for a day while the
-live form painted at full opacity underneath (Qt 6.12: `setMask(QRegion())` does not stop a widget's CHILDREN from
-painting).
-
-So the mechanism is pinned the other way round - by the SOURCE: there may be exactly one place that keeps a picture of
-the form, exactly one place that shows it, and no offscreen-opacity pass that could paint the form a second time. A
-new painter therefore fails this test the moment the file exists, before any run can look plausible.
-
-Precedent: `harness/docs/CODE_PATTERNS.md` - "one producer per pane, enforced by existence; the strip tests fail on
-the module existing".
-
-#### Tests (3)
-
-- `test_the_deck_does_not_grab_the_window_background_for_the_picture` — `grab()` fills a widget's unpainted parts with the WINDOW background - the page, inside the card. The picture must come from a render into a transparent pixmap (so the card's own plate shows through), never from `QWidget.grab()` of the transparent scroller/form. This is a source-level rule because the mistake is invisible: the picture looks plausible and is wrong (owner decision 2026-12-06).
-- `test_the_form_has_exactly_one_painter_by_existence`
-- `test_the_one_painter_is_the_picture_and_not_the_live_form` — The single painter is the picture type; the live form is a plain QWidget the deck never draws itself.
-
-#### Allowlists and exemptions
-
-_None._
-
-#### Run
-
-```bash
-QT_QPA_PLATFORM=offscreen PYTHONPATH="$PWD/src" python3 -m pytest tests/test_deck_one_painter.py -q -o addopts="" -p no:cacheprovider
 ```
 
 <a id="tests-test-demo-gallery-py"></a>
@@ -906,7 +866,7 @@ by a path exclusion.
 
 **Referenced baseline / allowlist files**
 
-- `tests/fixtures/gates_self_baseline.json` (path constant `SELF_BASELINE`) — 115 entries
+- `tests/fixtures/gates_self_baseline.json` (path constant `SELF_BASELINE`) — 114 entries
 
 #### Run
 
@@ -1380,13 +1340,10 @@ package tree.
 
 #### Allowlists and exemptions
 
-**`_MASK_ALLOWLIST`** — 4 entries
+**`_MASK_ALLOWLIST`** — 1 entry
 
 | Key | Reason |
 | --- | --- |
-| `ui/widgets/composite/deck/deck.py · _apply_blend_mask` | deck transient frame workaround: masks the live frame/snapshot during morph |
-| `ui/widgets/composite/deck/deck.py · _clip_picture` | host-owned child preview; opts out when the child paints its own AA corners |
-| `ui/widgets/composite/deck/deck.py · _show_panel_snapshot` | deck transient frame workaround: masks the live scroller while the snapshot paints |
 | `ui/windows/rounded_body.py · mask_widget_to_rounded_path` | opaque-child CSD corner contract (rule D): masks only children behind an AA-painted shell |
 
 #### Run
@@ -1422,7 +1379,7 @@ See [docs/dev/ROUNDED_AA_CONTRACT.md](ROUNDED_AA_CONTRACT.md) for the documented
 - `test_inspector_preview_well_matches_pre_refactor_qt_rounded_rect`
 - `test_manual_inset_detector_resolves_named_numeric_constants` — Named half-pen factors are caught; computed/shadowed names stay out of scope. Boundary: only names with one plain numeric literal assignment (optionally unary minus) in the module, class or function body are resolved. Values computed at runtime, reassigned, or bound as parameters, loop/with/except targets or imports are deliberately left unresolved to avoid false positives.
 - `test_no_unallowlisted_raw_rounded_paths_clips_or_manual_insets`
-- `test_oversized_radius_clamp_differs_from_qt_and_production_geometry_stays_safe` — Pin the documented clamp caveat and the two production-safe bounds (§I).
+- `test_oversized_radius_clamp_differs_from_qt_and_production_geometry_stays_safe` — Pin the documented clamp caveat and the production-safe underline bound (§I).
 - `test_production_rounded_paint_paths_keep_aa_corners_and_opaque_centre` — Real widgets routed by F3/F4 paint without corner leaks or blank centres.
 - `test_rounded_rect_path_is_pixel_identical_to_qt_uniform_rounded_rect`
 - `test_rounded_rect_path_preserves_per_corner_and_square_contracts`
@@ -1703,7 +1660,7 @@ outright: hiding the constructor behind a local helper does not share layout.
 
 #### Allowlists and exemptions
 
-- `tests/test_text_layout_allowlist.txt` (path constant `ALLOWLIST`) — 21 entries
+- `tests/test_text_layout_allowlist.txt` (path constant `ALLOWLIST`) — 20 entries
 
 #### Run
 
@@ -1840,50 +1797,6 @@ _None._
 
 ```bash
 QT_QPA_PLATFORM=offscreen PYTHONPATH="$PWD/src" python3 -m pytest tests/test_theme_tokens.py -q -o addopts="" -p no:cacheprovider
-```
-
-<a id="tests-test-tile-deck-shell-py"></a>
-### `tests/test_tile_deck_shell.py`
-
-> The deck's shell, face and stage follow the mockup's geometry and contrast.
-
-#### Contract
-
-The deck's shell, face and stage follow the mockup's geometry and contrast.
-
-Offscreen rows only: the live browser mockup needs a real window, but every number and every painted edge here is
-sampled from the widget's own paint device. The two red-before rows are `border` and `scroll` - revert deck.py to
-its base commit and they fail, restore it and they pass.
-
-#### Tests (18)
-
-- `test_a_host_that_fills_its_panel_on_opened_gets_a_tall_enough_stage` — `opened` is where a host adds the rows it kept back; the stage must re-measure after that work. Red-before (2026-12-04, live): the stage height was measured before the host's `opened` handler ran, so the cards' rows were compressed to zero and the card looked empty. The deck re-measures ONE turn later.
-- `test_a_panel_taller_than_the_cap_scrolls_instead_of_being_clipped` — RED-BEFORE: the base sets the panel's geometry to the body box, cutting every row past the stage bottom.
-- `test_a_picture_slot_is_local_to_its_tile_not_the_deck` — The slot is handed to `setGeometry` on the tile's CHILD, so it must be in tile coordinates. Red-before (2026-12-04, live): the slot was built from `_final_geometry`, which is in DECK coordinates, so every tile except the first placed its preview at its own deck X inside itself and the preview was clipped away - four of five faces painted only the back plate while their movies played on.
-- `test_a_rail_mini_asks_a_square_picture_slot` — The slot INSIDE the rail plate is square too - the plate's 8 px pads must not skew it.
-- `test_a_tile_reports_the_pointer_entering_and_leaving` — A host plays the card's artwork only while it is pointed at, so the tile must say when that starts and stops.
-- `test_both_picture_slots_keep_the_shipped_renders_ratios` — The header slot is 3:2 and the mini is 1:1 - the shipped renders' OWN ratios (240x160, 240x240 / 96x96). Owner decision 2026-12-07: the video assets did not fit the header or the rail column, which lacked height and was not square. A covering fit at 128x80 (1.6) threw away 5 px of the wide clip's height, and a 96x88 rail card cut 8 px off a square one; with the slots at the renders' own ratios the one uniform scale is the crop-free size. Numbers, not a widget: a slot that drifts off its render's ratio must fail here before it reaches a screenshot.
-- `test_deck_hover_uses_local_events_and_a_static_cursor` — Hover is local widget state; the card never reads the global pointer or swaps its cursor per state.
-- `test_only_one_tile_can_hold_the_hover` — A missed Leave on the previous card must not leave two cards hovered/playing at once. Entering a second tile claims the deck's single hover owner and closes the first one (owner report 2026-12-29).
-- `test_the_card_box_follows_the_ui_factor_not_the_column_width` — Owner, 2026-12-04: the cards must not scale with the window - only the UI factor may resize them. Replaces the previous row, which pinned the retired behaviour (a narrow column gave shorter cards by scaling HEIGHT with the width). The card is one fixed design box now; the column width only decides how many of them fit and how much margin is left.
-- `test_the_cards_survive_a_width_sweep_with_a_stage_open` — Cards must survive a width sweep with a stage open (owner decision 2026-12-04). The deck reflows on resize (columns, tile height from the width, the stage, both picture slots). This sweeps the width from wide to narrow with one stage open and asserts the invariants that would read as "broken": every tile inside the deck, no overlapping cards in the grid, the open stage as wide as its slot, and each picture inside the tile it belongs to.
-- `test_the_face_and_header_pictures_have_boxes_only_in_their_own_state`
-- `test_the_face_caption_sits_below_the_picture_slot`
-- `test_the_header_band_contrasts_with_the_body_fill`
-- `test_the_mockup_geometry_is_applied_to_the_tiles_and_the_band`
-- `test_the_open_tile_strokes_one_border_pixel_on_all_four_edges` — RED-BEFORE: the base paints the top border, then fills the header band over it (0 px top, 1 px sides).
-- `test_the_stage_body_keeps_twenty_px_of_padding`
-- `test_the_stage_cap_can_be_overridden_by_the_host`
-- `test_tile_cursor_shape_never_follows_state_or_hover` — One static card cursor: grid, open, mini, hovered and left all keep the same shape.
-
-#### Allowlists and exemptions
-
-_None._
-
-#### Run
-
-```bash
-QT_QPA_PLATFORM=offscreen PYTHONPATH="$PWD/src" python3 -m pytest tests/test_tile_deck_shell.py -q -o addopts="" -p no:cacheprovider
 ```
 
 <a id="tests-test-timeline-paint-contract-py"></a>

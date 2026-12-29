@@ -356,7 +356,6 @@ def draw(ctx, tm):
         "src/sli_ui_toolkit/ui/widgets/composite/markdown_help_dialog.py",
         "src/sli_ui_toolkit/ui/widgets/composite/top_tab_bar/bar.py",
         "src/sli_ui_toolkit/ui/widgets/composite/adaptive_tab_strip/tab_bar.py",
-        "src/sli_ui_toolkit/ui/widgets/composite/deck/deck.py",
         "src/sli_ui_toolkit/ui/widgets/composite/sunburst_chart/chart_widget.py",
         "src/sli_ui_toolkit/ui/widgets/composite/timeline_widget/theme.py",
         "src/sli_ui_toolkit/ui/widgets/overlays/drag_drop_overlay.py",

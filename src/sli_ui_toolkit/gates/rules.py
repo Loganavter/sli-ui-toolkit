@@ -1111,7 +1111,6 @@ PAINTER_TOKEN_PATHS: tuple[str, ...] = (
     "composite/top_tab_bar/tab_button.py",
     "composite/top_tab_bar/pane.py",
     "composite/adaptive_tab_strip/tab_bar.py",
-    "composite/deck/deck.py",
     "composite/sunburst_chart/chart_widget.py",
     "composite/timeline_widget/",
     "composite/text_scroll.py",
