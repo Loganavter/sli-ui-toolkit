@@ -43,6 +43,8 @@ class InspectorController(QObject):
         self._enabled = True
         self._committed_widget: QWidget | None = None
         self._hover_widget: QWidget | None = None
+        self._hover_source: str | None = None
+        self._tree_hover_widget: QWidget | None = None
         self._hovered_region: str | None = None
         self._shift_held = False
         # Highlight suspended while the user works in the inspected window
@@ -195,8 +197,13 @@ class InspectorController(QObject):
         self._shift_held = False
         self._hover_timer.stop()
         self._hovered_region = None
+        if self._hover_source == "tree" and self._tree_hover_widget is not None:
+            self._hover_widget = self._tree_hover_widget
+            self._refresh_overlay()
+            return
         if self._hover_widget is not None:
             self._hover_widget = None
+            self._hover_source = None
             self._refresh_overlay()
 
     def _handle_mouse_press(self, event) -> bool:
@@ -319,6 +326,8 @@ class InspectorController(QObject):
         )
         self._committed_widget = None
         self._hover_widget = None
+        self._hover_source = None
+        self._tree_hover_widget = None
         self._hovered_region = None
         self._shift_held = False
         self._overlay_suspended = False
@@ -342,6 +351,8 @@ class InspectorController(QObject):
         )
         self._overlay_suspended = True
         self._hover_widget = None
+        self._hover_source = None
+        self._tree_hover_widget = None
         self._hovered_region = None
         self._hover_timer.stop()
         self._clear_active_overlay()
@@ -377,6 +388,8 @@ class InspectorController(QObject):
         self._lift_modality_for(window)
         self._committed_widget = widget
         self._hover_widget = None
+        self._hover_source = None
+        self._tree_hover_widget = None
         self._hovered_region = None
         self._overlay_suspended = False
         self._refresh_overlay()
@@ -441,7 +454,8 @@ class InspectorController(QObject):
         its window via the overlay (same pipeline as Shift-hover)."""
         if not self._enabled or not self._is_valid_widget(widget):
             return
-        if self._hover_widget is widget:
+        self._tree_hover_widget = widget
+        if self._hover_widget is widget and self._hover_source == "tree":
             return
         logger.debug(
             "tree hover: %s (suspended=%s)",
@@ -449,17 +463,23 @@ class InspectorController(QObject):
             self._overlay_suspended,
         )
         self._hover_widget = widget
+        self._hover_source = "tree"
         self._hovered_region = None
         self._refresh_overlay()
 
     def _on_tree_hover_cleared(self) -> None:
+        self._tree_hover_widget = None
+        if self._hover_source != "tree":
+            return
         if self._hover_widget is None:
+            self._hover_source = None
             return
         logger.debug(
             "tree hover cleared last=%s",
             type(self._hover_widget).__name__,
         )
         self._hover_widget = None
+        self._hover_source = None
         self._hovered_region = None
         self._refresh_overlay()
 
@@ -549,11 +569,18 @@ class InspectorController(QObject):
         pos = QCursor.pos()
         widget: QWidget | None = QApplication.widgetAt(pos)
         if widget is not None and self._is_inspector_widget(widget):
+            if self._hover_source == "tree":
+                return
             widget = None
         widget = _resolve_meaningful_widget(widget)
-        if widget is self._hover_widget:
+        if widget is None and self._hover_source == "tree":
+            return
+        if widget is self._hover_widget and (
+            self._hover_source in {"shift", "tree"} or widget is None
+        ):
             return
         self._hover_widget = widget
+        self._hover_source = "shift" if widget is not None else None
         self._hovered_region = None
         self._refresh_overlay()
 

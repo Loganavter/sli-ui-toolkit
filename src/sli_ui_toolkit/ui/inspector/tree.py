@@ -152,14 +152,12 @@ class _TreeNodeRow(Button):
     Uses Button variant "tree_row" (list_item.background.hover on hover,
     transparent idle) and paints the twist chevron via overlay painter.
     Emits ``activated`` on a click outside the twist, ``toggled`` on a
-    twist click. Hover is handled by Button's HOVERED state; controller
-    overlay is still driven via _TreeHoverFilter for gap-free tracking.
+    twist click. Hover visuals are Button's own HOVERED state; the pane's
+    ``_TreeHoverFilter`` drives the controller overlay from tree-level hits.
     """
 
     activated = Signal(object)
     toggled = Signal(object)
-    hovered = Signal(object)  # compat, unused for overlay
-    unhovered = Signal()  # compat, unused for overlay
 
     _ROW_HEIGHT = _ROW_HEIGHT
     _INDENT_STEP = _INDENT_STEP
@@ -256,25 +254,6 @@ class _TreeNodeRow(Button):
         # Button handles its own content layout via content_padding
         super().resizeEvent(event)
 
-    # -- events -------------------------------------------------------------
-
-    def enterEvent(self, event) -> None:  # noqa: N802
-        # Let Button set HOVERED state, then emit for overlay highlight
-        super().enterEvent(event)
-        try:
-            self.hovered.emit(self._widget)
-        except Exception:
-            pass
-
-    def leaveEvent(self, event) -> None:  # noqa: N802
-        super().leaveEvent(event)
-        try:
-            self.unhovered.emit()
-        except Exception:
-            pass
-
-
-
     # -- painting -----------------------------------------------------------
 
     def _chevron_rect(self) -> QRect:
@@ -335,6 +314,20 @@ class _TreeHoverFilter(QObject):
         except Exception:
             self._cursor_label = None
 
+    def _owner_pane(self):
+        node = self._tree.parentWidget()
+        while node is not None:
+            try:
+                if hasattr(node, "widget_hovered") and hasattr(
+                    node, "widget_hover_cleared"
+                ):
+                    self._pane = node
+                    return node
+            except RuntimeError:
+                break
+            node = node.parentWidget()
+        return self._pane
+
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802
         if watched is not self._tree:
             return False
@@ -353,7 +346,7 @@ class _TreeHoverFilter(QObject):
                     )
                 except Exception:
                     pass
-                self._pane.widget_hover_cleared.emit()
+                self._owner_pane().widget_hover_cleared.emit()
                 self._current = None
                 # cursor back to Arrow on leave — unambiguous
                 try:
@@ -613,7 +606,7 @@ class _TreeHoverFilter(QObject):
             except Exception:
                 pass
             self._current = widget
-            self._pane.widget_hovered.emit(widget)
+            self._owner_pane().widget_hovered.emit(widget)
             return False
         return False
 
@@ -814,7 +807,7 @@ class _PaneTreeMixin:
         expanded: set[int] = set()
         for node in _nest_nodes(nodes):
             self._render_tree_node(layout, node, expanded, depth=0)
-        # Hover now via Button per-row enter/leave (no childAt gap); filter kept for debug only.
+        setattr(container, "_hover_filter", _TreeHoverFilter(self, container))
         _log_tree_gaps(container, prefix="build_tree")
         return container
 
@@ -827,7 +820,7 @@ class _PaneTreeMixin:
         # (page.content_layout has content_spacing=4 for other sections).
         # Title + tree live together with zero gap; the tree itself is a
         # hierarchical zero-spacing container (one QVBoxLayout spacing=0 per
-        # branch, see _render_tree_node). Hover via Button per-row signals.
+        # branch, see _render_tree_node).
         from sli_ui_toolkit.ui.widgets.text import Text
 
         wrapper = QWidget()
@@ -852,6 +845,7 @@ class _PaneTreeMixin:
         expanded = self._expanded.setdefault(page_name, set())
         for node in _nest_nodes(nodes):
             self._render_tree_node(tree_layout, node, expanded, depth=0)
+        setattr(tree, "_hover_filter", _TreeHoverFilter(self, tree))
         wrapper_layout.addWidget(tree)
         page.content_layout.addWidget(wrapper)
         page.content_layout.addStretch(1)
@@ -874,9 +868,6 @@ class _PaneTreeMixin:
             row.activated.connect(
                 lambda _w=widget: self.widget_activated.emit(_w)
             )
-            # Button per-row hover (Qt handles Enter/Leave, no childAt gap)
-            row.hovered.connect(lambda _w=widget: self.widget_hovered.emit(_w))
-            row.unhovered.connect(lambda: self.widget_hover_cleared.emit())
         layout.addWidget(row)
         if not has_children:
             return

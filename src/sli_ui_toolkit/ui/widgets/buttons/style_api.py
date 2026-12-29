@@ -15,7 +15,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any, Callable, ClassVar, cast
 
 from PySide6.QtCore import QEvent, QSize, Qt
-from PySide6.QtGui import QColor, QCursor, QFontMetrics
+from PySide6.QtGui import QColor, QFontMetrics
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from sli_ui_toolkit.deprecations import BUTTON_PRIMARY_VARIANT, warn_deprecated
@@ -83,6 +83,7 @@ class _ButtonStyleApi:
     _rows_compact: bool
     _design_fixed_size: tuple[int, int]
     _design_min_height: int | None
+    _end_pointer_interaction: Callable[[], Any]
     update_region: Callable[..., None]
     _region_by_id: Callable[[str | None], Any]
     update: Callable[[], None]
@@ -386,7 +387,11 @@ class _ButtonStyleApi:
     def setFlyoutOpen(self, is_open: bool):
         self._flyout_open = is_open
         if not is_open:
-            self._hovered = self.rect().contains(self.mapFromGlobal(QCursor.pos()))
+            # Hover ownership returns to the coordinator/next pointer event.
+            # Never synthesize hover from the live cursor here: while the
+            # flyout was open coordinator updates were suppressed, so both
+            # state and region pointers must reset together.
+            self._end_pointer_interaction()
         self.update()
 
     def setIconSize(self, size: QSize):

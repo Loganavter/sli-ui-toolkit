@@ -63,6 +63,7 @@ class _ButtonEvents:
     _capability_map: dict
     _defer_click_ms: int | None
     _hovered_region: str | None
+    _pressed_region: str | None
     _flyout_open: bool
     _has_toggle: bool
     # Read-only here; assigned in Button.__init__ (the mixin split hides it).
@@ -74,6 +75,7 @@ class _ButtonEvents:
     _auto_repeat_region: str | None
     _auto_repeat_timer: QTimer
     hover_host: Any
+    hover_hosts: Any
     get_capability: Callable[..., Any]
     setRegionChecked: Callable[..., None]
     _sync_region_aliases: Callable[[], None]
@@ -115,13 +117,7 @@ class _ButtonEvents:
 
     def leaveEvent(self, event):
         if not self._flyout_open:
-            self.setHoverActive(False)
-            self._set_region_state(self._pressed_region, ButtonState.PRESSED, False)
-            self._pressed_region = None
-            # Leaving the widget ends the gesture for everything that reads
-            # PRESSED; a repeat timer left running would keep clicking a
-            # control the pointer already left.
-            self._auto_repeat_stop()
+            self._end_pointer_interaction()
         from PySide6.QtWidgets import QWidget
         QWidget.leaveEvent(self, event)
 
@@ -134,6 +130,11 @@ class _ButtonEvents:
         return QRectF(self.rect()).contains(QPointF(pos))
 
     def setHoverActive(self, active: bool) -> None:
+        self._apply_hover_active(active)
+
+    def _apply_hover_active(
+        self, active: bool, pos: QPointF | None = None
+    ) -> None:
         if self._flyout_open:
             return
         active = bool(active)
@@ -154,19 +155,22 @@ class _ButtonEvents:
             self._pressed_region = None
             self.update()
             return
-        # Active without a cursor position: HoverCoordinator already
-        # hit-tested (or enterEvent arrived position-less), so derive the
-        # position from the live cursor and light the exact region,
-        # mirroring enterEvent. _update_hover_region is idempotent while
-        # the region is unchanged, so per-mousemove True calls never start
-        # a repaint storm. Without this branch coordinator-driven hover
-        # (rows repositioned under a stationary cursor, flyouts opening
-        # under it, drags) silently never lit.
+        # ``pos`` is the coordinator's resolved global pointer position. Only
+        # legacy one-argument callers fall back to the live cursor.
+        global_pos: Any = pos
         try:
-            pos = QPointF(self.mapFromGlobal(QCursor.pos()))
-        except (AttributeError, RuntimeError):
-            pos = None
-        if pos is None:
+            if global_pos is None:
+                global_pos = QCursor.pos()
+            local = QPointF(
+                self.mapFromGlobal(
+                    global_pos.toPoint()
+                    if hasattr(global_pos, "toPoint")
+                    else global_pos
+                )
+            )
+        except (AttributeError, RuntimeError, TypeError):
+            local = None
+        if local is None:
             if self._hovered_region is not None:
                 return
             region_id = self._regions[0].id if self._regions else None
@@ -175,9 +179,16 @@ class _ButtonEvents:
             self._hovered_region = region_id
             self._set_region_state(region_id, ButtonState.HOVERED, True)
             return
-        self._update_hover_region(pos)
-        if self._hovered_region is None:
-            self._light_region_from_hover_host()
+        self._update_hover_region(local)
+        if self.hover_hosts:
+            if self._hovered_region is not None or QRectF(self.rect()).contains(
+                local
+            ):
+                self._light_all_regions_hovered()
+            else:
+                self._light_region_from_hover_host(global_pos)
+        elif self._hovered_region is None:
+            self._light_region_from_hover_host(global_pos)
 
     def setHoverHost(self, host: QWidget | None = None) -> None:
         """Declare a hover host: while the pointer is inside *host*, this
@@ -191,28 +202,109 @@ class _ButtonEvents:
         """
         self.hover_host = host
 
-    def _light_region_from_hover_host(self) -> None:
-        """Light the primary region when activated via ``hover_host``.
+    def setHoverHosts(self, hosts=None) -> None:
+        """Declare peer hover hosts (family membership) for the coordinator.
 
-        Only reached when the normal cursor region-pick found nothing, i.e.
-        the coordinator lit us because the pointer is somewhere on the host
-        card but outside our own regions. The host is the affordance, so the
-        primary region reads hovered.
+        While the pointer is inside any listed widget this button is active;
+        unlike a single ``hover_host`` card, every non-disabled region lights.
         """
+        if hosts is None:
+            self.hover_hosts = ()
+            return
+        self.hover_hosts = tuple(
+            host for host in hosts if isinstance(host, QWidget)
+        )
+
+    def _light_region_from_hover_host(self, global_pos=None) -> None:
+        """Light hover state when activated through a declared hover host.
+
+        Reached when the normal region-pick found nothing under the pointer:
+        either the pointer is elsewhere on a card host or over a family peer.
+        A single host lights the primary region; family peer hosts light every
+        non-disabled region.
+        """
+        if not self._regions:
+            return
+        hosts: list[tuple[QWidget, bool]] = []
         host = self.hover_host
-        if host is None or not self._regions:
+        if isinstance(host, QWidget):
+            hosts.append((host, False))
+        for extra in getattr(self, "hover_hosts", ()) or ():
+            if isinstance(extra, QWidget):
+                hosts.append((extra, True))
+        if not hosts:
             return
-        try:
-            local = QPointF(host.mapFromGlobal(QCursor.pos()))
-            if not QRectF(host.rect()).contains(local):
+        if global_pos is None:
+            try:
+                global_pos = QCursor.pos()
+            except (AttributeError, RuntimeError):
                 return
-        except (AttributeError, RuntimeError):
+        try:
+            point = (
+                global_pos.toPoint()
+                if hasattr(global_pos, "toPoint")
+                else global_pos
+            )
+        except (AttributeError, RuntimeError, TypeError):
             return
-        region_id = self._regions[0].id
-        if region_id == self._hovered_region:
+        for target, all_regions in hosts:
+            try:
+                local = QPointF(target.mapFromGlobal(point))
+                if not QRectF(target.rect()).contains(local):
+                    continue
+            except (AttributeError, RuntimeError, TypeError):
+                continue
+            if all_regions:
+                self._light_all_regions_hovered()
+            else:
+                region_id = self._regions[0].id
+                if region_id == self._hovered_region:
+                    return
+                self._hovered_region = region_id
+                self._set_region_state(region_id, ButtonState.HOVERED, True)
             return
-        self._hovered_region = region_id
-        self._set_region_state(region_id, ButtonState.HOVERED, True)
+
+    def _light_all_regions_hovered(self) -> None:
+        changed = False
+        for region in self._regions:
+            states = self._controller.states(region.id)
+            if ButtonState.DISABLED in states:
+                continue
+            if ButtonState.HOVERED not in states:
+                self._controller.set_state(region.id, ButtonState.HOVERED, True)
+                changed = True
+        if self._hovered_region is None and self._regions:
+            self._hovered_region = self._regions[0].id
+            changed = True
+        if changed:
+            self._sync_region_aliases()
+            self.update()
+
+    def _end_pointer_interaction(self) -> bool:
+        """Drop hover/press visuals and stop press gestures cleanly."""
+        if getattr(self, "_controller", None) is None:
+            return False
+        changed = False
+        self.setHoverActive(False)
+        for region in list(self._regions):
+            states = self._controller.states(region.id)
+            if ButtonState.HOVERED in states or ButtonState.PRESSED in states:
+                self._controller.set_state(region.id, ButtonState.HOVERED, False)
+                self._controller.set_state(region.id, ButtonState.PRESSED, False)
+                changed = True
+        if self._hovered_region is not None:
+            self._hovered_region = None
+            changed = True
+        if self._pressed_region is not None:
+            self._pressed_region = None
+            changed = True
+        for capability in getattr(self, "_capability_map", {}).values():
+            if isinstance(capability, LongPressCapability):
+                capability.on_press_end()
+        self._auto_repeat_stop()
+        if changed:
+            self.update()
+        return changed
 
     def mouseMoveEvent(self, event: QMouseEvent):
         self._update_hover_region(event.position())
@@ -286,7 +378,7 @@ class _ButtonEvents:
             if same_target and not lp_triggered:
                 region = self._region_by_id(region_id)
                 has_toggle = bool(region.toggle) if region is not None else self._has_toggle
-                if has_toggle:
+                if has_toggle and region_id is not None:
                     self._toggle_from_user(region_id)
                 if self._defer_click_ms is not None:
                     clicked_region = region_id

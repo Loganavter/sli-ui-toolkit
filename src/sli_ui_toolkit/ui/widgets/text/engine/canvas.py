@@ -43,10 +43,10 @@ from .selection import DocumentSelection, TextSelection
 from sli_ui_toolkit.ui.widgets.text.engine.layout.hit_test import (
     hit_test_link,
     hit_test_pixmap,
-    hit_test_text_offset,
     nearest_text_offset,
 )
 from .canvas_paint import _CanvasPaintApi
+from .cursor import CursorTarget, HoverCursor, document_cursor_target
 from .editing import Position, _CanvasEditingApi
 from .events import _CanvasEventsApi
 from .html_blocks import parse_html_blocks
@@ -170,7 +170,7 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
             self._caret_blink.timeout.connect(self._toggle_caret_blink)
         except Exception:
             pass
-        self._hover_ibeam: bool | None = None
+        self._hover_cursor = HoverCursor()
         self._selection = TextSelection()
         self._undo: list[tuple[str, Position]] = []
         self._chain_selecting: str | None = None
@@ -480,6 +480,7 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
         self._doc_selection.reset()
         self._gutter_cache = None
         self._sync_height()
+        self._refresh_hover_cursor()
         self._notify_selection()
         self.update()
 
@@ -534,7 +535,6 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
         self._document_layout_key = None
         self._document_generation += 1
         self._doc_selection.reset()
-        self.unsetCursor()
         self._relayout_document()
         self._notify_selection()
 
@@ -690,11 +690,23 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
     def _doc_layout_pos(self, point) -> QPointF:
         return QPointF(point) - QPointF(self._doc_inset[0], self._doc_inset[1])
 
-    def _doc_offset_at(self, event) -> int | None:
-        if self._document_layout is None:
-            return None
-        return hit_test_text_offset(
-            self._document_layout, self._doc_layout_pos(event.position().toPoint())
+    def _cursor_target_at(self, point: QPointF) -> CursorTarget:
+        if self._document_layout is not None:
+            return document_cursor_target(
+                self._document_layout,
+                self._doc_layout_pos(point.toPoint()),
+            )
+        return (
+            CursorTarget.GLYPH
+            if self._hit_text(point.toPoint())
+            else CursorTarget.EMPTY
+        )
+
+    def _refresh_hover_cursor(self) -> None:
+        self._hover_cursor.refresh(
+            self,
+            self._cursor_target_at,
+            glyph_ibeam=self._document_layout is not None or self._editing,
         )
 
     def _doc_drag_offset_at(self, event) -> int | None:
@@ -707,9 +719,10 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
     def _doc_press_offset_at(self, event) -> int | None:
         """The press anchor: nearest painted offset, even from empty space.
 
-        The strict glyph hit-test (``_doc_offset_at``) answers the cursor
-        promise; a selection gesture starts anywhere, clamping to the nearest
-        line boundary so a drag from the margin / past line end selects text.
+        The strict glyph hit-test (``document_cursor_target``) answers the
+        cursor promise; a selection gesture starts anywhere, clamping to the
+        nearest line boundary so a drag from the margin / past line end
+        selects text.
         """
         if self._document_layout is None:
             return None
@@ -765,26 +778,6 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
             if offset is not None:
                 sel.extend(offset)
                 self.update()
-
-    def _document_hover_cursor(self, event) -> None:
-        """The pointer's own answer in document mode: hand over a link or picture, I-beam over text, arrow elsewhere.
-
-        The document branch of `mouseMoveEvent` only ever ran the drag logic, so the cursor never changed on a rich
-        pane at all - a link looked exactly like the paragraph around it and like empty space (measured 2026-12-08:
-        the reported "links have no cursor" on both Home panes). `dark`/`light` do not matter here: it is a shape, not
-        a colour.
-        """
-        if self._document_layout is None:
-            return
-        pos = self._doc_layout_pos(event.position().toPoint())
-        if hit_test_link(self._document_layout, pos) or hit_test_pixmap(self._document_layout, pos):
-            shape = Qt.CursorShape.PointingHandCursor
-        elif self._doc_offset_at(event) is not None:
-            shape = Qt.CursorShape.IBeamCursor
-        else:
-            shape = Qt.CursorShape.ArrowCursor
-        if self.cursor().shape() != shape:
-            self.setCursor(shape)
 
     def _document_mouse_release(self, event) -> None:
         sel = self._doc_selection
@@ -902,6 +895,7 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
         self._document_layout_key = key
         self._document_tops = [frag.rect.top() for frag in self._document_layout.text_fragments]
         self._sync_height()
+        self._refresh_hover_cursor()
         self.update()
 
     def is_editing(self) -> bool:
@@ -988,7 +982,6 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
             return
         self._editing = editing
         if editing:
-            self.setCursor(Qt.CursorShape.IBeamCursor)
             self.setFocus()
             self._caret_placed = True
             self._caret_on = True
@@ -1013,10 +1006,10 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
                 self._caret_blink.stop()
             except Exception:
                 pass
-            self.unsetCursor()
             self.setAttribute(
                 Qt.WidgetAttribute.WA_InputMethodEnabled, False
             )
+        self._refresh_hover_cursor()
         self._notify_selection()
         self.update()
 
@@ -1046,7 +1039,7 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
         self.update()
 
     def leaveEvent(self, event) -> None:  # noqa: N802 - Qt API
-        self.unsetCursor()
+        self._hover_cursor.reset(self)
         super().leaveEvent(event)
 
     def update(self, *args, **kwargs) -> None:  # noqa: N802  # debug probe for repaint storm
