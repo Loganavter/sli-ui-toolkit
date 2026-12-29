@@ -1232,7 +1232,11 @@ class DeckTile(QWidget, TokenOverrideMixin):
             # Entering the control keeps the card hovered; leaving it hands the decision back to the pointer - the card
             # itself gets no Leave on that exit, so the host's hover signal must be closed here on a real transition.
             was_hovered = self._hover
-            self._hover = True if event.type() == QEvent.Type.Enter else self._pointer_on_card()
+            if event.type() == QEvent.Type.Enter:
+                self._take_hover()
+                self._hover = True
+            else:
+                self._hover = self._pointer_on_card()
             self._sync_add_visibility()
             self.update()
             if self._hover != was_hovered:
@@ -1846,7 +1850,27 @@ class DeckTile(QWidget, TokenOverrideMixin):
 
     # -- input ---------------------------------------------------------------------------------------
 
+    def _take_hover(self) -> None:
+        """Make this the deck's one hovered tile: release any sibling that missed its Leave.
+
+        Hover is one owner across the deck, not one independent boolean per card. A missed Leave (a fast pointer move,
+        a child takeover, a programmatic event order) used to leave the previous card hovered while the next one lit,
+        so two cards played/painted as active at once (owner report 2026-12-29). Entering a card closes the previous
+        owner first; the toolkit owns the whole transition here, hosts do not re-implement it.
+        """
+        deck = self.parentWidget()
+        if not isinstance(deck, TileDeck):
+            return
+        for other in deck.tiles():
+            if other is self or not other._hover:
+                continue
+            other._hover = False
+            other._sync_add_visibility()
+            other.update()
+            other.hovered_changed.emit(False)
+
     def enterEvent(self, event) -> None:  # noqa: N802 - Qt API
+        self._take_hover()
         self._hover = True
         self._sync_add_visibility()
         self.update()
