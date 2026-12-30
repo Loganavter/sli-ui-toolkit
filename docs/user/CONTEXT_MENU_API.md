@@ -123,7 +123,6 @@ strip.add_menu("File", (
 strip.add_menu("Help", (ContextMenuAction("help.about", "About"),))
 strip.actionTriggered.connect(dispatch)          # (action_id, data)
 title_bar.set_leading(strip)
-navigation_manager.register(window, strip.navigation_section())
 ```
 
 | Method | Behaviour | Code |
