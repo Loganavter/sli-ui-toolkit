@@ -17,7 +17,6 @@ _HOVER_EVENT_TYPES = {
 }
 
 _CLEAR_EVENT_TYPES = {
-    QEvent.Type.Leave,
     QEvent.Type.Hide,
     QEvent.Type.WindowDeactivate,
     QEvent.Type.EnabledChange,
@@ -100,7 +99,15 @@ class HoverCoordinator(QObject):
         self,
         global_pos: QPoint | None = None,
         source_window: QWidget | None = None,
+        *,
+        root: QWidget | None = None,
     ) -> None:
+        """Reconcile registered widgets against the live pointer.
+
+        ``root`` limits the pass to that widget and its descendants (a Leave
+        belongs to the subtree that lost the pointer, not to unrelated
+        siblings whose own events will arrive separately).
+        """
         pos = global_pos if global_pos is not None else QCursor.pos()
         if hasattr(pos, "toPoint"):
             pos = pos.toPoint()
@@ -117,6 +124,8 @@ class HoverCoordinator(QObject):
         ):
             if not _is_alive(widget):
                 self._widgets.pop(widget, None)
+                continue
+            if root is not None and not (widget is root or root.isAncestorOf(widget)):
                 continue
             if source_window is not None and widget.window() is not source_window:
                 self._set_hover(widget, has_set_hover, accepts_pos, False)
@@ -164,6 +173,31 @@ class HoverCoordinator(QObject):
                 return False
             self._last_event_key = key
             self.reconcile(global_pos, source_window=source_window)
+        elif event_type == QEvent.Type.Leave:
+            # A Leave means "the pointer left THIS widget", not "the pointer left the application":
+            # an in-window overlay (combo drop-down, flyout) reparented above the content makes Qt
+            # deliver Leave to the covered scroll area while the pointer is still inside it. Clearing
+            # descendants here dropped content hover and re-armed HOVER_WIDGET scrollbars on the next
+            # move or overlay close. Resolve the real state from the live pointer and the overlay
+            # anchor chain instead - one reconciliation path for every hover transition.
+            if isinstance(watched, QWidget) and _is_alive(watched):
+                pos = QCursor.pos()
+                top = QApplication.widgetAt(pos)
+                if top is not None and (top is watched or watched.isAncestorOf(top)):
+                    # The live pointer is still directly on this widget, so a
+                    # real Qt Leave cannot have happened (offscreen/synthetic
+                    # sends do this). Honour the Leave and clear the subtree;
+                    # a layered overlay is not a descendant, so the in-window
+                    # overlay path below still reconciles through its anchor.
+                    self.clear_descendants(watched)
+                else:
+                    self.reconcile(
+                        pos,
+                        source_window=watched.window(),
+                        root=watched,
+                    )
+            else:
+                self.clear_all()
         elif event_type in _CLEAR_EVENT_TYPES:
             if isinstance(watched, QWidget):
                 self.clear_descendants(watched)

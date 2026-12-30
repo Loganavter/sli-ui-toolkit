@@ -12,7 +12,7 @@ unhovered.
 from __future__ import annotations
 
 import pytest
-from PySide6.QtCore import QPoint, QRect, Qt
+from PySide6.QtCore import QEvent, QPoint, QRect, Qt
 from PySide6.QtWidgets import QApplication, QWidget
 
 from sli_ui_toolkit.config import configure_toolkit
@@ -290,3 +290,133 @@ def test_flyout_anchored_inside_scroll_area_inherits_content_hover(
     coord.reconcile(overlay_global)
     _assert_content_hover_held(area)
     assert outsider.hovered is False
+
+
+def test_opening_dropdown_with_real_leave_events_keeps_content_hover(
+    qtbot, qapp, monkeypatch
+):
+    """Opening the overlay makes Qt send Leave to the covered area while the pointer stays on it.
+
+    The anchor chain alone is not enough: the Leave deliveries themselves used to
+    clear the scroll area's hover before any reconcile ran, so the next pointer move
+    or overlay close re-armed the HOVER_WIDGET scrollbar flash.
+    """
+    host, area, content, combo, outsider = _build_scene(
+        qtbot, ScrollbarPolicy.browser()
+    )
+    coord = hover_coordinator()
+    field_global = combo.mapToGlobal(combo.rect().center())
+    _pin_cursor(monkeypatch, field_global)
+    coord.reconcile(field_global)
+    _assert_content_hover_held(area)
+
+    transitions: list[bool] = []
+    original = area.setHoverActive
+
+    def _recording(active: bool) -> None:
+        before = bool(getattr(area, "_pointer_over_area", False))
+        original(active)
+        after = bool(getattr(area, "_pointer_over_area", False))
+        if after != before:
+            transitions.append(after)
+
+    area.setHoverActive = _recording
+    try:
+        combo.showDropdown()
+        qapp.processEvents()
+        assert combo._overlay is not None and combo._overlay.isVisible()
+        # Qt's real event order when the overlay appears under the stationary pointer.
+        for widget in (combo, content, area.viewport(), area):
+            QApplication.sendEvent(widget, QEvent(QEvent.Type.Leave))
+        qapp.processEvents()
+        _assert_content_hover_held(area)
+        assert transitions == [], (
+            f"opening the dropdown changed content hover on Leave: {transitions}"
+        )
+        assert outsider.hovered is False
+    finally:
+        area.setHoverActive = original
+        combo.hideDropdown()
+        qapp.processEvents()
+
+
+@pytest.mark.parametrize(
+    "policy",
+    [ScrollbarPolicy.browser(), ScrollbarPolicy.hover_hold()],
+    ids=["browser", "hover_hold"],
+)
+def test_moving_outside_dropdown_onto_content_does_not_retrigger_hover(
+    qtbot, qapp, monkeypatch, policy
+):
+    """Open combo -> move onto still-content area: hover stays true, no False/True edge."""
+    host, area, content, combo, outsider = _build_scene(qtbot, policy)
+    coord = hover_coordinator()
+    field_global = combo.mapToGlobal(combo.rect().center())
+    _pin_cursor(monkeypatch, field_global)
+    coord.reconcile(field_global)
+    _assert_content_hover_held(area)
+
+    combo.showDropdown()
+    qapp.processEvents()
+    overlay = combo._overlay
+    assert overlay is not None and overlay.isVisible()
+    overlay_rect = QRect(overlay.mapToGlobal(QPoint(0, 0)), overlay.size())
+
+    # A point inside the scroll area's viewport but outside the dropdown card.
+    viewport = area.viewport()
+    content_global = None
+    for local in (
+        QPoint(4, viewport.height() - 4),
+        QPoint(viewport.width() - 4, viewport.height() - 4),
+        QPoint(4, 4),
+    ):
+        candidate = viewport.mapToGlobal(local)
+        top = QApplication.widgetAt(candidate)
+        if (
+            not overlay_rect.contains(candidate)
+            and top is not None
+            and (top is area or area.isAncestorOf(top))
+        ):
+            content_global = candidate
+            break
+    assert content_global is not None, "fixture could not find content outside the dropdown"
+
+    transitions: list[bool] = []
+    original = area.setHoverActive
+
+    def _recording(active: bool) -> None:
+        before = bool(getattr(area, "_pointer_over_area", False))
+        original(active)
+        after = bool(getattr(area, "_pointer_over_area", False))
+        if after != before:
+            transitions.append(after)
+
+    area.setHoverActive = _recording
+    try:
+        # Overlay opens under the pointer: Leave reaches the covered area while it stays inside.
+        for widget in (combo, content, viewport, area):
+            QApplication.sendEvent(widget, QEvent(QEvent.Type.Leave))
+        qapp.processEvents()
+        # Move off the dropdown onto the still-content area: Leave the overlay,
+        # then the pointer's move arrives at the content underneath.
+        _pin_cursor(monkeypatch, content_global)
+        slot = overlay.slot_for_index(combo.currentIndex())
+        for widget in (slot, overlay):
+            if widget is not None:
+                QApplication.sendEvent(widget, QEvent(QEvent.Type.Leave))
+        coord.reconcile(content_global)
+        qapp.processEvents()
+        _assert_content_hover_held(area)
+        assert transitions == [], (
+            f"content hover dropped/re-triggered while moving off the dropdown: {transitions}"
+        )
+        assert outsider.hovered is False
+
+        # Escape/close with the pointer still on the content must not start a new hover edge.
+        combo.hideDropdown()
+        qapp.processEvents()
+        coord.reconcile(content_global)
+        _assert_content_hover_held(area)
+        assert transitions == []
+    finally:
+        area.setHoverActive = original

@@ -254,3 +254,77 @@ def test_button_set_hover_active_lights_region_without_position(qapp, monkeypatc
     assert button._hovered_region is None
 
     button.deleteLater()
+
+
+def test_leave_reconciles_against_the_live_pointer_not_blind_clear(qapp, monkeypatch):
+    """Leave is resolved for the leaving subtree against the live pointer and overlay anchors.
+
+    A widget covered by an in-window overlay gets Leave while the pointer is still
+    over its layered surface; a blind clear dropped hover and re-armed hover-triggered
+    scrollbars. A Leave with the pointer genuinely elsewhere still clears.
+    """
+    import importlib
+
+    from PySide6.QtCore import QEvent, QPoint, Qt
+    from PySide6.QtWidgets import QApplication, QWidget
+
+    from sli_ui_toolkit.ui.widgets.helpers import register_hover_widget
+
+    hover_module = importlib.import_module(
+        "sli_ui_toolkit.ui.widgets.helpers.hover_coordinator"
+    )
+
+    class _Probe(QWidget):
+        def __init__(self, parent: QWidget) -> None:
+            super().__init__(parent)
+            self.hovered = False
+            register_hover_widget(self)
+
+        def setHoverActive(self, active: bool) -> None:
+            self.hovered = bool(active)
+
+    class _Cover(QWidget):
+        def __init__(self, parent: QWidget, anchor: QWidget) -> None:
+            super().__init__(parent)
+            self._anchor = anchor
+            self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, False)
+
+        def hover_anchor_widget(self) -> QWidget:
+            return self._anchor
+
+    host = QWidget()
+    host.resize(300, 200)
+    probe = _Probe(host)
+    probe.setGeometry(40, 40, 120, 40)
+    cover = _Cover(host, probe)
+    cover.setGeometry(40, 40, 120, 40)
+    host.show()
+    qapp.processEvents()
+    cover.raise_()
+    qapp.processEvents()
+    try:
+        center = probe.mapToGlobal(probe.rect().center())
+        assert QApplication.widgetAt(center) is cover, "fixture: the overlay must be on top"
+
+        class _CursorAt:
+            at = center
+
+            @classmethod
+            def pos(cls) -> QPoint:
+                return cls.at
+
+        monkeypatch.setattr(hover_module, "QCursor", _CursorAt)
+        coord = hover_coordinator()
+        coord.reconcile(center)
+        assert probe.hovered is True
+
+        # Leave on the covered probe while the pointer is over its overlay anchor: stay hovered.
+        QApplication.sendEvent(probe, QEvent(QEvent.Type.Leave))
+        assert probe.hovered is True, "Leave cleared hover while the pointer was on the overlay anchored to it"
+
+        # Leave with the pointer genuinely elsewhere clears.
+        _CursorAt.at = QPoint(-2000, -2000)
+        QApplication.sendEvent(probe, QEvent(QEvent.Type.Leave))
+        assert probe.hovered is False, "Leave left a stale hover when the pointer is outside the widget"
+    finally:
+        host.deleteLater()
