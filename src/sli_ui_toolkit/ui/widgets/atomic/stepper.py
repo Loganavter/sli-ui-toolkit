@@ -83,13 +83,10 @@ class Stepper(SpinBox):
 
     # -- events -------------------------------------------------------------
 
+    def _step_page(self, direction: int) -> None:
+        self._step(int(direction))
+
     def keyPressEvent(self, event: QKeyEvent):
-        if event.key() in (Qt.Key.Key_Up, Qt.Key.Key_Down):
-            # Value-edit contract, SpinBox shape: a Stepper is a typed field,
-            # so Up/Down belong to row navigation (NavigationManager /
-            # ToolbarRowsSection) and never step the value while idle.
-            event.ignore()
-            return
         if event.key() == Qt.Key.Key_PageUp:
             self._step(1)
             event.accept()

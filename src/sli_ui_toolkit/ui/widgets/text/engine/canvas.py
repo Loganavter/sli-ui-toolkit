@@ -1099,3 +1099,50 @@ class TextCanvasCore(_CanvasPaintApi, _CanvasEventsApi, _CanvasEditingApi, QWidg
         super().resizeEvent(event)
         if self._document_blocks is not None:
             self._relayout_document()
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        self._declare_navigation_surface()
+
+    def _declare_navigation_surface(self) -> None:
+        import functools
+        import weakref
+
+        from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
+        from sli_ui_toolkit.ui.managers.navigation_model import NavigationRegion
+
+        edges = {"up": "yield", "down": "yield", "left": "yield", "right": "yield"}
+        NavigationManager.get_instance().declare_surface(
+            self,
+            [
+                NavigationRegion(
+                    layout="rows",
+                    id="text-engine",
+                    rows=functools.partial(
+                        _weak_canvas_navigation_rows, weakref.ref(self)
+                    ),
+                    edges=edges,
+                )
+            ],
+            kind="base",
+        )
+
+
+def _weak_canvas_navigation_rows(ref):
+    widget = ref()
+    if widget is None:
+        return []
+    from sli_ui_toolkit.ui.managers.navigation_model import NavigationControl
+
+    return [[NavigationControl(widget)]]
+
+
+from sli_ui_toolkit.ui.managers.navigation_model import (  # noqa: E402
+    ControlCapability as _ControlCapability,
+    declare_control_capabilities as _declare_control_capabilities,
+)
+
+_declare_control_capabilities(
+    TextCanvasCore,
+    capabilities={_ControlCapability.CARET},
+)

@@ -391,41 +391,134 @@ class ListPanel(QWidget, TokenOverrideMixin):
         self._focused_row_index = getattr(row, "index", -1)
         row.setFocus(Qt.FocusReason.OtherFocusReason)
 
-    def _handle_row_key(self, event) -> bool:
-        """Documented row walk; False means the event was not consumed."""
+    def _current_row_position(self, rows) -> int:
+        focused = self._focused_row()
+        return next((i for i, row in enumerate(rows) if row is focused), 0)
+
+    def _move_row_relative(self, delta: int) -> None:
+        rows = self._focusable_rows()
+        if not rows:
+            return
+        self._move_row_focus(self._current_row_position(rows) + int(delta))
+
+    def _activate_focused_row(self) -> None:
+        row = self._focused_row()
+        if row is not None:
+            self._activate_row(row)
+
+    def _activate_row(self, row) -> None:
+        click = getattr(row, "click", None)
+        if callable(click):
+            click()
+            return
+        self._on_item_clicked(getattr(row, "index", -1))
+
+    # -- canonical navigation surface ----------------------------------------
+
+    def activate(self) -> None:
+        self._activate_focused_row()
+
+    def navigation_caret_command(self, key: int) -> bool:
+        key_int = int(key)
         rows = self._focusable_rows()
         if not rows:
             return False
-        # ``keyPressEvent`` passes a QKeyEvent; the event-filter path passes a
-        # plain QEvent, whose stub has no ``key``. Read it duck-typed.
-        key = getattr(event, "key", lambda: None)()
-        current = next(
-            (i for i, row in enumerate(rows) if row is self._focused_row()), 0
-        )
-        if key == Qt.Key.Key_Down:
-            self._move_row_focus(current + 1)
-        elif key == Qt.Key.Key_Up:
-            self._move_row_focus(current - 1)
-        elif key == Qt.Key.Key_Home:
-            self._move_row_focus(0)
-        elif key == Qt.Key.Key_End:
-            self._move_row_focus(len(rows) - 1)
-        elif key == Qt.Key.Key_PageDown:
-            self._move_row_focus(current + self.MAX_VISIBLE_ITEMS)
-        elif key == Qt.Key.Key_PageUp:
-            self._move_row_focus(current - self.MAX_VISIBLE_ITEMS)
-        elif key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
-            row = self._focused_row()
-            if row is not None:
-                # Reuse the click signal path — no second activation logic.
-                self._on_item_clicked(getattr(row, "index", -1))
-        else:
-            return False
-        return True
+        if key_int == int(Qt.Key.Key_Down):
+            self._move_row_relative(1)
+            return True
+        if key_int == int(Qt.Key.Key_Up):
+            self._move_row_relative(-1)
+            return True
+        return False
 
-    def keyPressEvent(self, event) -> None:  # noqa: N802 - Qt API
-        if not self._handle_row_key(event):
-            event.ignore()
+    def navigation_page_scroll(self, command: str) -> None:
+        rows = self._focusable_rows()
+        if not rows:
+            return
+        if command == "home":
+            self._move_row_focus(0)
+        elif command == "end":
+            self._move_row_focus(len(rows) - 1)
+        elif command == "page-down":
+            self._move_row_focus(self._current_row_position(rows) + self.MAX_VISIBLE_ITEMS)
+        elif command == "page-up":
+            self._move_row_focus(self._current_row_position(rows) - self.MAX_VISIBLE_ITEMS)
+
+    def _page_scroll_from_row(self, row, command: str) -> None:
+        rows = self._focusable_rows()
+        if not rows:
+            return
+        current = next((i for i, r in enumerate(rows) if r is row), 0)
+        if command == "home":
+            self._move_row_focus(0)
+        elif command == "end":
+            self._move_row_focus(len(rows) - 1)
+        elif command == "page-down":
+            self._move_row_focus(current + self.MAX_VISIBLE_ITEMS)
+        elif command == "page-up":
+            self._move_row_focus(current - self.MAX_VISIBLE_ITEMS)
+
+    def _navigation_rows(self):
+        from sli_ui_toolkit.ui.managers.navigation_model import (
+            ControlCapability,
+            NavigationControl,
+        )
+
+        rows = []
+        for row in self._focusable_rows():
+            control = NavigationControl(
+                row,
+                capabilities={
+                    ControlCapability.ACTIVATION,
+                    ControlCapability.PAGE_SCROLL,
+                },
+                on_activate=lambda r=row: self._activate_row(r),
+                on_page_scroll=lambda command, r=row: self._page_scroll_from_row(r, command),
+            )
+            rows.append([control])
+        return rows
+
+    def _navigation_panel_control(self):
+        from sli_ui_toolkit.ui.managers.navigation_model import (
+            ControlCapability,
+            NavigationControl,
+        )
+
+        return NavigationControl(
+            self,
+            capabilities={
+                ControlCapability.ACTIVATION,
+                ControlCapability.CARET,
+                ControlCapability.PAGE_SCROLL,
+            },
+        )
+
+    def _declare_navigation_surface(self) -> None:
+        from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
+        from sli_ui_toolkit.ui.managers.navigation_model import NavigationRegion
+
+        edges = {"up": "yield", "down": "yield", "left": "yield", "right": "yield"}
+        NavigationManager.get_instance().declare_surface(
+            self,
+            [
+                NavigationRegion(
+                    layout="rows",
+                    id="panel",
+                    rows=lambda: [[self._navigation_panel_control()]],
+                    edges=edges,
+                ),
+                NavigationRegion(
+                    layout="rows",
+                    id="rows",
+                    rows=self._navigation_rows,
+                ),
+            ],
+            kind="base",
+        )
+
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().showEvent(event)
+        self._declare_navigation_surface()
 
     def focusInEvent(self, event) -> None:  # noqa: N802 - Qt API
         try:
@@ -677,19 +770,6 @@ class ListPanel(QWidget, TokenOverrideMixin):
         if watched in self._focusable_rows():
             if event.type() == QEvent.Type.FocusIn:
                 self._focused_row_index = getattr(watched, "index", -1)
-            elif event.type() == QEvent.Type.KeyPress:
-                activation = getattr(event, "key", lambda: None)() in (
-                    Qt.Key.Key_Return,
-                    Qt.Key.Key_Enter,
-                    Qt.Key.Key_Space,
-                )
-                # A Button row already activates on these keys via its own
-                # keyPressEvent -> clicked -> ``_on_item_clicked``; don't fire
-                # the same signal twice.
-                if not (activation and hasattr(watched, "clicked")):
-                    if self._handle_row_key(event):
-                        event.accept()
-                        return True
         if watched is self.content_widget and isinstance(event, QMouseEvent):
             if event.type() == QEvent.Type.MouseButtonPress:
                 if event.button() == Qt.MouseButton.LeftButton:
@@ -757,6 +837,21 @@ class ListPanel(QWidget, TokenOverrideMixin):
 
     def _on_context_menu(self, index):
         self._on_item_context_menu_cb(self.list_num, index)
+
+
+from sli_ui_toolkit.ui.managers.navigation_model import (  # noqa: E402
+    ControlCapability as _ControlCapability,
+    declare_control_capabilities as _declare_control_capabilities,
+)
+
+_declare_control_capabilities(
+    ListPanel,
+    capabilities={
+        _ControlCapability.ACTIVATION,
+        _ControlCapability.CARET,
+        _ControlCapability.PAGE_SCROLL,
+    },
+)
 
 
 ListPanel.inspect_spec = InspectSpec(

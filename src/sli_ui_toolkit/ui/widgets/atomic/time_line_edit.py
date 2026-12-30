@@ -76,13 +76,15 @@ class TimeLineEdit(StepButtonsMixin, WheelScrollPolicyMixin, CustomLineEdit):
         finally:
             painter.end()
 
+    def handle_idle_key(self, key: int) -> None:
+        """Canonical IDLE_ARROWS hook: PageUp/PageDown step one minute."""
+        key_int = int(key)
+        if key_int == int(Qt.Key.Key_PageUp):
+            self._step_minutes(1)
+        elif key_int == int(Qt.Key.Key_PageDown):
+            self._step_minutes(-1)
+
     def keyPressEvent(self, event: QKeyEvent):
-        if event.key() in (Qt.Key.Key_Up, Qt.Key.Key_Down):
-            # Value-edit contract, SpinBox shape: this is a typed field, so
-            # Up/Down belong to row navigation (NavigationManager /
-            # ToolbarRowsSection) and never step the time while idle.
-            event.ignore()
-            return
         if event.key() == Qt.Key.Key_PageUp:
             self._step_minutes(1)
             event.accept()
@@ -216,3 +218,15 @@ class TimeLineEdit(StepButtonsMixin, WheelScrollPolicyMixin, CustomLineEdit):
                 and (not minute or minute.isdigit())
             )
         return len(text) <= 4 and text.isdigit()
+
+
+from sli_ui_toolkit.ui.managers.navigation_model import (  # noqa: E402
+    ControlCapability as _ControlCapability,
+    declare_control_capabilities as _declare_control_capabilities,
+)
+
+_declare_control_capabilities(
+    TimeLineEdit,
+    capabilities={_ControlCapability.IDLE_ARROWS},
+    idle_keys={Qt.Key.Key_PageUp, Qt.Key.Key_PageDown},
+)

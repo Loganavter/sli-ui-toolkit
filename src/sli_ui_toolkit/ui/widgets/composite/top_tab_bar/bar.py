@@ -590,39 +590,138 @@ class TopTabBar(QWidget, TokenOverrideMixin):
             return True
         return False
 
-    def _handle_tab_key(self, watched, event) -> bool:
-        """Consume the movement keys from a focused tab button.
-
-        Activation keys (Enter/Space) are deliberately absent: Button's own
-        keyPressEvent emits ``clicked``, which the bar already routes through
-        ``_on_tab_clicked`` — one activation path, not two.
-        """
+    def _handle_tab_action_key(self, watched, event) -> bool:
+        """Consume the non-navigation tab actions (Delete/Backspace close)."""
         key = event.key()
-        if key in (Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Home, Qt.Key.Key_End):
-            self._keyboard_focus = True
-            self.update()
-        if key == Qt.Key.Key_Left:
-            self._move_focus(-1)
-        elif key == Qt.Key.Key_Right:
-            self._move_focus(1)
-        elif key == Qt.Key.Key_Home:
-            self._set_focused_index(0)
-        elif key == Qt.Key.Key_End:
-            self._set_focused_index(len(self._tabs) - 1)
-        elif key in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
+        if key in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
             index = next(
                 (i for i, tab in enumerate(self._tabs) if tab.button is watched),
                 self._focusedTab(),
             )
             if 0 <= index < len(self._tabs):
                 self.tabCloseRequested.emit(index)
-        else:
+                return True
+        return False
+
+    def activate(self) -> None:
+        self._activate_focused()
+
+    def navigation_caret_command(self, key: int) -> bool:
+        """Canonical CARET hook: Left/Right/Home/End move the tab cursor."""
+        if not self._tabs:
             return False
-        return True
+        key_int = int(key)
+        if key_int in (int(Qt.Key.Key_Left), int(Qt.Key.Key_Right)):
+            self._keyboard_focus = True
+            self.update()
+            self._move_focus(-1 if key_int == int(Qt.Key.Key_Left) else 1)
+            return True
+        if key_int == int(Qt.Key.Key_Home):
+            self._keyboard_focus = True
+            self.update()
+            self._set_focused_index(0)
+            return True
+        if key_int == int(Qt.Key.Key_End):
+            self._keyboard_focus = True
+            self.update()
+            self._set_focused_index(len(self._tabs) - 1)
+            return True
+        return False
+
+    def _navigation_bar_control(self):
+        from sli_ui_toolkit.ui.managers.navigation_model import (
+            ControlCapability,
+            NavigationControl,
+        )
+
+        return NavigationControl(
+            self,
+            capabilities={
+                ControlCapability.ACTIVATION,
+                ControlCapability.CARET,
+            },
+            on_activate=self._activate_focused,
+        )
+
+    def _tab_button_caret(self, button, key: int) -> bool:
+        index = next(
+            (i for i, tab in enumerate(self._tabs) if tab.button is button),
+            self._focusedTab(),
+        )
+        key_int = int(key)
+        if key_int == int(Qt.Key.Key_Left):
+            self._keyboard_focus = True
+            self.update()
+            self._move_focus(-1)
+            return True
+        if key_int == int(Qt.Key.Key_Right):
+            self._keyboard_focus = True
+            self.update()
+            self._move_focus(1)
+            return True
+        if key_int == int(Qt.Key.Key_Home):
+            self._keyboard_focus = True
+            self.update()
+            self._set_focused_index(0)
+            return True
+        if key_int == int(Qt.Key.Key_End):
+            self._keyboard_focus = True
+            self.update()
+            self._set_focused_index(len(self._tabs) - 1)
+            return True
+        return False
+
+    def _navigation_tab_rows(self):
+        from sli_ui_toolkit.ui.managers.navigation_model import (
+            ControlCapability,
+            NavigationControl,
+        )
+
+        if self._painted_tabs:
+            return []
+        row = []
+        for tab in self._tabs:
+            button = getattr(tab, "button", None)
+            if isinstance(button, QWidget):
+                row.append(
+                    NavigationControl(
+                        button,
+                        capabilities={ControlCapability.CARET},
+                        on_caret=lambda key, b=button: self._tab_button_caret(b, key),
+                    )
+                )
+        return [row] if row else []
+
+    def _declare_navigation_surface(self) -> None:
+        from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
+        from sli_ui_toolkit.ui.managers.navigation_model import NavigationRegion
+
+        NavigationManager.get_instance().declare_surface(
+            self,
+            [
+                NavigationRegion(
+                    layout="rows",
+                    id="tab-bar",
+                    rows=lambda: [[self._navigation_bar_control()]],
+                    edges={
+                        "up": "yield",
+                        "down": "yield",
+                        "left": "yield",
+                        "right": "yield",
+                    },
+                ),
+                NavigationRegion(
+                    layout="rows",
+                    id="tabs",
+                    rows=self._navigation_tab_rows,
+                    edges={"up": "yield", "down": "yield"},
+                ),
+            ],
+            kind="base",
+        )
 
     def keyPressEvent(self, event) -> None:  # noqa: N802 - Qt API
-        """Substrip-level mirror of the same key map (bar-focused case)."""
-        if self._tabs and self._handle_tab_key(
+        if self._tabs and self._handle_tab_action_key(
             self._tabs[self._focusedTab()].button, event
         ):
             event.accept()
@@ -737,6 +836,7 @@ class TopTabBar(QWidget, TokenOverrideMixin):
     def showEvent(self, event) -> None:  # noqa: N802 - Qt API
         super().showEvent(event)
         self._sync_h_scroll()
+        self._declare_navigation_surface()
 
     def _set_subtree_hovered(self, widget: QWidget, hovered: bool) -> None:
         if hovered:
@@ -802,7 +902,7 @@ class TopTabBar(QWidget, TokenOverrideMixin):
         elif (
             watched is not self
             and event.type() == QEvent.Type.KeyPress
-            and self._handle_tab_key(watched, event)
+            and self._handle_tab_action_key(watched, event)
         ):
             return True
         return super().eventFilter(watched, event)
@@ -1442,3 +1542,17 @@ class TopTabBar(QWidget, TokenOverrideMixin):
                     pass
         self._sync_strip_geometry()
         self.update()
+
+
+from sli_ui_toolkit.ui.managers.navigation_model import (  # noqa: E402
+    ControlCapability as _ControlCapability,
+    declare_control_capabilities as _declare_control_capabilities,
+)
+
+_declare_control_capabilities(
+    TopTabBar,
+    capabilities={
+        _ControlCapability.ACTIVATION,
+        _ControlCapability.CARET,
+    },
+)

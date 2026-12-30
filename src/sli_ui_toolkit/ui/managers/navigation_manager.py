@@ -15,6 +15,7 @@ Sections are registered explicitly via ``register(owner, spec)`` where
 from __future__ import annotations
 
 import logging
+import weakref
 from collections.abc import Callable, Iterable
 from typing import Protocol, runtime_checkable
 
@@ -192,9 +193,9 @@ class NavigationManager(QObject):
         # One-shot (owner-id, side) pairs whose flyout link must be ignored for
         # the duration of the flyout boundary handoff (see eventFilter).
         self._skip_extension: set[tuple[int, str]] = set()
-        self._keyboard_focus_registry: set[QWidget] = set()
+        self._keyboard_focus_registry: weakref.WeakSet[QWidget] = weakref.WeakSet()
         self._event_filter_installed = False
-        self._last_keyboard_focus: QWidget | None = None
+        self._last_keyboard_focus_ref: weakref.ReferenceType[QWidget] | None = None
         # False until first keyboard input; flips on every MouseButtonPress
         # / KeyPress after that. Prevents initial ActiveWindowFocusReason
         # on first window show (CsdMenuTrigger) from flashing the focus ring
@@ -282,6 +283,21 @@ class NavigationManager(QObject):
             return NavigationManager.resolve(reason, _last_input)
         return NavigationManager.resolve(reason, self._last_input_keyboard)
 
+    @property
+    def _last_keyboard_focus(self) -> QWidget | None:
+        ref = self._last_keyboard_focus_ref
+        return ref() if ref is not None else None
+
+    @_last_keyboard_focus.setter
+    def _last_keyboard_focus(self, widget: QWidget | None) -> None:
+        if widget is None:
+            self._last_keyboard_focus_ref = None
+            return
+        try:
+            self._last_keyboard_focus_ref = weakref.ref(widget)
+        except TypeError:
+            self._last_keyboard_focus_ref = None
+
     def last_keyboard_focus(self) -> QWidget | None:
         """Return the last widget that received focus via keyboard
         (arrow/Tab/OtherFocusReason), or ``None``.
@@ -294,7 +310,7 @@ class NavigationManager(QObject):
         if w is not None and not shiboken6.isValid(w):  # type: ignore[attr-defined]
             self._last_keyboard_focus = None
             return None
-        return self._last_keyboard_focus
+        return w
 
     def should_intercept(self, key: int, focused: QWidget | None = None) -> bool:
         """Return ``True`` if a registered section wants to intercept *key*.
@@ -1168,7 +1184,8 @@ class NavigationManager(QObject):
                 if widget not in self._keyboard_focus_registry:
                     self._keyboard_focus_registry.add(widget)
                     try:
-                        widget.destroyed.connect(lambda _obj=None, w=widget: self._keyboard_focus_registry.discard(w))  # type: ignore[attr-defined]
+                        ref = weakref.ref(widget)
+                        widget.destroyed.connect(lambda _obj=None, r=ref: self._keyboard_focus_registry.discard(r()))  # type: ignore[attr-defined]
                     except Exception:
                         pass
             else:
@@ -1395,7 +1412,7 @@ class NavigationManager(QObject):
             # active it outranks any existing modal section's reclaim.
             if widget is not None:
                 layer = top_focus_guard_node(self)
-                if layer is not None:
+                if layer is not None and layer.owner is not None:
                     try:
                         same_window = widget.window() is layer.owner.window()
                     except RuntimeError:

@@ -1034,32 +1034,75 @@ class Text(QWidget, TokenOverrideMixin):
             return
         super().mouseDoubleClickEvent(event)
 
+    def navigation_caret_command(self, key: int) -> bool:
+        """Canonical CARET hook: plain selectable text moves the selection."""
+        if not self._selectable or self._engine is not None or not self._display_text:
+            return False
+        try:
+            from sli_ui_toolkit.ui.managers.navigation_manager import (
+                NavigationManager,
+            )
+
+            mods = NavigationManager.get_instance().current_key_modifiers()
+        except Exception:
+            mods = Qt.KeyboardModifier.NoModifier
+        shift = bool(mods & Qt.KeyboardModifier.ShiftModifier)
+        key_int = int(key)
+        cursor = self._sel_cursor
+        length = len(self._display_text)
+        if key_int == int(Qt.Key.Key_Left):
+            cursor = max(0, cursor - 1)
+        elif key_int == int(Qt.Key.Key_Right):
+            cursor = min(length, cursor + 1)
+        elif key_int == int(Qt.Key.Key_Home):
+            cursor = 0
+        elif key_int == int(Qt.Key.Key_End):
+            cursor = length
+        else:
+            return False
+        if shift:
+            self._extend_selection_to(cursor)
+        else:
+            self._set_selection_range(cursor, cursor)
+        return True
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        self._declare_navigation_surface()
+
+    def _declare_navigation_surface(self) -> None:
+        import functools
+        import weakref
+
+        from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
+        from sli_ui_toolkit.ui.managers.navigation_model import NavigationRegion
+
+        edges = {"up": "yield", "down": "yield", "left": "yield", "right": "yield"}
+        NavigationManager.get_instance().declare_surface(
+            self,
+            [
+                NavigationRegion(
+                    layout="rows",
+                    id="text-surface",
+                    rows=functools.partial(
+                        _weak_text_navigation_rows, weakref.ref(self)
+                    ),
+                    edges=edges,
+                )
+            ],
+            kind="base",
+        )
+
     def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
         if not self._selectable or not self._display_text:
             super().keyPressEvent(event)
             return
         ctrl = bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier)
-        shift = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
         key = event.key()
         if ctrl and key == Qt.Key.Key_A:
             self.selectAll()
         elif ctrl and key in (Qt.Key.Key_C, Qt.Key.Key_Insert):
             self.copy_selection()
-        elif key in (Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Home, Qt.Key.Key_End):
-            cursor = self._sel_cursor
-            length = len(self._display_text)
-            if key == Qt.Key.Key_Left:
-                cursor = max(0, cursor - 1)
-            elif key == Qt.Key.Key_Right:
-                cursor = min(length, cursor + 1)
-            elif key == Qt.Key.Key_Home:
-                cursor = 0
-            else:
-                cursor = length
-            if shift:
-                self._extend_selection_to(cursor)
-            else:
-                self._set_selection_range(cursor, cursor)
         else:
             super().keyPressEvent(event)
             return
@@ -1445,4 +1488,23 @@ Text.widget_descriptor = WidgetDescriptor(
         layers=getattr(Text.inspect_spec, "layers", False),
         docs=getattr(Text.inspect_spec, "docs", ""),
     ),
+)
+
+def _weak_text_navigation_rows(ref):
+    widget = ref()
+    if widget is None:
+        return []
+    from sli_ui_toolkit.ui.managers.navigation_model import NavigationControl
+
+    return [[NavigationControl(widget)]]
+
+
+from sli_ui_toolkit.ui.managers.navigation_model import (  # noqa: E402
+    ControlCapability as _ControlCapability,
+    declare_control_capabilities as _declare_control_capabilities,
+)
+
+_declare_control_capabilities(
+    Text,
+    capabilities={_ControlCapability.CARET},
 )

@@ -243,26 +243,24 @@ class SpinBox(WheelScrollPolicyMixin, StepButtonsMixin, CustomLineEdit):
 
         event.accept()
 
+    def handle_idle_key(self, key: int) -> None:
+        """Canonical IDLE_ARROWS hook: PageUp/PageDown step the numeric field."""
+        key_int = int(key)
+        if key_int == int(Qt.Key.Key_PageUp):
+            self._step_page(1)
+        elif key_int == int(Qt.Key.Key_PageDown):
+            self._step_page(-1)
+
+    def _step_page(self, direction: int) -> None:
+        self.setValue(self._value + int(direction))
+
     def keyPressEvent(self, event):
         key = event.key()
-        if key in (Qt.Key.Key_Up, Qt.Key.Key_Down):
-            # Up/Down are reserved for routing between controls (row/panel
-            # navigation, see NavigationManager/ToolbarRowsSection) -- never
-            # value-adjustment here. Leave the event unaccepted (matches
-            # Slider.keyPressEvent's identical contract) so it stays
-            # available for routing instead of being silently swallowed by
-            # a SpinBox sitting inside a ToolbarRowsSection row.
-            event.ignore()
-            return
         if key == Qt.Key.Key_PageUp:
-            # Left/Right are not repurposed for value-stepping here (unlike
-            # Slider) -- SpinBox is a text field where Left/Right must stay
-            # cursor movement for manual digit editing. PageUp/PageDown are
-            # free for keyboard-driven stepping instead.
-            self.setValue(self._value + 1)
+            self._step_page(1)
             event.accept()
         elif key == Qt.Key.Key_PageDown:
-            self.setValue(self._value - 1)
+            self._step_page(-1)
             event.accept()
         else:
             super().keyPressEvent(event)
@@ -446,17 +444,16 @@ class DoubleSpinBox(SpinBox):
             self.setValue(self._value - self._single_step * factor)
         event.accept()
 
+    def _step_page(self, direction: int) -> None:
+        self.setValue(self._value + int(direction) * self._single_step)
+
     def keyPressEvent(self, event):
         key = event.key()
-        if key in (Qt.Key.Key_Up, Qt.Key.Key_Down):
-            # See SpinBox.keyPressEvent -- same routing contract.
-            event.ignore()
-            return
         if key == Qt.Key.Key_PageUp:
-            self.setValue(self._value + self._single_step)
+            self._step_page(1)
             event.accept()
         elif key == Qt.Key.Key_PageDown:
-            self.setValue(self._value - self._single_step)
+            self._step_page(-1)
             event.accept()
         else:
             super().keyPressEvent(event)
@@ -509,4 +506,15 @@ DoubleSpinBox.widget_descriptor = WidgetDescriptor(
         layers=getattr(DoubleSpinBox.inspect_spec, 'layers', False),
         docs=getattr(DoubleSpinBox.inspect_spec, 'docs', ''),
     ),
+)
+
+from sli_ui_toolkit.ui.managers.navigation_model import (  # noqa: E402
+    ControlCapability as _ControlCapability,
+    declare_control_capabilities as _declare_control_capabilities,
+)
+
+_declare_control_capabilities(
+    SpinBox,
+    capabilities={_ControlCapability.IDLE_ARROWS},
+    idle_keys={Qt.Key.Key_PageUp, Qt.Key.Key_PageDown},
 )

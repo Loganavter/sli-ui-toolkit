@@ -70,7 +70,6 @@ class AdaptiveTabStrip(QWidget, TokenOverrideMixin):
             parent=self,
         )
         self.add_button = Button(add_icon, parent=self)
-        self.add_button.installEventFilter(self)
         self._sync_visual_tab_height()
 
         layout = QHBoxLayout(self)
@@ -190,24 +189,92 @@ class AdaptiveTabStrip(QWidget, TokenOverrideMixin):
         self.update()
         self._schedule_size_resync()
 
-    def eventFilter(self, obj, event) -> bool:  # noqa: N802
-        if obj is self.add_button and event.type() == QEvent.Type.KeyPress:
-            key = event.key()
-            if key in (Qt.Key.Key_Left, Qt.Key.Key_Up):
-                bar = self.tab_bar
-                if bar.count() > 0:
-                    target = bar.currentIndex()
-                    if target < 0:
-                        target = bar.count() - 1
-                    bar.setCurrentIndex(target)
-                    bar.setFocus(Qt.FocusReason.OtherFocusReason)
-                    event.accept()
-                    return True
-            if key in (Qt.Key.Key_Down, Qt.Key.Key_Right):
-                self.navigateOutRequested.emit(1)
-                event.accept()
+    # -- canonical navigation surface ----------------------------------------
+
+    def _tab_bar_caret(self, key: int) -> bool:
+        return self.tab_bar.navigation_caret_command(key)
+
+    def _add_button_caret(self, key: int) -> bool:
+        key_int = int(key)
+        if key_int in (int(Qt.Key.Key_Left), int(Qt.Key.Key_Up)):
+            bar = self.tab_bar
+            if bar.count() > 0:
+                target = bar.currentIndex()
+                if target < 0:
+                    target = bar.count() - 1
+                bar.setCurrentIndex(target)
+                bar.setFocus(Qt.FocusReason.OtherFocusReason)
                 return True
-        return super().eventFilter(obj, event)
+            return False
+        if key_int in (int(Qt.Key.Key_Down), int(Qt.Key.Key_Right)):
+            self.navigateOutRequested.emit(1)
+            return True
+        return False
+
+    def _navigation_tab_control(self):
+        from sli_ui_toolkit.ui.managers.navigation_model import (
+            ControlCapability,
+            NavigationControl,
+        )
+
+        return NavigationControl(
+            self.tab_bar,
+            capabilities={
+                ControlCapability.ACTIVATION,
+                ControlCapability.CARET,
+            },
+            on_activate=self.tab_bar._activate_focused,
+            on_caret=self._tab_bar_caret,
+        )
+
+    def _navigation_add_control(self):
+        from sli_ui_toolkit.ui.managers.navigation_model import (
+            ControlCapability,
+            NavigationControl,
+        )
+
+        return NavigationControl(
+            self.add_button,
+            capabilities={ControlCapability.CARET},
+            on_caret=self._add_button_caret,
+        )
+
+    def _declare_navigation_surface(self) -> None:
+        from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
+        from sli_ui_toolkit.ui.managers.navigation_model import NavigationRegion
+
+        NavigationManager.get_instance().declare_surface(
+            self,
+            [
+                NavigationRegion(
+                    layout="rows",
+                    id="tabs",
+                    rows=lambda: [[self._navigation_tab_control()]],
+                    edges={
+                        "left": "add",
+                        "right": "add",
+                        "up": "yield",
+                        "down": "yield",
+                    },
+                ),
+                NavigationRegion(
+                    layout="rows",
+                    id="add",
+                    rows=lambda: [[self._navigation_add_control()]],
+                    edges={
+                        "left": "tabs",
+                        "right": "yield",
+                        "up": "yield",
+                        "down": "yield",
+                    },
+                ),
+            ],
+            kind="base",
+        )
+
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().showEvent(event)
+        self._declare_navigation_surface()
 
     def _on_current_changed(self, index: int) -> None:
         self.refresh_close_buttons()

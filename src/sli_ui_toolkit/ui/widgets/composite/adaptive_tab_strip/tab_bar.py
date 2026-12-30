@@ -1005,6 +1005,44 @@ class _AdaptiveTabBar(QWidget, TokenOverrideMixin):
                     self._drop_index = -1
         super().mousePressEvent(event)
 
+    def activate(self) -> None:
+        self._activate_focused()
+
+    def navigation_caret_command(self, key: int) -> bool:
+        key_int = int(key)
+        count = len(self._tabs)
+        if key_int in (int(Qt.Key.Key_Left), int(Qt.Key.Key_Right)):
+            if count == 0:
+                return False
+            if key_int == int(Qt.Key.Key_Left):
+                if self._focusedTab() == 0:
+                    return False
+                self._move_focus(-1)
+                return True
+            if self._focusedTab() == count - 1:
+                return False
+            self._move_focus(1)
+            return True
+        if key_int == int(Qt.Key.Key_Home):
+            if count:
+                self._focused_index = 0
+                self._ensure_visible(0)
+                self._position_tab_buttons()
+                self.update()
+            return True
+        if key_int == int(Qt.Key.Key_End):
+            if count:
+                self._focused_index = count - 1
+                self._ensure_visible(count - 1)
+                self._position_tab_buttons()
+                self.update()
+            return True
+        if key_int == int(Qt.Key.Key_Down):
+            return True if self.focusNextChild() else False
+        if key_int == int(Qt.Key.Key_Up):
+            return True if self.focusPreviousChild() else False
+        return False
+
     def keyPressEvent(self, event) -> None:  # noqa: N802
         key = event.key()
         if self._drag_active and key == Qt.Key.Key_Escape:
@@ -1013,57 +1051,7 @@ class _AdaptiveTabBar(QWidget, TokenOverrideMixin):
             return
         _tabstrip_debug("[TAB-BAR] key=%s count=%s current=%s", key, len(self._tabs), self._current_index)
         count = len(self._tabs)
-        if count == 0:
-            return super().keyPressEvent(event)
-        current = self._current_index if self._current_index >= 0 else 0
-        if key == Qt.Key.Key_Down:
-            # Hand off to the next focusable widget in the app layout
-            # (typically the content area below the tab strip).
-            if self.focusNextChild():
-                event.accept()
-                return
-        if key == Qt.Key.Key_Up:
-            if self.focusPreviousChild():
-                event.accept()
-                return
-        if key == Qt.Key.Key_Left:
-            # Move keyboard focus, don't activate yet — Enter confirms.
-            if self._focusedTab() == 0:
-                strip = self.parentWidget()
-                if strip is not None:
-                    add_btn = getattr(strip, "add_button", None)
-                    if add_btn is not None and add_btn.isVisible():
-                        add_btn.setFocus(Qt.FocusReason.OtherFocusReason)
-                        event.accept()
-                        return
-            self._move_focus(-1)
-            event.accept()
-        elif key == Qt.Key.Key_Right:
-            if self._focusedTab() == count - 1:
-                strip = self.parentWidget()
-                if strip is not None:
-                    add_btn = getattr(strip, "add_button", None)
-                    if add_btn is not None and add_btn.isVisible():
-                        add_btn.setFocus(Qt.FocusReason.OtherFocusReason)
-                        event.accept()
-                        return
-            self._move_focus(1)
-            event.accept()
-        elif key == Qt.Key.Key_Home:
-            if count:
-                self._focused_index = 0
-                self._ensure_visible(0)
-                self._position_tab_buttons()
-                self.update()
-            event.accept()
-        elif key == Qt.Key.Key_End:
-            if count:
-                self._focused_index = count - 1
-                self._ensure_visible(count - 1)
-                self._position_tab_buttons()
-                self.update()
-            event.accept()
-        elif key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
+        if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
             if self._activate_focused():
                 event.accept()
                 return
@@ -1073,6 +1061,8 @@ class _AdaptiveTabBar(QWidget, TokenOverrideMixin):
             if 0 <= target < count:
                 self.tabCloseRequested.emit(target)
                 event.accept()
+            else:
+                super().keyPressEvent(event)
         else:
             super().keyPressEvent(event)
 
@@ -1537,3 +1527,17 @@ class _AdaptiveTabBar(QWidget, TokenOverrideMixin):
             "text": color("WindowText"),
             "accent": color("accent"),
         }
+
+
+from sli_ui_toolkit.ui.managers.navigation_model import (  # noqa: E402
+    ControlCapability as _ControlCapability,
+    declare_control_capabilities as _declare_control_capabilities,
+)
+
+_declare_control_capabilities(
+    _AdaptiveTabBar,
+    capabilities={
+        _ControlCapability.ACTIVATION,
+        _ControlCapability.CARET,
+    },
+)
