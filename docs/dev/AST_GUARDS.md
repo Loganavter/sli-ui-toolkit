@@ -1139,7 +1139,7 @@ including ignore-only and non-arrow handlers.
 | `ui.widgets.atomic._step_buttons:StepButtonsMixin.nav_sub_target_handles_key` | documented sub-target: Right enters the gutter, Up/Down step, Left returns (NAVIGATION.md §1) |
 | `ui.widgets.atomic.custom_line_edit:CustomLineEdit._claims_shortcut` | ShortcutOverride for the typed field's caret keys (Left/Right/Home/End) |
 | `ui.widgets.atomic.custom_line_edit:CustomLineEdit.keyPressEvent` | typed text field: Left/Right/Home/End are caret movement |
-| `ui.widgets.atomic.instances_counter_button:InstancesCounterButton.keyPressEvent` | painted counter control: Up adds, Down removes with auto-repeat suppressed (button-family key map) |
+| `ui.widgets.atomic.instances_counter_button:InstancesCounterButton.keyPressEvent` | InstancesCounterButton (Button subclass): Up/Plus/Space add, Down/Minus remove, auto-repeat suppressed |
 | `ui.widgets.atomic.slider:Slider.keyPressEvent` | value-edit: gated on is_editing(); idle arrows call event.ignore() (NAVIGATION.md §1.1) |
 | `ui.widgets.atomic.spinbox:DoubleSpinBox.keyPressEvent` | float typed-field variant of SpinBox: idle Up/Down ignored, PageUp/PageDown step (NAVIGATION.md §1.1) |
 | `ui.widgets.atomic.spinbox:SpinBox.keyPressEvent` | typed-field: Up/Down only call event.ignore(); PageUp/PageDown step (NAVIGATION.md §1.1) |

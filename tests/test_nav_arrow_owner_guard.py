@@ -103,7 +103,7 @@ ARROW_OWNERS_ALLOWLIST: dict[str, ArrowOwnerContract] = {
     "ui.widgets.atomic.instances_counter_button:InstancesCounterButton.keyPressEvent": ArrowOwnerContract(
         mode="documented-key-map",
         contract="docs/dev/NAVIGATION.md §18",
-        reason="painted counter control: Up adds, Down removes with auto-repeat suppressed (button-family key map)",
+        reason="InstancesCounterButton (Button subclass): Up/Plus/Space add, Down/Minus remove, auto-repeat suppressed",
     ),
     # --- §1.1 idle-arrows opt-in ------------------------------------------
     "ui.widgets.composite.timeline_widget.widget:TimelineWidget.keyPressEvent": ArrowOwnerContract(
