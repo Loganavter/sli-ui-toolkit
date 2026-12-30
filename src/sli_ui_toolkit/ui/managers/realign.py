@@ -38,6 +38,19 @@ class ClickRealignCoordinator:
     last_click_pos: QPoint | None = None
     realign_pending: bool = False
 
+    def cancel(self) -> None:
+        """Drop any pending click realign: clear both ``realign_pending`` and
+        the ``last_click_pos`` anchor so the next arrow press navigates from
+        the current focus instead of re-anchoring on a stale click point.
+
+        Hosts that change focus context after a click (for example opening a
+        modal surface or closing a stage) should call this or
+        :meth:`NavigationManager.cancel_click_realign` instead of mutating the
+        coordinator fields directly.
+        """
+        self.realign_pending = False
+        self.last_click_pos = None
+
     def owning_section_for(
         self, manager: "NavigationManager", widget: QWidget
     ) -> tuple[object, "NavigationSection"] | None:

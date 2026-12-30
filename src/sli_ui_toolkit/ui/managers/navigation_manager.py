@@ -212,6 +212,16 @@ class NavigationManager(QObject):
         """
         return self._last_input_keyboard
 
+    def cancel_click_realign(self) -> None:
+        """Cancel any pending click-to-keyboard realign.
+
+        Clears the last click position and the pending flag so a later arrow
+        key navigates from the current focus rather than re-anchoring on a
+        stale click point. Public wrapper around
+        :meth:`ClickRealignCoordinator.cancel`.
+        """
+        self._realign.cancel()
+
     def current_focus_reason(self) -> Qt.FocusReason:
         """Central FocusReason policy — mouse → no ring, keyboard → ring.
 
@@ -1159,8 +1169,7 @@ class NavigationManager(QObject):
                     self._realign.last_click_pos = _pt
                     self._realign.realign_pending = True
                 else:
-                    self._realign.last_click_pos = None
-                    self._realign.realign_pending = False
+                    self._realign.cancel()
                 if _debug:
                     _dbg_pos = self._realign.last_click_pos
                     if isinstance(_dbg_pos, QPoint):

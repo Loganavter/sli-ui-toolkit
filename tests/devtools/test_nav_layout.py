@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (  # noqa: E402
     QWidget,
 )
 
-from sli_ui_toolkit.devtools import nav_probe  # noqa: E402
+from sli_ui_toolkit.devtools import nav_layout, nav_probe  # noqa: E402
 from sli_ui_toolkit.devtools.nav_layout import ControlBox, LayoutMap  # noqa: E402
 from sli_ui_toolkit.devtools.nav_monkey import NavMonkey, NavScenario  # noqa: E402
 
@@ -94,6 +94,67 @@ class ArrowBox(QWidget):
         if self.on_key is not None and self.on_key(self, event):
             return
         event.accept()
+
+
+class ManyControlsWindow(QWidget):
+    def __init__(self) -> None:
+        super().__init__()
+        self.setObjectName("many_controls")
+        self.resize(640, 360)
+        self.buttons: list[CounterButton] = []
+        for row in range(4):
+            for col in range(6):
+                button = CounterButton(f"M{row}{col}", f"m{row}{col}", self)
+                button.setGeometry(20 + col * 100, 20 + row * 70, 80, 40)
+                self.buttons.append(button)
+
+
+class StripWindow(QWidget):
+    """One-row or one-column strip of focusable boxes with configurable key moves."""
+
+    def __init__(self, *, horizontal: bool = True, overrides: dict[int, dict[str, str]] | None = None) -> None:
+        super().__init__()
+        self.setObjectName("strip_row" if horizontal else "strip_column")
+        if horizontal:
+            self.resize(380, 100)
+        else:
+            self.resize(140, 260)
+        self.boxes: list[ArrowBox] = []
+        self.by_name: dict[str, ArrowBox] = {}
+        for index in range(3):
+            geometry = ((20 + index * 120, 20, 80, 40) if horizontal
+                        else (20, 20 + index * 70, 80, 40))
+            name = f"item{index}"
+            box = ArrowBox(name, self, geometry)
+            self.boxes.append(box)
+            self.by_name[name] = box
+        forward, backward = ("Right", "Left") if horizontal else ("Down", "Up")
+        key_names = {
+            Qt.Key.Key_Right: "Right",
+            Qt.Key.Key_Left: "Left",
+            Qt.Key.Key_Up: "Up",
+            Qt.Key.Key_Down: "Down",
+        }
+        mapping: dict[int, dict[str, str]] = {}
+        for index in range(3):
+            moves: dict[str, str] = {}
+            if index > 0:
+                moves[backward] = f"item{index - 1}"
+            if index < 2:
+                moves[forward] = f"item{index + 1}"
+            if overrides and index in overrides:
+                moves.update(overrides[index])
+            mapping[index] = moves
+        for index, box in enumerate(self.boxes):
+            def _make(source=mapping[index]):
+                def _on_key(box, event):
+                    target = source.get(key_names.get(event.key(), ""))
+                    if target is not None:
+                        self.by_name[target].setFocus(Qt.FocusReason.OtherFocusReason)
+                        return True
+                    return False
+                return _on_key
+            box.on_key = _make()
 
 
 class CleanGridWindow(QWidget):
@@ -479,3 +540,181 @@ def test_focus_loss_does_not_add_spatial_jump(make_widget, qapp):
     kinds = [finding["kind"] for finding in scenario.report().findings]
     assert "focus-lost" in kinds
     assert "spatial-jump" not in kinds
+
+
+def test_single_row_strip_clean_left_right_has_no_spatial_jump(make_widget, qapp):
+    window = make_widget(StripWindow, horizontal=True)
+    layout = LayoutMap(window, window)
+    assert len(layout.rows) == 1 and len(layout.columns) == 3
+    window.boxes[0].setFocus(Qt.FocusReason.OtherFocusReason)
+    qapp.processEvents()
+    scenario = NavScenario(_probe(qapp, window))
+    record = scenario.key("Right")
+    assert record["after"] == "ArrowBox#item1"
+    assert record["geometry"]["arrow"]["ok"] is True
+    assert record["violations"] == []
+    record = scenario.key("Left")
+    assert record["after"] == "ArrowBox#item0"
+    assert record["geometry"]["arrow"]["ok"] is True
+    assert record["violations"] == []
+    assert scenario.report().ok is True
+
+
+def test_single_row_strip_reverse_right_is_spatial_jump(make_widget, qapp):
+    window = make_widget(StripWindow, horizontal=True, overrides={1: {"Right": "item0"}})
+    layout = LayoutMap(window, window)
+    assert len(layout.rows) == 1
+    window.boxes[1].setFocus(Qt.FocusReason.OtherFocusReason)
+    qapp.processEvents()
+    scenario = NavScenario(_probe(qapp, window))
+    record = scenario.key("Right")
+    assert record["before"] == "ArrowBox#item1"
+    assert record["after"] == "ArrowBox#item0"
+    assert [violation["kind"] for violation in record["violations"]] == ["spatial-jump"]
+    assert record["geometry"]["arrow"]["ok"] is False
+    assert scenario.report().ok is False
+
+
+def test_single_row_strip_wrap_right_is_flagged_and_allowed_jumps_exempts(make_widget, qapp):
+    window = make_widget(StripWindow, horizontal=True, overrides={2: {"Right": "item0"}})
+    layout = LayoutMap(window, window)
+    assert len(layout.rows) == 1
+    window.boxes[2].setFocus(Qt.FocusReason.OtherFocusReason)
+    qapp.processEvents()
+    scenario = NavScenario(_probe(qapp, window))
+    record = scenario.key("Right")
+    assert record["before"] == "ArrowBox#item2"
+    assert record["after"] == "ArrowBox#item0"
+    assert [violation["kind"] for violation in record["violations"]] == ["spatial-jump"]
+    assert record["geometry"]["arrow"]["dx"] < 0
+    assert scenario.report().ok is False
+
+    allowed_window = make_widget(StripWindow, horizontal=True, overrides={2: {"Right": "item0"}})
+    allowed_window.boxes[2].setFocus(Qt.FocusReason.OtherFocusReason)
+    qapp.processEvents()
+    allowed = NavScenario(
+        _probe(qapp, allowed_window),
+        allowed_jumps=[("ArrowBox#item2", "Right", "ArrowBox#item0")],
+    )
+    record = allowed.key("Right")
+    assert record["after"] == "ArrowBox#item0"
+    assert record["geometry"]["arrow"]["allowed"] is True
+    assert record["violations"] == []
+    assert allowed.report().ok is True
+
+
+def test_single_column_strip_clean_up_down_has_no_spatial_jump(make_widget, qapp):
+    window = make_widget(StripWindow, horizontal=False)
+    layout = LayoutMap(window, window)
+    assert len(layout.columns) == 1 and len(layout.rows) == 3
+    window.boxes[0].setFocus(Qt.FocusReason.OtherFocusReason)
+    qapp.processEvents()
+    scenario = NavScenario(_probe(qapp, window))
+    record = scenario.key("Down")
+    assert record["after"] == "ArrowBox#item1"
+    assert record["geometry"]["arrow"]["ok"] is True
+    assert record["violations"] == []
+    record = scenario.key("Up")
+    assert record["after"] == "ArrowBox#item0"
+    assert record["geometry"]["arrow"]["ok"] is True
+    assert record["violations"] == []
+    assert scenario.report().ok is True
+
+
+def test_single_column_strip_reverse_down_is_spatial_jump(make_widget, qapp):
+    window = make_widget(StripWindow, horizontal=False, overrides={1: {"Down": "item0"}})
+    layout = LayoutMap(window, window)
+    assert len(layout.columns) == 1
+    window.boxes[1].setFocus(Qt.FocusReason.OtherFocusReason)
+    qapp.processEvents()
+    scenario = NavScenario(_probe(qapp, window))
+    record = scenario.key("Down")
+    assert record["before"] == "ArrowBox#item1"
+    assert record["after"] == "ArrowBox#item0"
+    assert [violation["kind"] for violation in record["violations"]] == ["spatial-jump"]
+    assert record["geometry"]["arrow"]["ok"] is False
+    assert scenario.report().ok is False
+
+
+def test_single_column_strip_wrap_down_is_flagged_and_allowed_jumps_exempts(make_widget, qapp):
+    window = make_widget(StripWindow, horizontal=False, overrides={2: {"Down": "item0"}})
+    layout = LayoutMap(window, window)
+    assert len(layout.columns) == 1
+    window.boxes[2].setFocus(Qt.FocusReason.OtherFocusReason)
+    qapp.processEvents()
+    scenario = NavScenario(_probe(qapp, window))
+    record = scenario.key("Down")
+    assert record["before"] == "ArrowBox#item2"
+    assert record["after"] == "ArrowBox#item0"
+    assert [violation["kind"] for violation in record["violations"]] == ["spatial-jump"]
+    assert record["geometry"]["arrow"]["dy"] < 0
+    assert scenario.report().ok is False
+
+    allowed_window = make_widget(StripWindow, horizontal=False, overrides={2: {"Down": "item0"}})
+    allowed_window.boxes[2].setFocus(Qt.FocusReason.OtherFocusReason)
+    qapp.processEvents()
+    allowed = NavScenario(
+        _probe(qapp, allowed_window),
+        allowed_jumps=[("ArrowBox#item2", "Down", "ArrowBox#item0")],
+    )
+    record = allowed.key("Down")
+    assert record["after"] == "ArrowBox#item0"
+    assert record["geometry"]["arrow"]["allowed"] is True
+    assert record["violations"] == []
+    assert allowed.report().ok is True
+
+
+def test_layout_map_geometry_is_lazy_cached_and_hit_tested_per_control(make_widget, monkeypatch):
+    window = make_widget(ManyControlsWindow)
+    calls: list[tuple] = []
+    original = nav_layout._hit_widget
+
+    def _spy(window_arg, point):
+        calls.append((window_arg, point))
+        return original(window_arg, point)
+
+    monkeypatch.setattr(nav_layout, "_hit_widget", _spy)
+    layout = LayoutMap(window, window)
+    assert len(layout.controls) == 24
+    assert calls == []
+
+    layout.refresh()
+    assert calls == []
+
+    target = window.buttons[0]
+    assert len(layout.rows) == 4
+    assert len(layout.columns) == 6
+    assert layout.nearest(target, "Right") is not None
+    assert len(layout.neighbors(target)) == 4
+    assert calls == []
+
+    box = layout.box(target)
+    assert box._geometry_ready is False
+    assert box.occluder is None
+    used_first = len(calls)
+    assert used_first > 0
+    assert box.visible_rect == box.rect
+    assert box.visible_fraction == 1.0
+    assert box.sample_points
+    assert len(calls) == used_first, "repeated geometry field access must be served from cache"
+
+    other = window.buttons[7]
+    other_box = layout.box(other)
+    assert other_box._geometry_ready is False
+    before = len(calls)
+    point = layout.sample_point(other)
+    assert point is not None
+    delta = len(calls) - before
+    assert delta > 0
+    assert delta < used_first * 3
+    assert len(calls) < used_first * 5
+    assert sum(1 for candidate in layout.controls if candidate._geometry_ready) == 2
+
+    payload = layout.as_dict()
+    assert len(payload["controls"]) == 24
+    assert all(candidate._geometry_ready for candidate in layout.controls)
+
+    after_as_dict = len(calls)
+    layout.refresh()
+    assert len(calls) == after_as_dict, "refresh must invalidate caches without hitting widgets"
+    assert all(not candidate._geometry_ready for candidate in layout.controls)
