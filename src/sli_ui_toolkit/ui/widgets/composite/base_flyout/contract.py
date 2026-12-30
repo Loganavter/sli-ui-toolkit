@@ -28,6 +28,7 @@ class _FlyoutManagerApi:
     # live on QWidget itself (later in the MRO).
     overlay_layer: Any
     isVisible: Any
+    isAncestorOf: Any
     rect: Any
     mapFromGlobal: Any
     mapToGlobal: Any
@@ -60,9 +61,35 @@ class _FlyoutManagerApi:
         ``HoverCoordinator`` treats it as a second hover target while the
         pointer is over the reparented overlay, so the widgets beneath the
         anchor (e.g. an ``OverlayScrollArea`` holding it) keep content hover.
+        Prefer the explicit placement anchor; cursor-positioned surfaces
+        (context menus) fall back to the widget under the pointer when opened,
+        captured automatically by ``_capture_pointer_hover_anchor``.
         """
         anchor = getattr(self, "_anchor_widget", None)
-        return anchor if isinstance(anchor, QWidget) else None
+        if isinstance(anchor, QWidget):
+            return anchor
+        fallback = getattr(self, "_pointer_anchor_widget", None)
+        return fallback if isinstance(fallback, QWidget) else None
+
+    def _capture_pointer_hover_anchor(self, global_pos: QPoint | None = None) -> None:
+        """Remember the widget under the pointer at show time for hover ownership.
+
+        Called by ``BaseFlyout.show()`` (and by ``ContextMenu.popup_at`` with the
+        cursor-menu position) before the surface maps, when ``widgetAt`` still hits
+        the content beneath it. An explicit ``_anchor_widget`` always wins.
+        """
+        if isinstance(getattr(self, "_anchor_widget", None), QWidget):
+            return
+        from PySide6.QtGui import QCursor
+        from PySide6.QtWidgets import QApplication
+
+        pos = global_pos if global_pos is not None else QCursor.pos()
+        top = QApplication.widgetAt(pos)
+        self._pointer_anchor_widget = (
+            top
+            if isinstance(top, QWidget) and top is not self and not self.isAncestorOf(top)
+            else None
+        )
 
     def trigger_widgets(self) -> tuple[QWidget, ...]:
         """Widgets whose click toggles this flyout closed while it's open.

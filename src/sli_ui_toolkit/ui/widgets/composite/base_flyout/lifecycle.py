@@ -357,6 +357,10 @@ class _FlyoutLifecycleApi:
         )
         window = self.parent().window() if self.parent() else None
         self._window_active_on_show = bool(window is not None and window.isActiveWindow())
+        if getattr(self, "_pointer_anchor_locked_for_show", False):
+            self._pointer_anchor_locked_for_show = False
+        else:
+            self._capture_pointer_hover_anchor()
         QWidget.show(self)  # type: ignore[arg-type]
         # show_aligned(grab_focus=False) sets _skip_focus_grab and (for a
         # content-free preview) _skip_nav_register too -- a purely

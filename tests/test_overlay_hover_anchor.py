@@ -420,3 +420,83 @@ def test_moving_outside_dropdown_onto_content_does_not_retrigger_hover(
         assert transitions == []
     finally:
         area.setHoverActive = original
+
+
+def test_context_menu_popup_at_keeps_content_hover(qtbot, qapp, monkeypatch):
+    """A cursor-positioned ContextMenu has no explicit placement anchor.
+
+    ``popup_at`` must capture the widget under its opening point automatically
+    so the scroll area's content hover survives the menu's Leave events and the
+    pointer moving inside the menu (no manual anchor wiring per menu call site).
+    """
+    from sli_ui_toolkit.widgets import ContextMenu, ContextMenuAction
+
+    host, area, content, combo, outsider = _build_scene(
+        qtbot, ScrollbarPolicy.browser()
+    )
+    coord = hover_coordinator()
+    viewport = area.viewport()
+    menu_point = viewport.mapToGlobal(QPoint(140, 120))
+    top = QApplication.widgetAt(menu_point)
+    assert top is not None and (top is area or area.isAncestorOf(top)), (
+        "fixture: the menu point must be over the scroll content"
+    )
+    _pin_cursor(monkeypatch, menu_point)
+    coord.reconcile(menu_point)
+    _assert_content_hover_held(area)
+
+    transitions: list[bool] = []
+    original = area.setHoverActive
+
+    def _recording(active: bool) -> None:
+        before = bool(getattr(area, "_pointer_over_area", False))
+        original(active)
+        after = bool(getattr(area, "_pointer_over_area", False))
+        if after != before:
+            transitions.append(after)
+
+    area.setHoverActive = _recording
+    menu = ContextMenu(
+        host,
+        entries=(ContextMenuAction("one", "One"), ContextMenuAction("two", "Two")),
+        surface="in_window",
+    )
+    try:
+        menu.popup_at(menu_point)
+        qapp.processEvents()
+        assert menu.isVisible()
+        assert menu._anchor_widget is None, "cursor-positioned menu has no explicit placement anchor"
+        assert menu.hover_anchor_widget() is not None, "popup_at must capture the underlying hover anchor"
+        # Qt delivers Leave to the covered area when the menu maps under the pointer.
+        for widget in (combo, content, viewport, area):
+            QApplication.sendEvent(widget, QEvent(QEvent.Type.Leave))
+        qapp.processEvents()
+        _assert_content_hover_held(area)
+        assert transitions == [], f"opening the context menu changed content hover: {transitions}"
+
+        # Move within the menu (no extra anchor wiring): content hover stays held.
+        menu_rect = QRect(menu.mapToGlobal(QPoint(0, 0)), menu.size())
+        menu_point_inside = menu_rect.center()
+        _pin_cursor(monkeypatch, menu_point_inside)
+        coord.reconcile(menu_point_inside)
+        qapp.processEvents()
+        _assert_content_hover_held(area)
+        assert transitions == []
+
+        # Move off the menu onto still-content area: no re-trigger either.
+        _pin_cursor(monkeypatch, menu_point)
+        coord.reconcile(menu_point)
+        qapp.processEvents()
+        _assert_content_hover_held(area)
+        assert transitions == []
+
+        menu.hide()
+        qapp.processEvents()
+        _assert_content_hover_held(area)
+        assert transitions == []
+        assert outsider.hovered is False
+    finally:
+        area.setHoverActive = original
+        menu.hide()
+        menu.deleteLater()
+        qapp.processEvents()

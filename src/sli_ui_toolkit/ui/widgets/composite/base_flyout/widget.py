@@ -151,6 +151,9 @@ class BaseFlyout(
             attach_in_window_widget(self, parent) if attach_overlay else None
         )
         self._anchor_widget: QWidget | None = None
+        #: Automatic hover anchor for cursor-positioned surfaces (no placement anchor):
+        #: the widget under the pointer when the flyout is shown.
+        self._pointer_anchor_widget: QWidget | None = None
 
         self._main_layout, self.container, self.content_layout = create_shadow_surface(
             self,

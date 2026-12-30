@@ -385,6 +385,8 @@ class ContextMenu(BaseFlyout):
 
     def show(self):
         if self._is_submenu or self.is_popup_surface():
+            if self._pointer_anchor_widget is None and self._owner_menu is not None:
+                self._pointer_anchor_widget = self._owner_menu.hover_anchor_widget()
             QWidget.show(self)
             return
         super().show()

@@ -192,9 +192,18 @@ class HoverCoordinator(QObject):
                     # overlay path below still reconciles through its anchor.
                     self.clear_descendants(watched)
                 else:
+                    # The live pointer may have moved to another window (e.g. a
+                    # popup menu closed and the pointer is back over the main
+                    # window): scope the reconcile to the window under the
+                    # pointer, not the window that emitted the stale Leave.
+                    source_window = (
+                        top.window()
+                        if isinstance(top, QWidget) and _is_alive(top)
+                        else None
+                    )
                     self.reconcile(
                         pos,
-                        source_window=watched.window(),
+                        source_window=source_window,
                         root=watched,
                     )
             else:
