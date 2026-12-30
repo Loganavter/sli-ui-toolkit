@@ -129,18 +129,8 @@ class HoverCoordinator(QObject):
             if root is not None and not (widget is root or root.isAncestorOf(widget)):
                 continue
             if source_window is not None and widget.window() is not source_window:
-                # Hover events in another window normally clear this window's
-                # widgets. A popup surface (or a transient overlay in another
-                # window) whose anchor lives in this window is the exception:
-                # the widgets beneath its anchor keep hover ownership.
-                if not any(
-                    anchor is widget
-                    or widget.isAncestorOf(anchor)
-                    or self._in_hover_host(widget, anchor)
-                    for anchor in hover_anchors
-                ):
-                    self._set_hover(widget, has_set_hover, accepts_pos, False)
-                    continue
+                self._set_hover(widget, has_set_hover, accepts_pos, False)
+                continue
             self._reconcile_widget(
                 widget,
                 pos,
