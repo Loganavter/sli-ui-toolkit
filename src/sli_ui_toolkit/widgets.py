@@ -255,13 +255,18 @@ from sli_ui_toolkit.ui.services.dragdrop_service import ToolkitDragDropService
 from sli_ui_toolkit.ui.widgets.atomic.focus_ring import paint_focus_ring
 from sli_ui_toolkit.managers import (
     AnchoredFlyoutAutoHide,
+    ControlCapability,
     FlyoutManager,
     GroupShowPolicy,
     IconListNavSection,
+    NavigationControl,
     NavigationManager,
+    NavigationNode,
+    NavigationRegion,
     NavigationSection,
     ToolbarRowsSection,
     bind_flyout,
+    declare_control_capabilities,
 )
 from sli_ui_toolkit.style import (
     WidgetStyleTokens,
@@ -513,6 +518,11 @@ __all__ = [
     "show_context_menu",
     "NavigationManager",
     "NavigationSection",
+    "ControlCapability",
+    "NavigationControl",
+    "NavigationNode",
+    "NavigationRegion",
+    "declare_control_capabilities",
     "ToolbarRowsSection",
     "IconListNavSection",
     "FlyoutManager",

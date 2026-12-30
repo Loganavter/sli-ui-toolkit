@@ -618,6 +618,13 @@ lazy/cached `LayoutMap` spy check (zero hit-tests on build/refresh/lookup, per-c
 existing section graph: when no explicit layer is pushed, section registration, `modal` ceilings,
 `extra_keys`, nested sub-sections and widget key maps behave exactly as before.
 
+> Superseded by §21: the canonical model/API (`NavigationNode` / `NavigationRegion` /
+> `NavigationControl` + `NavigationManager.declare_surface` / `push_layer` / `pop_layer` / `layers` /
+> `top_layer`) is the single public navigation surface. The L1 `NavigationLayer` descriptor,
+> `push_navigation_layer` / `pop_navigation_layer` and `navigation_layers` / `top_navigation_layer`
+> are deprecated compatibility aliases folded into the same canonical layer stack (removed in L2c);
+> existing section/widget behaviour stays on a private legacy adapter until L2b2/L2c migrate them.
+
 ### 20.1 The layer stack model
 
 - The **base layer** is the page/dialog surface: its registered `NavigationSection`s and rows. Inline
@@ -656,9 +663,10 @@ readers. Pop restores the saved opener when it is alive and visible; otherwise i
 previous layer's active focus or first control. Popping a layer whose owner was destroyed does not
 crash and still restores a safe fallback.
 
-### 20.3 Public API and usage
+### 20.3 Public API and usage (deprecated L1 surface; use §21)
 
-Artifact: `src/sli_ui_toolkit/ui/managers/navigation_layers.py`.
+Artifact: `src/sli_ui_toolkit/ui/managers/navigation_layers.py` (legacy adapter; `NavigationLayer`
+now subclasses `NavigationNode` and pushes through the canonical stack, see §21).
 
 - `NavigationLayer(owner, kind="popup", *, section=None, rows=None, opener=None, saved_focus=None,
   on_close=None, name=None, layer_id=None, extra_keys=(), alive_check=None)` — descriptor. Minimal
@@ -696,3 +704,115 @@ mgr.pop_navigation_layer(layer)
 Synthetic coverage lives in `tests/test_navigation_layers.py` (top-only arrows/Tab/edges, opener
 restore and LIFO pop, nested base → flyout → menu, modal guard and coexistence with an existing modal
 section, hidden/destroyed stale pruning, dead-owner pop fallback, and the unchanged no-layer path).
+
+## 21. Canonical navigation model/API (2026-12-30)
+
+`NavigationManager` owns ONE stack of `NavigationNode` layers. Each node declares layout-only
+`NavigationRegion`s (no key handling), whose `NavigationControl` leaves declare capabilities from
+`ControlCapability`. The toolkit owns key dispatch, edge policy by kind/region, Tab/Backtab,
+activation auto-repeat, value-edit delegation, caret delegation, focus restore and pruning. The
+canonical API has **no** `section=`, `extra_keys=`, host `navigate()`, `modal` registration-order
+ceiling, monkey key capture or widget `keyPressEvent` arrow handler requirement.
+
+### 21.1 Model
+
+- `NavigationNode(owner, kind="base", *, regions=(), opener=None, on_close=None, alive_check=None)`
+  — kinds: `base`, `popup`, `flyout`, `menu`, `combo`, `modal`. `parent` is the layer below in the
+  stack; `opener` is restored on pop; `on_close` runs on pop; `alive_check` is consulted on pruning.
+  Inline content (expanded cards/lists/grids) mutates regions/rows in the existing layer and never
+  pushes a layer.
+- `NavigationRegion(layout="rows", rows=(), container=None, id=None, edges={})` — layouts: `rows`
+  (vertical rows, Left/Right within a row, nearest-x landing, empty rows skipped), `grid` (explicit
+  row/cell bands), `side-column` (rail with explicit enter/exit edges) and `terminal` (read-only
+  pane; PageUp/PageDown/Home/End delegated to a `PAGE_SCROLL` control; Up/Down stay layer walk).
+  `rows` is a sequence or callable; an entry is a `NavigationControl`/`QWidget` (own row) or a
+  sequence of them (one row). With `rows` omitted the region scans `container` (default owner) by
+  visual-row geometry. `edges` maps `up`/`down`/`left`/`right`/`tab`/`backtab` to `"consume"`,
+  `"yield"`, `"wrap"`, `"opener"`/`"pop"`, or another region's `id` (cross-region edge target).
+- `NavigationControl(widget, *, capabilities=frozenset(), idle_keys=frozenset(), on_activate=None,
+  on_adjust=None, on_idle_key=None, on_caret=None, on_page_scroll=None, sub_targets=(),
+  name=None)` — one focusable leaf. `ControlCapability` values: `ACTIVATION` (Space/Return/Enter
+  activate; auto-repeat is suppressed), `VALUE_EDIT` (Manager-owned edit state: Enter begins/commits,
+  Escape reverts before any layer pop, arrows adjust only while editing via widget
+  `beginEdit`/`commitEdit`/`revertEdit`/`adjust(direction)` or `on_adjust`), `CARET` (Left/Right/
+  Home/End delegated via `on_caret(key)` or widget `navigation_caret_command`; False yields at caret
+  boundary to the region walk), `IDLE_ARROWS` (only the exact declared `idle_keys`, never Up/Down;
+  `on_idle_key` or widget `handle_idle_key`), `PAGE_SCROLL` (terminal-page commands `page-up`/
+  `page-down`/`home`/`end` via `on_page_scroll`, widget hook or vertical scrollbar fallback), and
+  `NO_ARROW_CAPTURE` (default). Value-adjust directions are `up`/`down`/`left`/`right`.
+
+### 21.2 Public API (frozen)
+
+Exported from `NavigationManager` AND `sli_ui_toolkit.managers` + `sli_ui_toolkit.widgets`
+(`NavigationNode`, `NavigationRegion`, `NavigationControl`, `ControlCapability`,
+`declare_control_capabilities`):
+
+```python
+mgr.declare_surface(owner, regions, *, kind="base", opener=None, on_close=None,
+                    alive_check=None) -> NavigationNode
+mgr.push_layer(node_or_owner, *, regions=None, kind="popup", opener=None,
+               on_close=None, alive_check=None) -> NavigationNode
+mgr.pop_layer(node_or_owner=None) -> bool
+mgr.layers -> tuple[NavigationNode, ...]   # bottom-to-top (base + transient)
+mgr.top_layer -> NavigationNode | None
+declare_control_capabilities(widget_class, *, capabilities=(), idle_keys=()) -> None
+```
+
+`declare_surface` declares/replaces a base surface (or other kind); `push_layer` is idempotent by
+owner, saves the current usable focus as opener unless given and focuses the first control;
+`pop_layer` pops the top layer (LIFO, including a base surface when it is top), runs `on_close` and
+restores the opener or the previous layer's active/first control. Layers prune on hide/destroy and
+failed `alive_check`. `declare_control_capabilities` registers toolkit-owned leaf capabilities per
+widget class; hosts declare only nodes/regions/controls/actions. `idle_keys` containing Up/Down is
+rejected with `ValueError`.
+
+Canonical usage:
+
+```python
+from sli_ui_toolkit.managers import (
+    ControlCapability, NavigationControl, NavigationManager, NavigationRegion,
+)
+
+mgr = NavigationManager.get_instance()
+page = mgr.declare_surface(
+    page_owner,
+    [
+        NavigationRegion(layout="rows", id="rows", rows=[
+            [NavigationControl(ok_button, capabilities={ControlCapability.ACTIVATION},
+                              on_activate=ok_button.click)],
+            [NavigationControl(slider, capabilities={ControlCapability.VALUE_EDIT})],
+        ]),
+    ],
+)
+popup = mgr.push_layer(
+    popup_owner,
+    kind="popup",
+    regions=[NavigationRegion(layout="rows", rows=lambda: visible_rows())],
+    on_close=popup_owner.hide,
+)
+# navigation keys route only to the popup; Escape pops and restores opener focus
+mgr.pop_layer(popup)
+```
+
+### 21.3 Kind policy and focus
+
+| Kind | Arrows / Home / End | Tab / Backtab | Escape | Focus guard |
+| --- | --- | --- | --- | --- |
+| `base` | walk regions; edge policy defaults to consume at root, yield when a parent node exists (region `edges` can override) | Qt focus chain (native); region `tab`/`backtab` policy can consume/yield | host/native action (base is never auto-popped) | none |
+| `popup`, `flyout`, `menu`, `combo` | walk top layer; edges consume, never leak down; region `edges` may wrap/yield/pop/target a region | cycle visible enabled TabFocus controls inside the owner, wrap | pops layer, runs `on_close`, restores opener | foreign FocusIn outside the top layer in the same window is reclaimed |
+| `modal` | walk top layer; edges consume (lower base/layers blocked) | same owner ring | not auto-popped (owner action) | same guard, blocking lower layers and legacy modal sections |
+
+Legacy boundary: `navigation_sections.py` sections, `NavigationSection.register/declare_graph`,
+`modal` ceilings and widget key maps keep running as a **private legacy adapter** in
+`navigation_manager.py` until L2b2/L2c; `NavigationLayer` (in `navigation_layers.py`) is a deprecated
+`NavigationNode` subclass whose `section=`/`rows=`/`extra_keys=` adapter dispatch is private and
+removed with the legacy seams. `NavigationManager.push_navigation_layer` /
+`pop_navigation_layer` and `navigation_layers` / `top_navigation_layer` are deprecated aliases over
+the canonical stack (one stack, no parallel layer API). A live canonical transient layer outranks a
+legacy `modal=True` section exactly as the L1 layer did; legacy sections resume unchanged after pop.
+
+Canonical contract coverage lives in `tests/test_navigation_canonical.py` (exports/signatures,
+rows/grid/side-column/terminal navigation, activation auto-repeat, value-edit state machine, caret
+delegation/boundary, idle-arrows registry, layer kinds/top-only dispatch, Escape pop/focus restore,
+edge consume/yield/wrap/opener/region targets, Tab/Backtab, stale/destroyed pruning and legacy modal
+coexistence); the L1 bridge is pinned in the same file and `tests/test_navigation_layers.py`.
