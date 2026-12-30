@@ -34,6 +34,7 @@ from .navigation_model import (
     restore_focus_after_node_removed,
     schedule_node_focus_reclaim,
     top_focus_guard_node,
+    widget_inside_node,
 )
 from .realign import ClickRealignCoordinator
 
@@ -183,6 +184,7 @@ class NavigationManager(QObject):
         self._navigation_layers: list[NavigationNode] = []
         self._control_edit_states: dict[int, bool] = {}
         self._layer_reclaim_pending = False
+        self._canonical_legacy_handoff = False
         self._extensions: dict[QWidget, dict[str, QWidget]] = {}  # anchor → {side: flyout}
         self._group_extensions: dict[QWidget, dict[str, QWidget]] = {}  # group → {side: flyout}
         self._extension_owners: dict[QWidget, QWidget] = {}
@@ -441,6 +443,20 @@ class NavigationManager(QObject):
         """Live layers bottom-to-top (base surfaces and transient layers)."""
         prune_stale_layers(self)
         return tuple(self._navigation_layers)
+
+    def _should_hand_off_to_legacy(self, opener: QWidget) -> bool:
+        """True when a popped layer's opener belongs only to a legacy section."""
+        if not self._sections:
+            return False
+        if any(widget_inside_node(node, opener) for node in self._navigation_layers):
+            return False
+        for _owner, spec in self._sections:
+            try:
+                if spec.owns(opener):
+                    return True
+            except Exception:
+                continue
+        return False
 
     @property
     def top_layer(self) -> NavigationNode | None:
@@ -1385,14 +1401,16 @@ class NavigationManager(QObject):
                     except RuntimeError:
                         same_window = False
                     if same_window:
-                        try:
-                            inside = widget is layer.owner or layer.owner.isAncestorOf(widget)
-                        except RuntimeError:
-                            inside = False
+                        inside = widget_inside_node(layer, widget)
                         if inside:
                             layer.active_focus = widget
                         else:
-                            schedule_node_focus_reclaim(self, layer)
+                            active = layer.active_focus
+                            owns_focus = active is not None and widget_inside_node(
+                                layer, active
+                            )
+                            if owns_focus:
+                                schedule_node_focus_reclaim(self, layer)
                 else:
                     ceiling = self._modal_ceiling()
                     if ceiling is not None:
@@ -1518,8 +1536,12 @@ class NavigationManager(QObject):
         # Canonical layers own navigation exclusively while a transient/modal
         # layer or an owning base surface is live: dispatch only to the top
         # layer and never fall through to the legacy section/modal adapter.
-        layer_result = dispatch_canonical_key(self, event, key)
-        if layer_result is not None:
+        self._canonical_legacy_handoff = False
+        receiver = obj if isinstance(obj, QWidget) else None
+        layer_result = dispatch_canonical_key(self, event, key, receiver)
+        hand_off = self._canonical_legacy_handoff
+        self._canonical_legacy_handoff = False
+        if layer_result is not None and not hand_off:
             if layer_result:
                 self._realign.realign_pending = False
             return layer_result

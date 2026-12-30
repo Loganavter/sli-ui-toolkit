@@ -18,7 +18,6 @@ from sli_ui_toolkit.ui.managers.nav_rows import accepts_keyboard_focus
 
 from ._debug import _flyout_debug, _flyout_debug_enabled
 from .host import (
-    _SurfaceNavigationSection,
     _is_alive_and_enabled,
     _is_declared_flyout_sibling,
     _is_flyout_widget,
@@ -27,8 +26,6 @@ from .host import (
     nearest_focusable,
     should_restore_host_focus,
 )
-
-_FlyoutNavigationSection = _SurfaceNavigationSection
 
 
 def _restore_focus_reason() -> tuple[Qt.FocusReason, bool]:

@@ -8,8 +8,7 @@ ColorSettingsButton / PanelVisibility / a host value flyout anchor:
 Handles:
 - Enter/Leave → preview (grab=False, register=False) + cancel/schedule auto_hide
 - FocusIn(kbd) → preview
-- MouseButtonPress/Enter → interactive (grab=True)
-- Escape → hide
+- MouseButtonPress → interactive (grab=True)
 - FocusOut → hide if not inside flyout
 
 Breaking API allowed — this is new, no compat needed.
@@ -186,19 +185,6 @@ class _AutoPreviewController(QObject):
                     self._show_interactive()
             except Exception:
                 pass
-        elif t == QEvent.Type.KeyPress:
-            try:
-                key = event.key()
-                if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-                    self._show_interactive()
-                    event.accept()
-                    return True
-                if key == Qt.Key.Key_Escape and self._flyout.isVisible():
-                    self._flyout.hide()
-                    event.accept()
-                    return True
-            except Exception:
-                pass
         elif t == QEvent.Type.FocusOut:
             try:
                 from PySide6.QtWidgets import QApplication
@@ -222,9 +208,10 @@ def bind_auto_preview(
 ) -> _AutoPreviewController:
     """One-line anchor→flyout auto-preview wiring.
 
-    Replaces 5 handlers (enter/leave/focusIn/mousePress/keyPress/focusOut) in
+    Replaces 5 handlers (enter/leave/focusIn/mousePress/focusOut) in
     every ColorSettingsButton-like anchor. Also calls NavigationManager.bind_flyout
-    for Up/Down/Left/Right routing.
+    for side metadata. The controller owns no keys: the canonical flyout layer
+    owns arrows, Enter activation and Escape.
 
     side: "above"|"below"|"left"|"right" — Up/Down/Left/Right entry.
     ``auto_hide_delay_ms`` / ``config`` inject the hide delay host-agnostically

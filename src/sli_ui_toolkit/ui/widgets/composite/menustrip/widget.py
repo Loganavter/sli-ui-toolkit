@@ -403,37 +403,61 @@ class MenuStrip(QWidget, TokenOverrideMixin):
                 self._set_focused_index(index)
                 return
 
-    def keyPressEvent(self, event):  # noqa: N802 - Qt API
-        key = event.key()
-        if key in (Qt.Key.Key_Left, Qt.Key.Key_Right) and self._triggers:
-            self._move_focus(1 if key == Qt.Key.Key_Right else -1)
-            event.accept()
+    # -------- canonical navigation surface --------
+
+    def activate(self) -> None:
+        index = self._focused_trigger()
+        if index < 0 or not self._triggers[index].spec.enabled:
             return
-        if key in (
-            Qt.Key.Key_Down,
-            Qt.Key.Key_Return,
-            Qt.Key.Key_Enter,
-            Qt.Key.Key_Space,
-        ):
+        menu = self.current_menu()
+        if menu is not None and self._open_index == index:
+            self.close_menu()
+        else:
+            self._open_menu_at(index)
+
+    def handle_idle_key(self, key: int) -> None:
+        if not self._triggers:
+            return
+        if int(key) == int(Qt.Key.Key_Right):
+            self._move_focus(1)
+        elif int(key) == int(Qt.Key.Key_Left):
+            self._move_focus(-1)
+
+    def navigation_caret_command(self, key: int) -> bool:
+        if int(key) == int(Qt.Key.Key_Down):
             index = self._focused_trigger()
             if index >= 0 and self._triggers[index].spec.enabled:
-                if key == Qt.Key.Key_Down:
-                    self._open_menu_at(index)
-                else:
-                    # Activation mirrors the old Button.clicked path: a second
-                    # activation on the open trigger closes it.
-                    menu = self.current_menu()
-                    if menu is not None and self._open_index == index:
-                        self.close_menu()
-                    else:
-                        self._open_menu_at(index)
-                event.accept()
-                return
-        if key == Qt.Key.Key_Escape and self.current_menu() is not None:
-            self.close_menu()
-            event.accept()
-            return
-        super().keyPressEvent(event)
+                self._open_menu_at(index)
+                return True
+        return False
+
+    def _navigation_rows(self):
+        from sli_ui_toolkit.ui.managers.navigation_model import NavigationControl
+
+        if not self._triggers:
+            return []
+        return [[NavigationControl(self)]]
+
+    def _declare_navigation_surface(self) -> None:
+        from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
+        from sli_ui_toolkit.ui.managers.navigation_model import NavigationRegion
+
+        manager = NavigationManager.get_instance()
+        manager.declare_surface(
+            self,
+            [
+                NavigationRegion(
+                    layout="rows",
+                    id="menu-strip",
+                    rows=self._navigation_rows,
+                )
+            ],
+            kind="base",
+        )
+
+    def showEvent(self, event):  # noqa: N802 - Qt API
+        super().showEvent(event)
+        self._declare_navigation_surface()
 
     def focusInEvent(self, event):  # noqa: N802 - Qt API
         reason = getattr(event, "reason", lambda: None)()
@@ -826,3 +850,19 @@ class MenuStrip(QWidget, TokenOverrideMixin):
         self.actionTriggered.emit(action_id, data)
         if spec.on_triggered is not None:
             spec.on_triggered(action_id, data)
+
+
+from sli_ui_toolkit.ui.managers.navigation_model import (  # noqa: E402
+    ControlCapability as _ControlCapability,
+    declare_control_capabilities as _declare_control_capabilities,
+)
+
+_declare_control_capabilities(
+    MenuStrip,
+    capabilities={
+        _ControlCapability.ACTIVATION,
+        _ControlCapability.IDLE_ARROWS,
+        _ControlCapability.CARET,
+    },
+    idle_keys={Qt.Key.Key_Left, Qt.Key.Key_Right},
+)

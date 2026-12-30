@@ -1,22 +1,23 @@
-"""A flyout's arrow navigation must follow VISUAL ROWS, not x order.
+"""The flyout's arrow navigation follows VISUAL ROWS, not x order.
 
-Regression (owner report 2026-10-19, label-text flyout live walk): the flyout's
-``_navigate_focusable`` collected every ``StrongFocus`` descendant and sorted it
-**by centre x only** — so a right-aligned control (a ``Switch``) sorted with the
+Regression (owner report 2026-10-19, label-text flyout live walk): the old
+flyout arrow walk sorted every focusable descendant by centre x only, so a right-aligned control (a ``Switch``) sorted with the
 right-hand column and Down jumped backwards, while a side-by-side pair in one
 row (``По краям`` / ``На линии``) was chained as consecutive vertical steps, so
 Up from the right button walked left. Measured live at the time: Down went
 ``Opacity → Draw background(right-aligned switch) → Text color(up the panel) →
 Background → Edges → Split line``.
 
-The traversal now groups controls into visual rows (centre-y bands, x inside a
-row): Up/Down step rows (nearest column), Left/Right step inside the row.
+The canonical navigation layer now groups controls into visual rows (centre-y
+bands, x inside a row): Up/Down step rows (nearest column), Left/Right step
+inside the row.
 """
 
 from __future__ import annotations
 
 import pytest
 from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QWidget
 
 from sli_ui_toolkit.widgets import BaseFlyout, Button, Switch
@@ -80,7 +81,9 @@ def _focus_label() -> str:
 
 
 def _step(flyout: BaseFlyout, key) -> None:
-    flyout._navigate_focusable(key)
+    focused = QApplication.focusWidget()
+    assert focused is not None
+    QTest.keyClick(focused, key)
 
 
 def test_down_walks_visual_rows(qapp, qtbot):

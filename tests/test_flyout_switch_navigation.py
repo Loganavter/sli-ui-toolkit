@@ -56,10 +56,18 @@ def test_switch_in_preview_flyout_is_owned_and_keyboard_reachable(qapp, qtbot):
     qapp.processEvents()
 
     row = switch.parentWidget()
-    owning = [spec for _, spec in mgr._sections if spec.owns(switch)]
-    assert owning, "the preview flyout's Switch is not owned by any nav section"
-    assert any(spec.owns(row) for spec in owning), (
-        "the row container must belong to the same section as its Switch"
+    layers = mgr.layers
+    owning = [
+        node
+        for node in layers
+        if node.owner is flyout and node.kind == "flyout"
+    ]
+    assert owning, "the preview flyout has no canonical navigation layer"
+    from sli_ui_toolkit.ui.managers.navigation_model import widget_inside_node
+
+    assert any(widget_inside_node(node, switch) for node in owning)
+    assert any(widget_inside_node(node, row) for node in owning), (
+        "the row container must belong to the same layer as its Switch"
     )
 
     # Down from the anchor's row yields at its boundary and the manager hands
@@ -96,6 +104,6 @@ def test_content_free_preview_stays_out_of_arrow_routing(qapp, qtbot):
     flyout.show_aligned(anchor, "top-left", "top-left", grab_focus=False)
     qapp.processEvents()
 
-    assert all(owner is not flyout for owner, _ in mgr._sections), (
-        "a content-free preview must not be registered as a navigation section"
-    )
+    assert all(
+        layer.owner is not flyout for layer in mgr.layers
+    ), "a content-free preview must not become a navigation layer"

@@ -1,8 +1,8 @@
 """Shared visual-row grouping for keyboard navigation.
 
-One implementation of "what counts as a row" — used by both the flyout
-traversal (``BaseFlyout._navigable_rows``) and the ``NavigationSection``
-implementations that drive toolbars and dialogs
+One implementation of "what counts as a row" — used by the canonical surface
+navigation layer (``Surface._navigation_layer_regions``) and the
+``NavigationSection`` implementations that drive toolbars and dialogs
 (``AutoNavigationSection``). Before this module the flyout had its own
 copy of the centre-y banding logic; the sections kept an older, separate
 approximation, so the same "navigation follows x order instead of visual

@@ -60,14 +60,13 @@ the user enters it, arrows navigate the ring.
   edited". Reuse the toolkit's focus-ring/state colours (`Slider` switches
   its groove border + thumb ring to the accent while editing; it does not
   invent a new look).
-- The gate lives in the sections/flyout, not the control:
-  `navigation_sections.arrow_gate_open(widget)` (`navigation_sections.py:132`)
-  returns `False` while a
-  control with `is_editing()` reports not-editing, so
-  `ToolbarRowsSection`/`AutoNavigationSection` and the flyout's
-  `_FlyoutNavigationSection` keep the arrow for ring navigation. A control
-  **without** the `is_editing()` attribute keeps today's behaviour (gate
-  open) — nothing else breaks.
+- The gate lives in the navigation layer, not the control. Migrated popup/
+  calendar controls declare `ControlCapability` (`CARET`/`ACTIVATION`/
+  `PAGE_SCROLL`); unmigrated value controls still use the legacy
+  `navigation_sections.arrow_gate_open(widget)` gate until L2b3, and the
+  canonical dispatch trial-dispatches only those legacy-gated controls. A
+  control **without** `is_editing()`/`accepts_idle_arrows()` declarations never
+  enters that legacy path.
 - **Idle-arrow opt-in.** A widget may implement
   `accepts_idle_arrows() -> True` to open `arrow_gate_open()` while idle.
   The hook is consulted before the `is_editing()` gate and keeps that gate
@@ -79,9 +78,11 @@ the user enters it, arrows navigate the ring.
   widget after a click: the first arrow press is the widget's own command, not a
   keyboard-navigation reveal, so it does not light the keyboard focus ring
   (`tests/test_nav_click_realign_single_press.py`).
-- `Enter`/`Esc` are non-arrow keys: sections reach them natively, and a
-  flyout gives its focused child first refusal for them (its `extra_keys`),
-  so `Enter` enters edit mode even when the slider sits inside a flyout.
+- `Enter`/`Esc` are non-arrow keys: legacy sections reach them natively;
+  migrated transient layers handle activation/Escape through declared
+  capabilities and layer pop/close callbacks. A legacy-gated value control
+  inside a flyout still receives Enter/Escape natively when no capability
+  claims them.
 
 **Correct examples:**
 
@@ -89,9 +90,10 @@ the user enters it, arrows navigate the ring.
   While navigating it `event.ignore()`s **all four** arrows (Up/Down and
   Left/Right) so they stay available for routing; only inside edit mode does
   it step the value. `Enter`/`Esc` toggle/revert edit mode.
-- `ComboBox` (`ui/widgets/comboboxes/combo_box.py`): Up/Down are consumed
-  only `while self._expanded` (the dropdown is open) — idle, they fall
-  through to routing.
+- `ComboBox` (`ui/widgets/comboboxes/combo_box.py`): closed, declares
+  `ACTIVATION` (Enter/Space opens the list) and yields arrow navigation; open,
+  pushes a canonical `kind="combo"` layer whose `CARET` handler walks the
+  visible selection while focus stays on the field.
 - `SpinBox` / `DoubleSpinBox` (`ui/widgets/atomic/spinbox.py`): Up/Down
   always `event.ignore()`. Unlike `Slider`, SpinBox is a text field where
   Left/Right must stay cursor movement — value-stepping there uses
@@ -225,7 +227,14 @@ bind_flyout(btn, flyout, side="above")               # just side routing
 bind_auto_preview(btn, flyout, side="above")         # + hover/focus/Enter/Esc auto
 ```
 
-`NavigationManager` reads the class attribute `_nav_side` (`ui/managers/navigation_manager.py:638`); `BaseFlyout` reads `_nearest_focus` (`ui/widgets/composite/base_flyout/lifecycle.py:465`) and `_nav_exit` (`ui/widgets/composite/base_flyout/widget.py:415`). `bind_flyout` sets `NavigationManager._flyout_side` + `FlyoutManager.link`; `bind_auto_preview` installs a single `eventFilter` on the anchor for preview (hover→`grab=False`, Enter/click→`grab=True`).
+`NavigationManager.flyout_side` still resolves the legacy `_nav_side` side for
+unmigrated graphs; `bind_flyout` sets that side plus `FlyoutManager.link`.
+`BaseFlyout` no longer owns a key map: its canonical layer regions map the
+bound side to an `opener` edge (above→Up, below→Down, left/right→Left/Right),
+and `Surface.grab_focus` still reads `_nearest_focus`. `bind_auto_preview`
+installs one hover/click/focus `eventFilter` on the anchor and owns no keys
+(Enter/Escape/direction are owned by the canonical surface layer). The legacy
+`_nav_exit` / `_nav_exit_any` attributes are no longer read by the toolkit.
 
 ### (E) Any container — zero-config rows
 
@@ -431,13 +440,15 @@ activation is Space/Return/Enter only, and arrival is never activation. The ring
 | `Button` + subclasses (`CheckBox`, `RadioButton`, tab buttons, menu rows) | — (yield) | Space / Return / Enter activate; auto-repeat suppressed | `buttons/events.py` |
 | `InstancesCounterButton` (`Button` subclass, documented exception) | Up adds, Down removes (auto-repeat suppressed) | Space / Return / Enter / Plus add, Minus removes | `atomic/instances_counter_button.py` |
 | `TextListWidget` | Up/Down (+Shift extends), Home/End, PageUp/PageDown by a visible page; Up ignored at the first row | Ctrl+A, Escape | `composite/text_list_widget.py` |
-| `ContextMenu` | Up/Down (wrap), Home/End, PageUp/PageDown | Enter activates, Escape closes, first-letter type-ahead (600 ms two-letter prefix) | `composite/context_menu/menu.py` |
+| `ContextMenu` | migrated: `kind="menu"` layer rows; Up/Down wrap, Home/End, PageUp/PageDown via `IDLE_ARROWS` | `ACTIVATION` Enter activates; Escape pops the menu/submenu layer; first-letter type-ahead (600 ms two-letter prefix) stays on the keyPress text path | `composite/context_menu/menu.py`, §22 |
 | `TopTabBar` | Left/Right move the cursor without activating, Home/End | Return/Enter/Space activate, Delete/Backspace request close | `composite/top_tab_bar/` |
-| `CalendarWidget` | arrows by day, PageUp/PageDown by month, Home/End to the week edge | Enter/Space select | `composite/calendar_widget/` |
+| `CalendarWidget` | migrated: base `grid` region cells + `CARET` arrows/Home/End by day/week + `PAGE_SCROLL` PageUp/PageDown month step | `ACTIVATION` Enter/Space selects | `composite/calendar_widget/`, §22 |
 | `ListPanel` | Up/Down/Home/End/PageUp/PageDown over focusable host rows; ignored when there are none | Enter/Space activate through the click path | `composite/list_panel/` |
 | `DropZoneLabel` | — | Enter/Space emit `activated` | `atomic/drop_zone_label.py` |
 | `CustomerTitleBar` window controls | Left/Right via the title bar | Enter/Space activate | `windows/custom_title_bar/` |
-| `Slider` / `Switch` / `SpinBox` / `ComboBox` / `Timeline` | see §1.1 and their own docs | Enter enters edit mode where one exists | unchanged |
+| `ComboBox` | migrated: closed yields navigation; open `kind="combo"` layer rows, `CARET` Up/Down walks selection, focus stays on field | `ACTIVATION` Enter/Space opens/commits, Escape pops; typing/Backspace stays on the text path | `comboboxes/combo_box.py`, §22 |
+| `MenuStrip` | migrated: base `rows` region, `IDLE_ARROWS` Left/Right trigger cursor, `CARET` Down opens the menu layer | `ACTIVATION` Enter/Space toggles the focused menu; Escape pops the menu layer | `composite/menustrip/widget.py`, §22 |
+| `Slider` / `Switch` / `SpinBox` / `Timeline` | see §1.1 and their own docs | Enter enters edit mode where one exists | unchanged (L2b3) |
 
 `TimelineWidget` owns bare Space/Delete/Backspace and claims them in
 `ShortcutOverride` via `consumes_global_key_event(event)` so host window-level
@@ -803,16 +814,50 @@ mgr.pop_layer(popup)
 | `modal` | walk top layer; edges consume (lower base/layers blocked) | same owner ring | not auto-popped (owner action) | same guard, blocking lower layers and legacy modal sections |
 
 Legacy boundary: `navigation_sections.py` sections, `NavigationSection.register/declare_graph`,
-`modal` ceilings and widget key maps keep running as a **private legacy adapter** in
-`navigation_manager.py` until L2b2/L2c; `NavigationLayer` (in `navigation_layers.py`) is a deprecated
-`NavigationNode` subclass whose `section=`/`rows=`/`extra_keys=` adapter dispatch is private and
-removed with the legacy seams. `NavigationManager.push_navigation_layer` /
+`modal` ceilings and unmigrated base/value/text widget key maps keep running as a **private legacy
+adapter** in `navigation_manager.py` until L2c; `NavigationLayer` (in `navigation_layers.py`) is a
+deprecated `NavigationNode` subclass whose `section=`/`rows=`/`extra_keys=` adapter dispatch is
+private and removed with the legacy seams. `NavigationManager.push_navigation_layer` /
 `pop_navigation_layer` and `navigation_layers` / `top_navigation_layer` are deprecated aliases over
 the canonical stack (one stack, no parallel layer API). A live canonical transient layer outranks a
 legacy `modal=True` section exactly as the L1 layer did; legacy sections resume unchanged after pop.
+L2b2a migrated popups/flyouts/menus/combos/calendars/overlays off their widget key maps (§22); only
+the remaining base-layer/text/value controls still rely on the legacy adapter until L2b3/L2c.
 
 Canonical contract coverage lives in `tests/test_navigation_canonical.py` (exports/signatures,
 rows/grid/side-column/terminal navigation, activation auto-repeat, value-edit state machine, caret
 delegation/boundary, idle-arrows registry, layer kinds/top-only dispatch, Escape pop/focus restore,
 edge consume/yield/wrap/opener/region targets, Tab/Backtab, stale/destroyed pruning and legacy modal
-coexistence); the L1 bridge is pinned in the same file and `tests/test_navigation_layers.py`.
+coexistence); widget migrations live in `tests/test_navigation_widgets_canonical.py`; the L1 bridge
+is pinned in `tests/test_navigation_canonical.py` and `tests/test_navigation_layers.py`.
+
+## 22. L2b2a widget migrations to canonical layers (2026-12-30)
+
+Popups, flyouts, menus, combo dropdowns, calendars and overlay/dialog Escape now route through the
+canonical layer/region/control model; their arrow-key `keyPressEvent` handlers and allowlist entries
+are gone. Legacy section classes and manager seams stay in place for unmigrated widgets until L2c.
+
+| Surface / widget | Canonical declaration | Behaviour preserved / tests |
+| --- | --- | --- |
+| `Surface` / `BaseFlyout` family (`BaseFlyout`, `SimpleOptionsFlyout`, `IconActionFlyout`, `IndexedToggleFlyout`) | `SurfaceHost` pushes a canonical layer on show (no focus change) with kind mapped from `SurfacePolicy` (`flyout`/`menu`/`combo`/`popup`/`modal`), visible-focusable children grouped into visual `rows`; bound side maps to an `opener` edge, other edges `wrap`; `on_close` = `handle_escape`; `unregister` pops silently without stealing restored focus. `_SurfaceNavigationSection` / `_FlyoutNavigationSection`, `BaseFlyout.keyPressEvent` and its 2D walk are removed; `handle_escape` and surface rendering are unchanged. `_AutoPreviewController` owns hover/click/focus only (no key branch). | Preview (`grab_focus=False`) with content pushes the layer without stealing focus and enters on the first arrow; content-free previews push none; Escape pops/hides and restores opener. `tests/test_navigation_widgets_canonical.py`, `test_flyout_switch_navigation.py` (assertion now checks layers), `test_flyout_row_order.py` (drives real keys), `test_nav_flyout_sides.py`, `test_slider_edit_mode.py`. |
+| `ContextMenu` + submenu chain | `kind="menu"` layer; row region lists visible enabled rows with `ACTIVATION` (`_on_row_clicked`) and `IDLE_ARROWS` PageUp/PageDown (`_move_by_page`); edges wrap when rows exist, yield when none; submenu pushes its own nested `menu` layer with opener = owner row; Escape pops the top layer and restores focus through the chain. Type-ahead stays a non-arrow text key path in `keyPressEvent`. | Wrapping, disabled skipping, Home/End, PageUp/Down, Enter activation, first-letter/`aa` type-ahead, empty-menu yield, submenu open/hover/Escape/restore. `test_context_menu_keyboard.py`, `test_context_menu_submenu.py`, new canonical test. |
+| `MenuStrip` | Declares a canonical `base` surface on show with a `rows` region over the strip; class capabilities `ACTIVATION` + `IDLE_ARROWS` (Left/Right) + `CARET` (Down opens the focused menu layer). `keyPressEvent` arrow map removed; legacy `navigation_section()` kept for hosts until L2c. | Left/Right cursor skipping disabled triggers, Down/Return/Space open/toggle, Escape closes the menu layer and returns to the base strip. `test_menustrip.py`, new canonical test. |
+| `ComboBox` / `_DropdownOverlay` | Class capabilities `ACTIVATION` + `CARET`; closed combo yields arrows and activation clicks/opens. Open dropdown pushes a `kind="combo"` layer owned by the overlay with a field region (on_activate commits keyboard highlight) and an `combo-items` rows region over visible slots; `CARET` Up/Down walks selection while focus stays on the field; Escape/Enter/activation pop the layer via `hideDropdown` and restore the computed opener. `is_editing()` and the `value_controls_allowlist` entry are removed. | Type-ahead/Backspace/Return/Space/Escape direct key path unchanged; focus-across-cycle, wheel policy, scrollbar pass-through and geometry unchanged. `test_combo_typing_keys.py`, `test_combo_popup_wheel_policy.py`, `test_combo_standard_selection.py`, new canonical test. |
+| `CalendarWidget` | Base surface declared on show with a `grid` region (`day` 6×7, `months`/`years` 4×3 bands) and class capabilities `ACTIVATION` + `CARET` (arrows/Home/End by day/week/month/year, cross-month signal + pending focus) + `PAGE_SCROLL` (PageUp/PageDown month step). `keyPressEvent` / day/index handlers removed. | Arrows, week edges, PageUp/PageDown cross-month view switch, Enter/Space selection, disabled-cell gate, no child widgets, accessible description/ring parity. `tests/test_keyboard_containers.py`, `test_calendar_day_button.py`, `test_calendar_widget.py`, new canonical test. |
+| `TopLevelInWindowOverlay` / `ChoiceOverlay` / `DragDropOverlay`, `TextInputDialog`, `InspectorController` | Overlay pushes `popup` (Escape close callback `dismiss`) or `modal` (when `close_on_escape=False`) on show; dialog pushes a `popup` layer on `showEvent` with `on_close=reject` (the field filter/target only covers unmapped direct calls); inspector Escape yields when the canonical top layer is non-base instead of consulting legacy `should_intercept`. Background/deactivate dismissal is unchanged. | Escape closes overlay/dialog via layer pop; `close_on_escape=False` stays open; inspector still clears selection when no layer owns Escape. `test_in_window_overlay.py`, `test_text_input_dialog.py`, `test_inspector_controller.py`, new canonical tests. |
+
+Canonical dispatch extensions needed by these migrations (all generic, no per-widget branches):
+`CARET` delegates any declared arrow/Home/End to a roving/caret handler; `PAGE_SCROLL` may be
+declared on any region layout (not only `terminal`); a transient layer with no located control and a
+region edge policy `yield` yields the arrow to native delivery; Tab ring cycles owner-descendant
+TabFocus controls (not the shell owner itself); when a layer edge pops to an opener that belongs to
+a legacy-only section graph, the key hands off to the legacy adapter for that opener; a layer push
+may be created before its regions are attached so focus stays with the existing widget. Unmigrated
+value controls (`Slider`, `SpinBox`, `Stepper`, `TimeLineEdit`, idle-arrow widgets) keep a narrow
+legacy trial-dispatch path until L2b3; plain controls with no declaration never enter it.
+
+Allowlist shrink: `ARROW_OWNERS_ALLOWLIST` 29 → 21 entries (removed `ComboBox.keyPressEvent`,
+`BaseFlyout.keyPressEvent`, `BaseFlyout._navigate_focusable`, `ContextMenu.keyPressEvent`,
+`CalendarWidget.keyPressEvent`, `_handle_day_key`, `_handle_index_key`, `MenuStrip.keyPressEvent`);
+`tests/value_controls_allowlist.py` `ALLOWLIST` 4 → 3 (removed `ComboBox`). `docs/dev/AST_GUARDS.md`
+regenerated. No legacy manager/section seam classes were deleted (L2c).

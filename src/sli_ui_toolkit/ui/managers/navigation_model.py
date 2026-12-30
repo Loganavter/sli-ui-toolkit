@@ -849,6 +849,42 @@ def _page_scroll(control: NavigationControl, command: str) -> None:
                 logger.debug("navigation page-scroll fallback skipped", exc_info=True)
 
 
+def _legacy_value_control_handles(
+    manager: NavigationManager,
+    control: NavigationControl,
+    key: int,
+) -> bool:
+    """Compatibility dispatch for unmigrated value controls.
+
+    Slider/SpinBox/Timeline still own their edit-state gate until the
+    value-control migration; only a widget that already opted into the legacy
+    contract (is_editing()/accepts_idle_arrows()) is trial-dispatched here.
+    A plain control with no declaration never enters this path.
+    """
+    widget = control.widget
+    has_is_editing = callable(getattr(widget, "is_editing", None))
+    has_idle = callable(getattr(widget, "accepts_idle_arrows", None))
+    if not (has_is_editing or has_idle):
+        return False
+    from .navigation_sections import arrow_gate_open
+
+    if not arrow_gate_open(widget):
+        return False
+    from PySide6.QtGui import QKeyEvent
+
+    try:
+        modifiers_fn = getattr(manager, "current_key_modifiers", None)
+        modifiers = (
+            modifiers_fn() if callable(modifiers_fn) else Qt.KeyboardModifier.NoModifier
+        )
+        trial = QKeyEvent(QEvent.Type.KeyPress, int(key), modifiers)
+        widget.keyPressEvent(trial)
+        return bool(trial.isAccepted())
+    except Exception:
+        logger.debug("legacy value control arrow dispatch skipped", exc_info=True)
+        return False
+
+
 def _is_auto_repeat(event: QEvent) -> bool:
     method = getattr(event, "isAutoRepeat", None)
     if not callable(method):
@@ -885,7 +921,17 @@ def _handle_edge(
     if policy == "wrap":
         return False
     if policy in ("opener", "pop"):
-        return bool(manager.pop_layer(node))
+        opener = node.opener
+        popped = bool(manager.pop_layer(node))
+        if (
+            popped
+            and direction in ("up", "down", "left", "right")
+            and opener is not None
+            and getattr(manager, "_should_hand_off_to_legacy", None) is not None
+            and manager._should_hand_off_to_legacy(opener)
+        ):
+            manager._canonical_legacy_handoff = True
+        return popped
     if policy == "yield":
         return False
     if policy == "consume":
@@ -912,7 +958,8 @@ def _cycle_node_tab(
             seen.add(id(current))
             try:
                 if (
-                    (current is owner or owner.isAncestorOf(current))
+                    current is not owner
+                    and owner.isAncestorOf(current)
                     and current.isVisible()
                     and current.isEnabled()
                     and bool(current.focusPolicy() & Qt.FocusPolicy.TabFocus)
@@ -1007,8 +1054,11 @@ def _dispatch_canonical_node(
     top: NavigationNode,
     event: QEvent,
     key: int,
+    receiver: QWidget | None = None,
 ) -> bool | None:
     focused = QApplication.focusWidget()
+    if not isinstance(focused, QWidget) and receiver is not None:
+        focused = receiver
     if isinstance(focused, QWidget):
         _record_active_focus(top, focused)
 
@@ -1090,7 +1140,7 @@ def _dispatch_canonical_node(
     if (
         focused_control is not None
         and ControlCapability.CARET in _effective_capabilities(focused_control)
-        and key in (_HORIZONTAL_KEYS | _HOME_END_KEYS)
+        and key in (_ARROW_KEYS | _HOME_END_KEYS)
         and _caret_command(focused_control, key)
     ):
         return True
@@ -1098,8 +1148,6 @@ def _dispatch_canonical_node(
     if (
         focused_control is not None
         and ControlCapability.PAGE_SCROLL in _effective_capabilities(focused_control)
-        and located is not None
-        and index.regions[located[0]].region.layout == "terminal"
         and key in (_PAGE_KEYS | _HOME_END_KEYS)
     ):
         command = _PAGE_DIRECTIONS.get(key)
@@ -1107,9 +1155,26 @@ def _dispatch_canonical_node(
             _page_scroll(focused_control, command)
             return True
 
+    if (
+        focused_control is not None
+        and key in (_ARROW_KEYS | _HOME_END_KEYS)
+        and _legacy_value_control_handles(manager, focused_control, key)
+    ):
+        return True
+
     if key in (_ARROW_KEYS | _HOME_END_KEYS):
         if located is not None:
             return _navigate_controls(manager, top, index, located, key, reason)
+        if top.kind != BASE_LAYER_KIND:
+            direction = {
+                int(Qt.Key.Key_Up): "up",
+                int(Qt.Key.Key_Down): "down",
+                int(Qt.Key.Key_Left): "left",
+                int(Qt.Key.Key_Right): "right",
+            }.get(key)
+            if direction is not None and index.regions:
+                if _edge_policy(top, index.regions[0].region, direction) == "yield":
+                    return False
         if focus_node_first(top, reason=reason):
             return True
         if top.kind == BASE_LAYER_KIND:
@@ -1120,7 +1185,10 @@ def _dispatch_canonical_node(
 
 
 def dispatch_canonical_key(
-    manager: NavigationManager, event: QEvent, key: int
+    manager: NavigationManager,
+    event: QEvent,
+    key: int,
+    receiver: QWidget | None = None,
 ) -> bool | None:
     """Dispatch *key* through the canonical layer stack.
 
@@ -1143,7 +1211,7 @@ def dispatch_canonical_key(
                 manager, event, key, cast(NavigationLayer, top)
             )
         )
-    return _dispatch_canonical_node(manager, top, event, key)
+    return _dispatch_canonical_node(manager, top, event, key, receiver)
 
 
 __all__ = [

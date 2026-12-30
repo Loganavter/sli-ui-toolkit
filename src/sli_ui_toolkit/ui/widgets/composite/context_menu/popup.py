@@ -339,6 +339,7 @@ def _on_popup_fade_out_finished(menu) -> None:
     menu._popup_fade_in_progress = False
     menu._fade.clear()
     menu._fade.opacity = 1.0
+    menu.surface_host.unregister_nav_section(menu)
     QWidget.hide(menu)
     menu.aboutToHide.emit()
     if menu.is_popup_surface():

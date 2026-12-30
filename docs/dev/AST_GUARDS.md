@@ -47,7 +47,7 @@ _Discovered guard modules: 46._
 | [tests/test_inspector_qss_scan.py](#tests-test-inspector-qss-scan-py) | QSS scanning: candidate rules + dead-selector analysis. | 6 | 0 |
 | [tests/test_message_dialog.py](#tests-test-message-dialog-py) | MessageDialog / DialogActionBar — result plumbing, keyboard paths, surface. | 16 | 0 |
 | [tests/test_nav_arrow_key_contract.py](#tests-test-nav-arrow-key-contract-py) | Widget-level trial-dispatch contract: Up/Down must stay unaccepted while | 4 | 5 |
-| [tests/test_nav_arrow_owner_guard.py](#tests-test-nav-arrow-owner-guard-py) | Guard: every widget arrow-key owner must be declared in a contract registry. | 9 | 29 |
+| [tests/test_nav_arrow_owner_guard.py](#tests-test-nav-arrow-owner-guard-py) | Guard: every widget arrow-key owner must be declared in a contract registry. | 9 | 21 |
 | [tests/test_no_font_bypass.py](#tests-test-no-font-bypass-py) | Guard: toolkit code must not call QApplication.font() or bare QFont(). | 5 | 0 |
 | [tests/test_no_theme_aliases.py](#tests-test-no-theme-aliases-py) | Guard: theme token remapping (alias machinery) must not be reintroduced. | 3 | 0 |
 | [tests/test_painter_family_tokens.py](#tests-test-painter-family-tokens-py) | The remaining painters read their own family's keys, not a neighbour's. | 11 | 0 |
@@ -70,7 +70,7 @@ _Discovered guard modules: 46._
 | [tests/test_timeline_tokens.py](#tests-test-timeline-tokens-py) | Timeline colors resolve through ThemeManager ``timeline.*`` tokens. | 33 | 0 |
 | [tests/test_timeline_window_contract.py](#tests-test-timeline-window-contract-py) | Widget-side visible-window contract (Phase 4 D). | 24 | 0 |
 | [tests/test_ui_metrics_contract.py](#tests-test-ui-metrics-contract-py) | AST contract: raw per-source metrics signals stay off-limits outside the bus. | 8 | 5 |
-| [tests/test_value_control_edit_contract.py](#tests-test-value-control-edit-contract-py) | Value-edit contract gate: registry + AST scan + behavioural coverage. | 16 | 9 |
+| [tests/test_value_control_edit_contract.py](#tests-test-value-control-edit-contract-py) | Value-edit contract gate: registry + AST scan + behavioural coverage. | 16 | 8 |
 
 ## Guard reference
 
@@ -1132,7 +1132,7 @@ including ignore-only and non-arrow handlers.
 
 #### Allowlists and exemptions
 
-**`ARROW_OWNERS_ALLOWLIST`** — 29 entries
+**`ARROW_OWNERS_ALLOWLIST`** — 21 entries
 
 | Key | Reason |
 | --- | --- |
@@ -1146,17 +1146,9 @@ including ignore-only and non-arrow handlers.
 | `ui.widgets.atomic.spinbox:SpinBox.keyPressEvent` | typed-field: Up/Down only call event.ignore(); PageUp/PageDown step (NAVIGATION.md §1.1) |
 | `ui.widgets.atomic.stepper:Stepper.keyPressEvent` | typed-field with step gutter: idle Up/Down ignored, PageUp/PageDown step (NAVIGATION.md §1.1) |
 | `ui.widgets.atomic.time_line_edit:TimeLineEdit.keyPressEvent` | typed HH:mm field: idle Up/Down ignored, PageUp/PageDown step (NAVIGATION.md §1.1) |
-| `ui.widgets.comboboxes.combo_box:ComboBox.keyPressEvent` | transient dropdown mode: Up/Down accepted only while self._expanded (NAVIGATION.md §1/§18) |
 | `ui.widgets.composite.adaptive_tab_strip.tab_bar:_AdaptiveTabBar.keyPressEvent` | documented tab cursor with add-button and content-area handoff (NAVIGATION.md §18) |
 | `ui.widgets.composite.adaptive_tab_strip.widget:AdaptiveTabStrip.eventFilter` | documented add-button handoff: Left/Up to bar, Right/Down out of strip (NAVIGATION.md §18) |
-| `ui.widgets.composite.base_flyout.widget:BaseFlyout._navigate_focusable` | flyout arrow walk helper dispatched by BaseFlyout.keyPressEvent (NAVIGATION.md §4) |
-| `ui.widgets.composite.base_flyout.widget:BaseFlyout.keyPressEvent` | documented flyout key map: arrows walk focusable children via _navigate_focusable (NAVIGATION.md §4) |
-| `ui.widgets.composite.calendar_widget.widget:CalendarWidget._handle_day_key` | day grid handler called by CalendarWidget.keyPressEvent (NAVIGATION.md §18) |
-| `ui.widgets.composite.calendar_widget.widget:CalendarWidget._handle_index_key` | month/year grid handler called by CalendarWidget.keyPressEvent (NAVIGATION.md §18) |
-| `ui.widgets.composite.calendar_widget.widget:CalendarWidget.keyPressEvent` | documented day/month/year grid: arrows, Home/End, PageUp/PageDown (NAVIGATION.md §18) |
-| `ui.widgets.composite.context_menu.menu:ContextMenu.keyPressEvent` | modal menu key map: Up/Down wrap, Home/End edges, PageUp/PageDown (NAVIGATION.md §18) |
 | `ui.widgets.composite.list_panel.widget:ListPanel._handle_row_key` | documented focusable-row walk: Up/Down/Home/End/PageUp/PageDown (NAVIGATION.md §18) |
-| `ui.widgets.composite.menustrip.widget:MenuStrip.keyPressEvent` | documented menu-strip key map: Left/Right between triggers, Down opens menu (NAVIGATION.md §18) |
 | `ui.widgets.composite.text_list_widget:TextListWidget.keyPressEvent` | documented list key map: Up/Down/Home/End/PageUp/PageDown; Up ignored at first row (NAVIGATION.md §18) |
 | `ui.widgets.composite.timeline_widget.widget:TimelineWidget.keyPressEvent` | accepts_idle_arrows() opts into Left/Right/Home/End seek; Up/Down ignored (NAVIGATION.md §18) |
 | `ui.widgets.composite.top_tab_bar.bar:TopTabBar._handle_tab_key` | documented tab cursor: Left/Right/Home/End move without activating (NAVIGATION.md §18) |
@@ -2243,11 +2235,10 @@ outside the scanned tree cannot be seen — known limits, not covered cases.
 
 #### Allowlists and exemptions
 
-**`ALLOWLIST`** — 4 entries (from `tests/value_controls_allowlist.py`)
+**`ALLOWLIST`** — 3 entries (from `tests/value_controls_allowlist.py`)
 
 | Key | Reason |
 | --- | --- |
-| `ui.widgets.comboboxes.combo_box:ComboBox` | selection field: is_editing() reports the OPEN DROPDOWN, so a closed combo yields the arrows to the ring (measured 2026-12-04: without the gate a closed combo swallowed Down and the panel could not be walked past it); the value is chosen from a list, not adjusted by arrows or by typing a number |
 | `ui.widgets.composite.text_scroll:TextScrollArea` | text scroll host: is_editing() forwards to its hosted Text's text-edit mode, not a value control |
 | `ui.widgets.text.engine.canvas:TextCanvasCore` | text canvas: is_editing() mirrors the painted text buffer's edit state (caret/typing), not a value control |
 | `ui.widgets.text.text:Text` | text editor: is_editing() reports the code-buffer text-edit mode (set_editing), not a value being adjusted by arrows |
