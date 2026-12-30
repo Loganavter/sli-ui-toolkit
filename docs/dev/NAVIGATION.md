@@ -499,3 +499,42 @@ and calls `NavProbe(app, window, Qt, QTest)`; the probe presses real keys throug
 **Coverage** (an estimate, not a measurement): running the probe is expected to cover on the order of 90 % of
 keyboard-control defects without a human in the loop (estimate, 2026-12-08), which removes most of the manual poking
 and leaves the intent-level cases to a human or a live screen check.
+
+### 19.1 Stateful scenarios and the seeded monkey
+
+`nav_probe` walks edges from a re-focused source. `sli_ui_toolkit.devtools.nav_monkey` adds sequential input over the
+same `NavProbe` quiescence and classification rules:
+
+- `NavScenario(probe)` (or `NavScenario(app, window, Qt, QTest, *, probe=None, root=None, state=None, checks=None,
+  traps=None)`) records one trace entry per real action after quiescence. Actions:
+  `key(name, modifiers=None, *, check=None, expect_focus=..., expect_state=None)`,
+  `click(target_or_point, *, button="Left", modifiers=None, pos=None, relative=None, ...)`,
+  `move(target_or_point, *, pos=None, relative=None, ...)`,
+  `wheel(target_or_point, delta, *, modifiers=None, pos=None, relative=None, ...)`,
+  `quiesce(...)` and `wait(ms=0, ...)`. A widget target uses its centre unless `pos` (local pixels) or `relative`
+  (normalized corner) is given; a `(x, y)` pair is a window point. Every action accepts optional host `check`
+  callables (called with the step context or no arguments, returning bool, a message string, or `(ok, message)`),
+  `expect_focus` (widget, label or objectName) and `expect_state` (subset of the sampled state mapping).
+- Each trace entry holds the `action`, `before`/`after` focus labels (type + objectName), the `outcome` (existing
+  `classify` outcome, or the violation name when the step fails), classification `details`, the widget under the
+  point for mouse steps, window `point`, quiescence `passes`, sampled `state` from the host callback, `violations`
+  and `checks`.
+- Violations: `focus-lost` (focus None after a key/click), `focus-fight` (deferred focus change after the action),
+  `click-missing` (target hidden/outside/point miss), `click-disabled`, `click-occluded` (another widget is topmost
+  at the point), `dead`, `off-window`, `clipped`, `not-scrolled`, `occluded`, `disabled`, `hidden`, `trap` and
+  `check-failed`. `scenario.report()` returns a `ScenarioReport` with `ok`, `findings`, `trace`, `traps`,
+  `as_dict()`, deterministic `canonical()` JSON and `summary()`.
+- `NavMonkey(probe, *, root=None, state=None, checks=None, traps=None, targets=None, keys=MONKEY_KEYS,
+  mouse=MONKEY_MOUSE, actions=None, buttons=("Left",), wheel_deltas=(120, -120))` chooses actions deterministically
+  from `random.Random(seed)` over keys (ring, Tab/Backtab, Return/Enter/Space/Escape by default) and mouse actions
+  (`click`, `move`, `wheel`). Targets are host-supplied widgets/points (static or callable, re-read each step) or
+  discovered visible and enabled keyboard-focusables under `root`. It never seeds focus: it reads the real current
+  focus before each step and uses mouse actions when no focus exists. `run(seed=0, steps=50,
+  stop_on_violation=True)` returns a `ScenarioReport` whose `canonical()` text is byte-identical for the same seed
+  and window state; `run_monkey(...)` is the functional wrapper. Optional `traps` report an entered container
+  without a focus exit, and a host `state` callback plus `checks` can assert surface state (for example a deck
+  open/closed flag) after any step.
+
+The synthetic fixture selftests live in `tests/devtools/test_nav_monkey.py`: trace landing, deterministic replay,
+focus-steal, disabled and occluded clicks, focus loss, clean monkey run, and the preserved `NavProbe` entry/press/walk
+surface.
