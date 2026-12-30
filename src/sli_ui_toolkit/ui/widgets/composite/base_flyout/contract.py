@@ -28,6 +28,7 @@ class _FlyoutManagerApi:
     # live on QWidget itself (later in the MRO).
     overlay_layer: Any
     isVisible: Any
+    isAncestorOf: Any
     rect: Any
     mapFromGlobal: Any
     mapToGlobal: Any
