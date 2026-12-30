@@ -374,6 +374,11 @@ Semantics (the rationale is the `navigation_sections` module docstring's
       declare the shape in `tests/value_controls_allowlist.py`
       (`VALUE_CONTROLS` for edit mode, `KEYBOARD_STEP_CONTROLS` for
       PageUp/PageDown) — the AST scan fails until you do.
+- [ ] If your handler accepts an arrow or Home/End key in any mode, add its
+      `module:Class.handler` to `ARROW_OWNERS_ALLOWLIST` in
+      `tests/test_nav_arrow_owner_guard.py` with the mode (`value-edit`,
+      `idle-arrows`, or `documented-key-map`) and a contract reference; the AST
+      guard fails on any undeclared accepting handler and on dead entries.
 - [ ] Inner affordances are `NoFocus`, never stops of their own: a composite
       control is ONE row. A focusable child (a step gutter's ▲/▼, a row's close
       button) becomes a separate landing target in the row/grid leaf scans, so
@@ -439,6 +444,18 @@ QShortcuts cannot steal them while the timeline is focused (modified Space
 falls through to the host); it opts into idle Left/Right seeking with
 `accepts_idle_arrows() -> True`, and `Shift+Left`/`Shift+Right` step 10 frames
 under both native and trial dispatch.
+
+**AST arrow-owner guard.** `tests/test_nav_arrow_owner_guard.py` scans
+`src/sli_ui_toolkit/**/*.py` with `ast` (comments/docstrings ignored, Qt key
+aliases resolved) for key-event handlers and helpers they dispatch to that
+accept `Key_Left`/`Key_Right`/`Key_Up`/`Key_Down`/`Key_Home`/`Key_End`. Each
+accepting `module:Class.handler` must be listed in `ARROW_OWNERS_ALLOWLIST`
+with a documented mode (`value-edit` via `is_editing()`, `idle-arrows` via
+`accepts_idle_arrows()`, or `documented-key-map` with a contract reference to
+§18 or the value-edit sections). `event.ignore()`-only handlers and non-arrow
+handlers are not flagged; dead allowlist entries fail too. The registry is a
+shrinking list of individual handlers, not whole-module exemptions — see
+`docs/dev/AST_GUARDS.md` for the generated inventory.
 
 Discovery rule: `nav_rows.accepts_keyboard_focus(widget)` (`ui/managers/nav_rows.py`) — enabled, not explicitly hidden, and
 `focusPolicy() & TabFocus` — is the single predicate used by the row/auto/icon sections, click realign, the
