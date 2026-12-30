@@ -49,6 +49,7 @@ import json
 import random
 from dataclasses import dataclass, field
 
+from .nav_layout import ControlBox, LayoutMap
 from .nav_probe import NavProbe, _label
 
 #: Keys the seeded monkey presses by default: the ring, Tab order and the action keys.
@@ -64,6 +65,7 @@ MONKEY_ACTIONS = MONKEY_KEYS + MONKEY_MOUSE
 VIOLATIONS = (
     "focus-lost",
     "focus-fight",
+    "spatial-jump",
     "click-missing",
     "click-disabled",
     "click-occluded",
@@ -79,6 +81,8 @@ VIOLATIONS = (
 )
 
 _UNSET = object()
+
+_ARROW_KEYS = ("Left", "Right", "Up", "Down")
 
 _CLASSIFICATION_VIOLATIONS = (
     "dead",
@@ -344,7 +348,8 @@ class NavScenario:
     """Sequential real-input scenario over a window, judged after quiescence."""
 
     def __init__(self, app=None, window=None, Qt=None, QTest=None, *, probe=None,
-                 root=None, state=None, checks=None, traps=None) -> None:
+                 root=None, state=None, checks=None, traps=None, layout=None,
+                 geometry_checks: bool = True, allowed_jumps=None) -> None:
         if probe is not None:
             self.probe = probe
         elif isinstance(app, NavProbe):
@@ -361,10 +366,246 @@ class NavScenario:
         self.state = state
         self.checks = _normalize_checks(checks)
         self.traps = dict(traps or {})
+        if isinstance(layout, LayoutMap):
+            self.layout = layout
+        else:
+            self.layout = LayoutMap(layout if layout is not None else self.root, self.window)
+        self.geometry_checks = bool(geometry_checks)
+        self.allowed_jumps = allowed_jumps
         self.trace: list[dict] = []
         self.findings: list[dict] = []
         self._trap_entered: dict[str, int] = {}
         self._trap_exited: set[str] = set()
+
+    # -- geometry -----------------------------------------------------------------------------------------------
+
+    def _refresh_layout(self) -> None:
+        try:
+            self.layout.refresh()
+        except RuntimeError:
+            # A widget torn down mid-action leaves the previous snapshot; the step still finishes.
+            pass
+
+    def _focus_rect(self, widget):
+        if widget is None:
+            return None, None
+        try:
+            rect, center = self.layout.geometry_of(widget)
+        except RuntimeError:
+            return None, None
+        return rect, center
+
+    def _geometry(self, *, point=None, source=None, target_widget=None,
+                  target_rect=None, target_center=None, hit=None,
+                  before_rect=None, before_center=None, after=None, arrow=None) -> dict:
+        self._refresh_layout()
+        after_rect, after_center = self._focus_rect(after) if after is not None else (None, None)
+        hit_box = self.layout.box(hit) if hit is not None else None
+        return {
+            "point": [int(point[0]), int(point[1])] if point is not None else None,
+            "source": source,
+            "target": _safe_label(target_widget) if target_widget is not None else None,
+            "target_rect": list(target_rect) if target_rect is not None else None,
+            "target_center": list(target_center) if target_center is not None else None,
+            "hit": _safe_label(hit) if hit is not None else "<none>",
+            "hit_control": hit_box.label if hit_box is not None else None,
+            "hit_rect": list(hit_box.rect) if hit_box is not None else None,
+            "before_rect": list(before_rect) if before_rect is not None else None,
+            "before_center": list(before_center) if before_center is not None else None,
+            "after_rect": list(after_rect) if after_rect is not None else None,
+            "after_center": list(after_center) if after_center is not None else None,
+            "arrow": arrow,
+        }
+
+    def _jump_permitted(self, context: dict) -> bool:
+        allowed = self.allowed_jumps
+        if allowed is None:
+            return False
+        if callable(allowed):
+            try:
+                return bool(allowed(context))
+            except Exception:
+                return False
+        try:
+            entries = list(allowed)
+        except TypeError:
+            return False
+        for entry in entries:
+            if callable(entry):
+                try:
+                    if bool(entry(context)):
+                        return True
+                except Exception:
+                    continue
+            elif isinstance(entry, dict):
+                ok = True
+                mapping = {"direction": "direction", "kind": "kind", "from": "from",
+                           "to": "to", "before": "from", "after": "to"}
+                for key, actual_key in mapping.items():
+                    if key in entry and str(entry[key]) != str(context.get(actual_key)):
+                        ok = False
+                        break
+                if ok:
+                    return True
+            elif isinstance(entry, (tuple, list)) and len(entry) >= 3:
+                if (str(entry[0]) == str(context.get("from"))
+                        and str(entry[1]) == str(context.get("direction"))
+                        and str(entry[2]) == str(context.get("to"))):
+                    return True
+        return False
+
+    def _check_arrow(self, direction: str, before, settled, before_rect, before_center,
+                     after_rect, after_center, outcome: str):
+        if direction not in _ARROW_KEYS or before is None or settled is None:
+            return None, None
+        if before is settled or outcome in ("focus-lost", "focus-fight", "dead", "hidden", "disabled"):
+            return None, None
+        if before_rect is None or after_rect is None or before_center is None or after_center is None:
+            return None, None
+        try:
+            if not before.isVisible() or not settled.isVisible():
+                return None, None
+        except RuntimeError:
+            return None, None
+        if direction in ("Left", "Right") and len(self.layout.columns) < 2:
+            return None, None
+        if direction in ("Up", "Down") and len(self.layout.rows) < 2:
+            return None, None
+        if len(self.layout.columns) == 1 and direction in ("Up", "Down"):
+            if self.layout.nearest(before, direction) is None:
+                return None, None
+        if len(self.layout.rows) == 1 and direction in ("Left", "Right"):
+            if self.layout.nearest(before, direction) is None:
+                return None, None
+        dx = int(after_center[0]) - int(before_center[0])
+        dy = int(after_center[1]) - int(before_center[1])
+        if direction == "Right":
+            primary, cross = dx, dy
+            tolerance = self.layout.row_tolerance
+        elif direction == "Left":
+            primary, cross = -dx, dy
+            tolerance = self.layout.row_tolerance
+        elif direction == "Down":
+            primary, cross = dy, dx
+            tolerance = self.layout.column_tolerance
+        else:
+            primary, cross = -dy, dx
+            tolerance = self.layout.column_tolerance
+        tolerance = max(1, int(tolerance))
+        kind = None
+        if primary > 0:
+            if primary <= tolerance and abs(cross) > tolerance:
+                kind = "orthogonal"
+        elif primary == 0:
+            kind = "orthogonal" if abs(cross) > tolerance else "stationary"
+        else:
+            if abs(primary) <= tolerance and abs(cross) <= tolerance:
+                kind = None
+            elif abs(cross) > abs(primary):
+                kind = "orthogonal"
+            else:
+                kind = "opposite"
+        arrow = {
+            "direction": direction,
+            "ok": kind is None,
+            "kind": kind,
+            "allowed": False,
+            "before": _safe_label(before),
+            "after": _safe_label(settled),
+            "before_rect": list(before_rect),
+            "before_center": list(before_center),
+            "after_rect": list(after_rect),
+            "after_center": list(after_center),
+            "dx": dx,
+            "dy": dy,
+            "tolerance": tolerance,
+        }
+        if kind is None:
+            return arrow, None
+        context = {
+            "kind": "spatial-jump",
+            "jump": kind,
+            "direction": direction,
+            "from": arrow["before"],
+            "to": arrow["after"],
+            "before": arrow["before"],
+            "after": arrow["after"],
+            "before_rect": arrow["before_rect"],
+            "before_center": arrow["before_center"],
+            "after_rect": arrow["after_rect"],
+            "after_center": arrow["after_center"],
+            "dx": dx,
+            "dy": dy,
+            "tolerance": tolerance,
+        }
+        if self._jump_permitted(context):
+            arrow["allowed"] = True
+            arrow["ok"] = True
+            arrow["kind"] = None
+            arrow["permitted_kind"] = kind
+            return arrow, None
+        detail = {
+            "direction": direction,
+            "jump": kind,
+            "before": arrow["before"],
+            "after": arrow["after"],
+            "before_rect": arrow["before_rect"],
+            "before_center": arrow["before_center"],
+            "after_rect": arrow["after_rect"],
+            "after_center": arrow["after_center"],
+            "dx": dx,
+            "dy": dy,
+            "tolerance": tolerance,
+        }
+        return arrow, {"kind": "spatial-jump", "detail": detail}
+
+    def _scroll_details(self, before: dict, after: dict) -> dict:
+        from PySide6.QtWidgets import QAbstractScrollArea
+
+        entries: dict[str, list] = {}
+        try:
+            areas = list(self.window.findChildren(QAbstractScrollArea))
+        except RuntimeError:
+            areas = []
+        used: dict[str, int] = {}
+        for area in areas:
+            key = id(area)
+            if key not in before and key not in after:
+                continue
+            try:
+                label = _safe_label(area)
+            except RuntimeError:
+                label = "<dead>"
+            count = used.get(label, 0) + 1
+            used[label] = count
+            name = label if count == 1 else f"{label}@{count}"
+            entries[name] = [before.get(key, 0), after.get(key, 0)]
+        return {"scrolls": entries}
+
+    def _sample_window_point(self, target, target_widget, window_point, local_point, pos, relative):
+        source = "center"
+        if isinstance(target, (tuple, list)):
+            return window_point, local_point, "explicit"
+        if pos is not None or relative is not None:
+            return window_point, local_point, "explicit"
+        if not self.geometry_checks or target_widget is None:
+            return window_point, local_point, source
+        sampled = None
+        try:
+            self._refresh_layout()
+            sampled = self.layout.sample_point(target_widget)
+        except RuntimeError:
+            sampled = None
+        if sampled is None:
+            return window_point, local_point, source
+        from PySide6.QtCore import QPoint
+
+        point = QPoint(int(sampled[0]), int(sampled[1]))
+        try:
+            local = target_widget.mapFrom(self.window, point)
+        except RuntimeError:
+            return window_point, local_point, source
+        return point, local, "layout"
 
     # -- public actions ---------------------------------------------------------------------------------------
 
@@ -377,6 +618,8 @@ class NavScenario:
         mods = _modifiers(Qt, modifiers)
         action = {"type": "key", "key": key_name, "modifiers": mod_names}
         before = _safe_focus(self.window)
+        self._refresh_layout()
+        before_rect, before_center = self._focus_rect(before)
         scrolls_before = self.probe.scroll_snapshot()
         target = before if before is not None else (self.window.windowHandle() or self.window)
         self.QTest.keyClick(target, key_enum, mods)
@@ -408,10 +651,25 @@ class NavScenario:
                 violations.append({"kind": outcome, "detail": {"to": _safe_label(settled), "details": details}})
         if fight and settled is None:
             violations.append({"kind": "focus-fight", "detail": "focus left the landing after quiescence"})
+        arrow = None
+        self._refresh_layout()
+        after_rect, after_center = self._focus_rect(settled)
+        if self.geometry_checks and key_name in _ARROW_KEYS:
+            arrow, jump_violation = self._check_arrow(
+                key_name, before, settled, before_rect, before_center,
+                after_rect, after_center, outcome,
+            )
+            if jump_violation is not None:
+                violations.append(jump_violation)
+        geometry = self._geometry(
+            before_rect=before_rect, before_center=before_center,
+            after=settled, arrow=arrow,
+        )
         return self._finish(
             action=action, before=before, after=settled, outcome=outcome, details=details,
             passes=passes, widget=None, point=None, scrolled=scrolled, violations=violations,
             check=check, expect_focus=expect_focus, expect_state=expect_state,
+            geometry=geometry,
         )
 
     def click(self, target, *, button="Left", modifiers=None, pos=None, relative=None,
@@ -434,6 +692,8 @@ class NavScenario:
         hit = None
         point = None
         before = _safe_focus(self.window)
+        self._refresh_layout()
+        before_rect, before_center = self._focus_rect(before)
         try:
             window_point, local_point, target_widget = _target_point(self.window, target, pos=pos, relative=relative)
         except RuntimeError:
@@ -443,6 +703,10 @@ class NavScenario:
                 violations=[{"kind": "dead", "detail": "target widget was destroyed"}],
                 check=check, expect_focus=expect_focus, expect_state=expect_state,
             )
+        window_point, local_point, source = self._sample_window_point(
+            target, target_widget, window_point, local_point, pos, relative,
+        )
+        target_rect, target_center = self.layout.geometry_of(target_widget) if target_widget is not None else (None, None)
         point = (window_point.x(), window_point.y())
         scrolls_before = self.probe.scroll_snapshot()
         primary = None
@@ -519,18 +783,30 @@ class NavScenario:
             outcome = "focus-fight"
         else:
             outcome, classified = self.probe.classify(settled, scrolled=scrolled)
+            if source == "layout" and outcome == "occluded" and target_widget is not None:
+                try:
+                    now_hit, _ = _hit_test(self.window, window_point)
+                except Exception:
+                    now_hit = None
+                if _is_related(target_widget, now_hit):
+                    outcome = "moved-visible"
             if not details:
                 details = classified
             if settled is not None and outcome in _CLASSIFICATION_VIOLATIONS:
                 violations.append({"kind": outcome, "detail": {"to": _safe_label(settled), "details": details}})
         if fight and settled is None and primary is None:
             violations.append({"kind": "focus-fight", "detail": "focus left the landing after quiescence"})
+        geometry = self._geometry(
+            point=point, source=source, target_widget=target_widget,
+            target_rect=target_rect, target_center=target_center, hit=under,
+            before_rect=before_rect, before_center=before_center, after=settled,
+        )
         return self._finish(
             action=action, before=before, after=settled, outcome=outcome, details=details,
             passes=passes, widget=_safe_label(under) if under is not None else "<none>", point=point,
             scrolled=scrolled, violations=violations, check=check,
             expect_focus=expect_focus, expect_state=expect_state,
-            trap_target=target_widget, trap_hit=under,
+            trap_target=target_widget, trap_hit=under, geometry=geometry,
         )
 
     def move(self, target, *, pos=None, relative=None, check=None,
@@ -542,6 +818,8 @@ class NavScenario:
         if pos is not None:
             action["pos"] = [int(pos[0]), int(pos[1])] if isinstance(pos, (tuple, list)) else [pos.x(), pos.y()]
         before = _safe_focus(self.window)
+        self._refresh_layout()
+        before_rect, before_center = self._focus_rect(before)
         violations: list[dict] = []
         try:
             window_point, _local, target_widget = _target_point(self.window, target, pos=pos, relative=relative)
@@ -552,6 +830,10 @@ class NavScenario:
                 violations=[{"kind": "dead", "detail": "target widget was destroyed"}],
                 check=check, expect_focus=expect_focus, expect_state=expect_state,
             )
+        window_point, _local, source = self._sample_window_point(
+            target, target_widget, window_point, _local, pos, relative,
+        )
+        target_rect, target_center = self.layout.geometry_of(target_widget) if target_widget is not None else (None, None)
         point = (window_point.x(), window_point.y())
         hit, global_point = _hit_test(self.window, window_point)
         if hit is not None:
@@ -569,15 +851,22 @@ class NavScenario:
             details: dict = {}
         else:
             outcome, details = self.probe.classify(outcome_widget)
+            if source == "layout" and outcome == "occluded" and _is_related(outcome_widget, hit):
+                outcome = "moved-visible"
             if outcome in _CLASSIFICATION_VIOLATIONS:
                 violations.append({"kind": outcome,
                                    "detail": {"to": _safe_label(outcome_widget), "details": details}})
+        geometry = self._geometry(
+            point=point, source=source, target_widget=target_widget,
+            target_rect=target_rect, target_center=target_center, hit=hit,
+            before_rect=before_rect, before_center=before_center, after=settled,
+        )
         return self._finish(
             action=action, before=before, after=settled, outcome=outcome, details=details,
             passes=passes, widget=_safe_label(hit) if hit is not None else "<none>", point=point,
             scrolled=False, violations=violations, check=check,
             expect_focus=expect_focus, expect_state=expect_state,
-            trap_hit=hit,
+            trap_hit=hit, geometry=geometry,
         )
 
     def wheel(self, target, delta, *, modifiers=None, pos=None, relative=None,
@@ -604,6 +893,8 @@ class NavScenario:
         if pos is not None:
             action["pos"] = [int(pos[0]), int(pos[1])] if isinstance(pos, (tuple, list)) else [pos.x(), pos.y()]
         before = _safe_focus(self.window)
+        self._refresh_layout()
+        before_rect, before_center = self._focus_rect(before)
         violations: list[dict] = []
         try:
             window_point, _local, target_widget = _target_point(self.window, target, pos=pos, relative=relative)
@@ -614,6 +905,10 @@ class NavScenario:
                 violations=[{"kind": "dead", "detail": "target widget was destroyed"}],
                 check=check, expect_focus=expect_focus, expect_state=expect_state,
             )
+        window_point, _local, source = self._sample_window_point(
+            target, target_widget, window_point, _local, pos, relative,
+        )
+        target_rect, target_center = self.layout.geometry_of(target_widget) if target_widget is not None else (None, None)
         point = (window_point.x(), window_point.y())
         hit, global_point = _hit_test(self.window, window_point)
         scrolls_before = self.probe.scroll_snapshot()
@@ -639,41 +934,53 @@ class NavScenario:
             details: dict = {}
         elif scrolled:
             outcome = "handled-scroll"
-            details = {"scrolls": {str(k): [scrolls_before.get(k, 0), scrolls_after.get(k, 0)]
-                                   for k in sorted(set(scrolls_before) | set(scrolls_after))}}
+            details = self._scroll_details(scrolls_before, scrolls_after)
         else:
             outcome, details = self.probe.classify(outcome_widget)
+            if source == "layout" and outcome == "occluded" and _is_related(outcome_widget, hit):
+                outcome = "moved-visible"
             if outcome in _CLASSIFICATION_VIOLATIONS:
                 violations.append({"kind": outcome,
                                    "detail": {"to": _safe_label(outcome_widget), "details": details}})
+        geometry = self._geometry(
+            point=point, source=source, target_widget=target_widget,
+            target_rect=target_rect, target_center=target_center, hit=hit,
+            before_rect=before_rect, before_center=before_center, after=settled,
+        )
         return self._finish(
             action=action, before=before, after=settled, outcome=outcome, details=details,
             passes=passes, widget=_safe_label(hit) if hit is not None else "<none>", point=point,
             scrolled=scrolled, violations=violations, check=check,
             expect_focus=expect_focus, expect_state=expect_state,
-            trap_hit=hit,
+            trap_hit=hit, geometry=geometry,
         )
 
     def quiesce(self, *, check=None, expect_focus=_UNSET, expect_state=None) -> dict:
         """Process events until geometry and scroll values settle, and record one trace step."""
         action = {"type": "quiesce"}
         before = _safe_focus(self.window)
+        self._refresh_layout()
+        before_rect, before_center = self._focus_rect(before)
         passes = self.probe.quiesce()
         after = _safe_focus(self.window)
         if after is None:
             outcome, details = "no-focus", {}
         else:
             outcome, details = self.probe.classify(after)
+        geometry = self._geometry(before_rect=before_rect, before_center=before_center, after=after)
         return self._finish(
             action=action, before=before, after=after, outcome=outcome, details=details,
             passes=passes, widget=None, point=None, scrolled=False, violations=[],
             check=check, expect_focus=expect_focus, expect_state=expect_state,
+            geometry=geometry,
         )
 
     def wait(self, ms: int = 0, *, check=None, expect_focus=_UNSET, expect_state=None) -> dict:
         """Let timers run for ``ms`` milliseconds (if any), then wait for quiescence."""
         action = {"type": "wait", "ms": int(ms)}
         before = _safe_focus(self.window)
+        self._refresh_layout()
+        before_rect, before_center = self._focus_rect(before)
         if ms:
             self.QTest.qWait(int(ms))
         passes = self.probe.quiesce()
@@ -682,10 +989,12 @@ class NavScenario:
             outcome, details = "no-focus", {}
         else:
             outcome, details = self.probe.classify(after)
+        geometry = self._geometry(before_rect=before_rect, before_center=before_center, after=after)
         return self._finish(
             action=action, before=before, after=after, outcome=outcome, details=details,
             passes=passes, widget=None, point=None, scrolled=False, violations=[],
             check=check, expect_focus=expect_focus, expect_state=expect_state,
+            geometry=geometry,
         )
 
     # -- reporting --------------------------------------------------------------------------------------------
@@ -723,7 +1032,7 @@ class NavScenario:
 
     def _finish(self, *, action, before, after, outcome, details, passes, widget, point,
                 scrolled, violations, check, expect_focus, expect_state,
-                trap_target=None, trap_hit=None) -> dict:
+                trap_target=None, trap_hit=None, geometry=None) -> dict:
         index = len(self.trace)
         state = self._sample_state()
         self._track_traps(before, after, trap_target, trap_hit, index)
@@ -741,6 +1050,7 @@ class NavScenario:
             "state": state,
             "violations": [],
             "checks": [],
+            "geometry": geometry if geometry is not None else {},
         }
         context = {
             "index": index,
@@ -754,6 +1064,7 @@ class NavScenario:
             "scrolled": bool(scrolled),
             "details": details,
             "focus": after,
+            "geometry": record["geometry"],
         }
         check_results = self._run_checks(
             context, before, after, state, check, expect_focus, expect_state,
@@ -847,7 +1158,8 @@ class NavMonkey:
     def __init__(self, app=None, window=None, Qt=None, QTest=None, *, probe=None,
                  root=None, state=None, checks=None, traps=None, targets=None,
                  keys=MONKEY_KEYS, mouse=MONKEY_MOUSE, actions=None,
-                 buttons=("Left",), wheel_deltas=(120, -120)) -> None:
+                 buttons=("Left",), wheel_deltas=(120, -120), layout=None,
+                 geometry_checks: bool = True, allowed_jumps=None) -> None:
         if probe is not None:
             self.probe = probe
         elif isinstance(app, NavProbe):
@@ -871,6 +1183,12 @@ class NavMonkey:
         self.mouse_actions = set(self.mouse) | {"click", "move", "wheel"}
         self.buttons = tuple(buttons)
         self.wheel_deltas = tuple(wheel_deltas)
+        if isinstance(layout, LayoutMap):
+            self.layout = layout
+        else:
+            self.layout = LayoutMap(layout if layout is not None else self.root, self.window)
+        self.geometry_checks = bool(geometry_checks)
+        self.allowed_jumps = allowed_jumps
 
     def discover_targets(self) -> list:
         """Visible and enabled keyboard-focusable widgets under the root, in tree order."""
@@ -896,6 +1214,12 @@ class NavMonkey:
         return found
 
     def _current_targets(self) -> list:
+        if self.geometry_checks:
+            try:
+                self.layout.refresh()
+            except RuntimeError:
+                # Keep the last snapshot when the root was destroyed between steps.
+                pass
         if callable(self._targets):
             raw = list(self._targets() or [])
         elif self._targets is not None:
@@ -904,6 +1228,13 @@ class NavMonkey:
             raw = self.discover_targets()
         filtered = []
         for target in raw:
+            if self.geometry_checks and not isinstance(target, (tuple, list)):
+                try:
+                    box = self.layout.box(target)
+                except RuntimeError:
+                    box = None
+                if box is not None and not box.visible:
+                    continue
             if isinstance(target, (tuple, list)):
                 try:
                     x, y = int(target[0]), int(target[1])
@@ -927,6 +1258,7 @@ class NavMonkey:
         rng = random.Random(seed)
         scenario = NavScenario(
             self.probe, root=self.root, state=self.state, checks=self.checks, traps=self.traps,
+            layout=self.layout, geometry_checks=self.geometry_checks, allowed_jumps=self.allowed_jumps,
         )
         choices = list(self.actions)
         if not choices:

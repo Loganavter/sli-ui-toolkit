@@ -538,3 +538,56 @@ same `NavProbe` quiescence and classification rules:
 The synthetic fixture selftests live in `tests/devtools/test_nav_monkey.py`: trace landing, deterministic replay,
 focus-steal, disabled and occluded clicks, focus loss, clean monkey run, and the preserved `NavProbe` entry/press/walk
 surface.
+
+### 19.2 Geometry-aware monkey and the 2D layout map
+
+`sli_ui_toolkit.devtools.nav_layout` adds `LayoutMap`, a live window-coordinate snapshot of the controls under a root
+window. `NavScenario` and `NavMonkey` build one automatically (`scenario.layout` / `monkey.layout`) or accept an
+existing map with `layout=LayoutMap(...)`.
+
+- `LayoutMap(root, window=None, *, include_hidden=True, include_disabled=True, control_filter=None)` snapshots
+  controls and containers separately (`controls`, `containers`, `visible_controls`, `focusable_controls`). Each
+  `ControlBox` carries `label`, `class_name`, `object_name`, `text`, `rect`/`center` (window coordinates), `visible`,
+  `enabled`, `focusable`/`accepts_focus`, `parent`, `surface` (nearest scroll pane, else the window), `occluder`,
+  `visible_rect`, `visible_fraction` and unoccluded `sample_points`; `refresh()` rebuilds after layout changes.
+  `as_dict()` is deterministic and JSON-serialisable (no live widget references).
+- Geometry queries: `rows`/`rows_for(controls)` and `columns`/`columns_for(controls)` band controls by centre with a
+  tolerant half-size band width (`row_tolerance`/`column_tolerance`); `nearest(widget, "Up"|"Down"|"Left"|"Right")`
+  picks the closest directional control preferring same-band/overlapping candidates; `neighbors(widget)` returns all
+  four; `overlaps(min_fraction=0.1)` reports significant non-parent overlaps between enabled focusable controls;
+  `hit_test((x, y))` returns the topmost mapped control (and `hit_label` the raw hit label); `sample_point(widget,
+  rng=None)` returns a window point in the widget's unoccluded visible region — the centre when fully visible, a
+  deterministic unoccluded sample (or `rng.choice` with an RNG) when partially covered, and `None` when fully covered.
+- Geometry-aware mouse steps: a widget target without explicit `pos`/`relative` uses `sample_point(widget)` (center
+  fallback only when the map has no sample); explicit `pos`/`relative` and raw window points are honoured unchanged.
+  Click/move/wheel trace entries carry `geometry`: actual `point`, `source` (`layout`/`explicit`/`center`), target
+  label/rect/center, hit-test `hit`/`hit_control`/`hit_rect`, and before/after focus rects and centers.
+- Arrow consistency: `geometry_checks=True` (default on `NavScenario` and `NavMonkey`) compares the before/after focus
+  rect centers from the map after each `Left`/`Right`/`Up`/`Down` key that changes focus. A movement opposite or
+  orthogonal to the requested direction beyond the band tolerance records a `spatial-jump` violation (added to
+  `VIOLATIONS`) with direction, before/after labels, rects and centers, `dx`/`dy` and tolerance in the finding and in
+  `geometry["arrow"]`. Boundary wraps in a one-column vertical list or one-row horizontal strip are left to the
+  focus chain; a 2D grid wrap is reported by default. `geometry_checks=False` disables map sampling and arrow checks
+  (legacy center/point behavior); `allowed_jumps` (callable receiving the context dict, an iterable of
+  `(from_label, direction, to_label)` tuples, dicts with optional `from`/`to`/`direction`/`kind`, or callables) exempts
+  specific jumps and records `arrow["allowed"] = True`. `focus-lost`, `focus-fight`, `dead`, `hidden` and `disabled`
+  landings do not add a spatial-jump.
+- Host usage for a deck grid and an open card plus rail:
+
+  ```python
+  layout = LayoutMap(window)
+  rows = layout.rows
+  neighbour = layout.nearest(tile_a, "Right")
+  assert neighbour is not None and neighbour.widget is tile_b
+  point = layout.sample_point(tile_a)
+  scenario = NavScenario(probe, layout=layout)
+  scenario.click(tile_a)
+  scenario.key("Right")
+  report = scenario.report()
+  ```
+
+The geometry selftests live in `tests/devtools/test_nav_layout.py`: a 3x2 grid with exact window-coordinate rects and
+rows/columns/nearest, a partially overlapped button and overlay (`occluder`, `overlaps`, `sample_point` landing on the
+visible part), disabled button, scroll pane clipping and refresh after move/hide/show, geometry-aware
+click/move/wheel traces, deterministic seeded monkey replay with geometry, clean grid arrows, and a red x-y grid
+fixture that records `spatial-jump` (plus `geometry_checks=False` and `allowed_jumps` opt-outs).
