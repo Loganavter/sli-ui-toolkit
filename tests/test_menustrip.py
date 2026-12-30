@@ -21,7 +21,6 @@ from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
 
 from sli_ui_toolkit.devtools.widget_census import assert_no_child_types, census
 from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
-from sli_ui_toolkit.ui.managers.navigation_sections import ToolbarRowsSection
 from sli_ui_toolkit.ui.managers.ui_scale import UiScale
 from sli_ui_toolkit.widgets import (
     Button,
@@ -405,21 +404,23 @@ def test_pulse_decays(qapp, qtbot):
 # ---------------------------------------------------------------------------
 
 
-def test_navigation_section_owns_the_strip(qtbot):
+def test_canonical_surface_declares_the_strip(qapp, qtbot):
     _host, strip = _make_strip(qtbot, [("File", FILE_ENTRIES), ("Help", HELP_ENTRIES)])
 
-    section = strip.navigation_section()
-
-    assert isinstance(section, ToolbarRowsSection)
-    # One painted stop: Left/Right walk the strip's own cursor, not children.
-    assert section.owns(strip)
-    assert Qt.Key.Key_Left in section.extra_keys
-    assert Qt.Key.Key_Right in section.extra_keys
+    mgr = NavigationManager.get_instance()
+    node = next(
+        (layer for layer in mgr.layers if layer.owner is strip and layer.kind == "base"),
+        None,
+    )
+    assert node is not None, "MenuStrip must declare its canonical base surface on show"
+    raw = node.regions[0].rows
+    rows = raw() if callable(raw) else raw
+    assert [row[0].widget for row in rows] == [strip]
+    assert not hasattr(strip, "navigation_section")
 
 
 def test_left_right_moves_the_keyboard_cursor(qapp, qtbot):
     host, strip = _make_strip(qtbot, [("File", FILE_ENTRIES), ("Help", HELP_ENTRIES)])
-    NavigationManager.get_instance().register(host, strip.navigation_section())
 
     strip.setFocus(Qt.FocusReason.OtherFocusReason)
     qapp.processEvents()
@@ -449,7 +450,6 @@ def test_keyboard_cursor_skips_disabled_triggers(qapp, qtbot):
 
 def test_down_opens_and_escape_closes_with_a_nav_section(qapp, qtbot):
     host, strip = _make_strip(qtbot, [("File", FILE_ENTRIES), ("Help", HELP_ENTRIES)])
-    NavigationManager.get_instance().register(host, strip.navigation_section())
 
     strip.setFocus(Qt.FocusReason.OtherFocusReason)
     strip._set_focused_index(1)
@@ -494,9 +494,7 @@ def test_enter_opens_the_focused_trigger(qapp, qtbot):
 
 def test_keyboard_ring_follows_the_cursor_but_mouse_focus_does_not(qapp, qtbot):
     host, strip = _make_strip(qtbot, [("File", FILE_ENTRIES), ("Help", HELP_ENTRIES)])
-    # Registering installs the manager's app-wide filter — the device tracker
-    # the focus-ring modality reads. None of this needs a per-trigger widget.
-    NavigationManager.get_instance().register(host, strip.navigation_section())
+    # The strip's own canonical surface installs the manager's app-wide filter.
     # A real (non-modifier) key press marks the input device as keyboard before
     # focus lands — bare modifiers are deliberately ignored by the manager.
     QTest.keyClick(strip, Qt.Key.Key_A)
@@ -518,11 +516,8 @@ def test_keyboard_ring_follows_the_cursor_but_mouse_focus_does_not(qapp, qtbot):
 def test_empty_strip_has_no_navigation_row(qtbot):
     _host, strip = _make_strip(qtbot, [])
 
-    section = strip.navigation_section()
-
     assert strip.menu_titles() == []
-    assert section.focus_first(reason=Qt.FocusReason.OtherFocusReason) is False
-    assert section.owns(strip) is False
+    assert strip._navigation_rows() == []
 
 
 def test_clear_removes_every_trigger(qapp, qtbot):
@@ -534,7 +529,7 @@ def test_clear_removes_every_trigger(qapp, qtbot):
     assert strip.menu_titles() == []
     assert strip._triggers == []
     assert strip.current_menu() is None
-    assert strip.navigation_section().focus_first(reason=Qt.FocusReason.OtherFocusReason) is False
+    assert strip._navigation_rows() == []
     assert_no_child_types(strip, Button)
 
 

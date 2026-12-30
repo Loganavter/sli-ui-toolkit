@@ -134,10 +134,11 @@ navigation_manager.register(window, strip.navigation_section())
 | `menu_titles()` / `menu_count()` | Trigger labels in strip order / trigger count. | `src/sli_ui_toolkit/ui/widgets/composite/menustrip/widget.py:234`, `:238` |
 | `reveal(action_id, *, pulse=True)` | Open the menu owning `action_id`, focus its row (pulsing it); returns that row, or `None` when the id is unknown or only inside a submenu. | `src/sli_ui_toolkit/ui/widgets/composite/menustrip/widget.py:278` |
 | `close_menu()` / `current_menu()` | Close the dropdown / the visible `ContextMenu`, if any. | `src/sli_ui_toolkit/ui/widgets/composite/menustrip/widget.py:243`, `:259` |
-| `navigation_section(tag="menu-strip")` | A `ToolbarRowsSection` over the triggers for the host to register. Left/Right walk triggers, Down/Enter open, Esc closes. | `src/sli_ui_toolkit/ui/widgets/composite/menustrip/widget.py:320` |
 | `clear()` | Drop every trigger. | `src/sli_ui_toolkit/ui/widgets/composite/menustrip/widget.py:219` |
 
-The strip never registers itself globally and never opens on hover
+The strip declares its own canonical base surface on show (one painted row
+control): Left/Right move the trigger cursor, Down/Enter/Space open/toggle, Esc
+closes the menu layer. It never opens on hover
 (`src/sli_ui_toolkit/ui/widgets/composite/menustrip/widget.py:12`, `:15`). Only
 one dropdown is open at a time; clicking the same trigger again, Esc, or an
 outside click closes it (the last two via `ContextMenu`/`FlyoutManager` —

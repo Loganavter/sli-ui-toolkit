@@ -32,18 +32,19 @@ stack of little QWidget stops — while the public ``StepButton`` export stays
 for hosts that build a standalone arrow button.
 
 One control, one stop. The arrows are pointer-only: no row scanner can land on
-them (there is no child widget to land on), and ``nav_rows()`` answers one row,
-so Up/Down from the field leave the whole control instead of walking into ▲
-then ▼ (either layout — a vertical pair used to read as a vertical
-composition). The gutter is still a keyboard target inside that one stop:
-``nav_sub_targets()`` names it, Right from the field enters it, Up/Down there
-step the value, Left returns to the field. The gutter is also where the field's
-bottom underline ends (``_underline_trim_right``), and a step press lights the
-field's own active look (``stepFieldLit``) without claiming keyboard focus.
+them (there is no child widget to land on), so Up/Down from the field leave the
+whole control instead of walking into ▲ then ▼ (either layout — a vertical pair
+used to read as a vertical composition). The gutter is still a keyboard target
+inside that one stop: the widget class declares it as a canonical painted
+sub-target (``NavigationControl.sub_targets`` — Right from the field enters it,
+Up/Down there step the value, Left returns to the field). The gutter is also
+where the field's bottom underline ends (``_underline_trim_right``), and a step
+press lights the field's own active look (``stepFieldLit``) without claiming
+keyboard focus.
 
 The host keeps ownership of its own text/validation; this module only owns the
-gutter geometry, the repeat behaviour, the gutter paint and those three
-contract answers.
+gutter geometry, the repeat behaviour, the gutter paint and its declared
+sub-target.
 """
 
 # token-family: input — this mixin paints the step gutter of the toolkit's input
@@ -109,8 +110,6 @@ class StepButton(Button):
 
 
 if TYPE_CHECKING:
-    from sli_ui_toolkit.ui.managers.navigation_sections import NavSubTarget
-
     # The mixin is only ever combined with a ``QWidget`` subclass (TimeLineEdit,
     # StepButtons hosts), so the type checker must see that base: without it every
     # ``self.height()`` / ``QTimer(self)`` / ``setFocus(...)`` reads as a misuse of
@@ -133,9 +132,6 @@ class StepButtonsMixin(_StepMixinBase):
     STEP_LAYOUT = "horizontal"
     REPEAT_START_DELAY_MS = 350
     REPEAT_INTERVAL_MS = 70
-
-    #: Lazily built in ``nav_sub_targets()``; see ``_init_step_gutter``.
-    _step_gutter_target: NavSubTarget | None
 
     # -- host hooks ---------------------------------------------------------
 
@@ -162,99 +158,32 @@ class StepButtonsMixin(_StepMixinBase):
 
     # -- navigation / active look ------------------------------------------
 
-    def nav_rows(self) -> list[list[QWidget]]:
-        """The step gutter belongs to the FIELD's single keyboard stop.
-
-        ▲/▼ are pointer-only (there is no child widget at all): not in the tab
-        chain and never a landing target for a row scanner, so the control
-        answers navigation as ONE row. Without this a ``"vertical"`` gutter was
-        two rows of its own — ▲ above ▼ — and Up/Down from the field walked
-        INTO the arrows instead of leaving the control. Measured 2026-12-04 on
-        a deck card whose vertical step pair was read as a composition.
-
-        The gutter is reachable as the one sub-target ``nav_sub_targets()``
-        declares (Right enters, Left returns, Up/Down step), so it does not
-        need a row of its own here; a typed field keeps Left/Right for caret
-        movement except at the caret edge, where the section may hand Right to
-        that sub-target (``docs/dev/NAVIGATION.md`` §1.1).
-        """
-        return [[self]]
-
-    def nav_sub_targets(self) -> list["NavSubTarget"]:
-        """The gutter as one Left/Right sub-target of the field's single stop.
-
-        Returned only while the gutter is shown: a bare field has no region to
-        enter. The target is not a QWidget, so no row scanner can land on it and
-        the field stays the one Tab stop; ``AutoNavigationSection`` inserts it
-        next to the field in the field's row. Qt focus never moves — the arrows
-        are ink, not focusable widgets — and ``nav_sub_target_handles_key``
-        answers Up/Down while the target is active.
-        """
-        if not getattr(self, "_show_step_buttons", False):
-            return []
-        target = getattr(self, "_step_gutter_target", None)
-        if target is None:
-            from sli_ui_toolkit.ui.managers.navigation_sections import NavSubTarget
-
-            target = NavSubTarget(
-                self,
-                "step-gutter",
-                focus=self._focus_step_gutter,
-                clear=self._clear_step_gutter,
-                is_active=self.step_gutter_focused,
-            )
-            self._step_gutter_target = target
-        return [target]
-
     def step_gutter_focused(self) -> bool:
-        """Whether keyboard navigation is inside the gutter (Right entered it).
+        """Whether canonical navigation is inside the gutter (Right entered it).
 
         Distinct from ``stepFieldLit()``: that is pointer-scoped and must never
-        become a keyboard state. This one is the arrow target's own state and is
-        true only while the section has the gutter, not the field's text, as the
-        Left/Right member of the row.
+        become a keyboard state. This one is the painted sub-target's state and
+        is true only while the canonical row walk is on the gutter.
         """
         return bool(getattr(self, "_step_gutter_nav_focus", False))
 
     def stepGutterFocused(self) -> bool:
         return self.step_gutter_focused()
 
-    def nav_sub_target_handles_key(self, key: int) -> bool:
-        """Keys the ACTIVE gutter owns, so the section does not walk away.
-
-        The region has no focus widget of its own, so the section asks the
-        owner before trial-dispatching the key. Up/Down step by the same
-        ``_step`` the pointer handler calls (a held key repeats through Qt's key
-        auto-repeat); Left returns to the field; Right stays on the gutter's
-        edge. Anything else falls through to the field's own answers
-        (PageUp/PageDown, Home/End).
-        """
-        if not self.step_gutter_focused():
-            return False
-        if key == Qt.Key.Key_Up:
-            self._step(1)
-            return True
-        if key == Qt.Key.Key_Down:
-            self._step(-1)
-            return True
-        if key == Qt.Key.Key_Left:
-            self._clear_step_gutter()
-            return True
-        if key == Qt.Key.Key_Right:
-            return True
-        return False
-
-    def _focus_step_gutter(self, reason: Qt.FocusReason = Qt.FocusReason.OtherFocusReason) -> bool:
+    def _enter_step_gutter_target(self) -> None:
         if not getattr(self, "_show_step_buttons", False) or not self.isEnabled():
-            return False
-        is_read_only = getattr(self, "isReadOnly", None)
-        if callable(is_read_only) and is_read_only():
-            return False
+            return
         self._step_gutter_nav_focus = True
-        if not self.hasFocus():
-            self.setFocus(reason)
         self.update()
-        return True
+
+    def _leave_step_gutter_target(self) -> None:
+        self._clear_step_gutter()
+
+    def _adjust_step_gutter_target(self, direction: str) -> None:
+        if direction == "up":
+            self._step(1)
+        elif direction == "down":
+            self._step(-1)
 
     def _clear_step_gutter(self) -> None:
         if not getattr(self, "_step_gutter_nav_focus", False):
@@ -309,12 +238,10 @@ class StepButtonsMixin(_StepMixinBase):
         #: True while a step press keeps the field in its "active" look (see
         #: ``_set_step_lit``). Pointer-scoped: the Leave handlers clear it.
         self._step_lit = False
-        #: True while keyboard navigation is INSIDE the gutter (see
-        #: ``nav_sub_targets``). A separate state from ``_step_lit`` on purpose:
+        #: True while canonical navigation is INSIDE the gutter (the declared
+        #: painted sub-target). A separate state from ``_step_lit`` on purpose:
         #: the pointer light must not become a keyboard state.
         self._step_gutter_nav_focus = False
-        #: Lazily built ``NavSubTarget`` naming the gutter as one region.
-        self._step_gutter_target = None
         self._step_repeat_delta = 0
         #: Arrow (−1 down, +1 up, 0 none) under the pointer — hover overlay.
         self._step_hover_delta = 0
@@ -677,3 +604,26 @@ class StepButtonsMixin(_StepMixinBase):
         self._clear_step_gutter()
         self._stop_repeat()
         super().focusOutEvent(event)
+
+
+from sli_ui_toolkit.ui.managers.navigation_model import (  # noqa: E402
+    NavigationControl as _NavigationControl,
+    _declare_control_sub_targets as _declare_control_sub_targets,
+)
+
+
+def _step_gutter_sub_targets(widget: QWidget) -> tuple[_NavigationControl, ...]:
+    if not getattr(widget, "_show_step_buttons", False):
+        return ()
+    return (
+        _NavigationControl(
+            widget,
+            name="step-gutter",
+            on_enter=widget._enter_step_gutter_target,  # type: ignore[attr-defined]
+            on_leave=widget._leave_step_gutter_target,  # type: ignore[attr-defined]
+            on_adjust=widget._adjust_step_gutter_target,  # type: ignore[attr-defined]
+        ),
+    )
+
+
+_declare_control_sub_targets(StepButtonsMixin, _step_gutter_sub_targets)

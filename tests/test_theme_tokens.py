@@ -2,9 +2,8 @@
 
 Covers: every theme token used in src resolves without
 "unknown theme token" warnings on both FLUENT palettes (G1 gate), the four
-newly registered tokens, icon-cache clear + scale/content keying,
-UiScale-triggered app-QSS re-apply, and ToolbarRowsSection on_exit_right
-wiring.
+newly registered tokens, icon-cache clear + scale/content keying, and
+UiScale-triggered app-QSS re-apply.
 """
 
 from __future__ import annotations
@@ -29,7 +28,6 @@ from sli_ui_toolkit.ui.managers.icon_manager import (
     clear_icon_cache,
     get_themed_icon,
 )
-from sli_ui_toolkit.ui.managers.navigation_sections import ToolbarRowsSection
 from sli_ui_toolkit.ui.managers.ui_scale import UiScale
 
 _TOKEN_RE = re.compile(
@@ -170,34 +168,3 @@ def test_scale_change_reapplies_app_qss(qapp, tmp_path, hermetic_managers):
     finally:
         UiScale.get_instance().set_factor(1.0)
     qapp.setStyleSheet("")
-
-
-# -- on_exit_right wiring ----------------------------------------------------
-
-
-def test_toolbar_rows_section_exit_right(qapp):
-    # Plain StrongFocus widgets: native buttons accept the trial Left/Right
-    # keypress in _widget_handles, which would consume before the edge.
-    row = QWidget()
-    row.resize(300, 40)
-    left = QWidget(parent=row)
-    left.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-    left.setGeometry(0, 0, 100, 40)
-    right = QWidget(parent=row)
-    right.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-    right.setGeometry(100, 0, 100, 40)
-    row.show()
-    qapp.processEvents()
-
-    calls: list[str] = []
-    section = ToolbarRowsSection(
-        rows_provider=lambda: [row],
-        on_exit_right=lambda reason=None: calls.append("right") or True,
-    )
-    assert section.navigate(int(Qt.Key.Key_Right), right) is True
-    assert calls == ["right"]
-
-    plain = ToolbarRowsSection(rows_provider=lambda: [row])
-    assert plain.navigate(int(Qt.Key.Key_Right), right) is True  # consumes
-
-    row.deleteLater()

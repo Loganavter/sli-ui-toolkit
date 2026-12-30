@@ -373,16 +373,16 @@ affordance and the keyboard focus ring.
 (the groove border and thumb ring turn accent), where the arrows and
 `W`/`A`/`S`/`D` adjust the value, `Enter` again commits, and `Esc` reverts to
 the value captured on entry. Ask for the state with `slider.is_editing()`
-(`bool`); navigation sections use it to decide whether arrows belong to the
-control or to the ring — a control without `is_editing()` keeps the older
-behaviour. See `docs/dev/NAVIGATION.md` §1.1.
+(`bool`); the canonical `ControlCapability.VALUE_EDIT` contract uses the
+manager-owned edit state and calls `beginEdit`/`commitEdit`/`revertEdit`/
+`adjust(direction)`. See `docs/dev/NAVIGATION.md` §3.
 
 A control that owns its arrow keys while idle — the preview timeline's
-Left/Right playhead seek is the reference — opts in with a duck-typed
-`accepts_idle_arrows() -> True`. `arrow_gate_open()` consults that hook before
-the edit-mode gate, and `ClickRealignCoordinator.owns_idle_arrows()` makes click
-realign leave the control's first arrow to it without forcing the keyboard focus
-ring. Up/Down stay navigation keys unless the control itself declines them.
+Left/Right playhead seek is the reference — declares the canonical
+`ControlCapability.IDLE_ARROWS` capability with its exact non-Up/Down keys.
+`ClickRealignCoordinator.owns_idle_arrows()` reads that declaration so click
+realign leaves the control's first arrow to it without forcing the keyboard
+focus ring. Up/Down stay navigation keys.
 
 `SpinBox(parent=None, default_value=0, *, alignment=Qt.AlignmentFlag.AlignCenter, wheel_requires_focus=False, underline_color=None, underline_thickness=None, focused_underline_color=None, focused_underline_thickness=None, single_step=1, show_step_buttons=False, step_button_width=None, field_height=32)` (`src/sli_ui_toolkit/ui/widgets/atomic/spinbox.py:19`)
 shares the alignment/underline/`wheel_requires_focus` knobs documented above
@@ -431,12 +431,12 @@ The gutter is part of ONE control, not a row of little ones (owner report
   Leave / disable. The light does not take keyboard focus, so no focus ring is
   raised anywhere; ask with `stepFieldLit()`. A click may still focus the field
   by Qt's own ancestor rule, with `MouseFocusReason`;
-- ▲/▼ are `NoFocus`: not in the tab chain, invisible to every row scanner, and
-  `nav_rows()` reports the control as one row, so Up/Down from the field leave
-  it. The gutter is still reachable by going **Right** at the field's caret
-  edge (a `NavSubTarget`, not a focus stop): Up/Down there step the value, Left
-  returns to the field, and PageUp/PageDown keep working
-  (`docs/dev/NAVIGATION.md` §1.1). Ask with `stepGutterFocused()` whether the
+- ▲/▼ are `NoFocus`: not in the tab chain and invisible to every row scanner;
+  the field is ONE canonical focus stop with a declared painted `step-gutter`
+  sub-target, so Up/Down from the field leave it. The gutter is still reachable
+  by going **Right** at the field's caret edge: Up/Down there step the value,
+  Left returns to the field, and PageUp/PageDown keep working
+  (`docs/dev/NAVIGATION.md` §3). Ask with `stepGutterFocused()` whether the
   keyboard is in the gutter, distinct from the pointer light
   (`stepFieldLit()`).
 

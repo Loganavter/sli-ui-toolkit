@@ -1,17 +1,11 @@
-"""``AutoNavigationSection`` must walk VISUAL ROWS — the dialog case.
+"""Auto-row canonical regions must walk VISUAL ROWS — the dialog case.
 
-Owner report 2026-10-19 (colour picker): a dialog registered an
-``AutoNavigationSection`` and an arrow walk did **nothing at all** — the
-section claimed only its own descendants and the registered owner was an
-inner container, so focus sitting on the dialog window meant no section owned
-the key and ``NavigationManager`` dropped it (12× Down, focus unmoved). The
-one row that could be reached walked by x only, and ``focus_nearest()`` always
-returned ``False`` because the inherited implementation read row *containers*
-the auto section never had.
-
-These tests build a dialog-shaped host whose container carries a full-width
-row, a row with two side-by-side controls and a right-aligned row, register it
-through ``AutoNavigationSection`` and walk it with real widgets (offscreen).
+The legacy auto-rows section claimed ancestor containers and walked rows by
+geometry. The canonical model expresses the same layout with a
+``NavigationRegion(layout="rows", container=...)`` on the dialog's base
+surface: focus on the dialog itself bootstraps into the first row, Up/Down
+move between visual rows without changing column, and click realign lands on
+the nearest row/control.
 """
 
 from __future__ import annotations
@@ -20,8 +14,10 @@ from PySide6.QtCore import QEvent, QPoint, Qt
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QApplication, QWidget
 
-from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
-from sli_ui_toolkit.ui.managers.navigation_sections import AutoNavigationSection
+from sli_ui_toolkit.managers import (
+    NavigationManager,
+    NavigationRegion,
+)
 
 
 class _Focusable(QWidget):
@@ -60,12 +56,16 @@ def _dialog_with_rows(qtbot):
         w.show()
     QApplication.processEvents()
 
-    section = AutoNavigationSection(container, tag="auto-dialog")
-    NavigationManager.get_instance().register(container, section)
+    mgr = NavigationManager.get_instance()
+    mgr.declare_surface(
+        dialog,
+        [NavigationRegion(layout="rows", container=container)],
+        kind="base",
+    )
     return {
         "dialog": dialog,
         "container": container,
-        "section": section,
+        "manager": mgr,
         "row1": row1,
         "row2_left": row2_left,
         "row2_right": row2_right,
@@ -121,7 +121,7 @@ def test_up_from_right_half_goes_to_row_above_not_sideways(qapp, qtbot):
     assert _label() == "Row1-full", _label()
     assert _label() != "Row2-left", "Up moved sideways inside the row"
 
-    # At the top edge Up is consumed (nothing above this section).
+    # At the top edge Up stays in the row (default consume).
     _press(Qt.Key.Key_Up)
     assert _label() == "Row1-full", _label()
 
@@ -142,32 +142,38 @@ def test_right_moves_inside_the_row_only(qapp, qtbot):
     assert _label() == "Row2-left", _label()
 
 
-def test_focus_nearest_moves_and_reports_true(qapp, qtbot):
+def test_click_realign_lands_nearest_row_and_control(qapp, qtbot):
     built = _dialog_with_rows(qtbot)
-    section = built["section"]
+    mgr = built["manager"]
 
     tail_pos = built["row3"].mapToGlobal(QPoint(5, 5))
-    assert section.focus_nearest(tail_pos, reason=Qt.FocusReason.OtherFocusReason) is True
+    mgr._realign.last_click_pos = tail_pos
+    mgr._realign.realign_pending = True
+    assert mgr._realign.realign_to_last_click(mgr) is True
     assert QApplication.focusWidget() is built["row3"]
 
-    # A click nearer the right half of row 2 lands there, not on the row's left.
     right_pos = built["row2_right"].mapToGlobal(QPoint(5, 5))
-    assert section.focus_nearest(right_pos, reason=Qt.FocusReason.OtherFocusReason) is True
+    mgr._realign.last_click_pos = right_pos
+    mgr._realign.realign_pending = True
+    assert mgr._realign.realign_to_last_click(mgr) is True
     assert QApplication.focusWidget() is built["row2_right"]
     assert QApplication.focusWidget() is not built["row2_left"]
 
 
-def test_empty_and_single_row_sections_keep_their_behaviour(qapp, qtbot):
+def test_empty_and_single_row_surfaces_keep_their_behaviour(qapp, qtbot):
     empty = QWidget()
     empty.setGeometry(0, 0, 100, 100)
     qtbot.addWidget(empty)
-    empty_section = AutoNavigationSection(empty)
-    assert empty_section.focus_first(reason=Qt.FocusReason.OtherFocusReason) is False
-    assert empty_section.focus_nearest(QPoint(0, 0), reason=Qt.FocusReason.OtherFocusReason) is False
-
+    empty.show()
+    mgr = NavigationManager.get_instance()
+    mgr.declare_surface(
+        empty,
+        [NavigationRegion(layout="rows", container=empty)],
+        kind="base",
+    )
+    assert empty.isVisible()
     one_row = _dialog_with_rows(qtbot)
     only = one_row["row3"]
-    # Hide the other two rows so a single row remains.
     for name in ("row1", "row2_left", "row2_right"):
         one_row[name].hide()
     QApplication.processEvents()

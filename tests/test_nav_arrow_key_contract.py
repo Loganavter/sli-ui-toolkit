@@ -1,5 +1,5 @@
 """Widget-level trial-dispatch contract: Up/Down must stay unaccepted while
-idle so ``NavigationManager``/``ToolbarRowsSection`` can route them (see
+idle so ``NavigationManager`` can route them (see
 ``docs/dev/NAVIGATION.md`` and ``tests/_nav_contract.py``).
 
 ``SpinBox``/``DoubleSpinBox`` broke this silently before this test existed

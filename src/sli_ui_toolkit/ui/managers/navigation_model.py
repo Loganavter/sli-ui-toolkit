@@ -6,10 +6,10 @@ A node declares layout-only :class:`NavigationRegion` entries whose controls are
 sets.  The toolkit owns dispatch, edge policy, Tab/Backtab, activation
 auto-repeat, value-edit delegation, caret delegation and focus restore.
 
-The L1 ``NavigationLayer`` descriptor is a deprecated compatibility subclass of
-:class:`NavigationNode` (private adapter, removed in the legacy-removal wave);
-the canonical API never accepts ``section=``, ``extra_keys=`` or host
-``navigate`` callbacks.
+Widget classes declare their leaf capabilities on the class (never per host
+call).  Painted sub-targets (e.g. a value field's step gutter) are declared as
+``NavigationControl.sub_targets`` on the owner's class and share the owner
+widget, so Qt focus stays on the single focus stop.
 """
 
 from __future__ import annotations
@@ -19,8 +19,8 @@ import enum
 import logging
 import weakref
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, ClassVar, cast
+from dataclasses import dataclass, field, replace
+from typing import TYPE_CHECKING, Any
 
 import shiboken6
 from PySide6.QtCore import QEvent, Qt
@@ -111,7 +111,15 @@ def _normalize_idle_keys(idle_keys: Iterable[int]) -> frozenset[int]:
 
 @dataclass(frozen=True)
 class NavigationControl:
-    """One focusable leaf declared inside a region."""
+    """One focusable leaf declared inside a region.
+
+    ``sub_targets`` declare in-region regions owned by this same control.  A
+    sub-target with its own widget is a normal focusable member appended to the
+    control's row; a sub-target whose widget is the owner (a painted region such
+    as a value field's step gutter) is entered by the region row walk while Qt
+    focus stays on the owner.  ``on_enter``/``on_leave`` fire when a painted
+    sub-target becomes active/leaves.
+    """
 
     widget: QWidget
     capabilities: frozenset[ControlCapability] = field(default_factory=frozenset)
@@ -122,6 +130,8 @@ class NavigationControl:
     on_caret: Callable[[int], bool] | None = None
     on_page_scroll: Callable[[str], object] | None = None
     on_escape: Callable[[], object] | None = None
+    on_enter: Callable[[], object] | None = None
+    on_leave: Callable[[], object] | None = None
     sub_targets: tuple[NavigationControl, ...] = ()
     name: str | None = None
 
@@ -159,10 +169,14 @@ class NavigationRegion:
         object.__setattr__(self, "edges", dict(self.edges))
 
 
+_SubTargetFactory = Callable[[QWidget], Sequence[NavigationControl]]
+
+
 @dataclass(frozen=True)
 class _ControlDeclaration:
     capabilities: frozenset[ControlCapability] = field(default_factory=frozenset)
     idle_keys: frozenset[int] = field(default_factory=frozenset)
+    sub_target_factories: tuple[_SubTargetFactory, ...] = ()
 
 
 _CONTROL_DECLARATIONS: dict[type, _ControlDeclaration] = {}
@@ -182,26 +196,79 @@ def declare_control_capabilities(
     """
     if not isinstance(widget_class, type):
         raise TypeError("declare_control_capabilities expects a class")
+    existing = _CONTROL_DECLARATIONS.get(widget_class)
     _CONTROL_DECLARATIONS[widget_class] = _ControlDeclaration(
         capabilities=_normalize_capabilities(capabilities),
         idle_keys=_normalize_idle_keys(idle_keys),
+        sub_target_factories=(
+            existing.sub_target_factories if existing is not None else ()
+        ),
+    )
+
+
+def _declare_control_sub_targets(
+    widget_class: type, factory: _SubTargetFactory
+) -> None:
+    """Internal toolkit declaration: painted/child sub-targets of a leaf class."""
+    if not isinstance(widget_class, type):
+        raise TypeError("_declare_control_sub_targets expects a class")
+    existing = _CONTROL_DECLARATIONS.get(widget_class, _ControlDeclaration())
+    if factory in existing.sub_target_factories:
+        return
+    _CONTROL_DECLARATIONS[widget_class] = replace(
+        existing,
+        sub_target_factories=(*existing.sub_target_factories, factory),
     )
 
 
 def _control_declaration_for(widget: object) -> _ControlDeclaration:
     capabilities: set[ControlCapability] = set()
     idle_keys: set[int] = set()
+    factories: list[_SubTargetFactory] = []
     for cls in type(widget).__mro__:
         declaration = _CONTROL_DECLARATIONS.get(cls)
         if declaration is not None:
             capabilities.update(declaration.capabilities)
             idle_keys.update(declaration.idle_keys)
-    if not capabilities and not idle_keys:
+            for factory in declaration.sub_target_factories:
+                if factory not in factories:
+                    factories.append(factory)
+    if not capabilities and not idle_keys and not factories:
         return _ControlDeclaration()
     return _ControlDeclaration(
         capabilities=frozenset(capabilities),
         idle_keys=frozenset(idle_keys),
+        sub_target_factories=tuple(factories),
     )
+
+
+def _declared_sub_targets(control: NavigationControl) -> tuple[NavigationControl, ...]:
+    factories = _control_declaration_for(control.widget).sub_target_factories
+    if not factories:
+        return control.sub_targets
+    merged = list(control.sub_targets)
+    seen = {(id(sub.widget), sub.name) for sub in merged}
+    for factory in factories:
+        try:
+            generated = tuple(factory(control.widget))
+        except Exception:
+            logger.exception("control sub-target declaration raised")
+            continue
+        for sub in generated:
+            if not isinstance(sub, NavigationControl):
+                continue
+            key = (id(sub.widget), sub.name)
+            if key not in seen:
+                seen.add(key)
+                merged.append(sub)
+    return tuple(merged)
+
+
+def _with_declared_sub_targets(control: NavigationControl) -> NavigationControl:
+    subs = _declared_sub_targets(control)
+    if subs == control.sub_targets:
+        return control
+    return replace(control, sub_targets=subs)
 
 
 def _valid_widget(widget: object) -> bool:
@@ -228,7 +295,7 @@ is_usable_focus_target = _usable_focus_target
 
 def _ensure_visible(widget: QWidget) -> None:
     try:
-        from .navigation_sections import _ensure_visible as _ensure
+        from .nav_rows import ensure_visible_widget as _ensure
 
         _ensure(widget)
     except Exception:
@@ -241,8 +308,6 @@ class NavigationNode:
     ``kind`` selects policy only (``base``/``popup``/``flyout``/``menu``/
     ``combo``/``modal``).  ``regions`` declare layout data; no host key handlers.
     """
-
-    _legacy_layer: ClassVar[bool] = False
 
     def __init__(
         self,
@@ -292,15 +357,6 @@ class NavigationNode:
     def id(self) -> str:
         """Diagnostics id (alias of ``layer_id``)."""
         return self.layer_id
-
-    @property
-    def saved_focus(self) -> QWidget | None:
-        """Legacy alias of ``opener``."""
-        return self.opener
-
-    @saved_focus.setter
-    def saved_focus(self, widget: QWidget | None) -> None:
-        self.opener = widget
 
     @property
     def alive(self) -> bool:
@@ -355,12 +411,11 @@ def widget_inside_node(node: NavigationNode, widget: QWidget | None) -> bool:
             return True
     except RuntimeError:
         return False
-    if not node._legacy_layer:
-        for region in _resolve_node_regions(node):
-            for row in region.rows:
-                for control in row:
-                    if control.widget is widget:
-                        return True
+    for region in _resolve_node_regions(node):
+        for row in region.rows:
+            for control in row:
+                if control.widget is widget:
+                    return True
     return False
 
 
@@ -416,6 +471,24 @@ def _coerce_control(item: object) -> NavigationControl | None:
 class _ResolvedRegion:
     region: NavigationRegion
     rows: list[list[NavigationControl]] = field(default_factory=list)
+    #: sub-target identity -> owning main control
+    sub_parents: dict[int, NavigationControl] = field(default_factory=dict)
+    #: painted sub-targets (same widget as their owner) -> True
+    painted_sub_ids: set[int] = field(default_factory=set)
+
+
+def _control_row_members(
+    control: NavigationControl,
+) -> list[NavigationControl]:
+    members = [control]
+    for sub in control.sub_targets:
+        if (
+            isinstance(sub, NavigationControl)
+            and _usable_control(sub)
+            and sub.widget is not None
+        ):
+            members.append(sub)
+    return members
 
 
 def _auto_rows_for_container(container: QWidget) -> list[list[NavigationControl]]:
@@ -437,13 +510,22 @@ def _auto_rows_for_container(container: QWidget) -> list[list[NavigationControl]
     rows: list[list[NavigationControl]] = []
     for band in group_visual_rows(candidates):
         if band:
-            rows.append([NavigationControl(widget) for widget in band])
+            controls: list[NavigationControl] = []
+            for widget in band:
+                control = _with_declared_sub_targets(NavigationControl(widget))
+                controls.extend(_control_row_members(control))
+            if controls:
+                rows.append(controls)
     return rows
 
 
 def _resolve_region_rows(
     node: NavigationNode, region: NavigationRegion
-) -> list[list[NavigationControl]]:
+) -> tuple[
+    list[list[NavigationControl]],
+    dict[int, NavigationControl],
+    set[int],
+]:
     source = region.rows
     raw: Sequence[Any]
     if callable(source):
@@ -455,55 +537,82 @@ def _resolve_region_rows(
     else:
         raw = source or ()
     rows: list[list[NavigationControl]] = []
+    parents: dict[int, NavigationControl] = {}
+    painted: set[int] = set()
     for item in raw:
         if item is None:
             continue
-        if isinstance(item, (list, tuple)):
-            controls: list[NavigationControl] = []
-            for entry in item:
-                control = _coerce_control(entry)
-                if control is not None and _usable_control(control):
-                    controls.append(control)
-                    for sub in control.sub_targets:
-                        if (
-                            isinstance(sub, NavigationControl)
-                            and sub.widget is not control.widget
-                            and _usable_control(sub)
-                        ):
-                            controls.append(sub)
-            if controls:
-                rows.append(controls)
-        else:
-            control = _coerce_control(item)
-            if control is not None and _usable_control(control):
-                row = [control]
-                for sub in control.sub_targets:
-                    if (
-                        isinstance(sub, NavigationControl)
-                        and sub.widget is not control.widget
-                        and _usable_control(sub)
-                    ):
-                        row.append(sub)
-                rows.append(row)
+        items = list(item) if isinstance(item, (list, tuple)) else [item]
+        controls: list[NavigationControl] = []
+        for entry in items:
+            control = _coerce_control(entry)
+            if control is None:
+                continue
+            control = _with_declared_sub_targets(control)
+            if not _usable_control(control):
+                continue
+            controls.append(control)
+            for sub in control.sub_targets:
+                if not isinstance(sub, NavigationControl):
+                    continue
+                if not _usable_control(sub):
+                    continue
+                parents[id(sub)] = control
+                if sub.widget is control.widget:
+                    painted.add(id(sub))
+                controls.append(sub)
+        if controls:
+            rows.append(controls)
     if rows:
-        return rows
+        return rows, parents, painted
     container = region.container if region.container is not None else node.owner
     if container is None:
-        return []
-    return _auto_rows_for_container(container)
+        return [], parents, painted
+    auto_rows = _auto_rows_for_container(container)
+    for row in auto_rows:
+        for control in row:
+            # Recover parents/painted marks for declared sub-targets.
+            for main in row:
+                if main is control:
+                    break
+                for sub in main.sub_targets:
+                    if sub is control:
+                        parents[id(sub)] = main
+                        if sub.widget is main.widget:
+                            painted.add(id(sub))
+    return auto_rows, parents, painted
 
 
 def _resolve_node_regions(node: NavigationNode) -> list[_ResolvedRegion]:
-    return [
-        _ResolvedRegion(region=region, rows=_resolve_region_rows(node, region))
-        for region in node.regions
-    ]
+    resolved: list[_ResolvedRegion] = []
+    for region in node.regions:
+        rows, parents, painted = _resolve_region_rows(node, region)
+        resolved.append(
+            _ResolvedRegion(
+                region=region,
+                rows=rows,
+                sub_parents=parents,
+                painted_sub_ids=painted,
+            )
+        )
+    return resolved
 
 
 class _ControlIndex:
     def __init__(self, node: NavigationNode) -> None:
         self.node = node
         self.regions = _resolve_node_regions(node)
+        self._sub_parents: dict[int, NavigationControl] = {}
+        self._painted: set[int] = set()
+        for resolved in self.regions:
+            self._sub_parents.update(resolved.sub_parents)
+            self._painted.update(resolved.painted_sub_ids)
+
+    def is_painted_sub(self, control: NavigationControl) -> bool:
+        return id(control) in self._painted
+
+    def parent_of(self, control: NavigationControl) -> NavigationControl | None:
+        return self._sub_parents.get(id(control))
 
     def locate(
         self, widget: QWidget | None
@@ -513,8 +622,28 @@ class _ControlIndex:
         for region_idx, resolved in enumerate(self.regions):
             for row_idx, row in enumerate(resolved.rows):
                 for col_idx, control in enumerate(row):
-                    if control.widget is widget:
-                        return (region_idx, row_idx, col_idx, control)
+                    if control.widget is not widget:
+                        continue
+                    if id(control) in resolved.painted_sub_ids:
+                        continue
+                    return (region_idx, row_idx, col_idx, control)
+        return None
+
+    def locate_painted_sub(
+        self, widget: QWidget | None, name: str | None
+    ) -> tuple[int, int, int, NavigationControl] | None:
+        if widget is None:
+            return None
+        for region_idx, resolved in enumerate(self.regions):
+            for row_idx, row in enumerate(resolved.rows):
+                for col_idx, control in enumerate(row):
+                    if id(control) not in resolved.painted_sub_ids:
+                        continue
+                    if control.widget is not widget:
+                        continue
+                    if name is not None and control.name != name:
+                        continue
+                    return (region_idx, row_idx, col_idx, control)
         return None
 
     def first_control(self) -> NavigationControl | None:
@@ -552,16 +681,11 @@ def focus_node_first(
     """Move focus to the node's first visible enabled control."""
     if not node.is_alive():
         return False
-    if node._legacy_layer:
-        from .navigation_layers import NavigationLayer
-        from .navigation_layers import focus_layer_first as _legacy_first
-
-        return bool(
-            _legacy_first(cast(NavigationLayer, node), reason=reason)
-        )
     for resolved in _resolve_node_regions(node):
         for row in resolved.rows:
             for control in row:
+                if id(control) in resolved.painted_sub_ids:
+                    continue
                 if _set_node_focus(node, control.widget, reason):
                     return True
     return False
@@ -572,16 +696,11 @@ def _focus_node_last(
 ) -> bool:
     if not node.is_alive():
         return False
-    if node._legacy_layer:
-        from .navigation_layers import NavigationLayer
-        from .navigation_layers import _focus_layer_last as _legacy_last
-
-        return bool(
-            _legacy_last(cast(NavigationLayer, node), reason=reason)
-        )
     for resolved in reversed(_resolve_node_regions(node)):
         for row in reversed(resolved.rows):
             for control in reversed(row):
+                if id(control) in resolved.painted_sub_ids:
+                    continue
                 if _set_node_focus(node, control.widget, reason):
                     return True
     return False
@@ -597,8 +716,6 @@ def restore_focus_after_node_removed(
 ) -> bool:
     reason = manager.current_focus_reason()
     opener = removed.opener
-    if opener is None:
-        opener = removed.saved_focus
     if _usable_focus_target(opener):
         assert isinstance(opener, QWidget)
         try:
@@ -649,7 +766,7 @@ def prune_stale_layers(
         manager._layer_reclaim_pending = False
         if restore_focus:
             restore_focus_after_node_removed(manager, old_top)
-    if not stack and not manager._sections:
+    if not stack:
         manager._uninstall_event_filter()
     return removed
 
@@ -970,24 +1087,20 @@ def _handle_edge(
     if policy == "wrap":
         return False
     if policy in ("opener", "pop"):
-        opener = node.opener
-        popped = bool(manager.pop_layer(node))
-        if (
-            popped
-            and direction in ("up", "down", "left", "right")
-            and opener is not None
-            and getattr(manager, "_should_hand_off_to_legacy", None) is not None
-            and manager._should_hand_off_to_legacy(opener)
-        ):
-            manager._canonical_legacy_handoff = True
-        return popped
+        manager._clear_active_sub_targets()
+        return bool(manager.pop_layer(node))
     if policy == "yield":
         return False
     if policy == "consume":
         return True
     for resolved in index.regions:
         if resolved.region.id == policy:
-            candidates = [candidate for row in resolved.rows for candidate in row]
+            candidates = [
+                candidate
+                for row in resolved.rows
+                for candidate in row
+                if id(candidate) not in resolved.painted_sub_ids
+            ]
             target = _spatial_target(control, candidates, direction)
             ordered = ([target] if target is not None else []) + [
                 candidate for candidate in candidates if candidate is not target
@@ -1038,6 +1151,53 @@ def _cycle_node_tab(
     return _set_node_focus(node, target, reason)
 
 
+def _deactivate_painted_sub(
+    manager: NavigationManager, control: NavigationControl
+) -> None:
+    if not isinstance(manager, object):
+        return
+    deactivate = getattr(manager, "_deactivate_sub_target", None)
+    if callable(deactivate):
+        deactivate(id(control.widget))
+
+
+def _activate_painted_sub(
+    manager: NavigationManager,
+    node: NavigationNode,
+    control: NavigationControl,
+    reason: Qt.FocusReason,
+) -> bool:
+    _set_node_focus(node, control.widget, reason)
+    name = control.name or "sub-target"
+    setter = getattr(manager, "_activate_sub_target", None)
+    if callable(setter):
+        setter(control.widget, name, control.on_enter, control.on_leave)
+    elif control.on_enter is not None:
+        try:
+            control.on_enter()
+        except Exception:
+            logger.exception("NavigationControl.on_enter raised")
+    return True
+
+
+def _focus_transition(
+    manager: NavigationManager,
+    node: NavigationNode,
+    index: _ControlIndex,
+    current: NavigationControl,
+    target: NavigationControl,
+    reason: Qt.FocusReason,
+) -> bool:
+    if current is not target and index.is_painted_sub(current):
+        _deactivate_painted_sub(manager, current)
+    if index.is_painted_sub(target):
+        return _activate_painted_sub(manager, node, target, reason)
+    setter = getattr(manager, "_deactivate_sub_target", None)
+    if callable(setter):
+        setter(id(target.widget))
+    return _set_node_focus(node, target.widget, reason)
+
+
 def _navigate_controls(
     manager: NavigationManager,
     node: NavigationNode,
@@ -1056,57 +1216,67 @@ def _navigate_controls(
     ref_x = _center_x(control.widget)
     if key in _HOME_END_KEYS:
         target_row = rows[0] if key == int(Qt.Key.Key_Home) else rows[-1]
-        target = min(target_row, key=lambda c: abs(_center_x(c.widget) - ref_x))
-        _set_node_focus(node, target.widget, reason)
-        return True
+        candidates = [
+            candidate
+            for candidate in target_row
+            if id(candidate) not in resolved.painted_sub_ids
+        ] or target_row
+        target = min(candidates, key=lambda c: abs(_center_x(c.widget) - ref_x))
+        return _focus_transition(manager, node, index, control, target, reason)
     if key == int(Qt.Key.Key_Up):
         if row_idx == 0:
             if _edge_policy(node, region, "up") == "wrap":
                 target_row = rows[-1]
                 target = min(target_row, key=lambda c: abs(_center_x(c.widget) - ref_x))
-                _set_node_focus(node, target.widget, reason)
-                return True
+                return _focus_transition(manager, node, index, control, target, reason)
             return _handle_edge(
                 manager, node, index, region, "up", reason=reason, control=control
             )
         target_row = rows[row_idx - 1]
-        target = min(target_row, key=lambda c: abs(_center_x(c.widget) - ref_x))
-        _set_node_focus(node, target.widget, reason)
-        return True
+        candidates = [
+            candidate
+            for candidate in target_row
+            if id(candidate) not in resolved.painted_sub_ids
+        ] or target_row
+        target = min(candidates, key=lambda c: abs(_center_x(c.widget) - ref_x))
+        return _focus_transition(manager, node, index, control, target, reason)
     if key == int(Qt.Key.Key_Down):
         if row_idx == len(rows) - 1:
             if _edge_policy(node, region, "down") == "wrap":
                 target_row = rows[0]
                 target = min(target_row, key=lambda c: abs(_center_x(c.widget) - ref_x))
-                _set_node_focus(node, target.widget, reason)
-                return True
+                return _focus_transition(manager, node, index, control, target, reason)
             return _handle_edge(
                 manager, node, index, region, "down", reason=reason, control=control
             )
         target_row = rows[row_idx + 1]
-        target = min(target_row, key=lambda c: abs(_center_x(c.widget) - ref_x))
-        _set_node_focus(node, target.widget, reason)
-        return True
+        candidates = [
+            candidate
+            for candidate in target_row
+            if id(candidate) not in resolved.painted_sub_ids
+        ] or target_row
+        target = min(candidates, key=lambda c: abs(_center_x(c.widget) - ref_x))
+        return _focus_transition(manager, node, index, control, target, reason)
     if key == int(Qt.Key.Key_Left):
         if col_idx == 0:
             if _edge_policy(node, region, "left") == "wrap":
-                _set_node_focus(node, row[-1].widget, reason)
-                return True
+                return _focus_transition(manager, node, index, control, row[-1], reason)
             return _handle_edge(
                 manager, node, index, region, "left", reason=reason, control=control
             )
-        _set_node_focus(node, row[col_idx - 1].widget, reason)
-        return True
+        return _focus_transition(
+            manager, node, index, control, row[col_idx - 1], reason
+        )
     if key == int(Qt.Key.Key_Right):
         if col_idx == len(row) - 1:
             if _edge_policy(node, region, "right") == "wrap":
-                _set_node_focus(node, row[0].widget, reason)
-                return True
+                return _focus_transition(manager, node, index, control, row[0], reason)
             return _handle_edge(
                 manager, node, index, region, "right", reason=reason, control=control
             )
-        _set_node_focus(node, row[col_idx + 1].widget, reason)
-        return True
+        return _focus_transition(
+            manager, node, index, control, row[col_idx + 1], reason
+        )
     return True
 
 
@@ -1124,12 +1294,32 @@ def _dispatch_canonical_node(
         _record_active_focus(top, focused)
 
     index = _ControlIndex(top)
-    located = index.locate(focused if isinstance(focused, QWidget) else None)
+    focus_widget = focused if isinstance(focused, QWidget) else None
+    if focus_widget is None and receiver is not None:
+        focus_widget = receiver
+    located = None
+    active_painted: NavigationControl | None = None
+    active_map = getattr(manager, "_active_sub_targets", None)
+    if focus_widget is not None and isinstance(active_map, dict):
+        entry = active_map.get(id(focus_widget))
+        if entry is not None:
+            active_name = entry[0] if isinstance(entry, tuple) else entry
+            located = index.locate_painted_sub(focus_widget, active_name)
+            if located is not None:
+                active_painted = located[3]
+            else:
+                deactivate = getattr(manager, "_deactivate_sub_target", None)
+                if callable(deactivate):
+                    deactivate(id(focus_widget))
+    if located is None and focus_widget is not None:
+        located = index.locate(focus_widget)
     if located is None and receiver is not None:
         receiver_located = index.locate(receiver)
         if receiver_located is not None:
             focused = receiver
             located = receiver_located
+    elif located is not None and focus_widget is not None:
+        focused = focus_widget
     focused_control = located[3] if located is not None else None
     inside = isinstance(focused, QWidget) and widget_inside_node(top, focused)
 
@@ -1137,6 +1327,19 @@ def _dispatch_canonical_node(
         return None
 
     reason = manager.current_focus_reason()
+
+    if active_painted is not None:
+        parent_control = index.parent_of(active_painted) or active_painted
+        if key == int(Qt.Key.Key_Up):
+            _adjust_control(active_painted, "up")
+            return True
+        if key == int(Qt.Key.Key_Down):
+            _adjust_control(active_painted, "down")
+            return True
+        if key in (int(Qt.Key.Key_Left), int(Qt.Key.Key_Right)):
+            focused_control = active_painted
+        else:
+            focused_control = parent_control
 
     if key in _TAB_KEYS:
         backward = key == int(Qt.Key.Key_Backtab)
@@ -1257,33 +1460,23 @@ def dispatch_canonical_key(
 ) -> bool | None:
     """Dispatch *key* through the canonical layer stack.
 
-    Returns ``None`` only when no canonical/layer stack is live or when a base
-    surface does not own the focused widget (the legacy section adapter may
-    then handle the key).  Once a transient/modal layer or an owning base
-    surface is found, the result is a bool: ``True`` consumed, ``False``
-    yielded to native delivery without falling through to legacy sections.
+    Returns ``None`` only when no canonical/layer stack is live or when no
+    declared base surface owns the focused widget (native delivery decides).
+    Once a transient/modal layer or an owning base surface is found, the
+    result is a bool: ``True`` consumed, ``False`` yielded to native delivery.
     """
     prune_stale_layers(manager)
     stack = manager._navigation_layers
     if not stack:
         return None
     top = stack[-1]
-    if top._legacy_layer:
-        from .navigation_layers import NavigationLayer, dispatch_legacy_layer_key
-
-        return bool(
-            dispatch_legacy_layer_key(
-                manager, event, key, cast(NavigationLayer, top)
-            )
-        )
     if top.kind == BASE_LAYER_KIND:
         focused = receiver if receiver is not None else QApplication.focusWidget()
         if focused is not None:
             base_candidates = [top] + [
                 candidate
                 for candidate in reversed(stack[:-1])
-                if not candidate._legacy_layer
-                and candidate.kind == BASE_LAYER_KIND
+                if candidate.kind == BASE_LAYER_KIND
             ]
             owning = None
             fallback = None
@@ -1301,13 +1494,7 @@ def dispatch_canonical_key(
                 top = fallback
             elif not widget_inside_node(top, focused):
                 return None
-    result = _dispatch_canonical_node(manager, top, event, key, receiver)
-    if top.kind == BASE_LAYER_KIND and result is False:
-        # A base region that explicitly yields at its edge hands the key back
-        # to native delivery (and, during the migration window, to any legacy
-        # section that still owns the focused widget).
-        return None
-    return result
+    return _dispatch_canonical_node(manager, top, event, key, receiver)
 
 
 __all__ = [

@@ -101,6 +101,58 @@ def test_star_import_resolves_in_a_fresh_interpreter(module_name):
     assert result.returncode == 0, f"from {module_name} import * failed:\n{result.stderr}"
 
 
+def test_navigation_public_surface_is_canonical_only():
+    import sli_ui_toolkit.managers as managers
+    import sli_ui_toolkit.ui.managers as ui_managers
+    import sli_ui_toolkit.widgets as widgets
+
+    canonical = (
+        "NavigationManager",
+        "NavigationNode",
+        "NavigationRegion",
+        "NavigationControl",
+        "ControlCapability",
+        "declare_control_capabilities",
+        "focus_reason",
+        "accepts_keyboard_focus",
+        "group_visual_rows",
+        "resolve_keyboard_focus",
+    )
+    retained_bindings = (
+        "bind_flyout",
+        "bind_group_flyout",
+        "bind_auto_preview",
+        "as_nav_row",
+    )
+    legacy = (
+        "NavigationSection",
+        "NavigationLayer",
+        "ToolbarRowsSection",
+        "AutoNavigationSection",
+        "IconListNavSection",
+        "NavRowBuilder",
+        "register_navigation",
+        "declare_navigation_rows",
+        "declare_toolbar_navigation",
+        "auto_navigation",
+    )
+    for name in canonical:
+        assert hasattr(managers, name), f"managers missing canonical {name}"
+        assert name in managers.__all__ or name == "resolve_keyboard_focus"
+    for name in retained_bindings:
+        assert hasattr(managers, name), f"managers missing retained helper {name}"
+        assert name in managers.__all__
+    for name in ("NavigationManager", "NavigationNode", "NavigationRegion", "NavigationControl", "ControlCapability", "declare_control_capabilities", "bind_flyout", "bind_group_flyout", "bind_auto_preview", "as_nav_row"):
+        assert name in widgets.__all__
+        assert hasattr(widgets, name)
+    for name in legacy:
+        assert not hasattr(managers, name), f"managers still exports legacy {name}"
+        assert not hasattr(ui_managers, name), f"ui.managers still exports legacy {name}"
+        assert name not in managers.__all__
+        assert name not in ui_managers.__all__
+        assert name not in widgets.__all__
+
+
 def test_surface_panel_is_an_advertised_widgets_export():
     # docs/user/API_CATALOG.md sells `SurfacePanel` as a `sli_ui_toolkit.widgets` entry and
     # hosts already import it through that path; the `__all__` entry is what makes the claim

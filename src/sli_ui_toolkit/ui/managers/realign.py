@@ -12,24 +12,23 @@ the click point, then lets that same key press navigate from there.
 
 ``ClickRealignCoordinator`` owns ALL of this state (the last click position,
 whether a realign is still pending) and takes the ``NavigationManager`` as
-an explicit argument where it must touch it (the registered sections) --
+an explicit argument where it must touch the canonical layer stack --
 mirrors ``FlyoutFadeController``'s convention in
 ``composite/base_flyout/animation.py``.
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtWidgets import QApplication, QWidget
 
 from .nav_rows import accepts_keyboard_focus
-from .navigation_debug import nav_debug, nav_debug_enabled
-from .navigation_debug import widget_label
+from .navigation_debug import nav_debug, nav_debug_enabled, widget_label
 
 if TYPE_CHECKING:
-    from .navigation_manager import NavigationManager, NavigationSection
+    from .navigation_manager import NavigationManager
 
 
 class ClickRealignCoordinator:
@@ -51,143 +50,121 @@ class ClickRealignCoordinator:
         self.realign_pending = False
         self.last_click_pos = None
 
-    def owning_section_for(
-        self, manager: "NavigationManager", widget: QWidget
-    ) -> tuple[object, "NavigationSection"] | None:
-        """Walk *widget*'s ancestor chain for the first registered section
-        that claims it (via ``owns()``, or by being the section's bare
-        ``owner`` widget -- some ``owns()`` implementations already report
-        ``True`` for their own owner, e.g. ``TabStripSection``, others
-        don't, so both are checked at every ancestor level).
-        """
-        target: QWidget | None = widget
-        while target is not None:
-            for owner, spec in manager._sections:
-                if spec.owns(target) or target is owner:
-                    return owner, spec
-            target = target.parentWidget()
+    def _candidate_node(
+        self, manager: "NavigationManager", clicked: QWidget
+    ) -> tuple[Any, Any, Any] | None:
+        """Canonical node/index owning *clicked*, or its ancestor node."""
+        from .navigation_model import (
+            _ControlIndex,
+            _usable_control,
+            prune_stale_layers,
+        )
+
+        prune_stale_layers(manager, restore_focus=False)
+        stack = list(manager._navigation_layers)
+        for node in reversed(stack):
+            index = _ControlIndex(node)
+            for resolved in index.regions:
+                for row in resolved.rows:
+                    for control in row:
+                        if id(control) in resolved.painted_sub_ids:
+                            continue
+                        if not _usable_control(control):
+                            continue
+                        widget = control.widget
+                        if widget is clicked or widget.isAncestorOf(clicked):
+                            return node, index, control
+        ancestor: QWidget | None = clicked
+        while ancestor is not None:
+            for node in reversed(stack):
+                if node.owner is ancestor:
+                    return node, _ControlIndex(node), None
+            ancestor = ancestor.parentWidget()
         return None
 
+    @staticmethod
+    def _nearest_control_widget(index: object, pos: QPoint) -> QWidget | None:
+        from .navigation_model import _usable_control
+
+        candidates: list[QWidget] = []
+        regions = getattr(index, "regions", ())
+        for resolved in regions:
+            for row in resolved.rows:
+                for control in row:
+                    if id(control) in resolved.painted_sub_ids:
+                        continue
+                    if _usable_control(control):
+                        candidates.append(control.widget)
+        if not candidates:
+            return None
+
+        def distance(widget: QWidget) -> float:
+            try:
+                center = widget.mapToGlobal(widget.rect().center())
+            except Exception:
+                return float("inf")
+            return float((center.x() - pos.x()) ** 2 + (center.y() - pos.y()) ** 2)
+
+        return min(candidates, key=distance)
+
     def realign_to_last_click(self, manager: "NavigationManager") -> bool:
-        """Move focus to whichever registered section's widget is nearest
-        the last mouse-click point, so a stale ``focusWidget()`` (see
-        ``realign_pending``) doesn't drive the next arrow press. Returns
-        ``True`` if focus was moved.
+        """Move focus to the canonical control nearest the last click point.
+
+        Preference order: the clicked control itself (when focusable and not a
+        bare node owner), else the nearest usable control of the node that owns
+        the clicked widget. Returns ``True`` when focus was moved.
         """
         pos = self.last_click_pos
-        if pos is None:
-            return False
-        if not isinstance(pos, QPoint):
+        if pos is None or not isinstance(pos, QPoint):
             return False
         clicked = QApplication.widgetAt(pos)
         if clicked is None:
             return False
-        found = self.owning_section_for(manager, clicked)
+        found = self._candidate_node(manager, clicked)
         if found is None:
             return False
-        owner, spec = found
-        # A second click landing on the same nearest widget as before (e.g.
-        # clicking the same toolbar spot twice) makes setFocus() below a
-        # no-op *from Qt's point of view* -- focus doesn't actually change,
-        # so no FocusIn fires, so the ring-reveal that normally rides on
-        # FocusIn (Button.focusInEvent flipping _keyboard_focus back on)
-        # never runs. Without this, the ring stays stuck in the
-        # MouseButtonPress-suppressed state forever: every subsequent
-        # reveal-only press looks like it did nothing, because nothing
-        # about that widget actually changed. Compare focus before/after
-        # below and force the ring back on manually when it didn't.
+        node, index, exact = found
         previously_focused = QApplication.focusWidget()
-        # The clicked widget itself is the nearest candidate by definition
-        # -- prefer it directly over asking the section to guess from an
-        # x-coordinate alone, which only ever considers its first/last row.
-        # Skip this when the click landed exactly on the section's bare
-        # owner widget rather than any real content inside it (e.g. row
-        # padding, or the outer strip/container itself) -- some sections'
-        # owns() reports that owner as "owned" too (to support the
-        # unrelated arrow-key bootstrap path, see register()'s
-        # _bootstrap_if_still_owner), but it is not a meaningful landing
-        # spot on its own, and may not even be the widget that actually
-        # handles keys (e.g. WorkspaceTabStrip vs. its real tab_bar
-        # child) -- focus_nearest()/focus_first() are the section's own
-        # idea of the right entry point instead.
-        if clicked is not owner and accepts_keyboard_focus(clicked):
-            try:
-                from sli_ui_toolkit.ui.managers.nav_graph import focus_reason as _nav_focus_reason
-
-                clicked.setFocus(_nav_focus_reason())
-            except Exception:
-                clicked.setFocus(Qt.FocusReason.OtherFocusReason)
-            if nav_debug_enabled():
-                nav_debug(
-                    "[nav] realign: click -> %s directly",
-                    widget_label(clicked),
-                )
-            self.force_ring_if_focus_unchanged(previously_focused)
-            return True
-        # focus_first(ref_x)/focus_last(ref_x) always pick a *fixed* row
-        # (topmost/bottommost) -- they model "entering this section from
-        # above/below" for cross-section Up/Down handoff, where ref_x only
-        # disambiguates left/right within that fixed row (see
-        # ToolbarRowsSection.focus_first's docstring). A click can land on
-        # any row, so prefer a section's own focus_nearest(pos), which
-        # picks the row nearest the click's y too, falling back to
-        # focus_first(ref_x) only for sections that don't implement it
-        # (fine there since those are single-row/x-only sections anyway).
-        focus_nearest = getattr(spec, "focus_nearest", None)
-        if focus_nearest is not None:
-            # 4.0: focus_nearest now requires reason — try new API, fallback to old
-            try:
-                from sli_ui_toolkit.ui.managers.nav_graph import focus_reason as _nav_focus_reason
-
-                _reason = _nav_focus_reason()
-                try:
-                    _realign_ok = focus_nearest(pos, reason=_reason)
-                except TypeError:
-                    _realign_ok = focus_nearest(pos)
-            except Exception:
-                _realign_ok = focus_nearest(pos)
-            if _realign_ok:
-                if nav_debug_enabled():
-                    nav_debug(
-                        "[nav] realign: click -> nearest (2D) in %s",
-                        type(owner).__name__,
-                    )
-                self.force_ring_if_focus_unchanged(previously_focused)
-                return True
-        # Generic fallback: find the nearest focusable widget *above* the
-        # click within the section's owner widget tree.  Covers sections
-        # that don't implement focus_nearest and sections whose
-        # focus_nearest doesn't cover the click area (e.g. clicking
-        # below the last card in a list that also has a footer panel).
-        target = self.nearest_focusable(owner, pos) if isinstance(owner, QWidget) else None
-        if target is not None:
-            try:
-                from sli_ui_toolkit.ui.managers.nav_graph import focus_reason as _nav_focus_reason2
-
-                target.setFocus(_nav_focus_reason2())
-            except Exception:
-                target.setFocus(Qt.FocusReason.OtherFocusReason)
-            if nav_debug_enabled():
-                nav_debug(
-                    "[nav] realign: click -> nearest (generic) %s in %s",
-                    widget_label(target),
-                    type(owner).__name__,
-                )
-            self.force_ring_if_focus_unchanged(previously_focused)
-            return True
-        # No focusable widget above the click — don't realign.  The
-        # click landed in empty space (padding, stretch, footer area);
-        # jumping to a distant widget would be disorienting.
-        return False
+        target_widget: QWidget | None = None
+        if (
+            exact is not None
+            and exact.widget is not getattr(node, "owner", None)
+            and accepts_keyboard_focus(exact.widget)
+        ):
+            target_widget = exact.widget
+        if target_widget is None:
+            target_widget = self._nearest_control_widget(index, pos)
+        if target_widget is None:
+            return False
+        try:
+            manager._clear_active_sub_targets()
+        except Exception:  # test stubs / partial manager objects may omit the hook
+            pass
+        try:
+            target_widget.setFocus(manager.current_focus_reason())
+        except Exception:
+            target_widget.setFocus(Qt.FocusReason.OtherFocusReason)
+        if nav_debug_enabled():
+            nav_debug(
+                "[nav] realign: click -> %s",
+                widget_label(target_widget),
+            )
+        self.force_ring_if_focus_unchanged(previously_focused)
+        return True
 
     @staticmethod
     def owns_idle_arrows(widget: QWidget) -> bool:
-        """Whether *widget* opts into handling arrow keys itself while idle (`accepts_idle_arrows() -> True`)."""
-        accepts = getattr(widget, "accepts_idle_arrows", None)
-        if not callable(accepts):
-            return False
+        """Whether the widget class declares canonical ``IDLE_ARROWS``."""
         try:
-            return accepts() is True
+            from .navigation_model import (
+                ControlCapability,
+                _control_declaration_for,
+            )
+
+            return (
+                ControlCapability.IDLE_ARROWS
+                in _control_declaration_for(widget).capabilities
+            )
         except Exception:
             return False
 
@@ -230,10 +207,11 @@ class ClickRealignCoordinator:
         current = QApplication.focusWidget()
         if current is None or current is not previously_focused:
             return
-        # A control that owns its idle arrows (the preview timeline: Left/Right seek the playhead) is not being
-        # re-entered for keyboard navigation by the arrow press: it already holds the pointer focus and the key is
-        # its own command. Forcing the ring here lit the keyboard focus ring on the scrubber on every arrow seek
-        # after a click (measured 2026-12-19: the focus ring lit on every arrow seek).
+        # A control that declares canonical IDLE_ARROWS (the preview timeline:
+        # Left/Right seek the playhead) is not being re-entered for keyboard
+        # navigation by the arrow press: it already holds the pointer focus
+        # and the key is its own command. Forcing the ring here lit the
+        # keyboard focus ring on the scrubber on every arrow seek after a click.
         if ClickRealignCoordinator.owns_idle_arrows(current):
             return
         if not hasattr(current, "_keyboard_focus"):
@@ -245,20 +223,11 @@ class ClickRealignCoordinator:
 
     @staticmethod
     def yield_to_native(focused: QWidget | None, event, realigned: bool) -> bool:
-        """Hand *event* to *focused*'s own ``keyPressEvent`` (Left/Right on
-        a tab strip, a spin box, etc. — anything the manager itself
-        declines to own).
+        """Hand *event* to *focused*'s own ``keyPressEvent``.
 
-        Ordinarily this just means returning ``False`` and letting Qt's own
-        delivery run its course — Qt already resolved the event's receiver
-        before this filter ran, and if focus was never touched here that
-        resolved receiver is still the right one. But when this same press
-        just realigned focus via :meth:`realign_to_last_click`, that
-        resolved receiver is stale — Qt would deliver to whatever held
-        focus before the click, not to *focused*. In that case, dispatch
-        the event to *focused* directly (mirrors
-        ``ToolbarRowsSection._widget_handles``'s trial-dispatch) and
-        consume it ourselves instead.
+        Ordinarily returning ``False`` lets Qt's own delivery run its course.
+        When this press just realigned focus, Qt's resolved receiver is stale,
+        so dispatch the event to *focused* directly and consume it here.
         """
         if not realigned or focused is None:
             return False

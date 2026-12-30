@@ -2,8 +2,8 @@
 
 Covers: FlyoutManager destroyed-cleanup (active + link maps), recursive
 request_hide depth, isVisible guards on stale flyouts, GroupShowPolicy
-destroyed-hook for id-keyed rules, UiFont apply() dedupe + teardown
-release, and NavigationManager host owns()/navigate() exception guards.
+destroyed-hook for id-keyed rules, and UiFont apply() dedupe + teardown
+release.
 """
 
 from __future__ import annotations
@@ -19,7 +19,6 @@ from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QApplication, QLabel, QWidget
 
 from sli_ui_toolkit.managers import FlyoutManager, GroupShowPolicy
-from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
 from sli_ui_toolkit.ui.managers.ui_font import UiFont
 
 
@@ -37,18 +36,6 @@ def flyout_manager():
         except Exception:
             pass
     manager._active_flyout = None
-
-
-@pytest.fixture()
-def nav_manager(qapp):
-    manager = NavigationManager.get_instance()
-    yield manager
-    for owner, _ in list(manager._sections):
-        try:
-            manager.unregister(owner)
-        except Exception:
-            pass
-    qapp.processEvents()
 
 
 # -- FlyoutManager destroyed-cleanup ---------------------------------------
@@ -164,86 +151,3 @@ def test_uifont_apply_releases_widget_on_teardown(qapp):
     assert label in fonts._apply_connections
     shiboken6.delete(label)
     assert label not in fonts._apply_connections
-
-
-# -- NavigationManager host guards -----------------------------------------
-
-
-class _BombSection:
-    """owns()/navigate() raise — the guard must contain the blast."""
-
-    def __init__(self, bomb):
-        self._bomb = bomb
-
-    def owns(self, widget):
-        if widget is self._bomb:
-            raise RuntimeError("host owns() bug")
-        return False
-
-    def navigate(self, key, widget):
-        raise RuntimeError("host navigate() bug")
-
-    def focus_first(self, ref_x=None, *, reason):
-        return False
-
-    def focus_last(self, ref_x=None, *, reason):
-        return False
-
-    @property
-    def extra_keys(self):
-        return frozenset()
-
-
-class _ClaimingBombSection(_BombSection):
-    def owns(self, widget):
-        if widget is self._bomb:
-            return True
-        return False
-
-
-def _focused_bomb(qapp, owner):
-    """Show owner + focused child, repo idiom (setActiveWindow for offscreen)."""
-    bomb = QWidget(owner)
-    bomb.resize(100, 50)
-    bomb.show()
-    QApplication.setActiveWindow(owner)
-    bomb.setFocus()
-    qapp.processEvents()
-    assert QApplication.focusWidget() is bomb
-    return bomb
-
-
-def test_nav_filter_survives_raising_owns(qapp, nav_manager):
-    owner = QWidget()
-    owner.resize(200, 200)
-    owner.show()
-    bomb = _focused_bomb(qapp, owner)
-
-    nav_manager.register(owner, _BombSection(bomb))
-    try:
-        event = QKeyEvent(
-            QEvent.Type.KeyPress, Qt.Key.Key_Down, Qt.KeyboardModifier.NoModifier
-        )
-        # Must not raise; no section owns the widget → yielded to native.
-        assert nav_manager.eventFilter(owner, event) is False
-    finally:
-        nav_manager.unregister(owner)
-    owner.deleteLater()
-
-
-def test_nav_filter_survives_raising_navigate(qapp, nav_manager):
-    owner = QWidget()
-    owner.resize(200, 200)
-    owner.show()
-    bomb = _focused_bomb(qapp, owner)
-
-    nav_manager.register(owner, _ClaimingBombSection(bomb))
-    try:
-        event = QKeyEvent(
-            QEvent.Type.KeyPress, Qt.Key.Key_Down, Qt.KeyboardModifier.NoModifier
-        )
-        # navigate() raises → treated as declined → consumed, no neighbor.
-        assert nav_manager.eventFilter(owner, event) is True
-    finally:
-        nav_manager.unregister(owner)
-    owner.deleteLater()

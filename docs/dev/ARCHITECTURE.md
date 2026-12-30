@@ -356,33 +356,25 @@ Replaces three parallel systems with one declaration:
 | Old system | Section in `WidgetDescriptor` | What it provides |
 |---|---|---|
 | `InspectSpec` | `inspect: InspectSection` | family, config, state, tokens, docs |
-| `NavigationSpec` | `navigation: NavigationSection` | navigate, focus_first, focus_last |
 | `ActionDescriptor` | `action: ActionSection` | action_id, label, shortcut, run |
 
 Widgets declare a `WidgetDescriptor` as a class or instance attribute:
 
 ```python
 class MyWidget(QWidget):
-    # Instance-level (set in __init__):
     def __init__(self):
         super().__init__()
-        self.widget_descriptor = WidgetDescriptor(
-            family="MyWidget",
-            navigation=my_toolbar_rows_section,  # any NavigationSection impl
-        )
+        self.widget_descriptor = WidgetDescriptor(family="MyWidget")
 ```
 
-`navigation` holds a `NavigationSection` *implementation* (a
-`ToolbarRowsSection`, `IconListNavSection`, or any other object satisfying
-the `owns`/`navigate`/`focus_first`/`focus_last`/`extra_keys` Protocol in
-`ui/managers/navigation_manager.py`) — it is a Protocol, not a
-constructible dataclass, so build the section itself first and assign it.
-Call `register_navigation(owner)` to read it back off and register it with
-`NavigationManager` — see `docs/dev/NAVIGATION.md` for the full guide,
-including `NavRowBuilder` for accumulating a page's rows in order.
+Navigation is no longer a `WidgetDescriptor` field (the legacy
+`NavigationSection`/`register_navigation` path was removed in L2c). Declare
+navigation with the canonical surface API (`NavigationManager.declare_surface`
+/ `push_layer` and `NavigationNode`/`NavigationRegion`/`NavigationControl`) —
+see `docs/dev/NAVIGATION.md` §21.
 
-The `WidgetRegistry` singleton collects descriptors. Consumers
-(`NavigationManager`, inspector, palette) query the registry.
+The `WidgetRegistry` singleton collects descriptors. Consumers (inspector,
+palette) query the registry.
 
 **Backward compatibility:** `WidgetRegistry.get_for_class()` auto-converts
 existing `inspect_spec = InspectSpec(...)` declarations to `WidgetDescriptor`
