@@ -1,0 +1,1155 @@
+"""Canonical navigation model: layers -> regions -> controls.
+
+One stack of :class:`NavigationNode` layers owned by ``NavigationManager``.
+A node declares layout-only :class:`NavigationRegion` entries whose controls are
+:class:`NavigationControl` leaves with declared :class:`ControlCapability`
+sets.  The toolkit owns dispatch, edge policy, Tab/Backtab, activation
+auto-repeat, value-edit delegation, caret delegation and focus restore.
+
+The L1 ``NavigationLayer`` descriptor is a deprecated compatibility subclass of
+:class:`NavigationNode` (private adapter, removed in the legacy-removal wave);
+the canonical API never accepts ``section=``, ``extra_keys=`` or host
+``navigate`` callbacks.
+"""
+
+from __future__ import annotations
+
+import builtins
+import enum
+import logging
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any, ClassVar, cast
+
+import shiboken6
+from PySide6.QtCore import QEvent, Qt
+from PySide6.QtWidgets import QApplication, QWidget
+
+from .nav_rows import accepts_keyboard_focus, group_visual_rows
+from .navigation_debug import _key_name, nav_debug, nav_debug_enabled, widget_label
+
+if TYPE_CHECKING:
+    from .navigation_manager import NavigationManager
+
+logger = logging.getLogger(__name__)
+
+NODE_KINDS: tuple[str, ...] = ("base", "popup", "flyout", "menu", "combo", "modal")
+BASE_LAYER_KIND = "base"
+MODAL_LAYER_KIND = "modal"
+TRANSIENT_NODE_KINDS: frozenset[str] = frozenset({"popup", "flyout", "menu", "combo"})
+REGION_LAYOUTS: tuple[str, ...] = ("rows", "grid", "side-column", "terminal")
+DEFAULT_EDGE_POLICIES: frozenset[str] = frozenset(
+    {"consume", "yield", "wrap", "opener", "pop"}
+)
+
+_ACTIVATION_KEYS = frozenset(
+    {int(Qt.Key.Key_Space), int(Qt.Key.Key_Return), int(Qt.Key.Key_Enter)}
+)
+_ENTER_KEYS = frozenset({int(Qt.Key.Key_Return), int(Qt.Key.Key_Enter)})
+_ARROW_KEYS = frozenset(
+    {
+        int(Qt.Key.Key_Up),
+        int(Qt.Key.Key_Down),
+        int(Qt.Key.Key_Left),
+        int(Qt.Key.Key_Right),
+    }
+)
+_HORIZONTAL_KEYS = frozenset({int(Qt.Key.Key_Left), int(Qt.Key.Key_Right)})
+_HOME_END_KEYS = frozenset({int(Qt.Key.Key_Home), int(Qt.Key.Key_End)})
+_PAGE_KEYS = frozenset({int(Qt.Key.Key_PageUp), int(Qt.Key.Key_PageDown)})
+_TAB_KEYS = frozenset({int(Qt.Key.Key_Tab), int(Qt.Key.Key_Backtab)})
+_EDIT_ARROW_DIRECTIONS = {
+    int(Qt.Key.Key_Up): "up",
+    int(Qt.Key.Key_Down): "down",
+    int(Qt.Key.Key_Left): "left",
+    int(Qt.Key.Key_Right): "right",
+}
+_PAGE_DIRECTIONS = {
+    int(Qt.Key.Key_PageUp): "page-up",
+    int(Qt.Key.Key_PageDown): "page-down",
+    int(Qt.Key.Key_Home): "home",
+    int(Qt.Key.Key_End): "end",
+}
+
+
+class ControlCapability(str, enum.Enum):
+    """Declared leaf capabilities (registered per widget class by the toolkit)."""
+
+    ACTIVATION = "activation"
+    VALUE_EDIT = "value-edit"
+    CARET = "caret"
+    IDLE_ARROWS = "idle-arrows"
+    NO_ARROW_CAPTURE = "no-arrow-capture"
+    PAGE_SCROLL = "page-scroll"
+
+
+def _normalize_capabilities(
+    capabilities: Iterable[ControlCapability | str],
+) -> frozenset[ControlCapability]:
+    out: set[ControlCapability] = set()
+    for item in capabilities:
+        if isinstance(item, ControlCapability):
+            out.add(item)
+        else:
+            out.add(ControlCapability(str(item)))
+    return frozenset(out)
+
+
+def _normalize_idle_keys(idle_keys: Iterable[int]) -> frozenset[int]:
+    normalized = frozenset(int(key) for key in idle_keys)
+    forbidden = normalized & frozenset(
+        {int(Qt.Key.Key_Up), int(Qt.Key.Key_Down)}
+    )
+    if forbidden:
+        raise ValueError(
+            "IDLE_ARROWS may not own Up/Down keys; only explicit leaf commands "
+            "such as Left/Right/Home/End are allowed"
+        )
+    return normalized
+
+
+@dataclass(frozen=True)
+class NavigationControl:
+    """One focusable leaf declared inside a region."""
+
+    widget: QWidget
+    capabilities: frozenset[ControlCapability] = field(default_factory=frozenset)
+    idle_keys: frozenset[int] = field(default_factory=frozenset)
+    on_activate: Callable[[], object] | None = None
+    on_adjust: Callable[[str], object] | None = None
+    on_idle_key: Callable[[int], object] | None = None
+    on_caret: Callable[[int], bool] | None = None
+    on_page_scroll: Callable[[str], object] | None = None
+    sub_targets: tuple[NavigationControl, ...] = ()
+    name: str | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.widget, QWidget):
+            raise TypeError("NavigationControl.widget must be a QWidget")
+        object.__setattr__(
+            self, "capabilities", _normalize_capabilities(self.capabilities)
+        )
+        object.__setattr__(self, "idle_keys", _normalize_idle_keys(self.idle_keys))
+        object.__setattr__(self, "sub_targets", tuple(self.sub_targets))
+
+
+@dataclass(frozen=True)
+class NavigationRegion:
+    """Layout/data declaration for one region of a layer (no key handling)."""
+
+    layout: str = "rows"
+    rows: (
+        Callable[[], Sequence[Any]]
+        | Sequence[Any]
+    ) = field(default_factory=tuple)
+    container: QWidget | None = None
+    id: str | None = None
+    edges: Mapping[str, str] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        layout_norm = str(self.layout).strip().lower()
+        if layout_norm not in REGION_LAYOUTS:
+            raise ValueError(
+                f"Unknown navigation region layout {self.layout!r}; "
+                f"expected one of {REGION_LAYOUTS!r}"
+            )
+        object.__setattr__(self, "layout", layout_norm)
+        object.__setattr__(self, "edges", dict(self.edges))
+
+
+@dataclass(frozen=True)
+class _ControlDeclaration:
+    capabilities: frozenset[ControlCapability] = field(default_factory=frozenset)
+    idle_keys: frozenset[int] = field(default_factory=frozenset)
+
+
+_CONTROL_DECLARATIONS: dict[type, _ControlDeclaration] = {}
+
+
+def declare_control_capabilities(
+    widget_class: type,
+    *,
+    capabilities: Iterable[ControlCapability | str] = (),
+    idle_keys: Iterable[int] = (),
+) -> None:
+    """Declare the control capabilities owned by *widget_class* once per class.
+
+    Hosts only choose actions/data; capability declarations belong to the
+    toolkit widget that implements the behaviour.  ``idle_keys`` must not name
+    Up/Down.
+    """
+    if not isinstance(widget_class, type):
+        raise TypeError("declare_control_capabilities expects a class")
+    _CONTROL_DECLARATIONS[widget_class] = _ControlDeclaration(
+        capabilities=_normalize_capabilities(capabilities),
+        idle_keys=_normalize_idle_keys(idle_keys),
+    )
+
+
+def _control_declaration_for(widget: object) -> _ControlDeclaration:
+    for cls in type(widget).__mro__:
+        declaration = _CONTROL_DECLARATIONS.get(cls)
+        if declaration is not None:
+            return declaration
+    return _ControlDeclaration()
+
+
+def _valid_widget(widget: object) -> bool:
+    if not isinstance(widget, QWidget):
+        return False
+    try:
+        return bool(shiboken6.isValid(widget))  # type: ignore[attr-defined]
+    except Exception:
+        return False
+
+
+def _usable_focus_target(widget: object) -> bool:
+    if not _valid_widget(widget):
+        return False
+    assert isinstance(widget, QWidget)
+    try:
+        return bool(widget.isVisible() and widget.isEnabled() and not widget.isHidden())
+    except RuntimeError:
+        return False
+
+
+is_usable_focus_target = _usable_focus_target
+
+
+def _ensure_visible(widget: QWidget) -> None:
+    try:
+        from .navigation_sections import _ensure_visible as _ensure
+
+        _ensure(widget)
+    except Exception:
+        logger.debug("navigation ensure_visible skipped", exc_info=True)
+
+
+class NavigationNode:
+    """One layer in the manager's single navigation stack.
+
+    ``kind`` selects policy only (``base``/``popup``/``flyout``/``menu``/
+    ``combo``/``modal``).  ``regions`` declare layout data; no host key handlers.
+    """
+
+    _legacy_layer: ClassVar[bool] = False
+
+    def __init__(
+        self,
+        owner: QWidget,
+        kind: str = "base",
+        *,
+        regions: Sequence[NavigationRegion] = (),
+        opener: QWidget | None = None,
+        on_close: Callable[[], object] | None = None,
+        alive_check: Callable[..., bool] | None = None,
+        name: str | None = None,
+        layer_id: str | None = None,
+        id: str | None = None,
+    ) -> None:
+        if not isinstance(owner, QWidget):
+            raise TypeError("NavigationNode owner must be a QWidget")
+        kind_norm = str(kind).strip().lower()
+        if kind_norm not in NODE_KINDS:
+            raise ValueError(
+                f"Unknown navigation layer kind {kind!r}; expected one of {NODE_KINDS!r}"
+            )
+        regions_tuple = tuple(regions)
+        for region in regions_tuple:
+            if not isinstance(region, NavigationRegion):
+                raise TypeError("NavigationNode regions must be NavigationRegion entries")
+        self.owner = owner
+        self.kind = kind_norm
+        self.regions = regions_tuple
+        self.opener = opener
+        self.on_close = on_close
+        self.alive_check = alive_check
+        self.parent: NavigationNode | None = None
+        self.name = name or kind_norm
+        self.layer_id = (
+            layer_id
+            or id
+            or f"{kind_norm}:{type(owner).__name__}:{builtins.id(owner):x}"
+        )
+        self.active_focus: QWidget | None = None
+
+    @property
+    def id(self) -> str:
+        """Diagnostics id (alias of ``layer_id``)."""
+        return self.layer_id
+
+    @property
+    def saved_focus(self) -> QWidget | None:
+        """Legacy alias of ``opener``."""
+        return self.opener
+
+    @saved_focus.setter
+    def saved_focus(self, widget: QWidget | None) -> None:
+        self.opener = widget
+
+    @property
+    def alive(self) -> bool:
+        """Property alias of :meth:`is_alive` for diagnostics/readers."""
+        return self.is_alive()
+
+    def is_alive(self) -> bool:
+        """True while the owner is a live, visible QWidget and ``alive_check`` passes."""
+        if not _valid_widget(self.owner):
+            return False
+        try:
+            if not self.owner.isVisible():
+                return False
+        except RuntimeError:
+            return False
+        if self.alive_check is not None:
+            try:
+                try:
+                    ok = self.alive_check(self)
+                except TypeError:
+                    ok = self.alive_check()
+            except Exception:
+                return False
+            if not ok:
+                return False
+        return True
+
+    def __repr__(self) -> str:
+        return (
+            f"NavigationNode(id={self.layer_id!r}, kind={self.kind!r}, "
+            f"owner={type(self.owner).__name__})"
+        )
+
+
+def node_is_alive(node: NavigationNode) -> bool:
+    return node.is_alive()
+
+
+def widget_inside_node(node: NavigationNode, widget: QWidget | None) -> bool:
+    if widget is None or not _valid_widget(widget):
+        return False
+    if not _valid_widget(node.owner):
+        return False
+    if widget is node.owner:
+        return True
+    try:
+        if node.owner.isAncestorOf(widget):
+            return True
+    except RuntimeError:
+        return False
+    if not node._legacy_layer:
+        for region in _resolve_node_regions(node):
+            for row in region.rows:
+                for control in row:
+                    if control.widget is widget:
+                        return True
+    return False
+
+
+def _record_active_focus(node: NavigationNode, focused: QWidget | None) -> None:
+    if focused is not None and widget_inside_node(node, focused):
+        node.active_focus = focused
+
+
+def _center_x(widget: QWidget) -> float:
+    try:
+        return float(widget.mapToGlobal(widget.rect().center()).x())
+    except Exception:
+        return 0.0
+
+
+def _usable_control(control: NavigationControl) -> bool:
+    widget = control.widget
+    if not _valid_widget(widget):
+        return False
+    try:
+        return bool(
+            widget.isVisible()
+            and widget.isEnabled()
+            and not widget.isHidden()
+            and accepts_keyboard_focus(widget)
+        )
+    except RuntimeError:
+        return False
+
+
+def _coerce_control(item: object) -> NavigationControl | None:
+    if isinstance(item, NavigationControl):
+        return item
+    if isinstance(item, QWidget):
+        return NavigationControl(item)
+    return None
+
+
+@dataclass
+class _ResolvedRegion:
+    region: NavigationRegion
+    rows: list[list[NavigationControl]] = field(default_factory=list)
+
+
+def _auto_rows_for_container(container: QWidget) -> list[list[NavigationControl]]:
+    if not _valid_widget(container):
+        return []
+    try:
+        candidates = [
+            widget
+            for widget in container.findChildren(QWidget)
+            if widget is not container
+            and accepts_keyboard_focus(widget)
+            and widget.isVisible()
+            and widget.isEnabled()
+        ]
+        if not candidates and accepts_keyboard_focus(container) and container.isVisible():
+            candidates = [container]
+    except RuntimeError:
+        return []
+    rows: list[list[NavigationControl]] = []
+    for band in group_visual_rows(candidates):
+        if band:
+            rows.append([NavigationControl(widget) for widget in band])
+    return rows
+
+
+def _resolve_region_rows(
+    node: NavigationNode, region: NavigationRegion
+) -> list[list[NavigationControl]]:
+    source = region.rows
+    raw: Sequence[Any]
+    if callable(source):
+        try:
+            raw = source() or ()
+        except Exception:
+            logger.exception("NavigationRegion rows provider raised")
+            raw = ()
+    else:
+        raw = source or ()
+    rows: list[list[NavigationControl]] = []
+    for item in raw:
+        if item is None:
+            continue
+        if isinstance(item, (list, tuple)):
+            controls: list[NavigationControl] = []
+            for entry in item:
+                control = _coerce_control(entry)
+                if control is not None and _usable_control(control):
+                    controls.append(control)
+                    for sub in control.sub_targets:
+                        if (
+                            isinstance(sub, NavigationControl)
+                            and sub.widget is not control.widget
+                            and _usable_control(sub)
+                        ):
+                            controls.append(sub)
+            if controls:
+                rows.append(controls)
+        else:
+            control = _coerce_control(item)
+            if control is not None and _usable_control(control):
+                row = [control]
+                for sub in control.sub_targets:
+                    if (
+                        isinstance(sub, NavigationControl)
+                        and sub.widget is not control.widget
+                        and _usable_control(sub)
+                    ):
+                        row.append(sub)
+                rows.append(row)
+    if rows:
+        return rows
+    container = region.container if region.container is not None else node.owner
+    return _auto_rows_for_container(container)
+
+
+def _resolve_node_regions(node: NavigationNode) -> list[_ResolvedRegion]:
+    return [
+        _ResolvedRegion(region=region, rows=_resolve_region_rows(node, region))
+        for region in node.regions
+    ]
+
+
+class _ControlIndex:
+    def __init__(self, node: NavigationNode) -> None:
+        self.node = node
+        self.regions = _resolve_node_regions(node)
+
+    def locate(
+        self, widget: QWidget | None
+    ) -> tuple[int, int, int, NavigationControl] | None:
+        if widget is None:
+            return None
+        for region_idx, resolved in enumerate(self.regions):
+            for row_idx, row in enumerate(resolved.rows):
+                for col_idx, control in enumerate(row):
+                    if control.widget is widget:
+                        return (region_idx, row_idx, col_idx, control)
+        return None
+
+    def first_control(self) -> NavigationControl | None:
+        for resolved in self.regions:
+            for row in resolved.rows:
+                for control in row:
+                    return control
+        return None
+
+    def last_control(self) -> NavigationControl | None:
+        for resolved in reversed(self.regions):
+            for row in reversed(resolved.rows):
+                for control in reversed(row):
+                    return control
+        return None
+
+
+def _set_node_focus(
+    node: NavigationNode, widget: QWidget | None, reason: Qt.FocusReason
+) -> bool:
+    if widget is None or not _usable_focus_target(widget):
+        return False
+    try:
+        widget.setFocus(reason)
+        _ensure_visible(widget)
+    except RuntimeError:
+        return False
+    node.active_focus = widget
+    return True
+
+
+def focus_node_first(
+    node: NavigationNode, *, reason: Qt.FocusReason
+) -> bool:
+    """Move focus to the node's first visible enabled control."""
+    if not node.is_alive():
+        return False
+    if node._legacy_layer:
+        from .navigation_layers import NavigationLayer
+        from .navigation_layers import focus_layer_first as _legacy_first
+
+        return bool(
+            _legacy_first(cast(NavigationLayer, node), reason=reason)
+        )
+    for resolved in _resolve_node_regions(node):
+        for row in resolved.rows:
+            for control in row:
+                if _set_node_focus(node, control.widget, reason):
+                    return True
+    return False
+
+
+def _focus_node_last(
+    node: NavigationNode, *, reason: Qt.FocusReason
+) -> bool:
+    if not node.is_alive():
+        return False
+    if node._legacy_layer:
+        from .navigation_layers import NavigationLayer
+        from .navigation_layers import _focus_layer_last as _legacy_last
+
+        return bool(
+            _legacy_last(cast(NavigationLayer, node), reason=reason)
+        )
+    for resolved in reversed(_resolve_node_regions(node)):
+        for row in reversed(resolved.rows):
+            for control in reversed(row):
+                if _set_node_focus(node, control.widget, reason):
+                    return True
+    return False
+
+
+def focus_node_last(node: NavigationNode, *, reason: Qt.FocusReason) -> bool:
+    """Move focus to the node's last visible enabled control."""
+    return _focus_node_last(node, reason=reason)
+
+
+def restore_focus_after_node_removed(
+    manager: NavigationManager, removed: NavigationNode
+) -> bool:
+    reason = manager.current_focus_reason()
+    opener = removed.opener
+    if opener is None:
+        opener = removed.saved_focus
+    if _usable_focus_target(opener):
+        assert isinstance(opener, QWidget)
+        try:
+            opener.setFocus(reason)
+            _ensure_visible(opener)
+            return True
+        except RuntimeError:
+            logger.debug("navigation layer opener restore skipped", exc_info=True)
+    stack = manager._navigation_layers
+    if stack:
+        previous = stack[-1]
+        active = previous.active_focus
+        if (
+            _usable_focus_target(active)
+            and isinstance(active, QWidget)
+            and widget_inside_node(previous, active)
+        ):
+            try:
+                active.setFocus(reason)
+                _ensure_visible(active)
+                return True
+            except RuntimeError:
+                logger.debug("navigation layer previous-focus restore skipped", exc_info=True)
+        if focus_node_first(previous, reason=reason):
+            return True
+    return False
+
+
+def prune_stale_layers(
+    manager: NavigationManager, *, restore_focus: bool = True
+) -> list[NavigationNode]:
+    """Drop layers whose owner is gone/hidden (or whose alive check fails)."""
+    stack = manager._navigation_layers
+    if not stack:
+        return []
+    removed: list[NavigationNode] = []
+    kept: list[NavigationNode] = []
+    for layer in stack:
+        if node_is_alive(layer):
+            kept.append(layer)
+        else:
+            removed.append(layer)
+    if not removed:
+        return []
+    old_top = stack[-1]
+    stack[:] = kept
+    if any(layer is old_top for layer in removed):
+        manager._layer_reclaim_pending = False
+        if restore_focus:
+            restore_focus_after_node_removed(manager, old_top)
+    if not stack and not manager._sections:
+        manager._uninstall_event_filter()
+    return removed
+
+
+def schedule_node_focus_reclaim(
+    manager: NavigationManager, layer: NavigationNode
+) -> None:
+    """Pull focus back into the top layer after a foreign FocusIn (deferred)."""
+    if manager._layer_reclaim_pending:
+        return
+    manager._layer_reclaim_pending = True
+
+    def _reclaim() -> None:
+        manager._layer_reclaim_pending = False
+        try:
+            if not shiboken6.isValid(manager):  # type: ignore[attr-defined]
+                return
+        except Exception:
+            return
+        stack = manager._navigation_layers
+        if not stack or stack[-1] is not layer:
+            return
+        if not node_is_alive(layer):
+            prune_stale_layers(manager)
+            return
+        focused = QApplication.focusWidget()
+        if isinstance(focused, QWidget):
+            try:
+                if focused.window() is not layer.owner.window():
+                    return
+            except RuntimeError:
+                return
+            if widget_inside_node(layer, focused):
+                return
+        reason = manager.current_focus_reason()
+        active = layer.active_focus
+        if (
+            _usable_focus_target(active)
+            and isinstance(active, QWidget)
+            and widget_inside_node(layer, active)
+        ):
+            try:
+                active.setFocus(reason)
+                _ensure_visible(active)
+                return
+            except RuntimeError:
+                logger.debug("navigation layer reclaim focus skipped", exc_info=True)
+        if not focus_node_first(layer, reason=reason):
+            _focus_node_last(layer, reason=reason)
+
+    try:
+        QTimer_single_shot_zero(_reclaim)
+    except Exception:
+        manager._layer_reclaim_pending = False
+
+
+def QTimer_single_shot_zero(callback: Callable[[], None]) -> None:
+    from PySide6.QtCore import QTimer
+
+    QTimer.singleShot(0, callback)
+
+
+def top_focus_guard_node(manager: NavigationManager) -> NavigationNode | None:
+    """Top non-base live layer that guards focus, or None."""
+    prune_stale_layers(manager)
+    stack = manager._navigation_layers
+    if not stack:
+        return None
+    top = stack[-1]
+    if top.kind == BASE_LAYER_KIND:
+        return None
+    return top
+
+
+def _effective_capabilities(control: NavigationControl) -> frozenset[ControlCapability]:
+    declaration = _control_declaration_for(control.widget)
+    caps = set(control.capabilities) | set(declaration.capabilities)
+    if not caps:
+        caps.add(ControlCapability.NO_ARROW_CAPTURE)
+    return frozenset(caps)
+
+
+def _effective_idle_keys(control: NavigationControl) -> frozenset[int]:
+    declaration = _control_declaration_for(control.widget)
+    return frozenset(control.idle_keys) | frozenset(declaration.idle_keys)
+
+
+def _is_editing(manager: NavigationManager, control: NavigationControl) -> bool:
+    states = getattr(manager, "_control_edit_states", None)
+    if not isinstance(states, dict):
+        return False
+    return bool(states.get(id(control.widget), False))
+
+
+def _set_editing(
+    manager: NavigationManager, control: NavigationControl, active: bool
+) -> None:
+    states = getattr(manager, "_control_edit_states", None)
+    if not isinstance(states, dict):
+        states = {}
+        setattr(manager, "_control_edit_states", states)
+    if active:
+        states[id(control.widget)] = True
+    else:
+        states.pop(id(control.widget), None)
+
+
+def _call_control_widget(
+    control: NavigationControl, *names: str, args: tuple[Any, ...] = ()
+) -> bool:
+    widget = control.widget
+    for name in names:
+        method = getattr(widget, name, None)
+        if callable(method):
+            try:
+                method(*args)
+                return True
+            except Exception:
+                logger.exception("navigation control hook %s raised", name)
+                return False
+    return False
+
+
+def _activate_control(control: NavigationControl) -> None:
+    if control.on_activate is not None:
+        try:
+            control.on_activate()
+        except Exception:
+            logger.exception("NavigationControl.on_activate raised")
+        return
+    _call_control_widget(control, "click", "activate", "trigger")
+
+
+def _begin_edit(manager: NavigationManager, control: NavigationControl) -> None:
+    _call_control_widget(control, "beginEdit", "begin_edit")
+    _set_editing(manager, control, True)
+
+
+def _commit_edit(manager: NavigationManager, control: NavigationControl) -> None:
+    _call_control_widget(control, "commitEdit", "commit_edit")
+    _set_editing(manager, control, False)
+
+
+def _revert_edit(manager: NavigationManager, control: NavigationControl) -> None:
+    _call_control_widget(control, "revertEdit", "revert_edit")
+    _set_editing(manager, control, False)
+
+
+def _adjust_control(control: NavigationControl, direction: str) -> None:
+    if _call_control_widget(control, "adjust", args=(direction,)):
+        return
+    if control.on_adjust is not None:
+        try:
+            control.on_adjust(direction)
+        except Exception:
+            logger.exception("NavigationControl.on_adjust raised")
+
+
+def _idle_key(control: NavigationControl, key: int) -> None:
+    if control.on_idle_key is not None:
+        try:
+            control.on_idle_key(key)
+        except Exception:
+            logger.exception("NavigationControl.on_idle_key raised")
+        return
+    if _call_control_widget(
+        control, "handle_idle_key", "navigation_idle_key", args=(key,)
+    ):
+        return
+    direction = _EDIT_ARROW_DIRECTIONS.get(key) or _PAGE_DIRECTIONS.get(key)
+    if direction is not None:
+        _adjust_control(control, direction)
+
+
+def _caret_command(control: NavigationControl, key: int) -> bool:
+    if control.on_caret is not None:
+        try:
+            return bool(control.on_caret(key))
+        except Exception:
+            logger.exception("NavigationControl.on_caret raised")
+            return False
+    widget = control.widget
+    for name in ("navigation_caret_command", "caret_command"):
+        method = getattr(widget, name, None)
+        if callable(method):
+            try:
+                return bool(method(key))
+            except Exception:
+                logger.exception("navigation caret hook %s raised", name)
+                return False
+    return False
+
+
+def _page_scroll(control: NavigationControl, command: str) -> None:
+    if control.on_page_scroll is not None:
+        try:
+            control.on_page_scroll(command)
+        except Exception:
+            logger.exception("NavigationControl.on_page_scroll raised")
+        return
+    widget = control.widget
+    for name in ("navigation_page_scroll", "handle_page_scroll"):
+        method = getattr(widget, name, None)
+        if callable(method):
+            try:
+                method(command)
+                return
+            except Exception:
+                logger.exception("navigation page-scroll hook %s raised", name)
+                return
+    scrollbar = getattr(widget, "verticalScrollBar", None)
+    if callable(scrollbar):
+        try:
+            bar = scrollbar()
+        except Exception:
+            bar = None
+        if bar is not None:
+            try:
+                step = int(bar.pageStep()) or int(bar.singleStep()) or 1
+                value = int(bar.value())
+                if command == "page-up":
+                    target = value - step
+                elif command == "page-down":
+                    target = value + step
+                elif command == "home":
+                    target = int(bar.minimum())
+                else:
+                    target = int(bar.maximum())
+                bar.setValue(max(int(bar.minimum()), min(int(bar.maximum()), target)))
+            except Exception:
+                logger.debug("navigation page-scroll fallback skipped", exc_info=True)
+
+
+def _is_auto_repeat(event: QEvent) -> bool:
+    method = getattr(event, "isAutoRepeat", None)
+    if not callable(method):
+        return False
+    try:
+        return bool(method())
+    except Exception:
+        return False
+
+
+def _edge_policy(
+    node: NavigationNode, region: NavigationRegion | None, direction: str
+) -> str:
+    if region is not None:
+        edges = region.edges
+        override = edges.get(direction)
+        if override:
+            return str(override)
+    if node.kind in TRANSIENT_NODE_KINDS or node.kind == MODAL_LAYER_KIND:
+        return "consume"
+    return "yield" if node.parent is not None else "consume"
+
+
+def _handle_edge(
+    manager: NavigationManager,
+    node: NavigationNode,
+    index: _ControlIndex,
+    region: NavigationRegion | None,
+    direction: str,
+    *,
+    reason: Qt.FocusReason,
+) -> bool:
+    policy = _edge_policy(node, region, direction)
+    if policy == "wrap":
+        return False
+    if policy in ("opener", "pop"):
+        return bool(manager.pop_layer(node))
+    if policy == "yield":
+        return False
+    if policy == "consume":
+        return True
+    for resolved in index.regions:
+        if resolved.region.id == policy:
+            for row in resolved.rows:
+                for control in row:
+                    if _set_node_focus(node, control.widget, reason):
+                        return True
+            return True
+    return True
+
+
+def _cycle_node_tab(
+    node: NavigationNode, *, backward: bool, reason: Qt.FocusReason
+) -> bool:
+    owner = node.owner
+    ring: list[QWidget] = []
+    if _valid_widget(owner):
+        seen: set[int] = set()
+        current: QWidget | None = owner
+        while current is not None and id(current) not in seen:
+            seen.add(id(current))
+            try:
+                if (
+                    (current is owner or owner.isAncestorOf(current))
+                    and current.isVisible()
+                    and current.isEnabled()
+                    and bool(current.focusPolicy() & Qt.FocusPolicy.TabFocus)
+                ):
+                    ring.append(current)
+                current = current.nextInFocusChain()
+            except Exception:
+                break
+            if current is owner:
+                break
+    if not ring:
+        if backward:
+            return _focus_node_last(node, reason=reason) or focus_node_first(
+                node, reason=reason
+            )
+        return focus_node_first(node, reason=reason)
+    focused = QApplication.focusWidget()
+    if focused in ring:
+        step = -1 if backward else 1
+        target = ring[(ring.index(focused) + step) % len(ring)]
+    else:
+        target = ring[-1] if backward else ring[0]
+    return _set_node_focus(node, target, reason)
+
+
+def _navigate_controls(
+    manager: NavigationManager,
+    node: NavigationNode,
+    index: _ControlIndex,
+    located: tuple[int, int, int, NavigationControl],
+    key: int,
+    reason: Qt.FocusReason,
+) -> bool:
+    region_idx, row_idx, col_idx, control = located
+    resolved = index.regions[region_idx]
+    region = resolved.region
+    rows = resolved.rows
+    if not rows:
+        return True
+    row = rows[row_idx]
+    ref_x = _center_x(control.widget)
+    if key in _HOME_END_KEYS:
+        target_row = rows[0] if key == int(Qt.Key.Key_Home) else rows[-1]
+        target = min(target_row, key=lambda c: abs(_center_x(c.widget) - ref_x))
+        _set_node_focus(node, target.widget, reason)
+        return True
+    if key == int(Qt.Key.Key_Up):
+        if row_idx == 0:
+            if _edge_policy(node, region, "up") == "wrap":
+                target_row = rows[-1]
+                target = min(target_row, key=lambda c: abs(_center_x(c.widget) - ref_x))
+                _set_node_focus(node, target.widget, reason)
+                return True
+            return _handle_edge(manager, node, index, region, "up", reason=reason)
+        target_row = rows[row_idx - 1]
+        target = min(target_row, key=lambda c: abs(_center_x(c.widget) - ref_x))
+        _set_node_focus(node, target.widget, reason)
+        return True
+    if key == int(Qt.Key.Key_Down):
+        if row_idx == len(rows) - 1:
+            if _edge_policy(node, region, "down") == "wrap":
+                target_row = rows[0]
+                target = min(target_row, key=lambda c: abs(_center_x(c.widget) - ref_x))
+                _set_node_focus(node, target.widget, reason)
+                return True
+            return _handle_edge(manager, node, index, region, "down", reason=reason)
+        target_row = rows[row_idx + 1]
+        target = min(target_row, key=lambda c: abs(_center_x(c.widget) - ref_x))
+        _set_node_focus(node, target.widget, reason)
+        return True
+    if key == int(Qt.Key.Key_Left):
+        if col_idx == 0:
+            if _edge_policy(node, region, "left") == "wrap":
+                _set_node_focus(node, row[-1].widget, reason)
+                return True
+            return _handle_edge(manager, node, index, region, "left", reason=reason)
+        _set_node_focus(node, row[col_idx - 1].widget, reason)
+        return True
+    if key == int(Qt.Key.Key_Right):
+        if col_idx == len(row) - 1:
+            if _edge_policy(node, region, "right") == "wrap":
+                _set_node_focus(node, row[0].widget, reason)
+                return True
+            return _handle_edge(manager, node, index, region, "right", reason=reason)
+        _set_node_focus(node, row[col_idx + 1].widget, reason)
+        return True
+    return True
+
+
+def _dispatch_canonical_node(
+    manager: NavigationManager,
+    top: NavigationNode,
+    event: QEvent,
+    key: int,
+) -> bool | None:
+    focused = QApplication.focusWidget()
+    if isinstance(focused, QWidget):
+        _record_active_focus(top, focused)
+
+    index = _ControlIndex(top)
+    located = index.locate(focused if isinstance(focused, QWidget) else None)
+    focused_control = located[3] if located is not None else None
+    inside = isinstance(focused, QWidget) and widget_inside_node(top, focused)
+
+    if top.kind == BASE_LAYER_KIND and not inside and focused_control is None:
+        return None
+
+    reason = manager.current_focus_reason()
+
+    if key in _TAB_KEYS:
+        backward = key == int(Qt.Key.Key_Backtab)
+        if located is not None:
+            region = index.regions[located[0]].region
+            policy = region.edges.get("backtab" if backward else "tab")
+            if policy == "yield":
+                return False
+            if policy == "consume":
+                return True
+        if top.kind in TRANSIENT_NODE_KINDS or top.kind == MODAL_LAYER_KIND:
+            _cycle_node_tab(top, backward=backward, reason=reason)
+            return True
+        return False
+
+    if key == int(Qt.Key.Key_Escape):
+        if (
+            focused_control is not None
+            and ControlCapability.VALUE_EDIT in _effective_capabilities(focused_control)
+            and _is_editing(manager, focused_control)
+        ):
+            _revert_edit(manager, focused_control)
+            return True
+        if top.kind in TRANSIENT_NODE_KINDS:
+            manager.pop_layer(top)
+            return True
+        return False
+
+    if key in _ACTIVATION_KEYS:
+        if (
+            key in _ENTER_KEYS
+            and focused_control is not None
+            and ControlCapability.VALUE_EDIT in _effective_capabilities(focused_control)
+        ):
+            if _is_editing(manager, focused_control):
+                _commit_edit(manager, focused_control)
+            else:
+                _begin_edit(manager, focused_control)
+            return True
+        if (
+            focused_control is not None
+            and ControlCapability.ACTIVATION in _effective_capabilities(focused_control)
+        ):
+            if _is_auto_repeat(event):
+                return True
+            _activate_control(focused_control)
+            return True
+        return False
+
+    if (
+        focused_control is not None
+        and ControlCapability.IDLE_ARROWS in _effective_capabilities(focused_control)
+        and key in _effective_idle_keys(focused_control)
+    ):
+        _idle_key(focused_control, key)
+        return True
+
+    if (
+        focused_control is not None
+        and ControlCapability.VALUE_EDIT in _effective_capabilities(focused_control)
+        and _is_editing(manager, focused_control)
+        and key in _EDIT_ARROW_DIRECTIONS
+    ):
+        _adjust_control(focused_control, _EDIT_ARROW_DIRECTIONS[key])
+        return True
+
+    if (
+        focused_control is not None
+        and ControlCapability.CARET in _effective_capabilities(focused_control)
+        and key in (_HORIZONTAL_KEYS | _HOME_END_KEYS)
+        and _caret_command(focused_control, key)
+    ):
+        return True
+
+    if (
+        focused_control is not None
+        and ControlCapability.PAGE_SCROLL in _effective_capabilities(focused_control)
+        and located is not None
+        and index.regions[located[0]].region.layout == "terminal"
+        and key in (_PAGE_KEYS | _HOME_END_KEYS)
+    ):
+        command = _PAGE_DIRECTIONS.get(key)
+        if command is not None:
+            _page_scroll(focused_control, command)
+            return True
+
+    if key in (_ARROW_KEYS | _HOME_END_KEYS):
+        if located is not None:
+            return _navigate_controls(manager, top, index, located, key, reason)
+        if focus_node_first(top, reason=reason):
+            return True
+        if top.kind == BASE_LAYER_KIND:
+            return False
+        return True
+
+    return False
+
+
+def dispatch_canonical_key(
+    manager: NavigationManager, event: QEvent, key: int
+) -> bool | None:
+    """Dispatch *key* through the canonical layer stack.
+
+    Returns ``None`` only when no canonical/layer stack is live or when a base
+    surface does not own the focused widget (the legacy section adapter may
+    then handle the key).  Once a transient/modal layer or an owning base
+    surface is found, the result is a bool: ``True`` consumed, ``False``
+    yielded to native delivery without falling through to legacy sections.
+    """
+    prune_stale_layers(manager)
+    stack = manager._navigation_layers
+    if not stack:
+        return None
+    top = stack[-1]
+    if top._legacy_layer:
+        from .navigation_layers import NavigationLayer, dispatch_legacy_layer_key
+
+        return bool(
+            dispatch_legacy_layer_key(
+                manager, event, key, cast(NavigationLayer, top)
+            )
+        )
+    return _dispatch_canonical_node(manager, top, event, key)
+
+
+__all__ = [
+    "ControlCapability",
+    "NavigationControl",
+    "NavigationNode",
+    "NavigationRegion",
+    "declare_control_capabilities",
+]
