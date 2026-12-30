@@ -3,10 +3,9 @@
 Owner rule (2026-10-19 wave, both repos): while merely navigating, arrows never
 change a value; **Enter** enters edit mode on a value control; arrows/WASD
 adjust only in edit mode; Enter commits the adjusted value; Esc reverts to the
-value captured on entry. ``navigation_sections.arrow_gate_open`` /
-``value_control_is_editing`` enforce it for widgets that implement
-``is_editing()``; ``ToolbarRowsSection._widget_handles`` consults the gate
-before trial-dispatching arrows at the focused widget.
+value captured on entry. Canonical ``ControlCapability.VALUE_EDIT`` and the
+typed-field ``IDLE_ARROWS``/``CARET`` declarations enforce it in the canonical
+navigation model; no widget ``keyPressEvent`` captures arrows.
 
 ``tests/test_slider_edit_mode.py`` and ``tests/test_nav_arrow_key_contract.py``
 cover today's widgets behaviourally — they cannot notice a **new** value
@@ -26,7 +25,7 @@ not in their code. This module closes that hole:
    shapes — Arrow-driven edit mode or typed-field PageUp/PageDown — instead of
    silently eating navigation keys.
 3. Each ``VALUE_CONTROLS`` entry gets behavioural coverage with REAL keys
-   through a real ``ToolbarRowsSection`` (``QTest.keyClick``, not a direct
+   through a real canonical base surface (``QTest.keyClick``, not a direct
    ``keyPressEvent`` call): idle arrows leave the value untouched and move the
    ring (not consumed), Enter enters edit mode, arrows (and WASD) adjust,
    Enter commits, Esc reverts. Each ``KEYBOARD_STEP_CONTROLS`` entry gets the
@@ -68,8 +67,11 @@ from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
-from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
-from sli_ui_toolkit.ui.managers.navigation_sections import ToolbarRowsSection
+from sli_ui_toolkit.managers import (
+    NavigationControl,
+    NavigationManager,
+    NavigationRegion,
+)
 from tests.value_controls_allowlist import (
     ALLOWLIST,
     KEYBOARD_STEP_CONTROLS,
@@ -488,7 +490,7 @@ def test_every_typed_field_entry_is_reached_by_the_keyboard_step_scan():
 
 
 # ---------------------------------------------------------------------------
-# Behavioural coverage: real keys through the real section gate
+# Behavioural coverage: real keys through the real canonical dispatcher
 # ---------------------------------------------------------------------------
 
 class _Focusable(QWidget):
@@ -501,9 +503,8 @@ class _Focusable(QWidget):
 def _section_host(qtbot, widget: QWidget):
     """host -> row1 (``top``) / row2 (``neighbor`` then ``widget``).
 
-    Mirrors ``test_slider_edit_mode._two_row_host``: rows are containers so
-    ``ToolbarRowsSection._focusable`` sees the children, and geometry makes the
-    x-sort put ``neighbor`` left of ``widget``.
+    Mirrors ``test_slider_edit_mode._two_row_host`` with a canonical base
+    surface over the two explicit control rows.
     """
     host = QWidget()
     host.resize(400, 200)
@@ -525,11 +526,18 @@ def _section_host(qtbot, widget: QWidget):
 
     host.show()
     qtbot.waitExposed(host)
-    NavigationManager.get_instance().register(
+    NavigationManager.get_instance().declare_surface(
         host,
-        ToolbarRowsSection(
-            lambda: [row1, row2], tag=f"value-contract-{id(widget)}"
-        ),
+        [
+            NavigationRegion(
+                layout="rows",
+                rows=[
+                    [NavigationControl(top)],
+                    [NavigationControl(neighbor), NavigationControl(widget)],
+                ],
+            )
+        ],
+        kind="base",
     )
     return host, top, neighbor, widget
 

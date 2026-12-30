@@ -1,19 +1,13 @@
 """Guard: every widget arrow-key owner must be declared in a contract registry.
 
-``NavigationManager`` owns arrow routing on ``QApplication`` (see
-``docs/dev/NAVIGATION.md`` §1, §1.1 and §18). A widget ``keyPressEvent`` (or a
-key-event filter / helper it dispatches to) may only consume arrow or
-Home/End keys in a documented mode:
+``NavigationManager`` is the only arrow owner (``docs/dev/NAVIGATION.md``
+§21). Widgets declare canonical ``ControlCapability`` sets and sub-targets on
+the canonical model; a widget ``keyPressEvent`` (or key-event filter / helper)
+must not consume arrow or Home/End keys at all.
 
-* ``value-edit`` — ``is_editing()`` gates the arrows (§1.1);
-* ``idle-arrows`` — ``accepts_idle_arrows()`` opts into idle arrows (§1.1);
-* ``documented-key-map`` — a composite widget's key map documented in
-  ``docs/dev/NAVIGATION.md`` §18 (or an adjacent documented contract).
-
-``ARROW_OWNERS_ALLOWLIST`` is a **shrinking**, per-symbol registry of every
-handler that accepts an arrow key. An undeclared accepting handler fails the
-scan and names ``module:Class.handler``; an allowlist entry that matches no
-handler fails too, so a rename cannot silently widen the gate. The scanner is
+``ARROW_OWNERS_ALLOWLIST`` is empty (the ratchet reached 0 in L2c). An
+undeclared accepting handler fails the scan and names
+``module:Class.handler``; the empty allowlist must stay empty. The scanner is
 pure ``ast`` over source strings (no Qt import, comments and docstrings ignored,
 import aliases resolved) and is falsified by synthetic red/green selftests
 including ignore-only and non-arrow handlers.
@@ -34,13 +28,12 @@ ARROW_KEY_NAMES = frozenset(
     {"Key_Left", "Key_Right", "Key_Up", "Key_Down", "Key_Home", "Key_End"}
 )
 
-#: Qt entrypoints and the toolkit's sub-target key answerer.
+#: Qt key-event entrypoints.
 _KEY_ENTRYPOINTS = frozenset(
     {
         "event",
         "eventFilter",
         "keyPressEvent",
-        "nav_sub_target_handles_key",
         "shortcutOverride",
     }
 )
@@ -59,27 +52,10 @@ class ArrowOwnerContract:
     reason: str
 
 
-#: ``"relative.module:Class.handler"`` -> documented arrow-ownership contract.
-#: Mode is one of ``value-edit``, ``idle-arrows``, ``documented-key-map``.
-#: Every entry is one handler of one widget, not a whole module.
-ARROW_OWNERS_ALLOWLIST: dict[str, ArrowOwnerContract] = {
-    # --- §1 single owner --------------------------------------------------
-    "ui.managers.navigation_manager:NavigationManager._event_filter_body": ArrowOwnerContract(
-        mode="documented-key-map",
-        contract="docs/dev/NAVIGATION.md §1",
-        reason="single arrow owner: application event filter routes Up/Down/L/R and consumes undecided Up/Down (NAVIGATION.md §1)",
-    ),
-    # --- legacy sub-target bridge (removed with §1 duck hooks in L2c) -----
-    "ui.widgets.atomic._step_buttons:StepButtonsMixin.nav_sub_target_handles_key": ArrowOwnerContract(
-        mode="documented-key-map",
-        contract="docs/dev/NAVIGATION.md §1 step gutter",
-        reason="legacy sub-target bridge until L2c: active step gutter owns Up/Down/Left/Right; canonical pages route value controls via IDLE_ARROWS",
-    ),
-}
+#: Empty since L2c: the canonical manager is the only arrow owner.
+ARROW_OWNERS_ALLOWLIST: dict[str, ArrowOwnerContract] = {}
 
-_VALID_MODES = frozenset(
-    {"value-edit", "idle-arrows", "documented-key-map", "ignore-only"}
-)
+_VALID_MODES: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -322,12 +298,13 @@ def test_allowlist_entries_name_real_handlers():
     assert dead_allowlist_entries(scan_package()) == []
 
 
-def test_allowlist_entries_carry_mode_contract_and_reason():
+def test_allowlist_is_zero():
+    """The allowlist reached 0 in L2c and stays empty."""
+    assert ARROW_OWNERS_ALLOWLIST == {}
+    assert _VALID_MODES == frozenset()
     for key, entry in ARROW_OWNERS_ALLOWLIST.items():
-        assert entry.mode in _VALID_MODES, f"{key}: unknown mode {entry.mode!r}"
         assert entry.contract.strip(), f"{key}: missing contract reference"
         assert entry.reason.strip(), f"{key}: missing reason"
-        assert "\n" not in entry.reason, f"{key}: reason is not one line"
 
 
 # ---------------------------------------------------------------------------

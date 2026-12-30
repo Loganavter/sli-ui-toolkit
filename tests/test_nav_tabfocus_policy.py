@@ -16,11 +16,7 @@ from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
-from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
-from sli_ui_toolkit.ui.managers.navigation_sections import (
-    AutoNavigationSection,
-    ToolbarRowsSection,
-)
+from sli_ui_toolkit.managers import NavigationManager, NavigationRegion
 
 
 @pytest.fixture(autouse=True)
@@ -79,24 +75,26 @@ def test_toolbar_row_walks_tabfocus_and_skips_click_and_nofocus(qapp, qtbot):
         cell.setGeometry(10 + index * 100, 10, 70, 30)
     _show(host, qtbot)
 
-    section = ToolbarRowsSection(lambda: [row], tag="policy")
     mgr = NavigationManager.get_instance()
-    mgr.register(host, section)
-    try:
-        # A TabFocus-only control sits in the x-sorted row like any other.
-        _press(cells["strong"], Qt.Key.Key_Right)
-        assert _label() == "tab", _label()
-        _press(cells["tab"], Qt.Key.Key_Right)
-        assert _label() == "tab", "ClickFocus/NoFocus must not be row candidates"
-        _press(cells["tab"], Qt.Key.Key_Left)
-        assert _label() == "strong", _label()
+    mgr.declare_surface(
+        host,
+        [NavigationRegion(layout="rows", container=host)],
+        kind="base",
+    )
+    # A TabFocus-only control sits in the x-sorted row like any other.
+    _press(cells["strong"], Qt.Key.Key_Right)
+    assert _label() == "tab", _label()
+    _press(cells["tab"], Qt.Key.Key_Right)
+    assert _label() == "tab", "ClickFocus/NoFocus must not be row candidates"
+    _press(cells["tab"], Qt.Key.Key_Left)
+    assert _label() == "strong", _label()
 
-        # The 2-D nearest-focus entry point uses the same candidate rule.
-        click_pos = cells["click"].mapToGlobal(QPoint(5, 5))
-        assert section.focus_nearest(click_pos, reason=Qt.FocusReason.OtherFocusReason) is True
-        assert QApplication.focusWidget() is cells["tab"]
-    finally:
-        mgr.unregister(host)
+    # Click realign uses the same row/focus candidate rule.
+    click_pos = cells["click"].mapToGlobal(QPoint(5, 5))
+    mgr._realign.last_click_pos = click_pos
+    mgr._realign.realign_pending = True
+    assert mgr._realign.realign_to_last_click(mgr) is True
+    assert QApplication.focusWidget() is cells["tab"]
 
 
 def test_auto_section_walks_tabfocus_and_skips_other_policies(qapp, qtbot):
@@ -117,22 +115,26 @@ def test_auto_section_walks_tabfocus_and_skips_other_policies(qapp, qtbot):
     d.setGeometry(10, 10, 70, 30)
     _show(host, qtbot)
 
-    section = AutoNavigationSection(host, tag="policy-auto")
     mgr = NavigationManager.get_instance()
-    mgr.register(host, section)
-    try:
-        _press(host, Qt.Key.Key_Down)  # owner bootstrap enters the rows
-        assert _label() == "a", _label()
-        _press(QApplication.focusWidget(), Qt.Key.Key_Right)
-        assert _label() == "b", _label()
-        _press(b, Qt.Key.Key_Down)
-        assert _label() == "b", "a row of ClickFocus/NoFocus only has no candidates"
+    mgr.declare_surface(
+        host,
+        [NavigationRegion(layout="rows", container=host)],
+        kind="base",
+    )
+    host.setFocus(Qt.FocusReason.OtherFocusReason)
+    QApplication.processEvents()
+    _press(host, Qt.Key.Key_Down)  # owner bootstrap enters the rows
+    assert _label() == "a", _label()
+    _press(QApplication.focusWidget(), Qt.Key.Key_Right)
+    assert _label() == "b", _label()
+    _press(b, Qt.Key.Key_Right)
+    assert _label() == "b", "ClickFocus/NoFocus must not be row candidates"
 
-        click_pos = c.mapToGlobal(QPoint(5, 5))
-        assert section.focus_nearest(click_pos, reason=Qt.FocusReason.OtherFocusReason) is True
-        assert QApplication.focusWidget() is b
-    finally:
-        mgr.unregister(host)
+    click_pos = c.mapToGlobal(QPoint(5, 5))
+    mgr._realign.last_click_pos = click_pos
+    mgr._realign.realign_pending = True
+    assert mgr._realign.realign_to_last_click(mgr) is True
+    assert QApplication.focusWidget() is b
 
 
 def test_realign_candidate_filter_accepts_tabfocus_and_excludes_click(qapp, qtbot):
@@ -152,20 +154,21 @@ def test_realign_candidate_filter_accepts_tabfocus_and_excludes_click(qapp, qtbo
     _show(host, qtbot)
 
     mgr = NavigationManager.get_instance()
-    mgr.register(host, ToolbarRowsSection(lambda: [host], tag="realign-policy"))
-    try:
-        # The generic fallback used to accept ClickFocus and land on the click
-        # itself; it must now skip it and pick the TabFocus row above.
-        click_pos = cells["click"].mapToGlobal(QPoint(5, 5))
-        assert ClickRealignCoordinator.nearest_focusable(host, click_pos) is cells["tab"]
+    mgr.declare_surface(
+        host,
+        [NavigationRegion(layout="rows", container=host)],
+        kind="base",
+    )
+    # The generic fallback used to accept ClickFocus and land on the click
+    # itself; it must now skip it and pick the TabFocus row above.
+    click_pos = cells["click"].mapToGlobal(QPoint(5, 5))
+    assert ClickRealignCoordinator.nearest_focusable(host, click_pos) is cells["tab"]
 
-        # A click that lands directly on a TabFocus widget re-anchors there.
-        mgr._realign.last_click_pos = cells["tab"].mapToGlobal(QPoint(5, 5))
-        mgr._realign.realign_pending = True
-        assert mgr._realign.realign_to_last_click(mgr) is True
-        assert QApplication.focusWidget() is cells["tab"]
-    finally:
-        mgr.unregister(host)
+    # A click that lands directly on a TabFocus widget re-anchors there.
+    mgr._realign.last_click_pos = cells["tab"].mapToGlobal(QPoint(5, 5))
+    mgr._realign.realign_pending = True
+    assert mgr._realign.realign_to_last_click(mgr) is True
+    assert QApplication.focusWidget() is cells["tab"]
 
 
 def test_flyout_leaf_filters_accept_tabfocus_and_keep_the_leaf_rule(qapp, qtbot):

@@ -1,14 +1,11 @@
-"""Shared visual-row grouping for keyboard navigation.
+"""Shared visual-row grouping and focus helpers for keyboard navigation.
 
 One implementation of "what counts as a row" — used by the canonical surface
-navigation layer (``Surface._navigation_layer_regions``) and the
-``NavigationSection`` implementations that drive toolbars and dialogs
-(``AutoNavigationSection``). Before this module the flyout had its own
-copy of the centre-y banding logic; the sections kept an older, separate
-approximation, so the same "navigation follows x order instead of visual
-rows" defect lived on in the section path after it was fixed in the flyout
-(owner report 2026-10-19: a colour-picker dialog's ``AutoNavigationSection``
-was not traversable, and its single reachable row walked by x only).
+navigation layer (``Surface._navigation_layer_regions``), auto-row region
+scans and click realign. Before this module the flyout had its own copy of the
+centre-y banding logic; the rows kept an older approximation, so the same
+"navigation follows x order instead of visual rows" defect lived on in one
+path after it was fixed in the other.
 """
 
 from __future__ import annotations
@@ -17,7 +14,7 @@ from collections.abc import Iterable
 
 import shiboken6
 from PySide6.QtCore import QPoint, Qt
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QScrollArea, QWidget
 
 
 def accepts_keyboard_focus(widget: QWidget) -> bool:
@@ -113,4 +110,48 @@ def group_visual_rows(
     return rows
 
 
-__all__ = ["accepts_keyboard_focus", "group_visual_rows"]
+def ensure_visible_widget(widget: QWidget) -> None:
+    """Make *widget* visible inside every ancestor scroll area."""
+    try:
+        # EVERY ancestor scroll area, innermost first - not only the nearest one. A widget can be inside its own pane
+        # and that pane still be outside the page: the studio-style nesting (a card's scroll pane inside the page's
+        # scroller) has an inner range of 0, so the inner call does nothing and the walk never reaches the outer one.
+        # The focus then sits below the window's edge while the harness says the move succeeded (measured 2026-12-04:
+        # the deck's 359 px stage panel at a 700 px window - the first Down landed outside the viewport and a person saw
+        # nothing change).
+        # A widget that owns a caret (the text canvas) answers for its own
+        # visible rect: ensureWidgetVisible on a full-height document widget
+        # can only ever show its top edge, so every focus landing scrolled
+        # the pane back to its very beginning. Its rect is in ITS coordinates,
+        # valid only for the nearest scroll area - outer areas get neither
+        # the rect (wrong coordinate system) nor the whole-widget fallback.
+        rect_fn = getattr(widget, "nav_ensure_visible_rect", None)
+        if callable(rect_fn):
+            try:
+                rect = rect_fn()
+            except Exception:
+                rect = None
+            if rect is None:
+                return                      # nothing to show: do not scroll at all
+            area = widget.parentWidget()
+            while area is not None:
+                if isinstance(area, QScrollArea):
+                    area.ensureVisible(rect.x(), rect.y(), rect.width(), rect.height())
+                    return
+                area = area.parentWidget()
+            return
+        area = widget.parentWidget()
+        while area is not None:
+            if isinstance(area, QScrollArea):
+                area.ensureWidgetVisible(widget, 0, 40)
+            area = area.parentWidget()
+    except Exception:  # navigation must never break on a dead/foreign scroll subtree
+        pass
+
+
+__all__ = [
+    "accepts_keyboard_focus",
+    "ensure_visible_widget",
+    "group_visual_rows",
+    "is_scroll_pane",
+]

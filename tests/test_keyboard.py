@@ -358,22 +358,21 @@ def test_timeline_claims_shortcut_override_for_own_keys(qtbot):
         assert not event.isAccepted(), (key, modifiers)
 
 
-def test_trial_dispatch_preserves_shift_modifier(qtbot):
-    """ToolbarRowsSection trial dispatch keeps the focused widget's modifiers
+def test_dispatch_preserves_shift_modifier(qtbot):
+    """Canonical dispatch keeps the focused widget's modifiers
     (timeline Shift+Left/Right = 10 frames instead of 1)."""
     from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
-    from sli_ui_toolkit.ui.managers.navigation_sections import ToolbarRowsSection
 
     tl = _make_timeline(qtbot, total_frames=50)
     assert tl._current_index == 5
     manager = NavigationManager.get_instance()
-    previous = manager._active_key_modifiers
-    try:
-        manager._active_key_modifiers = Qt.KeyboardModifier.ShiftModifier
-        assert ToolbarRowsSection._widget_handles(Qt.Key.Key_Right, tl) is True
-        assert tl._current_index == 15
-    finally:
-        manager._active_key_modifiers = previous
+    event = QKeyEvent(
+        QEvent.Type.KeyPress,
+        Qt.Key.Key_Right,
+        Qt.KeyboardModifier.ShiftModifier,
+    )
+    assert manager.eventFilter(tl, event) is True
+    assert tl._current_index == 15
 
 
 def test_timeline_full_keymap_on_reopened_dialog(qtbot):

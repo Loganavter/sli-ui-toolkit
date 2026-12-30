@@ -19,7 +19,7 @@ This page is generated from the repository's own guard modules under `tests/`. I
 - Name the module `test_<area>_contract.py` or `test_<area>_guard.py`, or place the static AST/source scan in any `test_*.py`; the generator discovers it by name or by its use of `ast` / file scanning.
 - Regenerate with `python3 scripts/gen_ast_guards_docs.py --write` and keep `--check` green in CI/tests.
 
-_Discovered guard modules: 47._
+_Discovered guard modules: 48._
 
 ## Quick reference
 
@@ -40,14 +40,15 @@ _Discovered guard modules: 47._
 | [tests/test_focus_ring_resolver.py](#tests-test-focus-ring-resolver-py) | Focus-ring resolver contract (4.2.4 unification). | 8 | 0 |
 | [tests/test_font_resolution_contract.py](#tests-test-font-resolution-contract-py) | Contract: a font copy handed to a widget must have its size asserted. | 3 | 1 |
 | [tests/test_gates.py](#tests-test-gates-py) | Host gates: each rule fires on the bad shape and stays quiet on the good one. | 60 | 34 |
-| [tests/test_gates_self.py](#tests-test-gates-self-py) | The host gates enforced on the toolkit's own source against a shrink-only baseline. | 3 | 115 |
+| [tests/test_gates_self.py](#tests-test-gates-self-py) | The host gates enforced on the toolkit's own source against a shrink-only baseline. | 3 | 114 |
 | [tests/test_hover_no_global_cursor_guard.py](#tests-test-hover-no-global-cursor-guard-py) | Guard: scoped controls keep hover ownership out of the global cursor. | 3 | 0 |
 | [tests/test_inspector_contract.py](#tests-test-inspector-contract-py) | Inspector contract: dataclasses + kind detection + extraction helpers. | 10 | 0 |
 | [tests/test_inspector_hover_contract.py](#tests-test-inspector-hover-contract-py) | Guard: inspector tree hover is tree-filtered and row signals stay off. | 6 | 0 |
 | [tests/test_inspector_qss_scan.py](#tests-test-inspector-qss-scan-py) | QSS scanning: candidate rules + dead-selector analysis. | 6 | 0 |
 | [tests/test_message_dialog.py](#tests-test-message-dialog-py) | MessageDialog / DialogActionBar — result plumbing, keyboard paths, surface. | 16 | 0 |
 | [tests/test_nav_arrow_key_contract.py](#tests-test-nav-arrow-key-contract-py) | Widget-level trial-dispatch contract: Up/Down must stay unaccepted while | 4 | 5 |
-| [tests/test_nav_arrow_owner_guard.py](#tests-test-nav-arrow-owner-guard-py) | Guard: every widget arrow-key owner must be declared in a contract registry. | 9 | 2 |
+| [tests/test_nav_arrow_owner_guard.py](#tests-test-nav-arrow-owner-guard-py) | Guard: every widget arrow-key owner must be declared in a contract registry. | 9 | 0 |
+| [tests/test_nav_legacy_seams_guard.py](#tests-test-nav-legacy-seams-guard-py) | Guard: legacy navigation seams stay deleted; one canonical surface only. | 3 | 0 |
 | [tests/test_no_font_bypass.py](#tests-test-no-font-bypass-py) | Guard: toolkit code must not call QApplication.font() or bare QFont(). | 5 | 0 |
 | [tests/test_no_theme_aliases.py](#tests-test-no-theme-aliases-py) | Guard: theme token remapping (alias machinery) must not be reintroduced. | 3 | 0 |
 | [tests/test_painter_family_tokens.py](#tests-test-painter-family-tokens-py) | The remaining painters read their own family's keys, not a neighbour's. | 11 | 0 |
@@ -66,7 +67,7 @@ _Discovered guard modules: 47._
 | [tests/test_text_layout_gate.py](#tests-test-text-layout-gate-py) | AST ratchet against new raw text layout/paint copies outside ``ui/widgets/text``. | 16 | 20 |
 | [tests/test_text_paint_scan.py](#tests-test-text-paint-scan-py) | Static scan: every painted text in the toolkit must be scale-resolved. | 3 | 3 |
 | [tests/test_text_scroll_contract.py](#tests-test-text-scroll-contract-py) | ``TextScrollArea`` speaks the same anchor/copy protocol as ``Text``. | 8 | 0 |
-| [tests/test_theme_tokens.py](#tests-test-theme-tokens-py) | Task 3 (tokens/docs) regression tests. | 5 | 0 |
+| [tests/test_theme_tokens.py](#tests-test-theme-tokens-py) | Task 3 (tokens/docs) regression tests. | 4 | 0 |
 | [tests/test_timeline_paint_contract.py](#tests-test-timeline-paint-contract-py) | Phase A paint-contract regression tests for TimelineWidget. | 28 | 0 |
 | [tests/test_timeline_tokens.py](#tests-test-timeline-tokens-py) | Timeline colors resolve through ThemeManager ``timeline.*`` tokens. | 33 | 0 |
 | [tests/test_timeline_window_contract.py](#tests-test-timeline-window-contract-py) | Widget-side visible-window contract (Phase 4 D). | 24 | 0 |
@@ -869,7 +870,7 @@ by a path exclusion.
 
 **Referenced baseline / allowlist files**
 
-- `tests/fixtures/gates_self_baseline.json` (path constant `SELF_BASELINE`) — 112 entries
+- `tests/fixtures/gates_self_baseline.json` (path constant `SELF_BASELINE`) — 111 entries
 
 #### Run
 
@@ -1051,7 +1052,7 @@ QT_QPA_PLATFORM=offscreen PYTHONPATH="$PWD/src" python3 -m pytest tests/test_mes
 #### Contract
 
 Widget-level trial-dispatch contract: Up/Down must stay unaccepted while
-idle so ``NavigationManager``/``ToolbarRowsSection`` can route them (see
+idle so ``NavigationManager`` can route them (see
 [docs/dev/NAVIGATION.md](NAVIGATION.md) and ``tests/_nav_contract.py``).
 
 ``SpinBox``/``DoubleSpinBox`` broke this silently before this test existed
@@ -1101,20 +1102,14 @@ QT_QPA_PLATFORM=offscreen PYTHONPATH="$PWD/src" python3 -m pytest tests/test_nav
 
 Guard: every widget arrow-key owner must be declared in a contract registry.
 
-``NavigationManager`` owns arrow routing on ``QApplication`` (see
-[docs/dev/NAVIGATION.md](NAVIGATION.md) §1, §1.1 and §18). A widget ``keyPressEvent`` (or a
-key-event filter / helper it dispatches to) may only consume arrow or
-Home/End keys in a documented mode:
+``NavigationManager`` is the only arrow owner ([docs/dev/NAVIGATION.md](NAVIGATION.md)
+§21). Widgets declare canonical ``ControlCapability`` sets and sub-targets on
+the canonical model; a widget ``keyPressEvent`` (or key-event filter / helper)
+must not consume arrow or Home/End keys at all.
 
-* ``value-edit`` — ``is_editing()`` gates the arrows (§1.1);
-* ``idle-arrows`` — ``accepts_idle_arrows()`` opts into idle arrows (§1.1);
-* ``documented-key-map`` — a composite widget's key map documented in
-  [docs/dev/NAVIGATION.md](NAVIGATION.md) §18 (or an adjacent documented contract).
-
-``ARROW_OWNERS_ALLOWLIST`` is a **shrinking**, per-symbol registry of every
-handler that accepts an arrow key. An undeclared accepting handler fails the
-scan and names ``module:Class.handler``; an allowlist entry that matches no
-handler fails too, so a rename cannot silently widen the gate. The scanner is
+``ARROW_OWNERS_ALLOWLIST`` is empty (the ratchet reached 0 in L2c). An
+undeclared accepting handler fails the scan and names
+``module:Class.handler``; the empty allowlist must stay empty. The scanner is
 pure ``ast`` over source strings (no Qt import, comments and docstrings ignored,
 import aliases resolved) and is falsified by synthetic red/green selftests
 including ignore-only and non-arrow handlers.
@@ -1122,8 +1117,8 @@ including ignore-only and non-arrow handlers.
 #### Tests (9)
 
 - `test_alias_resolved_and_indirect_key_helper_is_caught`
-- `test_allowlist_entries_carry_mode_contract_and_reason`
 - `test_allowlist_entries_name_real_handlers`
+- `test_allowlist_is_zero` — The allowlist reached 0 in L2c and stays empty.
 - `test_every_arrow_accepting_handler_is_declared`
 - `test_ignore_only_and_non_arrow_handlers_are_not_flagged`
 - `test_ignore_only_detection_is_fail_closed`
@@ -1133,17 +1128,52 @@ including ignore-only and non-arrow handlers.
 
 #### Allowlists and exemptions
 
-**`ARROW_OWNERS_ALLOWLIST`** — 2 entries
+**`ARROW_OWNERS_ALLOWLIST`** — 0 entries
 
-| Key | Reason |
-| --- | --- |
-| `ui.managers.navigation_manager:NavigationManager._event_filter_body` | single arrow owner: application event filter routes Up/Down/L/R and consumes undecided Up/Down (NAVIGATION.md §1) |
-| `ui.widgets.atomic._step_buttons:StepButtonsMixin.nav_sub_target_handles_key` | legacy sub-target bridge until L2c: active step gutter owns Up/Down/Left/Right; canonical pages route value controls via IDLE_ARROWS |
+_No entries (empty)._
 
 #### Run
 
 ```bash
 QT_QPA_PLATFORM=offscreen PYTHONPATH="$PWD/src" python3 -m pytest tests/test_nav_arrow_owner_guard.py -q -o addopts="" -p no:cacheprovider
+```
+
+<a id="tests-test-nav-legacy-seams-guard-py"></a>
+### `tests/test_nav_legacy_seams_guard.py`
+
+> Guard: legacy navigation seams stay deleted; one canonical surface only.
+
+#### Contract
+
+Guard: legacy navigation seams stay deleted; one canonical surface only.
+
+L2c removed the legacy section protocol/registry, graph declaration, extra-key
+opt-in, modal registration ceiling, custom section navigate hooks, duck-typed
+row/sub-target hooks and L1 layer aliases. Navigation is declared ONLY through
+the canonical model in ``ui/managers/navigation_model.py``
+(``NavigationNode`` -> ``NavigationRegion`` -> ``NavigationControl`` +
+``ControlCapability``).
+
+This AST guard fails if any removed seam name, legacy module, custom navigate
+method, extra_keys keyword/attribute, or modal section call reappears in
+``src/sli_ui_toolkit``. Arrow-accepting keyPressEvent/eventFilter handlers are
+separately rejected by ``tests/test_nav_arrow_owner_guard.py`` (empty
+allowlist).
+
+#### Tests (3)
+
+- `test_legacy_navigation_modules_are_gone`
+- `test_no_legacy_navigation_seams_in_source`
+- `test_scanner_rejects_synthetic_legacy_seams`
+
+#### Allowlists and exemptions
+
+_None._
+
+#### Run
+
+```bash
+QT_QPA_PLATFORM=offscreen PYTHONPATH="$PWD/src" python3 -m pytest tests/test_nav_legacy_seams_guard.py -q -o addopts="" -p no:cacheprovider
 ```
 
 <a id="tests-test-no-font-bypass-py"></a>
@@ -1923,17 +1953,15 @@ Task 3 (tokens/docs) regression tests.
 
 Covers: every theme token used in src resolves without
 "unknown theme token" warnings on both FLUENT palettes (G1 gate), the four
-newly registered tokens, icon-cache clear + scale/content keying,
-UiScale-triggered app-QSS re-apply, and ToolbarRowsSection on_exit_right
-wiring.
+newly registered tokens, icon-cache clear + scale/content keying, and
+UiScale-triggered app-QSS re-apply.
 
-#### Tests (5)
+#### Tests (4)
 
 - `test_all_used_tokens_resolve_without_warnings`
 - `test_icon_cache_clear_and_content_keying`
 - `test_new_tokens_registered_in_both_palettes`
 - `test_scale_change_reapplies_app_qss`
-- `test_toolbar_rows_section_exit_right`
 
 #### Allowlists and exemptions
 
@@ -2198,10 +2226,9 @@ Value-edit contract gate: registry + AST scan + behavioural coverage.
 Owner rule (2026-10-19 wave, both repos): while merely navigating, arrows never
 change a value; **Enter** enters edit mode on a value control; arrows/WASD
 adjust only in edit mode; Enter commits the adjusted value; Esc reverts to the
-value captured on entry. ``navigation_sections.arrow_gate_open`` /
-``value_control_is_editing`` enforce it for widgets that implement
-``is_editing()``; ``ToolbarRowsSection._widget_handles`` consults the gate
-before trial-dispatching arrows at the focused widget.
+value captured on entry. Canonical ``ControlCapability.VALUE_EDIT`` and the
+typed-field ``IDLE_ARROWS``/``CARET`` declarations enforce it in the canonical
+navigation model; no widget ``keyPressEvent`` captures arrows.
 
 ``tests/test_slider_edit_mode.py`` and ``tests/test_nav_arrow_key_contract.py``
 cover today's widgets behaviourally — they cannot notice a **new** value
@@ -2221,7 +2248,7 @@ not in their code. This module closes that hole:
    shapes — Arrow-driven edit mode or typed-field PageUp/PageDown — instead of
    silently eating navigation keys.
 3. Each ``VALUE_CONTROLS`` entry gets behavioural coverage with REAL keys
-   through a real ``ToolbarRowsSection`` (``QTest.keyClick``, not a direct
+   through a real canonical base surface (``QTest.keyClick``, not a direct
    ``keyPressEvent`` call): idle arrows leave the value untouched and move the
    ring (not consumed), Enter enters edit mode, arrows (and WASD) adjust,
    Enter commits, Esc reverts. Each ``KEYBOARD_STEP_CONTROLS`` entry gets the

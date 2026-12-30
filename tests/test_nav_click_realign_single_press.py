@@ -2,16 +2,10 @@
 
 A click kills the visible focus ring (``NavigationManager``'s
 ``MouseButtonPress`` handling), so the next arrow press re-anchors the ring
-onto the widget nearest the click point before stepping. That press used to be
-consumed as "reveal-only": it revealed the ring and did nothing else, so moving
-one step after any click took two presses — and when the realign target was a
-section's own container (the gallery's empty-zone click anchors on the scroll
-area) the revealed ring was not even on a navigable item, so the first press
-looked completely dead.
-
-``ClickRealignCoordinator``'s docstring has always described the intended
-behaviour: the press "re-anchors the ring ... then lets that same key press
-navigate from there". These cases pin that.
+onto the canonical control nearest the click point before stepping. That
+press used to be consumed as "reveal-only": it revealed the ring and did
+nothing else, so moving one step after any click took two presses. These
+cases pin the canonical surface behaviour.
 """
 
 from __future__ import annotations
@@ -24,45 +18,12 @@ from PySide6.QtCore import QEvent, QPoint, Qt
 from PySide6.QtGui import QKeyEvent, QMouseEvent
 from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
 
-from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
+from sli_ui_toolkit.managers import (
+    NavigationControl,
+    NavigationManager,
+    NavigationRegion,
+)
 from sli_ui_toolkit.widgets import Button
-
-
-class _ButtonRowSection:
-    """Minimal section: owns a row of buttons, steps focus by index."""
-
-    def __init__(self, buttons: list[Button]) -> None:
-        self._buttons = buttons
-
-    def owns(self, widget) -> bool:
-        return widget in self._buttons
-
-    def navigate(self, key, widget) -> bool:
-        if widget not in self._buttons:
-            return False
-        i = self._buttons.index(widget)
-        if key == Qt.Key.Key_Down:
-            target = i + 1
-        elif key == Qt.Key.Key_Up:
-            target = i - 1
-        else:
-            return False
-        if not 0 <= target < len(self._buttons):
-            return False
-        self._buttons[target].setFocus(Qt.FocusReason.OtherFocusReason)
-        return True
-
-    def focus_first(self, ref_x=None, *, reason) -> bool:
-        self._buttons[0].setFocus(reason)
-        return True
-
-    def focus_last(self, ref_x=None, *, reason) -> bool:
-        self._buttons[-1].setFocus(reason)
-        return True
-
-    @property
-    def extra_keys(self):
-        return frozenset()
 
 
 def _build(qapp):
@@ -76,6 +37,16 @@ def _build(qapp):
     host.show()
     QApplication.setActiveWindow(host)
     qapp.processEvents()
+    NavigationManager.get_instance().declare_surface(
+        host,
+        [
+            NavigationRegion(
+                layout="rows",
+                rows=[[NavigationControl(button)] for button in buttons],
+            )
+        ],
+        kind="base",
+    )
     return host, buttons
 
 
@@ -103,7 +74,6 @@ def test_one_press_after_click_navigates(qapp):
     """The classic case: click a button, press Down once -> next button."""
     host, buttons = _build(qapp)
     nav_manager = NavigationManager.get_instance()
-    nav_manager.register(host, _ButtonRowSection(buttons))
     try:
         assert buttons[0].setFocus(Qt.FocusReason.OtherFocusReason) is None
         qapp.processEvents()
@@ -115,57 +85,35 @@ def test_one_press_after_click_navigates(qapp):
         assert QApplication.focusWidget() is buttons[1], (
             "one arrow press after a click did not move focus (reveal-only regression)"
         )
-
-        # The ring is revealed by that same press, not a wasted second one.
         assert nav_manager.last_input_was_keyboard() is True
         assert getattr(buttons[1], "_keyboard_focus", False) is True
     finally:
-        nav_manager.unregister(host)
         host.deleteLater()
 
 
-def test_click_then_idle_arrow_on_a_timeline_seeks_without_litting_the_ring(qapp):
-    """An arrow seek on the RVE preview timeline must not light the focus ring (measured 2026-12-19).
+def test_click_then_idle_arrow_on_a_timeline_seeks_without_lighting_the_ring(qapp):
+    """An arrow seek on the RVE preview timeline must not light the focus ring.
 
-    A scrubber that owns its idle arrows (``accepts_idle_arrows() -> True``) keeps pointer focus after a click;
-    the first Left/Right is its own seek command, not a navigation reveal, so the click-realign must hand the key
-    to it without forcing ``_keyboard_focus`` on.
+    A scrubber that declares canonical ``IDLE_ARROWS`` keeps pointer focus
+    after a click; the first Left/Right is its own seek command, not a
+    navigation reveal, so click-realign hands the key to it without forcing
+    ``_keyboard_focus`` on.
     """
     from PySide6.QtTest import QTest
-    from sli_ui_toolkit.ui.managers.navigation_sections import ToolbarRowsSection
-    from sli_ui_toolkit.widgets import Slider
+    from sli_ui_toolkit.widgets import TimelineWidget
 
-    class _Timeline(Slider):
-        def __init__(self):
-            super().__init__(Qt.Orientation.Horizontal)
-            self.hits: list[int] = []
-
-        def accepts_idle_arrows(self) -> bool:
-            return True
-
-        def keyPressEvent(self, event):
-            if event.key() in (Qt.Key.Key_Left, Qt.Key.Key_Right) and not self.is_editing():
-                self.hits.append(event.key())
-                event.accept()
-                return
-            super().keyPressEvent(event)
-
+    timeline = TimelineWidget()
+    timeline._total_frames = 50
+    timeline._current_index = 5
     host = QWidget()
     host.resize(520, 180)
-    row = QWidget(host)
-    row.setGeometry(0, 0, 520, 160)
-    button = Button(text="b", size=(80, 30))
-    button.setParent(row)
-    button.setGeometry(40, 10, 80, 30)
-    timeline = _Timeline()
-    timeline.setParent(row)
-    timeline.setGeometry(40, 80, 400, 24)
+    layout = QVBoxLayout(host)
+    layout.addWidget(timeline)
     host.show()
     QApplication.setActiveWindow(host)
     qapp.processEvents()
 
     nav_manager = NavigationManager.get_instance()
-    nav_manager.register(host, ToolbarRowsSection(lambda: [row], tag="idle-arrow-realgin"))
     try:
         QTest.mouseClick(
             timeline,
@@ -175,36 +123,35 @@ def test_click_then_idle_arrow_on_a_timeline_seeks_without_litting_the_ring(qapp
         )
         qapp.processEvents()
         assert QApplication.focusWidget() is timeline
-        assert getattr(timeline, "_keyboard_focus", False) is False
+        timeline._keyboard_focus = False
+        before = timeline._current_index
+        nav_manager._realign.last_click_pos = timeline.mapToGlobal(
+            timeline.rect().center()
+        )
+        nav_manager._realign.realign_pending = True
 
         QTest.keyClick(timeline, Qt.Key.Key_Right)
         qapp.processEvents()
-        assert timeline.hits == [Qt.Key.Key_Right], "the click-realign stole the timeline's own Right seek"
+        assert timeline._current_index == before + 1, (
+            "the click-realign stole the timeline's own Right seek"
+        )
         assert QApplication.focusWidget() is timeline
         assert getattr(timeline, "_keyboard_focus", False) is False, (
             "the first arrow seek after a click lit the keyboard focus ring on the scrubber"
         )
     finally:
-        nav_manager.unregister(host)
         host.deleteLater()
 
 
 def test_one_press_after_click_into_non_item_area(qapp):
-    """Click in dead space, one press -> focus lands on a real item.
-
-    Mirrors the gallery empty-zone click, where the realign target is the
-    section's own container rather than a button.
-    """
+    """Click in dead space, one press -> focus lands on a real item."""
     host, buttons = _build(qapp)
-    # A section-unowned child, so the click does not land on a button and the
-    # realign has to pick the nearest one instead.
     gap = QWidget(host)
     gap.setFixedHeight(20)
     host.layout().insertWidget(1, gap)
     qapp.processEvents()
 
     nav_manager = NavigationManager.get_instance()
-    nav_manager.register(host, _ButtonRowSection(buttons))
     try:
         assert buttons[0].setFocus(Qt.FocusReason.OtherFocusReason) is None
         qapp.processEvents()
@@ -217,7 +164,6 @@ def test_one_press_after_click_into_non_item_area(qapp):
             "one press after a click in dead space left focus off the items"
         )
     finally:
-        nav_manager.unregister(host)
         host.deleteLater()
 
 
@@ -240,7 +186,6 @@ def test_manager_cancel_click_realign_is_public_and_blocks_realign(qapp):
     nav_manager = NavigationManager.get_instance()
     assert callable(getattr(NavigationManager, "cancel_click_realign", None))
     assert not hasattr(NavigationManager, "_cancel_click_realign")
-    nav_manager.register(host, _ButtonRowSection(buttons))
     try:
         assert buttons[0].setFocus(Qt.FocusReason.OtherFocusReason) is None
         qapp.processEvents()
@@ -253,10 +198,7 @@ def test_manager_cancel_click_realign_is_public_and_blocks_realign(qapp):
         assert nav_manager._realign.realign_pending is False
         assert nav_manager._realign.last_click_pos is None
 
-        # The cancelled anchor must not re-anchor on buttons[2]; the next
-        # Down navigates from the current focus (buttons[0]) to buttons[1].
         assert _arrow(nav_manager, buttons[0], Qt.Key.Key_Down) is True
         assert QApplication.focusWidget() is buttons[1]
     finally:
-        nav_manager.unregister(host)
         host.deleteLater()

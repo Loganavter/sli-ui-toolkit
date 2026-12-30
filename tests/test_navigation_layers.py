@@ -1,4 +1,4 @@
-"""Explicit navigation layer stack: top-layer ownership, focus and stale pruning."""
+"""Canonical navigation layer stack: top-layer ownership, focus and pruning."""
 
 from __future__ import annotations
 
@@ -6,15 +6,17 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-import pytest
 import shiboken6
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
-from sli_ui_toolkit.ui.managers.navigation_layers import LAYER_KINDS, NavigationLayer
-from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
-from sli_ui_toolkit.ui.managers.navigation_sections import ToolbarRowsSection
+from sli_ui_toolkit.managers import (
+    NavigationControl,
+    NavigationManager,
+    NavigationNode,
+    NavigationRegion,
+)
 
 
 class _SpyCell(QWidget):
@@ -31,70 +33,20 @@ class _SpyCell(QWidget):
         event.ignore()
 
 
-class _ClaimSection:
-    def __init__(self, owner: QWidget, cell: _SpyCell, claim_keys) -> None:
-        self._owner = owner
-        self._cell = cell
-        self._claim_keys = frozenset(claim_keys)
-        self.navigate_calls: list[int] = []
-
-    def owns(self, widget) -> bool:
-        return widget is self._cell or widget is self._owner
-
-    def navigate(self, key, widget) -> bool:
-        self.navigate_calls.append(int(key))
-        return key in self._claim_keys
-
-    def focus_first(self, ref_x=None, *, reason) -> bool:
-        self._cell.setFocus(reason)
-        return True
-
-    def focus_last(self, ref_x=None, *, reason) -> bool:
-        return self.focus_first(ref_x, reason=reason)
-
-    @property
-    def extra_keys(self):
-        return self._claim_keys
+def _rows(*cells) -> NavigationRegion:
+    return NavigationRegion(
+        layout="rows",
+        rows=[[NavigationControl(cell)] for cell in cells],
+    )
 
 
-class _ModalRowsSection:
-    def __init__(self, owner: QWidget, cells: list[_SpyCell]) -> None:
-        self._owner = owner
-        self._cells = list(cells)
-        self.navigate_calls: list[int] = []
-
-    @property
-    def modal(self) -> bool:
-        return True
-
-    def owns(self, widget) -> bool:
-        return widget in self._cells or widget is self._owner
-
-    def navigate(self, key, widget) -> bool:
-        self.navigate_calls.append(int(key))
-        if widget not in self._cells:
-            return False
-        idx = self._cells.index(widget)
-        if key == Qt.Key.Key_Down and idx < len(self._cells) - 1:
-            self._cells[idx + 1].setFocus(Qt.FocusReason.OtherFocusReason)
-            return True
-        return False
-
-    def focus_first(self, ref_x=None, *, reason) -> bool:
-        if not self._cells:
-            return False
-        self._cells[0].setFocus(reason)
-        return True
-
-    def focus_last(self, ref_x=None, *, reason) -> bool:
-        if not self._cells:
-            return False
-        self._cells[-1].setFocus(reason)
-        return True
-
-    @property
-    def extra_keys(self):
-        return frozenset()
+def _grid(rows_of_cells) -> NavigationRegion:
+    return NavigationRegion(
+        layout="grid",
+        rows=[
+            [NavigationControl(cell) for cell in row] for row in rows_of_cells
+        ],
+    )
 
 
 def _show_host(qapp, qtbot, width: int = 520, height: int = 420) -> QWidget:
@@ -126,9 +78,8 @@ def _base_stack(qapp, qtbot):
     for i, cell in enumerate(base):
         cell.setGeometry(20, 20 + i * 44, 90, 30)
         cell.show()
-    section = ToolbarRowsSection(lambda: list(base), tag="base")
     mgr = NavigationManager.get_instance()
-    mgr.register(host, section)
+    mgr.declare_surface(host, [_rows(*base)], kind="base")
     QApplication.processEvents()
     return host, mgr, base
 
@@ -171,42 +122,31 @@ def _single_row_layer(qapp, host, prefix: str, count: int = 2, *, y: int = 0):
     return owner, row, cells
 
 
-@pytest.fixture(autouse=True)
-def _isolate_layers(qapp, navigation_manager_reset):
-    mgr = navigation_manager_reset
-    while mgr.pop_navigation_layer():
-        pass
-    yield mgr
-    while mgr.pop_navigation_layer():
-        pass
-    try:
-        mgr._layer_reclaim_pending = False
-    except Exception:
-        pass
-    qapp.processEvents()
-
-
 def test_popup_layer_owns_arrows_tab_and_escape_restores_opener(qapp, qtbot):
     host, mgr, base = _base_stack(qapp, qtbot)
     _focus(qapp, base[0])
     popup, row0, row1, cells = _popup_grid(qapp, host)
     closed: list[str] = []
-    layer = mgr.push_navigation_layer(
+    node = mgr.push_layer(
         popup,
         kind="popup",
-        rows=lambda: [row0, row1],
-        name="test-popup",
+        regions=[
+            _grid(
+                [
+                    [cells["p00"], cells["p01"]],
+                    [cells["p10"], cells["p11"]],
+                ]
+            )
+        ],
         on_close=lambda: closed.append("closed"),
     )
-    assert mgr.navigation_layers == (layer,)
-    assert mgr.top_navigation_layer is layer
-    assert layer.name == "test-popup"
-    assert layer.opener is base[0]
+    assert mgr.layers[-1] is node
+    assert mgr.top_layer is node
+    assert node.opener is base[0]
     assert QApplication.focusWidget() is cells["p00"]
 
     _press(qapp, Qt.Key.Key_Right)
     assert QApplication.focusWidget() is cells["p01"]
-    # Row edge consumes: no leak into the base section.
     _press(qapp, Qt.Key.Key_Right)
     assert QApplication.focusWidget() is cells["p01"]
     _press(qapp, Qt.Key.Key_Down)
@@ -222,7 +162,6 @@ def test_popup_layer_owns_arrows_tab_and_escape_restores_opener(qapp, qtbot):
     _press(qapp, Qt.Key.Key_End)
     assert QApplication.focusWidget() in cells.values()
 
-    # Tab/Backtab cycle only inside the layer owner and wrap.
     _focus(qapp, cells["p00"])
     seen = []
     for _ in range(4):
@@ -235,15 +174,14 @@ def test_popup_layer_owns_arrows_tab_and_escape_restores_opener(qapp, qtbot):
     _press(qapp, Qt.Key.Key_Backtab)
     assert QApplication.focusWidget() is cells["p11"]
 
-    # Lower section and lower/top widget key handlers never saw navigation keys.
     assert base[0].key_presses == []
     assert all(not base[i].key_presses for i in range(3))
     assert all(not cell.key_presses for cell in cells.values())
 
     _press(qapp, Qt.Key.Key_Escape)
     assert closed == ["closed"]
-    assert mgr.navigation_layers == ()
-    assert mgr.top_navigation_layer is None
+    assert len(mgr.layers) == 1
+    assert mgr.top_layer is not None and mgr.top_layer.kind == "base"
     assert QApplication.focusWidget() is base[0]
 
 
@@ -255,41 +193,46 @@ def test_pop_twice_lifo_restores_previous_layer_focus(qapp, qtbot):
     flyout_closed: list[str] = []
     menu_closed: list[str] = []
 
-    flyer = mgr.push_navigation_layer(
+    flyer = mgr.push_layer(
         flyout,
         kind="flyout",
-        rows=lambda: [frow],
+        regions=[_grid([[fcells[0], fcells[1]]])],
         on_close=lambda: flyout_closed.append("flyout"),
     )
     assert QApplication.focusWidget() is fcells[0]
     _press(qapp, Qt.Key.Key_Right)
     assert QApplication.focusWidget() is fcells[1]
 
-    menu_layer = mgr.push_navigation_layer(
+    menu_layer = mgr.push_layer(
         menu,
         kind="menu",
-        rows=lambda: [mrow0, mrow1],
+        regions=[
+            _grid(
+                [
+                    [mcells["m00"], mcells["m01"]],
+                    [mcells["m10"], mcells["m11"]],
+                ]
+            )
+        ],
         on_close=lambda: menu_closed.append("menu"),
     )
     assert menu_layer.opener is fcells[1]
     assert QApplication.focusWidget() is mcells["m00"]
-    assert mgr.navigation_layers == (flyer, menu_layer)
-    assert mgr.top_navigation_layer is menu_layer
+    assert mgr.layers == (mgr.layers[0], flyer, menu_layer)
+    assert mgr.top_layer is menu_layer
 
     _press(qapp, Qt.Key.Key_Right)
     assert QApplication.focusWidget() is mcells["m01"]
     _press(qapp, Qt.Key.Key_Escape)
     assert menu_closed == ["menu"]
     assert QApplication.focusWidget() is fcells[1]
-    assert mgr.navigation_layers == (flyer,)
-    assert mgr.top_navigation_layer is flyer
+    assert mgr.top_layer is flyer
 
     _press(qapp, Qt.Key.Key_Escape)
     assert flyout_closed == ["flyout"]
     assert QApplication.focusWidget() is base[0]
-    assert mgr.navigation_layers == ()
-    assert mgr.top_navigation_layer is None
-    assert mgr.pop_navigation_layer() is False
+    assert len(mgr.layers) == 1
+    assert mgr.top_layer is not None and mgr.top_layer.kind == "base"
 
 
 def test_nested_layers_route_keys_to_top_only(qapp, qtbot):
@@ -297,10 +240,21 @@ def test_nested_layers_route_keys_to_top_only(qapp, qtbot):
     _focus(qapp, base[0])
     flyout, frow, fcells = _single_row_layer(qapp, host, "f", y=0)
     menu, mrow0, mrow1, mcells = _popup_grid(qapp, host, prefix="n")
-    mgr.push_navigation_layer(flyout, kind="flyout", rows=lambda: [frow])
-    mgr.push_navigation_layer(menu, kind="menu", rows=lambda: [mrow0, mrow1])
-    assert mgr.top_navigation_layer is not None
-    assert mgr.top_navigation_layer.owner is menu
+    mgr.push_layer(flyout, kind="flyout", regions=[_grid([[fcells[0], fcells[1]]])])
+    mgr.push_layer(
+        menu,
+        kind="menu",
+        regions=[
+            _grid(
+                [
+                    [mcells["n00"], mcells["n01"]],
+                    [mcells["n10"], mcells["n11"]],
+                ]
+            )
+        ],
+    )
+    assert mgr.top_layer is not None
+    assert mgr.top_layer.owner is menu
     assert QApplication.focusWidget() is mcells["n00"]
 
     for key in (
@@ -318,15 +272,19 @@ def test_nested_layers_route_keys_to_top_only(qapp, qtbot):
     assert all(not cell.key_presses for cell in base)
     assert all(not cell.key_presses for cell in fcells)
     assert all(not cell.key_presses for cell in mcells.values())
-    assert mgr.navigation_layers[-1].owner is menu
-    assert mgr.navigation_layers[0].owner is flyout
+    assert mgr.layers[-1].owner is menu
+    assert mgr.layers[-2].owner is flyout
 
 
 def test_modal_layer_blocks_lower_layer_and_foreign_focus(qapp, qtbot):
     host, mgr, base = _base_stack(qapp, qtbot)
     _focus(qapp, base[0])
     owner, row, cells = _single_row_layer(qapp, host, "m", count=2, y=100)
-    layer = mgr.push_navigation_layer(owner, kind="modal", rows=lambda: [row])
+    node = mgr.push_layer(
+        owner,
+        kind="modal",
+        regions=[_grid([[cells[0], cells[1]]])],
+    )
     assert QApplication.focusWidget() is cells[0]
 
     _press(qapp, Qt.Key.Key_Right)
@@ -335,87 +293,54 @@ def test_modal_layer_blocks_lower_layer_and_foreign_focus(qapp, qtbot):
     assert QApplication.focusWidget() is cells[1]
     assert all(not cell.key_presses for cell in base)
 
-    # A foreign focus steal in the same window is pulled back into the layer.
     base[1].setFocus(Qt.FocusReason.OtherFocusReason)
     qapp.processEvents()
     assert QApplication.focusWidget() is cells[1]
 
-    assert mgr.pop_navigation_layer(layer) is True
-    assert mgr.navigation_layers == ()
-    # Guard released: lower widget can take focus again.
+    assert mgr.pop_layer(node) is True
+    assert mgr.top_layer is not None and mgr.top_layer.kind == "base"
     _focus(qapp, base[0])
     assert QApplication.focusWidget() is base[0]
-
-
-def test_explicit_layer_outranks_existing_modal_section(qapp, qtbot):
-    host, mgr, base = _base_stack(qapp, qtbot)
-    modal_owner = QWidget(host)
-    modal_owner.setGeometry(10, 260, 180, 90)
-    modal_cells = [_SpyCell(f"ms{i}", modal_owner) for i in range(2)]
-    for i, cell in enumerate(modal_cells):
-        cell.setGeometry(10, 8 + i * 36, 90, 28)
-        cell.show()
-    modal_owner.show()
-    modal_section = _ModalRowsSection(modal_owner, modal_cells)
-    mgr.register(modal_owner, modal_section)
-    _focus(qapp, modal_cells[0])
-
-    explicit_owner, erow, ecells = _single_row_layer(qapp, host, "e", y=150)
-    layer = mgr.push_navigation_layer(explicit_owner, kind="popup", rows=lambda: [erow])
-    assert QApplication.focusWidget() is ecells[0]
-    _press(qapp, Qt.Key.Key_Right)
-    assert QApplication.focusWidget() is ecells[1]
-    assert modal_section.navigate_calls == []
-
-    base[0].setFocus(Qt.FocusReason.OtherFocusReason)
-    qapp.processEvents()
-    assert QApplication.focusWidget() is ecells[1]
-
-    assert mgr.pop_navigation_layer(layer) is True
-    # Existing modal section resumes after the explicit layer is gone.
-    _focus(qapp, modal_cells[0])
-    _press(qapp, Qt.Key.Key_Down)
-    assert QApplication.focusWidget() is modal_cells[1]
-    assert modal_section.navigate_calls == [int(Qt.Key.Key_Down)]
 
 
 def test_stale_layer_pruned_when_owner_hidden_or_deleted(qapp, qtbot):
     host, mgr, base = _base_stack(qapp, qtbot)
     _focus(qapp, base[0])
     hidden_owner, hrow, hcells = _single_row_layer(qapp, host, "h", y=0)
-    hidden_layer = mgr.push_navigation_layer(hidden_owner, kind="popup", rows=lambda: [hrow])
-    assert mgr.top_navigation_layer is hidden_layer
+    hidden_layer = mgr.push_layer(
+        hidden_owner, kind="popup", regions=[_grid([[hcells[0], hcells[1]]])]
+    )
+    assert mgr.top_layer is hidden_layer
     assert QApplication.focusWidget() is hcells[0]
 
     hidden_owner.hide()
     qapp.processEvents()
-    assert mgr.navigation_layers == ()
-    assert mgr.top_navigation_layer is None
+    assert mgr.top_layer is not None and mgr.top_layer.kind == "base"
     assert QApplication.focusWidget() is base[0]
     _press(qapp, Qt.Key.Key_Down)
     assert QApplication.focusWidget() is base[1]
 
     deleted_owner, drow, dcells = _single_row_layer(qapp, host, "d", y=50)
-    mgr.pop_navigation_layer()
     _focus(qapp, base[0])
-    deleted_layer = mgr.push_navigation_layer(
-        deleted_owner, kind="combo", rows=lambda: [drow]
+    deleted_layer = mgr.push_layer(
+        deleted_owner, kind="combo", regions=[_grid([[dcells[0], dcells[1]]])]
     )
-    assert mgr.top_navigation_layer is deleted_layer
+    assert mgr.top_layer is deleted_layer
     deleted_owner.deleteLater()
     qapp.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     qapp.processEvents()
     assert not shiboken6.isValid(deleted_owner)
-    assert mgr.navigation_layers == ()
-    assert mgr.top_navigation_layer is None
-    assert mgr.pop_navigation_layer() is False
+    assert mgr.top_layer is not None and mgr.top_layer.kind == "base"
+    assert mgr.pop_layer() is True  # pops the base surface
 
 
 def test_pop_with_dead_owner_falls_back_to_opener_without_crash(qapp, qtbot):
     host, mgr, base = _base_stack(qapp, qtbot)
     _focus(qapp, base[0])
     owner, row, cells = _single_row_layer(qapp, host, "d", y=0)
-    layer = mgr.push_navigation_layer(owner, kind="flyout", rows=lambda: [row])
+    layer = mgr.push_layer(
+        owner, kind="flyout", regions=[_grid([[cells[0], cells[1]]])]
+    )
     assert QApplication.focusWidget() is cells[0]
 
     owner.deleteLater()
@@ -423,62 +348,46 @@ def test_pop_with_dead_owner_falls_back_to_opener_without_crash(qapp, qtbot):
     qapp.processEvents()
     assert not shiboken6.isValid(owner)
 
-    assert mgr.pop_navigation_layer(layer) is True
-    assert mgr.navigation_layers == ()
+    assert mgr.pop_layer(layer) is True
     assert QApplication.focusWidget() is base[0]
 
 
-def test_default_auto_row_walk_and_section_activation_claim(qapp, qtbot):
+def test_public_layer_api_and_legacy_aliases_removed(qapp, qtbot):
     host, mgr, base = _base_stack(qapp, qtbot)
-    _focus(qapp, base[0])
+    assert mgr.layers and mgr.top_layer is not None
+    for legacy in (
+        "navigation_layers",
+        "top_navigation_layer",
+        "push_navigation_layer",
+        "pop_navigation_layer",
+        "register",
+        "unregister",
+    ):
+        assert not hasattr(mgr, legacy)
 
-    # No section=/rows= -> auto geometry walk over the owner's focusables.
-    owner, row, cells = _single_row_layer(qapp, host, "a", count=2, y=110)
-    auto_layer = mgr.push_navigation_layer(owner, kind="flyout")
-    assert auto_layer.section is None
-    assert auto_layer.rows is None
-    assert QApplication.focusWidget() is cells[0]
-    _press(qapp, Qt.Key.Key_Right)
-    assert QApplication.focusWidget() is cells[1]
-    _press(qapp, Qt.Key.Key_Right)
-    assert QApplication.focusWidget() is cells[1]
-    assert mgr.pop_navigation_layer(auto_layer) is True
-    assert QApplication.focusWidget() is base[0]
-
-    # Section extra_keys claims Return (consumed); unclaimed Space stays native.
-    claim_owner, _claim_row, claim_cells = _single_row_layer(qapp, host, "c", count=1, y=160)
-    section = _ClaimSection(claim_owner, claim_cells[0], {Qt.Key.Key_Return})
-    layer = mgr.push_navigation_layer(claim_owner, kind="popup", section=section)
-    assert QApplication.focusWidget() is claim_cells[0]
-    _press(qapp, Qt.Key.Key_Return)
-    assert int(Qt.Key.Key_Return) in section.navigate_calls
-    assert claim_cells[0].key_presses == []
-    _press(qapp, Qt.Key.Key_Space)
-    assert claim_cells[0].key_presses == [int(Qt.Key.Key_Space)]
-    assert mgr.pop_navigation_layer(layer) is True
-
-
-def test_public_layer_api_and_no_explicit_layer_compatibility(qapp, qtbot):
-    assert set(LAYER_KINDS) >= {"popup", "flyout", "menu", "combo", "modal"}
-    host, mgr, base = _base_stack(qapp, qtbot)
-    assert mgr.navigation_layers == ()
-    assert mgr.top_navigation_layer is None
-
-    # Existing section behavior is unchanged while no layer is pushed.
-    _focus(qapp, base[0])
-    _press(qapp, Qt.Key.Key_Down)
-    assert QApplication.focusWidget() is base[1]
+    owner = QWidget(host)
+    owner.setGeometry(250, 20, 160, 80)
+    child = _SpyCell("api", owner)
+    child.setGeometry(10, 10, 80, 28)
+    owner.show()
+    child.show()
+    qapp.processEvents()
+    import pytest
 
     with pytest.raises(ValueError):
-        NavigationLayer(host, kind="unknown")
-    descriptor = NavigationLayer(host, kind="flyout", name="api")
+        NavigationNode(owner, kind="unknown")
+    descriptor = NavigationNode(
+        owner,
+        kind="flyout",
+        regions=[_grid([[child]])],
+        name="api",
+    )
     assert descriptor.id == descriptor.layer_id
     assert descriptor.name == "api"
     assert descriptor.is_alive()
-    pushed = mgr.push_navigation_layer(descriptor)
+    pushed = mgr.push_layer(descriptor)
     assert pushed is descriptor
-    assert mgr.push_navigation_layer(host, kind="popup") is descriptor
-    assert len(mgr.navigation_layers) == 1
-    with pytest.raises(AttributeError):
-        setattr(mgr, "navigation_layers", ())
+    assert mgr.push_layer(owner, kind="popup") is descriptor
+    assert mgr.top_layer is descriptor
     assert mgr.pop_layer() is True
+    assert mgr.top_layer is not descriptor

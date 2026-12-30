@@ -365,8 +365,8 @@ class IconListWidget(QWidget, TokenOverrideMixin):
         """Button for the currently selected row (``currentRow()``), or
         ``None`` if nothing is selected or it's filtered out of view.
 
-        Used by ``IconListNavSection`` (see ``navigation_sections.py``) to
-        land keyboard focus on the row that's already selected when
+        Hosts declare a canonical side-column region over the list and use
+        this to land keyboard focus on the row that's already selected when
         entering the list from outside, rather than always the first row.
         """
         source = self._current_row
@@ -380,9 +380,8 @@ class IconListWidget(QWidget, TokenOverrideMixin):
 
     def index_of_button(self, widget: QWidget) -> int | None:
         """Visible row index of *widget*, or ``None`` if it isn't a
-        currently-visible row's button. Used by ``IconListNavSection`` to
-        find "where am I" from the focused widget arrow-key navigation
-        receives."""
+        currently-visible row's button (hosts use this to locate the focused
+        row in a declared side-column region)."""
         for visible_idx, source_idx in enumerate(self._visible):
             if self._rows[source_idx].button is widget:
                 return visible_idx
@@ -585,9 +584,8 @@ class IconListWidget(QWidget, TokenOverrideMixin):
         # splitter narrowing, and clipped text at the viewport instead of
         # eliding it (ContentLayer already elides to the region width).
         button.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-        # StrongFocus (not NoFocus): rows are keyboard-navigable via
-        # IconListNavSection (Up/Down + an optional Right handoff into
-        # content) — see navigation_sections.py.
+        # StrongFocus (not NoFocus): rows are keyboard-navigable as
+        # canonical side-column/row controls declared by the host page.
         button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         row = _RowSpec(
             text=spec.text,

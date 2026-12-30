@@ -151,7 +151,6 @@ def test_widget_last_input_reads_go_through_helper():
     allowed = {
         "navigation_manager.py",  # owner of the flag
         "nav_graph.py",  # reason generator (mouse/keyboard policy)
-        "navigation_sections.py",  # reason generator (mouse/keyboard policy)
         "lifecycle.py",  # restore-reason generator (input → setFocus reason)
         "flyout_timer_service.py",  # backstop timer: no FocusReason exists,
         # only raw input modality (keep-open vs hover-governed)

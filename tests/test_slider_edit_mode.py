@@ -6,15 +6,13 @@ row); **Enter on a value control enters edit mode** (a visible affordance is
 mandatory); in edit mode arrows (and W/A/S/D) adjust; Enter again commits; Esc
 reverts to the value captured when edit mode was entered.
 
-Before this, ``ToolbarRowsSection``/``AutoNavigationSection`` trial-dispatched
-arrows to whatever was focused and the old flyout navigation section gave
-``Slider`` unconditional Left/Right first refusal, so a focused slider ate
-the navigation keys (``ui/widgets/atomic/slider.py`` used to accept Left/Right
-unconditionally).
+Before this, legacy section trial-dispatch gave a widget arrow first refusal
+and the old flyout navigation section gave ``Slider`` unconditional
+Left/Right, so a focused slider ate the navigation keys.
 
-The tests drive REAL widgets through real keys: a section path
-(``ToolbarRowsSection``) for "arrows navigate, value untouched", a standalone
-slider for the edit-mode state machine, and a flyout for the first-refusal gate.
+The tests drive REAL widgets through real keys: a canonical base surface for
+"arrows navigate, value untouched", a standalone slider for the edit-mode
+state machine, and a flyout for the capability path.
 """
 
 from __future__ import annotations
@@ -24,8 +22,13 @@ from PySide6.QtGui import QImage
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
-from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
-from sli_ui_toolkit.ui.managers.navigation_sections import ToolbarRowsSection
+from sli_ui_toolkit.managers import (
+    ControlCapability,
+    NavigationControl,
+    NavigationManager,
+    NavigationRegion,
+    declare_control_capabilities,
+)
 from sli_ui_toolkit.widgets import BaseFlyout, Slider
 
 
@@ -52,9 +55,8 @@ class _AcceptingWidget(QWidget):
 def _two_row_host(qtbot):
     """host → row1 (a container holding ``top``), row2 (``neighbor`` + slider).
 
-    Rows are containers (``ToolbarRowsSection._focusable`` reads a row's
-    children, not the row itself), so geometry is deterministic and
-    ``_focusable``'s x-sort orders ``neighbor`` before ``slider`` inside row 2.
+    The canonical base surface declares the two explicit control rows; the
+    row 2 order is ``neighbor`` then ``slider``.
     """
     host = QWidget()
     host.resize(400, 200)
@@ -77,8 +79,19 @@ def _two_row_host(qtbot):
 
     host.show()
     qtbot.waitExposed(host)
-    section = ToolbarRowsSection(lambda: [row1, row2], tag="edit-mode-test")
-    NavigationManager.get_instance().register(host, section)
+    NavigationManager.get_instance().declare_surface(
+        host,
+        [
+            NavigationRegion(
+                layout="rows",
+                rows=[
+                    [NavigationControl(top)],
+                    [NavigationControl(neighbor), NavigationControl(slider)],
+                ],
+            )
+        ],
+        kind="base",
+    )
     return host, top, row2, neighbor, slider
 
 
@@ -237,34 +250,10 @@ def test_editing_paints_a_distinct_affordance(qapp, qtbot):
 
 
 # ---------------------------------------------------------------------------
-# (e) a control without the edit-mode contract keeps today's behaviour
+# (e) a control without declared capabilities never captures arrows
 # ---------------------------------------------------------------------------
 
-def test_control_without_the_edit_contract_still_receives_arrows(qapp, qtbot):
-    # Imported lazily so a missing gate helper fails THIS test, not collection.
-    from sli_ui_toolkit.ui.managers.navigation_sections import (
-        arrow_gate_open,
-        value_control_is_editing,
-    )
-
-    plain = _AcceptingWidget()
-    assert arrow_gate_open(plain) is True, "no is_editing() → arrows reach the widget"
-    assert value_control_is_editing(plain) is False
-
-    idle_slider = Slider(Qt.Orientation.Horizontal)
-    try:
-        assert arrow_gate_open(idle_slider) is False, (
-            "a not-editing value control must keep arrows for ring navigation"
-        )
-        assert value_control_is_editing(idle_slider) is False
-        idle_slider._editing = True
-        assert arrow_gate_open(idle_slider) is True
-        assert value_control_is_editing(idle_slider) is True
-    finally:
-        idle_slider.deleteLater()
-
-    # Through a real section: the plain accepting control still gets its key
-    # (the section does not steal it for ring navigation).
+def test_widget_without_declared_capability_never_captures_arrows(qapp, qtbot):
     host = QWidget()
     host.resize(400, 200)
     qtbot.addWidget(host)
@@ -276,54 +265,75 @@ def test_control_without_the_edit_contract_still_receives_arrows(qapp, qtbot):
     other.setGeometry(160, 5, 120, 30)
     host.show()
     qtbot.waitExposed(host)
-    NavigationManager.get_instance().register(
-        host, ToolbarRowsSection(lambda: [row], tag="no-contract-test")
+    NavigationManager.get_instance().declare_surface(
+        host,
+        [
+            NavigationRegion(
+                layout="rows",
+                rows=[[NavigationControl(plain), NavigationControl(other)]],
+            )
+        ],
+        kind="base",
     )
     _focus(plain)
     _press(plain, Qt.Key.Key_Right)
-    assert plain.hits >= 1, "a control without is_editing() must still receive arrows"
-    assert QApplication.focusWidget() is plain, "the section must not steal the key"
+    assert plain.hits == 0, "a widget keyPressEvent must not receive captured arrows"
+    assert QApplication.focusWidget() is other
 
 
-def test_widget_opting_into_idle_arrows_gets_trial_dispatch_while_idle(qapp):
+def test_widget_declaring_idle_arrows_receives_them_through_capability(qapp, qtbot):
     """A focused timeline owns Left/Right while idle (RVE scrubber).
 
-    ``accepts_idle_arrows() -> True`` opens the gate for a value control that
-    is not editing; its keyPressEvent still ignores Up/Down idle so the row
-    walk keeps working.
+    ``IDLE_ARROWS`` is declared on the widget class with the exact keys;
+    Up/Down stay normal row navigation.
     """
-    from sli_ui_toolkit.ui.managers.navigation_sections import (
-        ToolbarRowsSection,
-        arrow_gate_open,
-    )
-
-    class _IdleTimeline(Slider):
+    class _IdleLeaf(QWidget):
         def __init__(self):
-            super().__init__(Qt.Orientation.Horizontal)
+            super().__init__()
             self.hits: list[int] = []
+            self.key_presses: list[int] = []
+            self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
-        def accepts_idle_arrows(self) -> bool:
+        def handle_idle_key(self, key: int) -> bool:
+            self.hits.append(int(key))
             return True
 
         def keyPressEvent(self, event):
-            if event.key() == Qt.Key.Key_Right and not self.is_editing():
-                self.hits.append(event.key())
-                event.accept()
-                return
-            if event.key() == Qt.Key.Key_Up and not self.is_editing():
-                event.ignore()
-                return
-            super().keyPressEvent(event)
+            self.key_presses.append(int(event.key()))
+            event.ignore()
 
-    widget = _IdleTimeline()
-    try:
-        assert arrow_gate_open(widget) is True
-        assert ToolbarRowsSection._widget_handles(Qt.Key.Key_Right, widget) is True
-        assert widget.hits == [Qt.Key.Key_Right]
-        assert ToolbarRowsSection._widget_handles(Qt.Key.Key_Up, widget) is False
-        assert widget.is_editing() is False
-    finally:
-        widget.deleteLater()
+    declare_control_capabilities(
+        _IdleLeaf,
+        capabilities={ControlCapability.IDLE_ARROWS},
+        idle_keys={Qt.Key.Key_Left, Qt.Key.Key_Right},
+    )
+    host = QWidget()
+    host.resize(300, 160)
+    qtbot.addWidget(host)
+    leaf = _IdleLeaf()
+    leaf.setParent(host)
+    leaf.setGeometry(10, 10, 120, 30)
+    below = _Focusable("below", host)
+    below.setGeometry(10, 70, 120, 30)
+    host.show()
+    qtbot.waitExposed(host)
+    NavigationManager.get_instance().declare_surface(
+        host,
+        [
+            NavigationRegion(
+                layout="rows",
+                rows=[[NavigationControl(leaf)], [NavigationControl(below)]],
+            )
+        ],
+        kind="base",
+    )
+    _focus(leaf)
+    _press(leaf, Qt.Key.Key_Left)
+    _press(leaf, Qt.Key.Key_Right)
+    assert leaf.hits == [int(Qt.Key.Key_Left), int(Qt.Key.Key_Right)]
+    assert leaf.key_presses == []
+    _press(leaf, Qt.Key.Key_Down)
+    assert QApplication.focusWidget() is below
 
 
 # ---------------------------------------------------------------------------
@@ -339,8 +349,14 @@ def _flyout_with_slider(qtbot):
 
     anchor = _Focusable("anchor", host)
     anchor.setGeometry(10, 10, 80, 24)
-    NavigationManager.get_instance().register(
-        host, ToolbarRowsSection(lambda: [anchor], tag="anchor-row")
+    NavigationManager.get_instance().declare_surface(
+        host,
+        [
+            NavigationRegion(
+                layout="rows", rows=[[NavigationControl(anchor)]]
+            )
+        ],
+        kind="base",
     )
 
     flyout = BaseFlyout(host)

@@ -108,8 +108,7 @@ class IconActionFlyout(BaseFlyout):
         the event loop, or parent teardown while the host still holds the
         wrapper). Every ``_buttons`` consumer guards with
         ``sip.isValid`` so a freed button self-heals instead of raising
-        ``RuntimeError: Internal C++ object (Button) already deleted``
-        (same pattern as the 4.1.0 ``AutoNavigationSection`` stale-row fix).
+        ``RuntimeError: Internal C++ object (Button) already deleted``.
         """
         self._buttons.pop(action_id, None)
         self._actions.pop(action_id, None)

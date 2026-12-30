@@ -112,7 +112,7 @@ def _rows(*row_controls: tuple[NavigationControl, ...]) -> NavigationRegion:
     return NavigationRegion(layout="rows", rows=[list(row) for row in row_controls])
 
 
-def test_public_canonical_api_and_legacy_bridge(qapp, qtbot):
+def test_public_canonical_api(qapp, qtbot):
     for name in (
         "ControlCapability",
         "NavigationControl",
@@ -157,18 +157,26 @@ def test_public_canonical_api_and_legacy_bridge(qapp, qtbot):
     with pytest.raises(TypeError):
         declare_control_capabilities(host)  # type: ignore[arg-type]
 
-    from sli_ui_toolkit.ui.managers.navigation_layers import NavigationLayer
-
-    assert issubclass(NavigationLayer, NavigationNode)
     mgr = NavigationManager.get_instance()
-    layer = NavigationLayer(host, kind="popup", name="bridge")
-    assert mgr.push_navigation_layer(layer) is layer
+    layer = NavigationNode(host, kind="popup", name="bridge")
+    assert mgr.push_layer(layer) is layer
     assert mgr.layers == (layer,)
     assert mgr.top_layer is layer
-    assert mgr.navigation_layers == (layer,)
     assert mgr.pop_layer() is True
     assert mgr.layers == ()
     assert mgr.top_layer is None
+    for legacy in (
+        "navigation_layers",
+        "top_navigation_layer",
+        "push_navigation_layer",
+        "pop_navigation_layer",
+        "register",
+        "unregister",
+        "declare_graph",
+        "should_intercept",
+        "focus_section_for_owner",
+    ):
+        assert not hasattr(mgr, legacy), f"legacy manager seam still exposed: {legacy}"
 
 
 def test_canonical_api_signatures_do_not_expose_legacy_seams():
@@ -854,79 +862,3 @@ def test_stale_pruning_idempotent_push_and_redeclare(qapp, qtbot):
     _focus(qapp, b)
     _press(qapp, Qt.Key.Key_Down)
     assert QApplication.focusWidget() is a
-
-
-def test_legacy_modal_section_coexists_with_canonical_layer(qapp, qtbot):
-    class _LegacyModal:
-        def __init__(self, owner, cells) -> None:
-            self.owner = owner
-            self.cells = list(cells)
-            self.navigate_calls: list[int] = []
-
-        @property
-        def modal(self) -> bool:
-            return True
-
-        @property
-        def extra_keys(self):
-            return frozenset()
-
-        def owns(self, widget) -> bool:
-            return widget in self.cells or widget is self.owner
-
-        def navigate(self, key, widget) -> bool:
-            self.navigate_calls.append(int(key))
-            if widget not in self.cells:
-                return False
-            index = self.cells.index(widget)
-            if key == Qt.Key.Key_Down and index < len(self.cells) - 1:
-                self.cells[index + 1].setFocus(Qt.FocusReason.OtherFocusReason)
-                return True
-            return False
-
-        def focus_first(self, ref_x=None, *, reason) -> bool:
-            if not self.cells:
-                return False
-            self.cells[0].setFocus(reason)
-            return True
-
-        def focus_last(self, ref_x=None, *, reason) -> bool:
-            if not self.cells:
-                return False
-            self.cells[-1].setFocus(reason)
-            return True
-
-    host = _show_host(qapp, qtbot)
-    mgr = NavigationManager.get_instance()
-    legacy_owner = QWidget(host)
-    legacy_owner.setGeometry(10, 200, 180, 100)
-    legacy_cells = [_cell(legacy_owner, f"leg{i}", 10, 10 + i * 35) for i in range(2)]
-    legacy_owner.show()
-    qapp.processEvents()
-    section = _LegacyModal(legacy_owner, legacy_cells)
-    mgr.register(legacy_owner, section)
-    _focus(qapp, legacy_cells[0])
-
-    popup = QWidget(host)
-    popup.setGeometry(240, 20, 180, 100)
-    p0 = _cell(popup, "p0", 10, 10)
-    p1 = _cell(popup, "p1", 100, 10)
-    popup.show()
-    qapp.processEvents()
-    node = mgr.push_layer(
-        popup,
-        kind="popup",
-        regions=[_rows((NavigationControl(p0), NavigationControl(p1)))],
-    )
-    assert QApplication.focusWidget() is p0
-    _press(qapp, Qt.Key.Key_Right)
-    assert QApplication.focusWidget() is p1
-    assert section.navigate_calls == []
-    legacy_cells[0].setFocus(Qt.FocusReason.OtherFocusReason)
-    qapp.processEvents()
-    assert QApplication.focusWidget() is p1
-    assert mgr.pop_layer(node) is True
-    _focus(qapp, legacy_cells[0])
-    _press(qapp, Qt.Key.Key_Down)
-    assert QApplication.focusWidget() is legacy_cells[1]
-    assert section.navigate_calls == [int(Qt.Key.Key_Down)]

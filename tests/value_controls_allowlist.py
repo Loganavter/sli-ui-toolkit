@@ -2,10 +2,10 @@
 
 ``tests/test_value_control_edit_contract.py`` scans ``src/sli_ui_toolkit`` for
 declarations a value control can take: a class that subclasses ``Slider`` (it
-inherits the value-edit machinery), a class that defines ``is_editing`` (it
-opts into ``navigation_sections.arrow_gate_open``, so arrows are withheld while
-it reports not-editing), or a class whose ``keyPressEvent`` steps its own value
-(it can eat navigation keys whether or not it names an edit mode). Every such
+inherits the value-edit machinery), a class that defines ``is_editing`` (its
+public edit-state accessor / canonical ``VALUE_EDIT`` contract), or a class
+whose ``keyPressEvent`` steps its own value (it can eat navigation keys whether
+or not it names an edit mode). Every such
 declaration must appear in exactly one of the tables below, otherwise the
 guard fails and names ``module:Class`` — that is how a NEW value control is
 forced to opt in to the contract instead of silently eating navigation keys
@@ -116,7 +116,7 @@ class KeyboardStepControl:
 
 #: ``"relative.module:Class"`` (relative to ``src/sli_ui_toolkit``) -> entry.
 #: Behavioural coverage in ``test_value_control_edit_contract.py`` runs once
-#: per entry through a real ``ToolbarRowsSection``.
+#: per entry through a real canonical base surface.
 VALUE_CONTROLS: dict[str, ValueControl] = {
     "ui.widgets.atomic.slider:Slider": ValueControl(
         reason=(
@@ -129,7 +129,7 @@ VALUE_CONTROLS: dict[str, ValueControl] = {
 
 #: ``"relative.module:Class"`` -> entry, typed-field shape (PageUp/PageDown).
 #: Behavioural coverage in ``test_value_control_edit_contract.py`` runs once
-#: per entry through a real ``ToolbarRowsSection``.
+#: per entry through a real canonical base surface.
 KEYBOARD_STEP_CONTROLS: dict[str, KeyboardStepControl] = {
     "ui.widgets.atomic.spinbox:SpinBox": KeyboardStepControl(
         reason=(

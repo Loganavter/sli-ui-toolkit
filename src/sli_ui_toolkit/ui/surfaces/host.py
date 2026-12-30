@@ -654,41 +654,23 @@ class SurfaceHost(QObject):
                 return
             try:
                 from sli_ui_toolkit.managers import NavigationManager as _NMR
+                from sli_ui_toolkit.ui.managers.navigation_model import (
+                    widget_inside_node,
+                )
 
                 _nav = _NMR.get_instance()
-                _anchor_owns = any(
-                    spec.owns(anchor)
-                    for _, spec in _nav._sections
-                    if isinstance(anchor, QWidget)
-                )
-                _before_owns_same = False
-                for _owner, _spec in _nav._sections:
-                    if (
-                        isinstance(actual_before, QWidget)
-                        and isinstance(anchor, QWidget)
-                        and _spec.owns(actual_before)
-                        and (_anchor_owns and _spec.owns(anchor))
-                    ):
-                        _before_owns_same = True
-                        break
-                if _before_owns_same:
-                    _flyout_debug(
-                        "[flyout-nav] _restore_focus_policies: skip — focus already on sibling %s (same section)",
-                        type(actual_before).__name__,
-                    )
-                    return
                 if isinstance(actual_before, QWidget) and isinstance(anchor, QWidget):
-                    if actual_before.window() is not anchor.window() or type(actual_before).__name__ in ("CustomTitleBar",):
-                        pass
-                    elif _before_owns_same:
-                        return
-            except Exception:
-                if _is_toolkit_button(actual_before):
-                    _flyout_debug(
-                        "[flyout-nav] _restore_focus_policies: skip — focus already on sibling %s",
-                        type(actual_before).__name__,
-                    )
-                    return
+                    for _node in _nav.layers:
+                        if widget_inside_node(_node, anchor) and widget_inside_node(
+                            _node, actual_before
+                        ):
+                            _flyout_debug(
+                                "[flyout-nav] _restore_focus_policies: skip — focus already on sibling %s (same node)",
+                                type(actual_before).__name__,
+                            )
+                            return
+            except Exception:  # focus bookkeeping is best-effort during teardown
+                pass
         if target is not None and _is_alive_and_enabled(target):
             from .lifecycle import _restore_focus_reason
 

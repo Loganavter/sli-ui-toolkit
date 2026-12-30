@@ -21,8 +21,11 @@ from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
 
-from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
-from sli_ui_toolkit.ui.managers.navigation_sections import ToolbarRowsSection
+from sli_ui_toolkit.managers import (
+    NavigationControl,
+    NavigationManager,
+    NavigationRegion,
+)
 from sli_ui_toolkit.widgets import BaseFlyout, Switch
 
 
@@ -39,13 +42,21 @@ def _host_with_anchor(qtbot):
     qtbot.addWidget(host)
     host.show()
     qtbot.waitExposed(host)
+    NavigationManager.get_instance().declare_surface(
+        host,
+        [
+            NavigationRegion(
+                layout="rows", rows=[[NavigationControl(anchor)]]
+            )
+        ],
+        kind="base",
+    )
     return host, anchor_row, anchor
 
 
 def test_switch_in_preview_flyout_is_owned_and_keyboard_reachable(qapp, qtbot):
     mgr = NavigationManager.get_instance()
     host, anchor_row, anchor = _host_with_anchor(qtbot)
-    mgr.register(host, ToolbarRowsSection(lambda: [anchor_row], tag="anchor"))
 
     flyout = BaseFlyout(host)
     switch = Switch()
@@ -98,7 +109,6 @@ def test_content_free_preview_stays_out_of_arrow_routing(qapp, qtbot):
     """
     mgr = NavigationManager.get_instance()
     host, anchor_row, anchor = _host_with_anchor(qtbot)
-    mgr.register(host, ToolbarRowsSection(lambda: [anchor_row], tag="anchor"))
 
     flyout = BaseFlyout(host)  # no interactive content
     flyout.show_aligned(anchor, "top-left", "top-left", grab_focus=False)

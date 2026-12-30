@@ -1,15 +1,18 @@
 """App-wide keyboard navigation manager.
 
-Catches arrow keys on ``QApplication`` *before* any widget-specific handling
-(scroll areas, tab bars, etc.), solving the ``QAbstractScrollArea`` intercept
-problem at its root.
+Catches keyboard navigation on ``QApplication`` *before* any widget-specific
+handling (scroll areas, tab bars, etc.), solving the ``QAbstractScrollArea``
+intercept problem at its root.
 
-Follows the same singleton + register/unregister pattern as
-``FlyoutManager``.
+The single public declaration surface is the canonical model
+(``navigation_model``): layers -> regions -> controls with declared
+capabilities.  Hosts declare surfaces/layers and widget class capabilities;
+the manager owns all key routing, focus restore and side metadata.
 
-Sections are registered explicitly via ``register(owner, spec)`` where
-*owner* is the QObject that owns the widget subtree and *spec* is a
-``NavigationSection`` implementation.
+**Contract:** Arrow key consumption on ``QApplication`` is exclusively owned
+by this class.  No other event filter, widget ``keyPressEvent`` or
+``eventFilter`` override may consume arrow keys — events propagate to this
+manager.
 """
 
 from __future__ import annotations
@@ -17,14 +20,12 @@ from __future__ import annotations
 import logging
 import weakref
 from collections.abc import Callable, Iterable
-from typing import Protocol, runtime_checkable
 
 import shiboken6
 from PySide6.QtCore import QEvent, QPoint, Qt, QObject, QTimer
 from PySide6.QtWidgets import QApplication, QWidget
 
 from .navigation_debug import _key_name, nav_debug, nav_debug_enabled, widget_label
-from .navigation_layers import NavigationLayer, RowsProvider
 from .navigation_model import (
     NavigationNode,
     NavigationRegion,
@@ -42,9 +43,6 @@ from .realign import ClickRealignCoordinator
 logger = logging.getLogger(__name__)
 
 _ARROWS = frozenset({Qt.Key.Key_Down, Qt.Key.Key_Up, Qt.Key.Key_Left, Qt.Key.Key_Right})
-_EXIT_DOWN = frozenset({Qt.Key.Key_Down})
-_EXIT_UP = frozenset({Qt.Key.Key_Up})
-_HORIZONTAL = frozenset({Qt.Key.Key_Left, Qt.Key.Key_Right})
 # Bare modifier keys are NOT keyboard navigation: holding Ctrl to move the
 # window (Ctrl+drag) or take a screenshot (Ctrl+Print) fires a KeyPress, but the
 # user is not navigating. Counting it flipped ``_last_input_keyboard`` and made
@@ -64,92 +62,6 @@ _MODIFIER_KEYS = frozenset(
 
 
 # ------------------------------------------------------------------
-# Section protocol
-# ------------------------------------------------------------------
-
-
-@runtime_checkable
-class NavigationSection(Protocol):
-    """Protocol for a navigable UI section.
-
-    Optional ``modal`` member
-    -------------------------
-    A section MAY declare a ``modal`` property/attribute (never a method)::
-
-        @property
-        def modal(self) -> bool:
-            '''True while this section must own ALL keyboard input for its window.
-
-            While such a section is registered and its (QWidget) owner is visible, the
-            manager routes every arrow key, the section's ``extra_keys``, and Tab/Backtab
-            into it, never hands keys or focus to a section behind it, and pulls focus
-            back when a foreign widget steals it. Sections registered *after* a modal
-            section sit above it and keep normal behavior (e.g. flyouts opened from
-            inside the overlay). Missing attribute -> False.
-            '''
-            return False
-
-    The manager reads it only via ``getattr(spec, "modal", False)`` (same
-    pattern as ``extra_keys`` for callers, but optional here), so the member
-    is *not* enforced structurally: every existing section that omits it keeps
-    working unchanged. It is declared in this docstring rather than as a
-    Protocol member because a structural Protocol member would make mypy
-    require it of every section passed to ``register()`` — including sections
-    in out-of-scope modules — turning an optional host affordance into a
-    breaking type requirement.
-    """
-
-    def owns(self, widget: QWidget) -> bool:
-        """Return ``True`` if *widget* belongs to this section."""
-        ...
-
-    def navigate(self, key: int, widget: QWidget) -> bool:
-        """Handle *key* press while *widget* is focused.
-
-        Return ``True`` if the event was consumed.
-        Return ``False`` if the section wants to yield to an adjacent section.
-        """
-        ...
-
-    def focus_first(self, ref_x: float | None = None, *, reason: Qt.FocusReason) -> bool:
-        """Move focus to the first widget in this section.  Return success.
-
-        ``ref_x`` is the global x of the widget focus is leaving (when the
-        manager has one -- always the case for a keyboard-driven
-        cross-section Up/Down handoff), so a section spanning a horizontal
-        row can land on whichever of its own widgets is closest to that x
-        instead of unconditionally jumping to its leftmost/rightmost
-        control regardless of where the user actually was. ``None`` means
-        no reference is available (e.g. a caller entering the section
-        without prior focus context) -- fall back to a fixed default.
-
-        ``reason`` is the Qt.FocusReason that must be used for the
-        resulting setFocus() — callers must pass
-        NavigationManager.current_focus_reason() (or nav_graph.focus_reason())
-        so mouse vs keyboard modality is explicit, not hidden.
-        """
-        ...
-
-    def focus_last(self, ref_x: float | None = None, *, reason: Qt.FocusReason) -> bool:
-        """Move focus to the last widget in this section.  Return success.
-
-        See ``focus_first`` for ``ref_x``. ``reason`` is mandatory
-        (see ``focus_first``).
-        """
-        ...
-
-    @property
-    def extra_keys(self) -> frozenset[int]:
-        """Additional keys this section wants intercepted beyond arrows.
-
-        Flyout sections return ``{Key_Return, Key_Enter, Key_Escape}``
-        so the manager routes them through ``navigate()`` — necessary
-        because ``WA_ShowWithoutActivating`` blocks normal Qt routing.
-        """
-        return frozenset()
-
-
-# ------------------------------------------------------------------
 # Manager
 # ------------------------------------------------------------------
 
@@ -157,17 +69,11 @@ class NavigationSection(Protocol):
 class NavigationManager(QObject):
     """Process-wide keyboard navigation coordinator.
 
-    Installs an event filter on ``QApplication`` so arrow-key events are
+    Installs an event filter on ``QApplication`` so navigation keys are
     intercepted *before* ``QAbstractScrollArea`` (and friends) consume them.
-
-    Sections are ordered top-to-bottom (first registered = topmost in the
-    visual hierarchy).  When a section's ``navigate()`` returns ``False``
-    on a boundary key, the manager delegates to the adjacent section.
-
-    **Contract:** Arrow key consumption on ``QApplication`` is exclusively
-    owned by this class.  No other event filter, widget ``keyPressEvent``,
-    or ``eventFilter`` override may consume arrow keys — they must let
-    events propagate to this manager.
+    The single navigation model is the canonical layer stack: base surfaces
+    and transient layers declare regions and controls; see
+    ``docs/dev/NAVIGATION.md`` §21.
     """
 
     _instance: NavigationManager | None = None
@@ -180,19 +86,20 @@ class NavigationManager(QObject):
 
     def __init__(self) -> None:
         super().__init__()
-        self._sections: list[tuple[QObject, NavigationSection]] = []
         # One canonical stack: base surfaces and transparent layers together.
         self._navigation_layers: list[NavigationNode] = []
         self._control_edit_states: dict[int, bool] = {}
+        # Painted sub-target state keyed by owner widget id:
+        # id(owner) -> (name, on_leave).
+        self._active_sub_targets: dict[
+            int, tuple[str, Callable[[], object] | None]
+        ] = {}
         self._layer_reclaim_pending = False
-        self._canonical_legacy_handoff = False
+        # Side metadata for host flyout bindings (visited by SurfaceHost/Surface).
         self._extensions: dict[QWidget, dict[str, QWidget]] = {}  # anchor → {side: flyout}
         self._group_extensions: dict[QWidget, dict[str, QWidget]] = {}  # group → {side: flyout}
         self._extension_owners: dict[QWidget, QWidget] = {}
         self._flyout_side: dict[QWidget, str] = {}  # "above" | "below" | "left" | "right"
-        # One-shot (owner-id, side) pairs whose flyout link must be ignored for
-        # the duration of the flyout boundary handoff (see eventFilter).
-        self._skip_extension: set[tuple[int, str]] = set()
         self._keyboard_focus_registry: weakref.WeakSet[QWidget] = weakref.WeakSet()
         self._event_filter_installed = False
         self._last_keyboard_focus_ref: weakref.ReferenceType[QWidget] | None = None
@@ -205,16 +112,9 @@ class NavigationManager(QObject):
         # realign is still pending) -- see ClickRealignCoordinator's own
         # docstring in realign.py for the full rationale.
         self._realign = ClickRealignCoordinator()
-        # True while a deferred modal focus-reclaim is scheduled (see
-        # _reclaim_modal_focus). Prevents a burst of foreign FocusIn events
-        # from queueing one reclaim each; reset when the callback runs and
-        # when the modal ceiling owner leaves the registry.
-        self._modal_reclaim_pending = False
-        # Modifiers of the KeyPress currently being dispatched: trial dispatch
-        # (ToolbarRowsSection._widget_handles) rebuilds a QKeyEvent for the
-        # focused widget and must keep Shift/Ctrl so widgets whose keymap
-        # depends on modifiers (timeline Shift+Left/Right = 10 frames) behave
-        # as they do under native delivery.
+        # Modifiers of the KeyPress currently being dispatched; widget hooks
+        # (e.g. timeline Shift+Left/Right = 10 frames) read them through
+        # ``current_key_modifiers()``.
         self._active_key_modifiers = Qt.KeyboardModifier.NoModifier
 
     # ------------------------------------------------------------------
@@ -312,144 +212,6 @@ class NavigationManager(QObject):
             return None
         return w
 
-    def should_intercept(self, key: int, focused: QWidget | None = None) -> bool:
-        """Return ``True`` if a registered section wants to intercept *key*.
-
-        Checks whether any section that owns *focused* (or
-        ``QApplication.focusWidget()`` when *focused* is ``None``) has
-        *key* in its ``extra_keys``.  Use this in app-level event
-        handlers to decide whether to yield a key to the navigation
-        system instead of consuming it locally.
-        """
-        if focused is None:
-            focused = QApplication.focusWidget()
-        if focused is None:
-            return False
-        return any(
-            key in getattr(spec, "extra_keys", frozenset())
-            for _owner, spec in self._sections
-            if spec.owns(focused)
-        )
-
-    def declare_graph(self, specs: list[tuple[QObject, NavigationSection]]) -> None:
-        """Declare the full navigation graph in explicit visual order.
-
-        Breaking 4.0: replaces implicit ordering by ``register()`` call order
-        with an explicit graph.  ``specs`` is top→bottom (title_bar →
-        tab_strip → picker → toolbar).  Clears previous sections and
-        re-registers in given order.  Prefer this over scattered
-        ``register()`` for static shell graphs; ``register()`` remains for
-        dynamic tab/flyout sections.
-
-        Validates that every section's ``focus_first``/``focus_last``
-        accepts ``reason`` (new 4.0 signature) and that graph is topologically
-        sorted by ``mapToGlobal(y)`` would fail.
-        """
-        # Clear existing shell sections (keep flyout sections that are not in new graph? For POC, clear all)
-        for owner, _ in list(self._sections):
-            self.unregister(owner)
-        for owner, spec in specs:
-            self.register(owner, spec)
-
-    def register(self, owner: QObject, spec: NavigationSection) -> None:
-        """Register a navigation section.
-
-        *owner* is the QObject that owns the widget subtree (used for
-        identity and deduplication).  *spec* implements the
-        ``NavigationSection`` protocol.
-
-        .. deprecated:: 4.0 — prefer ``declare_graph()`` for static shell
-           graphs; ``register()`` remains for dynamic tab/flyout sections.
-        """
-        if owner not in [o for o, _ in self._sections]:
-            self._sections.append((owner, spec))
-            self._install_event_filter()
-            # Callers are not always able to guarantee a matching
-            # unregister() before the owner's C++ side is destroyed (e.g. a
-            # widget torn down by a parent's deleteLater(), or test code
-            # that never runs a tab's on_deactivated()/dispose()). Without
-            # this, a stale entry sits in _sections pointing at a deleted
-            # QObject; any later navigation touching it — owns(), the
-            # visibility check in _neighbor() — deref's a dead C++ object,
-            # which doesn't raise a catchable Python exception, it can
-            # corrupt the interpreter. Auto-unregister on destruction closes
-            # that gap regardless of what the caller does.
-            if isinstance(owner, QWidget):
-                owner.destroyed.connect(lambda _obj=None, o=owner: self.unregister(o))
-            nav_debug(
-                "[nav] registered section %s (owner=%s) total=%d",
-                type(spec).__name__, type(owner).__name__, len(self._sections),
-            )
-            # A host typically calls setFocus() on the bare owner widget
-            # right around registration (e.g. a tab's on_activated()) --
-            # but that widget usually has no FocusLayer ring of its own, so
-            # until the user presses an arrow key (which the eventFilter's
-            # bootstrap-on-owner handles, see navigate()) nothing visibly
-            # reads as focused. Land the ring immediately instead of
-            # waiting for that first keypress. Deferred one tick: right at
-            # registration the section's own content (toolbar buttons,
-            # etc.) is often not yet isVisible() (layout/show still
-            # pending), so an eager focus_first() here would just find
-            # nothing -- by the next event-loop iteration it has.
-            QTimer.singleShot(0, lambda o=owner, s=spec: self._bootstrap_if_still_owner(o, s))
-
-    def _bootstrap_if_still_owner(self, owner: QObject, spec: NavigationSection) -> None:
-        if not shiboken6.isValid(self) or (owner, spec) not in self._sections:  # type: ignore[attr-defined]
-            return
-        current = QApplication.focusWidget()
-        if current is not owner:
-            # Something else already grabbed focus since registration
-            # (user clicked elsewhere, another section bootstrapped, tab
-            # switched away again) -- don't steal it back.
-            #
-            # Also skip when _grab_focus already landed focus on a child
-            # of this section (e.g. a flyout's first row).  The bootstrap
-            # would re-focus via OtherFocusReason, overriding the
-            # MouseFocusReason _grab_focus carefully chose for a
-            # mouse-opened flyout and lighting up the focus ring.
-            owns = current is not None and spec.owns(current)
-            nav_debug(
-                "[nav] bootstrap skip: owner=%s current=%s owns=%s",
-                type(owner).__name__,
-                widget_label(current),
-                owns,
-            )
-            return
-        nav_debug(
-            "[nav] bootstrap focus_first: owner=%s reason=%s",
-            type(owner).__name__,
-            self.current_focus_reason().name,
-        )
-        spec.focus_first(reason=self.current_focus_reason())
-
-    def unregister(self, owner: QObject) -> None:
-        # A late destroyed-signal callback (see register()) can fire during
-        # interpreter shutdown, after this singleton's own C++ side is
-        # already gone — touching self._sections or app.removeEventFilter
-        # at that point raises, harmlessly but noisily. Bail out quietly.
-        if not shiboken6.isValid(self):  # type: ignore[attr-defined]
-            return
-        prev_count = len(self._sections)
-        removed = [(o, s) for o, s in self._sections if o is owner]
-        self._sections = [(o, s) for o, s in self._sections if o is not owner]
-        if removed and self._modal_reclaim_pending:
-            # The modal ceiling just left the registry (explicit unregister
-            # or its destroyed hook): a deferred reclaim aimed at it must
-            # not fire later, and the stale pending flag would otherwise
-            # suppress the next legitimate reclaim.
-            try:
-                if any(getattr(s, "modal", False) for _o, s in removed):
-                    self._modal_reclaim_pending = False
-            except Exception:
-                self._modal_reclaim_pending = False
-        if len(self._sections) != prev_count:
-            nav_debug(
-                "[nav] unregistered section %s total=%d",
-                type(owner).__name__, len(self._sections),
-            )
-        if not self._sections and not self._navigation_layers:
-            self._uninstall_event_filter()
-
     # ------------------------------------------------------------------
     # Canonical navigation model: layers -> regions -> controls
     # ------------------------------------------------------------------
@@ -460,25 +222,43 @@ class NavigationManager(QObject):
         prune_stale_layers(self)
         return tuple(self._navigation_layers)
 
-    def _should_hand_off_to_legacy(self, opener: QWidget) -> bool:
-        """True when a popped layer's opener belongs only to a legacy section."""
-        if not self._sections:
-            return False
-        if any(widget_inside_node(node, opener) for node in self._navigation_layers):
-            return False
-        for _owner, spec in self._sections:
-            try:
-                if spec.owns(opener):
-                    return True
-            except Exception:
-                continue
-        return False
-
     @property
     def top_layer(self) -> NavigationNode | None:
         """The top live layer, or ``None``."""
         prune_stale_layers(self)
         return self._navigation_layers[-1] if self._navigation_layers else None
+
+    def _deactivate_sub_target(self, widget_id: int) -> None:
+        entry = self._active_sub_targets.pop(widget_id, None)
+        if entry is None:
+            return
+        _name, on_leave = entry
+        if callable(on_leave):
+            try:
+                on_leave()
+            except Exception:
+                logger.exception("painted sub-target on_leave raised")
+
+    def _activate_sub_target(
+        self,
+        widget: QWidget,
+        name: str,
+        on_enter: Callable[[], object] | None,
+        on_leave: Callable[[], object] | None,
+    ) -> None:
+        self._deactivate_sub_target(id(widget))
+        self._active_sub_targets[id(widget)] = (name, on_leave)
+        if callable(on_enter):
+            try:
+                on_enter()
+            except Exception:
+                logger.exception("painted sub-target on_enter raised")
+
+    def _clear_active_sub_targets(self, keep_widget: QWidget | None = None) -> None:
+        keep = id(keep_widget) if keep_widget is not None else None
+        for widget_id in list(self._active_sub_targets):
+            if widget_id != keep:
+                self._deactivate_sub_target(widget_id)
 
     def declare_surface(
         self,
@@ -500,6 +280,7 @@ class NavigationManager(QObject):
             alive_check=alive_check,
         )
         prune_stale_layers(self)
+        self._clear_active_sub_targets()
         stack = self._navigation_layers
         stack[:] = [
             existing
@@ -544,6 +325,7 @@ class NavigationManager(QObject):
         supplied and restored when the layer is popped.
         """
         prune_stale_layers(self)
+        self._clear_active_sub_targets()
         if isinstance(node_or_owner, NavigationNode):
             node = node_or_owner
         else:
@@ -611,6 +393,7 @@ class NavigationManager(QObject):
             )
         if target is None or stack[-1] is not target:
             return False
+        self._clear_active_sub_targets()
         stack.pop()
         if self._layer_reclaim_pending:
             self._layer_reclaim_pending = False
@@ -624,7 +407,7 @@ class NavigationManager(QObject):
                     "Navigation layer close callback raised for %s", target.layer_id
                 )
         restore_focus_after_node_removed(self, target)
-        if not self._sections and not self._navigation_layers:
+        if not self._navigation_layers:
             self._uninstall_event_filter()
         nav_debug(
             "[nav] pop %s kind=%s depth=%d",
@@ -634,83 +417,6 @@ class NavigationManager(QObject):
         )
         return True
 
-    # ------------------------------------------------------------------
-    # Deprecated L1 aliases (compatibility bridge; removed with legacy seams)
-    # ------------------------------------------------------------------
-
-    @property
-    def navigation_layers(self) -> tuple[NavigationNode, ...]:
-        """Deprecated: transient live layers bottom-to-top (excludes base)."""
-        prune_stale_layers(self)
-        return tuple(
-            layer for layer in self._navigation_layers if layer.kind != "base"
-        )
-
-    @property
-    def top_navigation_layer(self) -> NavigationNode | None:
-        """Deprecated: top live transient layer, or ``None``."""
-        prune_stale_layers(self)
-        transient = [
-            layer for layer in self._navigation_layers if layer.kind != "base"
-        ]
-        return transient[-1] if transient else None
-
-    def push_navigation_layer(
-        self,
-        owner_or_layer: QWidget | NavigationLayer,
-        kind: str = "popup",
-        *,
-        section: NavigationSection | None = None,
-        rows: RowsProvider | None = None,
-        opener: QWidget | None = None,
-        on_close: Callable[[], object] | None = None,
-        close: Callable[[], object] | None = None,
-        close_callback: Callable[[], object] | None = None,
-        name: str | None = None,
-        layer_id: str | None = None,
-        id: str | None = None,
-        extra_keys: Iterable[int] = (),
-        alive_check: Callable[..., bool] | None = None,
-        alive: Callable[..., bool] | None = None,
-    ) -> NavigationLayer:
-        """Deprecated alias: build a ``NavigationLayer`` and push via ``push_layer``."""
-        if isinstance(owner_or_layer, NavigationLayer):
-            layer = owner_or_layer
-        else:
-            layer = NavigationLayer(
-                owner_or_layer,
-                kind,
-                section=section,
-                rows=rows,
-                opener=opener,
-                on_close=on_close,
-                close=close,
-                close_callback=close_callback,
-                name=name,
-                layer_id=layer_id,
-                id=id,
-                extra_keys=extra_keys,
-                alive_check=alive_check,
-                alive=alive,
-            )
-        result = self.push_layer(layer)
-        assert isinstance(result, NavigationLayer)
-        return result
-
-    def pop_navigation_layer(
-        self,
-        layer_or_owner: NavigationNode | QWidget | None = None,
-    ) -> bool:
-        """Deprecated alias of :meth:`pop_layer`."""
-        return self.pop_layer(layer_or_owner)
-
-    def link_below(self, owner: QWidget, flyout: QWidget) -> None:
-        """Back-compat: link *flyout* as *owner*'s continuation on side "below".
-
-        Thin wrapper over :meth:`link`; see there for the registry semantics.
-        """
-        self.link(owner, flyout, "below")
-
     @staticmethod
     def _normalize_side(side: str | None) -> str:
         side_norm = (side or "below").lower().strip()
@@ -719,44 +425,12 @@ class NavigationManager(QObject):
         return side_norm
 
     def link(self, owner: QWidget, flyout: QWidget, side: str = "below") -> None:
-        """Register *flyout* as *owner*'s keyboard continuation on *side*.
+        """Record *flyout* as *owner*'s side-bound continuation on *side*.
 
-        Per-``(owner, side)`` registry: a widget may carry one flyout per
-        side — e.g. a value pill *above* (`side="above"`) **and** a settings
-        panel *below* (`side="below"`) — without either clobbering the other.
-        The old single-slot ``link_below`` silently overwrote the previous
-        flyout despite ``bind_flyout`` advertising four sides; sections that
-        know the direction read :meth:`extension_for` directly.
-
-        Mirrors ``FlyoutManager.link()``'s registry style — a plain
-        owner→flyout (and reverse) lookup table, not a callback threaded
-        through some section's constructor, so any ``NavigationSection``
-        can offer this without knowing which specific flyout (if any) is
-        currently attached to a given widget, and any flyout can find its
-        way back to the exact widget it's attached to.
-
-        Intended use: a section whose ``navigate()`` would otherwise move
-        past *owner* on a boundary key (e.g. ``ToolbarRowsSection`` jumping
-        to the next row on ``Key_Up``) should first check
-        :meth:`extension_for` for that direction and, if set, focus into the
-        flyout instead.  The flyout's own boundary handling (e.g. Up from its
-        first control) can symmetrically check :meth:`extension_owner` to
-        return focus to *owner* specifically — generic section adjacency
-        (:meth:`_neighbor`) has no notion that a flyout belongs to one
-        particular widget rather than to the whole row/section.
-
-        Several widgets can link the *same* flyout (e.g. every button in a
-        group, all opening one shared panel below the group) — the reverse
-        lookup :meth:`extension_owner` therefore isn't fixed at link time;
-        it tracks whichever owner was most recently used to actually enter
-        the flyout (stamped by :meth:`extension_for` itself, since that's
-        only ever called right before entering).
-
-        The link is a static registration, not tied to *flyout*'s current
-        visibility — :meth:`extension_for` filters on that at lookup time,
-        so callers don't need to unlink on every hide, only when the pairing
-        itself goes away (or never, for a long-lived owner+flyout pair — both
-        sides auto-drop on destruction, same as :meth:`register`).
+        This registry is side metadata read by canonical surfaces
+        (``Surface._navigation_layer_regions`` maps the bound side to an
+        ``opener`` edge) and by the retained ``bind_flyout`` helpers; the
+        canonical layer stack owns key dispatch.
         """
         side_norm = self._normalize_side(side)
         if isinstance(owner, QObject):
@@ -767,12 +441,10 @@ class NavigationManager(QObject):
         self._flyout_side[flyout] = side_norm
 
     def link_group(self, group: QWidget, flyout: QWidget, side: str = "below") -> None:
-        """Register *flyout* as the keyboard continuation of a whole *group*.
+        """Record *flyout* as side metadata for every focusable member of *group*.
 
-        One registration serves every focusable member of *group*: a member
-        button resolves it by walking its parent chain (:meth:`extension_for`),
-        so a host no longer has to bind the same panel to each child
-        individually (and keep that list in sync as the group changes).
+        A member resolves the side metadata through :meth:`extension_for` by
+        walking its parent chain.
         """
         side_norm = self._normalize_side(side)
         if isinstance(group, QObject):
@@ -799,9 +471,6 @@ class NavigationManager(QObject):
             if flyout is not None and self._extension_owners.get(flyout) is owner:
                 self._extension_owners.pop(flyout, None)
 
-    def unlink_below(self, owner: QWidget) -> None:
-        self.unlink(owner, "below")
-
     def _forget_flyout(self, flyout: QWidget) -> None:
         """Purge a destroyed flyout from every registry it appears in."""
         for registry in (self._extensions, self._group_extensions):
@@ -825,15 +494,9 @@ class NavigationManager(QObject):
         Resolution order: the owner's own per-side link first, then a
         group-level link found by walking *owner*'s parent chain (see
         :meth:`link_group`).  Also stamps *owner* as the flyout's current
-        :meth:`extension_owner`, so the flyout's own Up/Down exit can return
-        focus to the exact widget the user entered from.
+        :meth:`extension_owner`.
         """
         side_norm = self._normalize_side(side)
-        if (id(owner), side_norm) in self._skip_extension:
-            # One-shot skip set by the flyout boundary handoff (see
-            # eventFilter): continue from the anchor WITHOUT re-entering the
-            # flyout we just left.
-            return None
         flyout = (self._extensions.get(owner) or {}).get(side_norm)
         if flyout is None:
             parent = owner.parentWidget()
@@ -849,25 +512,8 @@ class NavigationManager(QObject):
         self._extension_owners[flyout] = owner
         return flyout
 
-    def extension_below(self, owner: QWidget) -> QWidget | None:
-        """Return *owner*'s linked flyout, preferring side "below".
-
-        Back-compat shim over :meth:`extension_for`: the registry is now
-        per-side, so callers that know the direction should use
-        :meth:`extension_for` directly; this keeps the old single-lookup
-        contract working (below first, then any other linked side).
-        """
-        for side in ("below", "above", "left", "right"):
-            flyout = self.extension_for(owner, side)
-            if flyout is not None:
-                return flyout
-        return None
-
     def extension_owner(self, flyout: QWidget) -> QWidget | None:
-        """Return the widget *flyout* was linked below via
-        :meth:`link_below`, if it's still valid and visible — else
-        ``None``.
-        """
+        """Return the widget *flyout* was linked to, if still valid and visible."""
         owner = self._extension_owners.get(flyout)
         if owner is None:
             return None
@@ -876,8 +522,7 @@ class NavigationManager(QObject):
         return owner
 
     # ------------------------------------------------------------------
-    # Simplified public API — один вызов вместо link_below + show_aligned +
-    # grab/register комбо. Надёжнее: потребитель не знает про proxy/flyout_group.
+    # Host-retained bindings: side metadata for canonical surfaces.
     # ------------------------------------------------------------------
 
     def bind_flyout(
@@ -888,20 +533,11 @@ class NavigationManager(QObject):
         side: str = "below",
         mode: str = "preview",
     ) -> None:
-        """Связать *anchor* → *flyout* как продолжение тулбара.
+        """Bind *anchor* → *flyout* side metadata for canonical surfaces.
 
-        *side* — визуальная сторона: ``"above"|"below"|"left"|"right"``
-        (Up/Down/Left/Right входит, примеры: PanelVisibility/ColorOptions —
-        ``"above"`` → Up, MagnifierSettings — ``"below"`` → Down).
-        *mode* — ``"preview"`` (grab=False, без прокси, один ring) или
-        ``"interactive"`` (grab=True, с секцией). Библиотека сейчас
-        рассчитана только на ``QWidget`` (не ``QGraphicsItem`` и т.п.),
-        поэтому side — чисто метаданная без геометрии.
-
-        Это тонкая обёртка над :meth:`link` + метаданными side/mode,
-        которую :class:`ToolbarRowsSection` / :class:`IconListNavSection`
-        читают вместо гарда по ``flyout_group``. Старый :meth:`link_below`
-        остаётся для совместимости (side по умолчанию ``"below"``).
+        *side* is the visual side (``"above"|"below"|"left"|"right"``);
+        *mode* is recorded for diagnostics.  Canonical surfaces read
+        :meth:`flyout_side` to map the bound side to an ``opener`` edge.
         """
         side_norm = self._normalize_side(side)
         # Для дебага — читается в логах/инспекторе
@@ -920,12 +556,10 @@ class NavigationManager(QObject):
         side: str = "below",
         mode: str = "preview",
     ) -> None:
-        """Связать *group* → *flyout* для ВСЕХ фокусируемых членов группы.
+        """Bind *group* → *flyout* side metadata for every focusable member.
 
-        Владелец — сама группа: член резолвит флайоут через
-        :meth:`extension_for`, поднимаясь по цепочке родителей, так что хост
-        биндит панель один раз на группу (а не по кнопке через цикл и не
-        держит список детей в синхроне). См. :meth:`link_group`.
+        A member resolves the side metadata through :meth:`extension_for`
+        by walking its parent chain; see :meth:`link_group`.
         """
         side_norm = self._normalize_side(side)
         try:
@@ -941,242 +575,6 @@ class NavigationManager(QObject):
         if side is not None:
             return side
         return getattr(flyout, "_nav_side", None)
-
-    def bind_preview(
-        self,
-        anchor: QWidget,
-        flyout: QWidget,
-        *,
-        side: str = "below",
-    ) -> None:
-        """Алиас :meth:`bind_flyout` для превью (grab=False, без прокси).
-
-        *side* — ``"above"|"below"|"left"|"right"``. Пока библиотека
-        поддерживает только ``QWidget`` (не ``QGraphicsItem`` и т.п.),
-        поэтому side — просто метаданная для :class:`ToolbarRowsSection`
-        и :class:`IconListNavSection`, без авто-геометрии.
-        """
-        self.bind_flyout(anchor, flyout, side=side, mode="preview")
-
-    def focus_section_for_owner(self, owner: QObject) -> bool:
-        """Focus into the ``NavigationSection`` registered for *owner*
-        (its :meth:`NavigationSection.focus_first`), or ``False`` if none
-        is registered.
-
-        A live lookup against the current registry — nothing cached, so
-        nothing to go stale — for callers that need to re-enter a specific
-        section by identity rather than by spatial adjacency
-        (:meth:`_neighbor`, which only knows registration order). E.g. a
-        sidebar list handing focus to whichever content page is currently
-        active, via a callable the host wires in (see
-        ``IconListNavSection``'s ``on_exit_right``).
-        """
-        for candidate_owner, spec in self._sections:
-            if candidate_owner is owner:
-                return spec.focus_first(reason=self.current_focus_reason())
-        return False
-
-    # ------------------------------------------------------------------
-    # Cross-section navigation helpers
-    # ------------------------------------------------------------------
-
-    def _section_index(self, owner: QObject) -> int | None:
-        for i, (o, _) in enumerate(self._sections):
-            if o is owner:
-                return i
-        return None
-
-    @staticmethod
-    def _safe_owns(spec: NavigationSection, widget: QWidget) -> bool:
-        """Host ``owns()`` must never break the app-wide event filter.
-
-        Sections are host-implemented; an exception here would propagate
-        out of ``eventFilter`` and kill arrow-key handling for the whole
-        application. Log and treat as "not owned".
-        """
-        try:
-            return bool(spec.owns(widget))
-        except Exception:
-            logger.exception(
-                "NavigationSection.owns() raised for %s",
-                type(spec).__name__,
-            )
-            return False
-
-    @staticmethod
-    def _safe_navigate(spec: NavigationSection, key: int, widget: QWidget) -> bool:
-        """Host ``navigate()`` must never break the app-wide event filter.
-
-        Log and treat as declined (the manager then tries the adjacent
-        section, same as an explicit ``False``).
-        """
-        try:
-            return bool(spec.navigate(key, widget))
-        except Exception:
-            logger.exception(
-                "NavigationSection.navigate() raised for %s",
-                type(spec).__name__,
-            )
-            return False
-
-    def _neighbor(self, owner: QObject, direction: int) -> tuple[QObject, NavigationSection] | None:
-        idx = self._section_index(owner)
-        if idx is None:
-            return None
-        target = idx + direction
-        while 0 <= target < len(self._sections):
-            candidate_owner, candidate_section = self._sections[target]
-            # A section whose owner isn't currently visible belongs to a
-            # background tab/page (e.g. a long-lived section registered
-            # once at startup, like the session picker, that stays
-            # registered while another workspace tab is active). Handing
-            # focus to it would move Qt's focus widget onto something
-            # off-screen — hasFocus() still reports True, but nothing ever
-            # paints, so the focus ring silently vanishes app-wide. Skip
-            # past it to the next section in the same direction instead.
-            #
-            # shiboken6.isValid() guards a widget whose C++ side was
-            # deleted without a matching unregister() (e.g. a test that
-            # resets NavigationManager._instance without tearing down
-            # every registered section first) — isVisible() on such a
-            # widget doesn't raise a catchable Python exception, it can
-            # corrupt the interpreter, so it must never be called at all
-            # once the object is known-invalid.
-            if isinstance(candidate_owner, QWidget) and not shiboken6.isValid(candidate_owner):  # type: ignore[attr-defined]
-                target += direction
-                continue
-            if not isinstance(candidate_owner, QWidget) or candidate_owner.isVisible():
-                return self._sections[target]
-            target += direction
-        return None
-
-    # ------------------------------------------------------------------
-    # Modal sections
-    # ------------------------------------------------------------------
-
-    def _modal_ceiling(self) -> tuple[int, QWidget, NavigationSection] | None:
-        """Last registered modal section whose QWidget owner is live+visible.
-
-        The ceiling index splits the registry: sections at or below it are
-        behind the modal overlay (their widgets must not receive keys or
-        focus), sections registered after it sit above and keep their normal
-        behaviour. ``None`` when no modal section is currently visible.
-        """
-        result: tuple[int, QWidget, NavigationSection] | None = None
-        for idx, (owner, spec) in enumerate(self._sections):
-            if not getattr(spec, "modal", False):
-                continue
-            if not isinstance(owner, QWidget):
-                continue
-            # shiboken6.isValid() guards a widget whose C++ side was deleted
-            # without a matching unregister() — same reason as _neighbor.
-            if not shiboken6.isValid(owner):  # type: ignore[attr-defined]
-                continue
-            if owner.isVisible():
-                result = (idx, owner, spec)
-        return result
-
-    def _effective_section_index(self, focused: QWidget | None) -> int | None:
-        """Last registry index that claims *focused* (owns() or bare owner).
-
-        "Last" matters for modal handling: a widget claimed by several
-        sections belongs to the topmost one, and that section's
-        ceiling/normal-behaviour decision should win.
-        """
-        if focused is None:
-            return None
-        result: int | None = None
-        for idx, (owner, spec) in enumerate(self._sections):
-            if focused is owner or self._safe_owns(spec, focused):
-                result = idx
-        return result
-
-    def _modal_tab_ring(
-        self, owner: QWidget, *, backward: bool = False
-    ) -> list[QWidget]:
-        """Move focus to the next/previous tab-focusable widget inside *owner*.
-
-        Walks the window focus chain from *owner*, keeping owner itself and
-        its descendants. An empty ring falls back to the section's own
-        ``focus_first``; either way the caller consumes the Tab/Backtab.
-        Returns the ring as built.
-        """
-        ring: list[QWidget] = []
-        seen: set[int] = set()
-        current: QWidget | None = owner
-        while current is not None and id(current) not in seen:
-            seen.add(id(current))
-            try:
-                if (
-                    (current is owner or owner.isAncestorOf(current))
-                    and current.isVisible()
-                    and current.isEnabled()
-                    and bool(current.focusPolicy() & Qt.FocusPolicy.TabFocus)
-                ):
-                    ring.append(current)
-                current = current.nextInFocusChain()
-            except Exception:
-                break
-            if current is owner:
-                break
-        if not ring:
-            for candidate_owner, spec in self._sections:
-                if candidate_owner is owner:
-                    spec.focus_first(reason=self.current_focus_reason())
-                    break
-            return ring
-        focused = QApplication.focusWidget()
-        if focused is not None and focused in ring:
-            step = -1 if backward else 1
-            target = ring[(ring.index(focused) + step) % len(ring)]
-        else:
-            target = ring[-1] if backward else ring[0]
-        target.setFocus(self.current_focus_reason())
-        # Scroll the ring target into view, reusing the sections' own helper
-        # (imported lazily — navigation_sections imports this module).
-        from .navigation_sections import _ensure_visible
-
-        _ensure_visible(target)
-        return ring
-
-    def _reclaim_modal_focus(self, owner: QObject, spec: NavigationSection) -> None:
-        """Pull focus back inside the modal ceiling after a foreign FocusIn.
-
-        Deferred one event-loop tick so the stealing widget finishes its own
-        focus handling first; guarded by ``_modal_reclaim_pending`` so a
-        burst of FocusIn events schedules at most one reclaim.
-        """
-        if self._modal_reclaim_pending:
-            return
-        self._modal_reclaim_pending = True
-
-        def _reclaim() -> None:
-            self._modal_reclaim_pending = False
-            if not shiboken6.isValid(self):  # type: ignore[attr-defined]
-                return
-            ceiling = self._modal_ceiling()
-            if ceiling is None:
-                return
-            ceiling_idx, ceiling_owner, ceiling_spec = ceiling
-            if ceiling_owner is not owner or ceiling_spec is not spec:
-                # Ceiling moved (owner unregistered or replaced) — stale.
-                return
-            focused = QApplication.focusWidget()
-            if not isinstance(focused, QWidget):
-                return
-            if focused.window() is not ceiling_owner.window():
-                return
-            if focused is ceiling_owner or self._safe_owns(ceiling_spec, focused):
-                return
-            effective = self._effective_section_index(focused)
-            if effective is not None and effective > ceiling_idx:
-                return  # above the ceiling — normal behaviour
-            ceiling_spec.focus_first(reason=self.current_focus_reason())
-
-        try:
-            QTimer.singleShot(0, _reclaim)
-        except Exception:
-            self._modal_reclaim_pending = False
 
     def _track_keyboard_focus(self, widget: QWidget) -> None:
         try:
@@ -1274,7 +672,7 @@ class NavigationManager(QObject):
             return
         self._focus_scrolling = True
         try:
-            from sli_ui_toolkit.ui.managers.navigation_sections import _ensure_visible
+            from .nav_rows import ensure_visible_widget as _ensure_visible
 
             _ensure_visible(new)
         except Exception:
@@ -1334,6 +732,8 @@ class NavigationManager(QObject):
                     getattr(widget, "_keyboard_focus", None),
                     getattr(widget, "_last_focus_reason", None),
                 )
+            if widget is not None:
+                self._clear_active_sub_targets(keep_widget=widget)
             if reason in (
                 Qt.FocusReason.MouseFocusReason,
                 Qt.FocusReason.MenuBarFocusReason,
@@ -1407,9 +807,8 @@ class NavigationManager(QObject):
                                 )
             except Exception:
                 pass
-            # Canonical layers guard focus first: a foreign FocusIn outside the
-            # top layer owner in the same window is reclaimed; while a layer is
-            # active it outranks any existing modal section's reclaim.
+            # Canonical layers guard focus: a foreign FocusIn outside the
+            # top layer owner in the same window is reclaimed.
             if widget is not None:
                 layer = top_focus_guard_node(self)
                 if layer is not None and layer.owner is not None:
@@ -1428,16 +827,6 @@ class NavigationManager(QObject):
                             )
                             if owns_focus:
                                 schedule_node_focus_reclaim(self, layer)
-                else:
-                    ceiling = self._modal_ceiling()
-                    if ceiling is not None:
-                        ceiling_idx, ceiling_owner, ceiling_spec = ceiling
-                        if widget.window() is ceiling_owner.window():
-                            inside = self._safe_owns(ceiling_spec, widget) or widget is ceiling_owner
-                            if not inside:
-                                effective = self._effective_section_index(widget)
-                                if effective is None or effective <= ceiling_idx:
-                                    self._reclaim_modal_focus(ceiling_owner, ceiling_spec)
             return False  # never consume FocusIn
 
         if event.type() == QEvent.Type.FocusOut:
@@ -1446,6 +835,8 @@ class NavigationManager(QObject):
             # иначе останется висеть кольцом без hasFocus (но paint все равно
             # может его показать в следующем кадре до Button.focusOut).
             _w = obj if isinstance(obj, QWidget) else None
+            if _w is not None:
+                self._deactivate_sub_target(id(_w))
             if _w is not None and getattr(_w, "_keyboard_focus", False):
                 # Button.focusOutEvent тоже чистит, но дублируем на уровне
                 # менеджера чтобы покрыть не-Button фокусабельные виджеты.
@@ -1549,267 +940,30 @@ class NavigationManager(QObject):
             return False
         self._last_input_keyboard = True
         _debug = nav_debug_enabled()
-
-        # Canonical layers own navigation exclusively while a transient/modal
-        # layer or an owning base surface is live: dispatch only to the top
-        # layer and never fall through to the legacy section/modal adapter.
-        self._canonical_legacy_handoff = False
         receiver = obj if isinstance(obj, QWidget) else None
-        layer_result = dispatch_canonical_key(self, event, key, receiver)
-        hand_off = self._canonical_legacy_handoff
-        self._canonical_legacy_handoff = False
-        if layer_result is not None and not hand_off:
-            if layer_result:
-                self._realign.realign_pending = False
-            return layer_result
-
-        # Whether this press already realigned focus onto the last click
-        # point. The two `return False` sites below normally yield a key
-        # to Qt's ordinary delivery, which targets whatever widget Qt
-        # resolved as the receiver *before* this filter ran -- a
-        # setFocus() here can't retarget that same event, only the next
-        # one. When realignment did move focus, those sites instead
-        # forward this exact event straight to the newly-focused widget's
-        # keyPressEvent() (the same trial-dispatch technique
-        # ToolbarRowsSection._widget_handles uses) and consume it
-        # themselves, rather than trusting Qt to redeliver to the right
-        # place.
         realigned = False
         if key in _ARROWS and self._realign.realign_pending:
             self._realign.realign_pending = False
             realigned = self._realign.realign_to_last_click(self)
             if _debug and realigned:
                 nav_debug("[nav] %s realigned to click", _key_name(key))
-
-        if _debug and key in _ARROWS:
-            focused = QApplication.focusWidget()
-            nav_debug(
-                "[nav] eventFilter key=%s mods=%s focused=%s sections=%d %s",
-                _key_name(key),
-                self.current_key_modifiers(),
-                widget_label(focused),
-                len(self._sections),
-                [(type(s).__name__, type(o).__name__) for o, s in self._sections],
-            )
-
-        # Modal ceiling (see NavigationSection.modal): while a visible modal
-        # section owns the window, no key or focus may leave it. Placed after
-        # the realign block (a realign is itself focus movement, which the
-        # ceiling check below must see) and before the extra_keys/arrow
-        # dispatch, which would otherwise hand the key to a neighbour.
-        ceiling = self._modal_ceiling()
-        if ceiling is not None:
-            ceiling_idx, ceiling_owner, ceiling_spec = ceiling
-            focused = QApplication.focusWidget()
-            effective = self._effective_section_index(focused)
-            if effective is None or effective <= ceiling_idx:
-                if _debug:
-                    nav_debug("[nav] modal ceiling=%s", type(ceiling_owner).__name__)
-                modal_keys = (
-                    _ARROWS
-                    | getattr(ceiling_spec, "extra_keys", frozenset())
-                    | {Qt.Key.Key_Tab, Qt.Key.Key_Backtab}
-                )
-                if key in modal_keys:
-                    if key in (Qt.Key.Key_Tab, Qt.Key.Key_Backtab):
-                        self._modal_tab_ring(
-                            ceiling_owner, backward=key == Qt.Key.Key_Backtab
-                        )
-                        return True
-                    inside = focused is not None and (
-                        focused is ceiling_owner
-                        or self._safe_owns(ceiling_spec, focused)
-                    )
-                    if not inside:
-                        # Focus is outside (or nowhere): pull it in on THIS
-                        # press rather than trusting a redelivery.
-                        ceiling_spec.focus_first(reason=self.current_focus_reason())
-                        return True
-                    if self._safe_navigate(ceiling_spec, key, focused):
-                        return True
-                    if key in _ARROWS:
-                        # Modal edge: never hand off to a neighbour and never
-                        # let the key bubble natively — the tab behind the
-                        # veil must see nothing.
-                        return True
-                    # Non-arrow extra key (Esc-like): stays native inside the
-                    # overlay, same as the non-modal path.
-                    return self._realign.yield_to_native(focused, event, realigned)
-
-        if key not in _ARROWS or key in _HORIZONTAL:
-            # Not a plain vertical arrow — only intercept if a section that
-            # owns the focused widget explicitly requests this key via
-            # extra_keys. This covers both non-arrow extra keys (Enter/
-            # Escape for flyouts) and Left/Right: by default Left/Right are
-            # left alone for native widget handlers (tab bars, spin boxes,
-            # etc.), but a section can opt in (e.g. ToolbarRowsSection, to
-            # move focus within a toolbar row) by listing them in
-            # extra_keys — nothing changes for sections that don't.
-            focused = QApplication.focusWidget()
-            if focused is None:
-                return False
-            wants_key = any(
-                key in getattr(spec, "extra_keys", frozenset())
-                for owner, spec in self._sections
-                if self._safe_owns(spec, focused) or focused is owner
-            )
-            if _debug and not wants_key:
-                nav_debug(
-                    "[nav] extra_keys: key=%s focused=%s wants_key=False sections=%d",
-                    _key_name(key),
-                    widget_label(focused),
-                    len(self._sections),
-                )
-            if not wants_key:
-                return self._realign.yield_to_native(focused, event, realigned)
-        else:
-            focused = QApplication.focusWidget()
-            if focused is None:
-                return False
-
-        if realigned and _debug:
-            # Re-anchored onto the last click. This same press now navigates
-            # from the freshly-anchored widget, which is what
-            # ClickRealignCoordinator's docstring has always described
-            # ("re-anchors the ring ... then lets that same key press navigate
-            # from there"). It used to be consumed as reveal-only, which made
-            # the first arrow after *every* mouse click a dead keypress --
-            # two presses to move one step, and in a section whose realign
-            # target is its own container the revealed ring landed on a
-            # non-item, so the first press looked like it did nothing at all.
-            nav_debug(
-                "[nav] %s realigned to click, navigating from %s",
-                _key_name(key),
-                widget_label(focused),
-            )
-
-        for owner, spec in self._sections:
-            if not self._safe_owns(spec, focused):
-                # The registered owner widget itself can legitimately hold
-                # focus (e.g. right after its page becomes active, before
-                # anything inside it has been explicitly focused) without
-                # `owns()` claiming it -- a section's `owns()` typically
-                # matches its *content* (rows/children), not the bare
-                # owner. Bootstrap into the section on any arrow key
-                # instead of silently dropping it: this also sidesteps
-                # activation-time races where the content wasn't focusable
-                # yet (hidden/disabled) when the owner first got focus.
-                if focused is owner and key in _ARROWS and spec.focus_first(reason=self.current_focus_reason()):
-                    if _debug:
-                        new_focus = QApplication.focusWidget()
-                        nav_debug(
-                            "[nav] %s bootstrap -> %s via %s",
-                            _key_name(key),
-                            widget_label(new_focus),
-                            type(owner).__name__,
-                        )
-                    return True
-                continue
-
-            if _debug:
-                nav_debug(
-                    "[nav] key=%s focused=%s section=%s",
-                    _key_name(key),
-                    widget_label(focused),
-                    type(owner).__name__,
-                )
-            if self._safe_navigate(spec, key, focused):
-                if _debug:
-                    new_focus = QApplication.focusWidget()
-                    if new_focus is not focused:
-                        nav_debug(
-                            "[nav] -> %s",
-                            widget_label(new_focus),
-                        )
-                    else:
-                        nav_debug("[nav] consumed (no movement)")
-                return True
-
-            # Section declined — try adjacent section on boundary keys.
-            # A flyout that declined Up/Down hands the key back to the widget
-            # it was entered from (its extension owner) and lets THAT widget's
-            # own section continue: registration order is meaningless for a
-            # flyout (its section is appended when shown), so the plain
-            # neighbour hop below would land on that section's focus_first/
-            # focus_last — Up out of a value pill jumped to the toolbar's
-            # BOTTOM row instead of the row above the anchor.
-            if key in (_EXIT_UP | _EXIT_DOWN) and isinstance(focused, QWidget):
-                flyout_owner = self.extension_owner(focused)
-                if flyout_owner is not None:
-                    side = "above" if key in _EXIT_UP else "below"
-                    target_spec = next(
-                        (
-                            spec
-                            for section_owner, spec in self._sections
-                            if section_owner is not owner
-                            and self._safe_owns(spec, flyout_owner)
-                        ),
-                        None,
-                    )
-                    if target_spec is not None:
-                        token = (id(flyout_owner), side)
-                        self._skip_extension.add(token)
-                        try:
-                            if self._safe_navigate(target_spec, key, flyout_owner):
-                                return True
-                        finally:
-                            self._skip_extension.discard(token)
-            ref_x = focused.mapToGlobal(focused.rect().center()).x()
-            if key in _EXIT_DOWN:
-                neighbor = self._neighbor(owner, +1)
-                if neighbor is not None and neighbor[1].focus_first(ref_x, reason=self.current_focus_reason()):
-                    if _debug:
-                        new_focus = QApplication.focusWidget()
-                        nav_debug(
-                            "[nav] -> %s via %s",
-                            widget_label(new_focus),
-                            type(neighbor[0]).__name__,
-                        )
-                    return True
-                if _debug:
-                    idx = self._section_index(owner)
-                    nav_debug(
-                        "[nav] no neighbor DOWN for %s idx=%s sections=%s",
-                        type(owner).__name__, idx,
-                        [(type(o).__name__, id(o)) for o, _ in self._sections],
-                    )
-            elif key in _EXIT_UP:
-                neighbor = self._neighbor(owner, -1)
-                if neighbor is not None and neighbor[1].focus_last(ref_x, reason=self.current_focus_reason()):
-                    if _debug:
-                        new_focus = QApplication.focusWidget()
-                        nav_debug(
-                            "[nav] -> %s via %s",
-                            widget_label(new_focus),
-                            type(neighbor[0]).__name__,
-                        )
-                    return True
-                if _debug:
-                    idx = self._section_index(owner)
-                    nav_debug(
-                        "[nav] no neighbor UP for %s idx=%s sections=%s",
-                        type(owner).__name__, idx,
-                        [(type(o).__name__, id(o)) for o, _ in self._sections],
-                    )
-
-            # Section declined and no neighbor took over — consume
-            # Up/Down to prevent infinite re-delivery by Qt.
-            if key in (Qt.Key.Key_Up, Qt.Key.Key_Down):
-                if _debug:
-                    nav_debug("[nav] consumed (no neighbor)")
-                return True
-
-        # No section claimed the focused widget.  Do NOT fall back to
-        # walking the parent chain — that would incorrectly claim overlay
-        # widgets (flyouts, popups) that are parented inside a section's
-        # widget tree but should handle their own keyboard navigation.
+        layer_result = dispatch_canonical_key(self, event, key, receiver)
+        if layer_result is not None:
+            if layer_result:
+                self._realign.realign_pending = False
+            if layer_result is False and realigned:
+                focused = QApplication.focusWidget()
+                if focused is not None:
+                    return self._realign.yield_to_native(focused, event, True)
+            return layer_result
+        focused = QApplication.focusWidget()
+        if focused is None:
+            return False
         return self._realign.yield_to_native(focused, event, realigned)
 
 
 # ------------------------------------------------------------------
-# Фасад для потребителя — один вызов вместо link_below + side + mode +
-# GroupShowPolicy/pinned. Оркестрирует Navigation + FlyoutManager, ядра
-# остаются раздельны.
+# Host-retained bindings: flyout side metadata + auto-preview controller.
 # ------------------------------------------------------------------
 
 
@@ -1820,17 +974,12 @@ def bind_flyout(
     side: str = "below",
     mode: str = "preview",
 ) -> None:
-    """Один вызов вместо трёх проволочек.
-
-    Делает :meth:`NavigationManager.bind_flyout` (side→Up/Down/Left/Right)
-    + ``FlyoutManager.link`` для ``contains_global``/hover-контеймента.
-    Потребитель импортит из одного места::
+    """Bind *anchor* → *flyout* side metadata for canonical surfaces::
 
         from sli_ui_toolkit.managers import bind_flyout
-        bind_flyout(btn, flyout, side="above")  # preview без прокси, один ring
+        bind_flyout(btn, flyout, side="above")
 
-    Декларативная альтернатива — задать ``flyout._nav_side`` на классе
-    и не вызывать императивно вовсе (менеджер читает атрибут).
+    The canonical surface reads the bound side as its ``opener`` edge.
     """
     try:
         nav = NavigationManager.get_instance()
@@ -1846,14 +995,10 @@ def bind_group_flyout(
     side: str = "below",
     mode: str = "preview",
 ) -> None:
-    """Один вызов на всю группу вместо ``bind_flyout`` на каждую кнопку.
-
-    Владелец флайоута — группа: любой её фокусируемый член резолвит флайоут
-    через ``NavigationManager.extension_for`` (подъём по родителям), поэтому
-    хост не ведёт список детей и не переподключает их при изменении группы::
+    """Bind *group* → *flyout* side metadata for every focusable member::
 
         from sli_ui_toolkit.managers import bind_group_flyout
-        bind_group_flyout(group, panel, side="below")  # Down из любого члена
+        bind_group_flyout(group, panel, side="below")
     """
     try:
         nav = NavigationManager.get_instance()
@@ -1868,92 +1013,15 @@ def bind_auto_preview(
     *,
     side: str = "below",
 ) -> None:
-    """Один вызов вместо 5× show_aligned + enter/leave/focus/Enter/Esc.
+    """Auto-preview wiring for an anchor→flyout pair.
 
-    Заменяет ~90 строк в каждом ColorSettingsButton-подобном якоре:
-    ``enterEvent/leaveEvent/focusIn/mousePress/keyPress/focusOut`` +
-    ``update_state/has_visible_actions`` гарды + ``schedule/cancel_auto_hide``.
-
-    Делает ``bind_flyout(anchor, flyout, side)`` + ставит ``_AutoPreviewController``
-    (eventFilter на якоре) который автоматом показывает preview без кражи фокуса,
-    по Enter/клику — interactive с ``_nearest_focus``/``_nav_exit``.
-
-    Breaking: старый ручной wiring можно удалить целиком.
+    Binds side metadata and installs ``_AutoPreviewController`` (hover/focus
+    preview, click/focus interactive, auto-hide).  The controller owns no
+    keys: the canonical flyout layer owns arrows, Enter and Escape.
     """
     from sli_ui_toolkit.ui.managers.auto_preview import bind_auto_preview as _bind
 
     _bind(anchor, flyout, side=side)
-
-
-def declare_navigation_rows(
-    owner: QWidget,
-    rows: list[QWidget | None],
-    *,
-    tag: str = "rows",
-) -> None:
-    """Один вызов вместо 15 строк _rows + _register_nav_section — для ЛЮБОГО виджета.
-
-    Работает для тулбара, диалога настроек, панели, группы кнопок, любого
-    контейнера с рядами виджетов. Не только тулбар — любой QWidget, который
-    хочет Up/Down по рядам и Left/Right внутри ряда.
-    """
-    try:
-        from sli_ui_toolkit.ui.managers.navigation_sections import ToolbarRowsSection
-
-        section = ToolbarRowsSection(lambda: rows, tag=tag)
-        NavigationManager.get_instance().register(owner, section)
-    except Exception:
-        pass
-
-
-def declare_toolbar_navigation(
-    owner: QWidget,
-    rows: list[QWidget | None],
-    *,
-    tag: str = "toolbar",
-) -> None:
-    """Декларативный хелпер для тулбара/панели — обёртка над ``declare_navigation_rows``.
-
-    Использует ``WidgetDescriptor.navigation`` + ``register_navigation`` путь
-    (см. ``plan_navigation_descriptor_unification.md`` §5), чтобы регистрация
-    шла через единый дескриптор, а не напрямую через ``NavigationManager.register``.
-    Убирает per-tab ``_toolbar_rows()`` + ``_register_nav_section()`` 15 строк.
-
-    Пример::
-
-        declare_toolbar_navigation(self._widget, [self._widget.toolbar, self._widget.footer], tag="multi-compare")
-
-    Breaking API allowed — алиас к ``declare_navigation_rows`` с более явным именем
-    для тулбаров (Phase 3 ``plan_navigation_simplification.md``).
-    """
-    # Keep single codepath — delegate to declare_navigation_rows so behavior stays identical
-    declare_navigation_rows(owner, rows, tag=tag)
-
-
-def auto_navigation(owner: QWidget, *, tag: str = "auto") -> None:
-    """Zero-config: Up→сверху, Down→снизу, Left→слева, Right→справа — без ручных rows.
-
-    Находит все StrongFocus виджеты внутри owner, кластеризует по y в ряды,
-    внутри ряда сортирует по x. Заменяет calendar_manager / checkbox_manager
-    и т.д. — один вызов вместо 40+ строк.
-
-    Пример::
-
-        from sli_ui_toolkit.managers import auto_navigation
-        auto_navigation(calendar_widget)          # календарь
-        auto_navigation(checkbox_group_widget)    # чекбоксы
-        auto_navigation(any_container)            # любой контейнер
-
-    Для флайаутов дополнительно: ``bind_auto_preview(btn, flyout, side="above")``
-    + ``flyout._nearest_focus=True`` / ``_nav_exit="down"`` (см. BaseFlyout).
-    """
-    try:
-        from sli_ui_toolkit.ui.managers.navigation_sections import AutoNavigationSection
-
-        section = AutoNavigationSection(owner, tag=tag)
-        NavigationManager.get_instance().register(owner, section)
-    except Exception:
-        pass
 
 
 #: Focus grants that are NOT a gesture on the widget itself: the pointer

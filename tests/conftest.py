@@ -169,41 +169,49 @@ def _autouse_widget_cleanup(request, qapp):
         pass
 
 
+def _reset_navigation_state(mgr) -> None:
+    try:
+        while mgr.pop_layer():
+            pass
+    except Exception:
+        pass
+    for attr in (
+        "_flyout_side",
+        "_extensions",
+        "_group_extensions",
+        "_extension_owners",
+    ):
+        try:
+            getattr(mgr, attr).clear()
+        except Exception:
+            pass
+    try:
+        mgr._clear_active_sub_targets()
+    except Exception:
+        pass
+    try:
+        mgr._control_edit_states.clear()
+    except Exception:
+        pass
+    try:
+        mgr.cancel_click_realign()
+    except Exception:
+        pass
+    try:
+        mgr._last_input_keyboard = False
+    except Exception:
+        pass
+
+
 @pytest.fixture(autouse=True)
 def _reset_navigation_manager_state(qapp):
     """Isolate NavigationManager across tests (public API, no _instance poke)."""
     from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
 
     mgr = NavigationManager.get_instance()
-    for owner, _ in list(getattr(mgr, "_sections", [])):
-        try:
-            mgr.unregister(owner)
-        except Exception:
-            pass
-    for attr in ("_flyout_side", "_extensions", "_group_extensions", "_extension_owners", "_skip_extension"):
-        try:
-            getattr(mgr, attr).clear()
-        except Exception:
-            pass
-    try:
-        mgr._last_input_keyboard = False
-    except Exception:
-        pass
+    _reset_navigation_state(mgr)
     yield
-    for owner, _ in list(getattr(mgr, "_sections", [])):
-        try:
-            mgr.unregister(owner)
-        except Exception:
-            pass
-    for attr in ("_flyout_side", "_extensions", "_group_extensions", "_extension_owners", "_skip_extension"):
-        try:
-            getattr(mgr, attr).clear()
-        except Exception:
-            pass
-    try:
-        mgr._last_input_keyboard = False
-    except Exception:
-        pass
+    _reset_navigation_state(mgr)
     try:
         qapp.processEvents()
     except Exception:
@@ -212,21 +220,13 @@ def _reset_navigation_manager_state(qapp):
 
 @pytest.fixture
 def navigation_manager_reset(qapp):
-    """Reset NavigationManager sections via public API (de-brittled)."""
+    """Reset NavigationManager layers/state via public API."""
     from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
 
     mgr = NavigationManager.get_instance()
-    for owner, _ in list(mgr._sections):
-        try:
-            mgr.unregister(owner)
-        except Exception:
-            pass
+    _reset_navigation_state(mgr)
     yield mgr
-    for owner, _ in list(mgr._sections):
-        try:
-            mgr.unregister(owner)
-        except Exception:
-            pass
+    _reset_navigation_state(mgr)
     try:
         qapp.processEvents()
     except Exception:

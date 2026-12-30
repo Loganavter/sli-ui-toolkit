@@ -16,7 +16,8 @@ Three answers, one per symptom:
   (``_underline_active``), without claiming keyboard focus — the lit state is
   pointer-scoped and cleared on Leave / disable;
 * ▲/▼ are ``NoFocus`` (not in the tab chain, invisible to every row scanner),
-  the control answers ``nav_rows()`` as one row, and Up/Down therefore leave it.
+  the control is ONE canonical focus stop with a declared painted sub-target,
+  and Up/Down therefore leave it.
 """
 
 from __future__ import annotations
@@ -29,8 +30,13 @@ from PySide6.QtCore import QObject
 from PySide6.QtWidgets import QApplication, QPushButton, QVBoxLayout, QWidget
 
 from sli_ui_toolkit import FLUENT_DARK, FLUENT_LIGHT
+from sli_ui_toolkit.managers import (
+    NavigationControl,
+    NavigationManager,
+    NavigationRegion,
+)
 from sli_ui_toolkit.ui.managers.nav_rows import accepts_keyboard_focus
-from sli_ui_toolkit.ui.managers.navigation_sections import AutoNavigationSection
+from sli_ui_toolkit.ui.managers.navigation_model import _declared_sub_targets
 from sli_ui_toolkit.ui.managers.theme_manager import ThemeManager
 from sli_ui_toolkit.ui.widgets.atomic._step_buttons import StepButton
 from sli_ui_toolkit.widgets import DoubleSpinBox, SpinBox, Stepper, TimeLineEdit
@@ -251,8 +257,10 @@ def test_the_arrows_are_not_separate_focus_stops(qapp):
     stops = [child for child in field.findChildren(QWidget) if accepts_keyboard_focus(child)]
     assert stops == [], f"a step arrow is still a keyboard stop: {stops}"
 
-    # ... and the control states that row answer itself.
-    assert field.nav_rows() == [[field]]
+    # ... and the gutter is one declared canonical sub-target, not a row.
+    subs = _declared_sub_targets(NavigationControl(field))
+    assert [sub.name for sub in subs] == ["step-gutter"]
+    assert subs[0].widget is field
     field.close()
 
 
@@ -268,6 +276,20 @@ def _row_container(field):
     container.resize(240, 160)
     container.show()
     QApplication.processEvents()
+    NavigationManager.get_instance().declare_surface(
+        container,
+        [
+            NavigationRegion(
+                layout="rows",
+                rows=[
+                    [NavigationControl(above)],
+                    [NavigationControl(field)],
+                    [NavigationControl(below)],
+                ],
+            )
+        ],
+        kind="base",
+    )
     return container, above, below
 
 
@@ -275,20 +297,19 @@ def test_right_from_the_field_reaches_the_gutter_as_one_stop(qapp):
     """The gutter is the field's own right part — one stop, never a second landing.
 
     Right on the field stays on the control (its arrow keys are caret movement,
-    the typed-field contract); the gutter comes with it. What must NOT happen is
-    a landing on an arrow: there is no such stop.
+    the typed-field contract); the gutter comes in the same control's row. What
+    must NOT happen is a landing on an arrow: there is no such stop.
     """
     field = _field(SpinBox)
     container, _above, _below = _row_container(field)
     field.setFocus(Qt.FocusReason.OtherFocusReason)
     QApplication.processEvents()
     field.setCursorPosition(len(field.text()))
-    section = AutoNavigationSection(container, tag="step-gutter")
-
-    assert section.navigate(Qt.Key.Key_Right, field) is True
+    QTest.keyClick(field, Qt.Key.Key_Right)
     QApplication.processEvents()
     focus = QApplication.focusWidget()
     assert focus is field, "Right left the single stop for a gutter that is not a stop of its own"
+    assert field.stepGutterFocused() is True
     assert field.findChildren(StepButton) == []
     container.close()
     field.close()
@@ -300,17 +321,16 @@ def test_up_and_down_from_the_field_leave_the_whole_control(qapp):
     container, above, below = _row_container(field)
     field.setFocus(Qt.FocusReason.OtherFocusReason)
     QApplication.processEvents()
-    section = AutoNavigationSection(container, tag="step-gutter")
 
-    assert section.navigate(Qt.Key.Key_Down, field) is True
+    QTest.keyClick(field, Qt.Key.Key_Down)
     QApplication.processEvents()
     assert QApplication.focusWidget() is below, "Down did not leave the spin control"
 
-    assert section.navigate(Qt.Key.Key_Up, below) is True
+    QTest.keyClick(below, Qt.Key.Key_Up)
     QApplication.processEvents()
     assert QApplication.focusWidget() is field
 
-    assert section.navigate(Qt.Key.Key_Up, field) is True
+    QTest.keyClick(field, Qt.Key.Key_Up)
     QApplication.processEvents()
     assert QApplication.focusWidget() is above, "Up did not leave the spin control"
 

@@ -15,9 +15,8 @@ signals and methods are unchanged while the structural count drops to zero.
 
 Deliberate non-goals:
 
-- The strip never registers itself with ``NavigationManager`` — a global
-  registry entry is the host's decision (``navigation_section()`` hands one
-  back, the host registers it).
+- The strip declares its own canonical base surface on show (one painted row
+  control); a host page may also include it in a larger base surface.
 - No hover-to-open: a menu opens on click, Down or Enter only (native menubar
   parity minus the mode nobody asks for).
 - No QSS: trigger plates and labels are painted through ``ThemeManager``
@@ -36,7 +35,6 @@ from PySide6.QtWidgets import QToolTip, QWidget
 
 from sli_ui_toolkit.i18n import get_current_language, translator_for
 from sli_ui_toolkit.theme import ThemeManager
-from sli_ui_toolkit.ui.managers.navigation_sections import ToolbarRowsSection
 from sli_ui_toolkit.ui.managers.ui_font import ui_font
 from sli_ui_toolkit.ui.widgets.text.plain import paint_plain_block
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_FONT, AXIS_SCALE, connect_ui_metrics
@@ -125,7 +123,6 @@ class MenuStrip(QWidget, TokenOverrideMixin):
         strip.add_menu("Help", help_entries)
         strip.actionTriggered.connect(self._dispatch)   # or per-menu callbacks
         title_bar.set_leading(strip)
-        navigation_manager.register(window, strip.navigation_section())
 
     ``MenuStrip`` is host-agnostic: it takes titles and entry models, never an
     application's own strings, and keeps no app-level state. Only one dropdown
@@ -342,18 +339,6 @@ class MenuStrip(QWidget, TokenOverrideMixin):
         return row
 
     # -------- keyboard / navigation --------
-
-    def navigation_section(self, *, tag: str = "menu-strip") -> ToolbarRowsSection:
-        """A section over the strip for the host to register.
-
-        The strip is one painted row (Left/Right walk its trigger regions); an
-        empty strip is not a row at all, so registration never creates a dead
-        stop. With no trigger child widgets there is exactly one focus stop.
-        """
-        return ToolbarRowsSection(
-            lambda: [self] if self._triggers else [],
-            tag=tag,
-        )
 
     def _focused_trigger(self) -> int:
         if 0 <= self._focused_index < len(self._triggers):
