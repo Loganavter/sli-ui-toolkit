@@ -118,6 +118,24 @@ Policy declarations on shipped subclasses:
   `WA_DeleteOnClose` cleanup; `SurfaceManager` owns stack placement
   (`layout_surface_stack`), z-order and deferred reposition via
   `SurfaceHost.schedule_once`.
+  `SurfaceManager.register_surface_stack(..., alignment_getter=...)` supplies
+  canonical stack alignment data resolved on every layout: `"anchor"` (default)
+  places surfaces at `anchor_point + spacing` (preserving the historical
+  offset-from-anchor behavior) and `"center"` centres each visible surface
+  horizontally in the parent window (`max(0, (parent.width() - w) // 2)`) and
+  centres the whole vertical stack block
+  (`top = (parent.height() - (sum(heights) + spacing * (n - 1))) // 2`),
+  preserving registration order and spacing. Unknown values fall back to
+  `"anchor"`; both modes run through `layout_surface_stack`,
+  `schedule_surface_stack` and geometry notifications, invoke
+  `ensure_overlay_stacking` and skip invalid/hidden surfaces.
+  `ToastManager(parent_window, image_label=None, *, alignment="anchor")` passes
+  its `stack_alignment` property (read/write; setter triggers immediate layout
+  plus deferred schedule) through that getter, so `set_anchor`, `show_toast`,
+  `update_toast` and host resizes all use the chosen alignment automatically.
+  Hosts such as RVE that centre their toast stack can construct with
+  `alignment="center"` and drop a manual `_position_toasts` override (host
+  adoption lives outside the toolkit).
 - **Tooltips** — `_TooltipBubble` is a passthrough `Surface` (`kind=tooltip`,
   no focus, no outside/Escape dismissal) with one canonical host paint and
   cursor placement/flip (`SurfaceHost.place_cursor_rect` /

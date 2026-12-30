@@ -19,7 +19,13 @@ from .notification import ToastAction, ToastNotification, _PROGRESS_UNSET
 
 
 class ToastManager(QObject):
-    def __init__(self, parent_window, image_label=None):
+    def __init__(self, parent_window, image_label=None, *, alignment: str = "anchor"):
+        """Manage toasts for *parent_window*, optionally anchored to *image_label*.
+
+        ``alignment`` selects canonical stack placement: ``"anchor"`` (default)
+        offsets from the anchor by ``spacing``, ``"center"`` centres each toast
+        horizontally in the parent window and centres the stack block vertically.
+        """
         host_parent = parent_window
         if host_parent is None and image_label is not None:
             if shiboken6.isValid(image_label):  # type: ignore[attr-defined]
@@ -32,14 +38,26 @@ class ToastManager(QObject):
         self._next_id = 1
         self._toasts: dict[int, ToastNotification] = {}
         self.spacing = 10
+        self._stack_alignment = str(alignment)
         self._surface_manager = SurfaceManager.get_instance()
         self._stack_token = self._surface_manager.register_surface_stack(
             SurfaceKind.TOAST,
             parent_window=self.parent_window,
             anchor_getter=lambda: self.image_label,
             spacing_getter=lambda: self.spacing,
+            alignment_getter=lambda: self._stack_alignment,
         )
         self.destroyed.connect(self._on_destroyed)
+
+    @property
+    def stack_alignment(self) -> str:
+        return self._stack_alignment
+
+    @stack_alignment.setter
+    def stack_alignment(self, value: str) -> None:
+        self._stack_alignment = str(value)
+        self._position_toasts()
+        self._schedule_reposition()
 
     def _on_destroyed(self, *_args: object) -> None:
         manager = getattr(self, "_surface_manager", None)
