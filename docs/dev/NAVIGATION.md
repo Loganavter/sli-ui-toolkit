@@ -611,3 +611,88 @@ fixture that records `spatial-jump` (plus `geometry_checks=False` and `allowed_j
 one-column strip checks (clean moves green, reverse and wrap moves flagged, `allowed_jumps` exempting wraps), and the
 lazy/cached `LayoutMap` spy check (zero hit-tests on build/refresh/lookup, per-control on field access and
 `sample_point`).
+
+## 20. Layered navigation ownership (2026-12-30)
+
+`NavigationManager` owns an explicit stack of **navigation layers**. The stack is expand-only over the
+existing section graph: when no explicit layer is pushed, section registration, `modal` ceilings,
+`extra_keys`, nested sub-sections and widget key maps behave exactly as before.
+
+### 20.1 The layer stack model
+
+- The **base layer** is the page/dialog surface: its registered `NavigationSection`s and rows. Inline
+  expansions (opening a card, adding rows, revealing a grid inside a row slot) stay in the base layer;
+  they do **not** push a layer and must not confine Tab or invent per-card axis/catch-all rules.
+- A transient surface — popup, flyout, menu, combo dropdown, modal overlay, nested popup — pushes a
+  `NavigationLayer` for its owner widget. Layers are **LIFO**: only the top live layer owns navigation
+  keys. Lower sections and widgets underneath never receive navigation keys, arrows/Home/End/Tab/
+  Backtab and layer-declared extra keys are routed only to the top layer, and the top layer's focused
+  widget does not receive native `keyPressEvent` delivery for them. Activation keys (`Space`,
+  `Return`, `Enter`) stay native unless the layer's section claims them.
+- **No single widget captures navigation.** Widget `keyPressEvent` handlers must not consume arrows
+  or Tab/Backtab. A value control that needs arrows while editing exposes its edit state through the
+  existing value-edit gate; text caret movement and value-edit delegation remain unchanged. The
+  migration of existing popups/flyouts/combos/menus/calendars onto layers and the shrink of the widget
+  arrow-owner allowlist follow in the next slice; this slice adds the public stack and synthetic
+  tests without changing existing widget behaviour.
+
+### 20.2 Layer kinds and policies
+
+`LAYER_KINDS` declares `"popup"`, `"flyout"`, `"menu"`, `"combo"` and `"modal"`.
+
+| Kind | Arrows / Home / End | Tab / Backtab | Escape | Focus guard |
+| --- | --- | --- | --- | --- |
+| `popup`, `flyout`, `menu`, `combo` | move the layer's rows/section; arrows are consumed at row edges (never leak to the layer/page underneath) | cycle visible enabled TabFocus controls inside the layer owner (wrap), or the section's own handling | pops the layer (runs its close callback when set) and restores the opener | foreign FocusIn outside the top layer owner in the same window is pulled back into the layer |
+| `modal` | same top-only dispatch and edge consumption | same owner ring | not auto-popped by the layer policy (the section/owner closes it) | same guard plus all lower layers/click-focus reclaim are blocked |
+
+An explicit layer pushed on top of an existing section with `modal=True` outranks that ceiling because
+the layer dispatch runs before the modal-section path. Popping the explicit layer releases the guard;
+the existing modal ceiling and sections resume unchanged.
+
+Pushing an existing owner again is idempotent: `push_navigation_layer` returns the already-pushed
+layer without duplicating it. Stale layers (owner destroyed or hidden, or the optional alive check
+returning false) are pruned before dispatch/pop and by the `navigation_layers`/`top_navigation_layer`
+readers. Pop restores the saved opener when it is alive and visible; otherwise it falls back to the
+previous layer's active focus or first control. Popping a layer whose owner was destroyed does not
+crash and still restores a safe fallback.
+
+### 20.3 Public API and usage
+
+Artifact: `src/sli_ui_toolkit/ui/managers/navigation_layers.py`.
+
+- `NavigationLayer(owner, kind="popup", *, section=None, rows=None, opener=None, saved_focus=None,
+  on_close=None, name=None, layer_id=None, extra_keys=(), alive_check=None)` — descriptor. Minimal
+  constructor is `NavigationLayer(owner)` (kind defaults to `"popup"`); with no `section`/`rows` the
+  layer walks the owner's visible enabled keyboard-focusable descendants by visual row geometry.
+  `rows` is a list or callable returning row widgets/controls; `section` is any `NavigationSection`.
+- `NavigationManager.push_navigation_layer(owner_or_layer, kind="popup", *, section=None, rows=None,
+  opener=None, on_close=None, name=None, layer_id=None, extra_keys=(), alive_check=None)` — pushes a
+  layer (alias `push_layer`), saves the current usable focus as opener unless given, and moves focus
+  to the layer's first visible enabled control.
+- `NavigationManager.pop_navigation_layer(layer_or_owner=None)` — pops the top layer (alias
+  `pop_layer`), runs its close callback and restores opener focus; returns `False` when the stack is
+  empty or the named layer/owner is not the top.
+- `NavigationManager.navigation_layers` — read-only bottom-to-top tuple of live layers.
+- `NavigationManager.top_navigation_layer` — top live layer or `None`.
+
+Minimal host usage:
+
+```python
+from sli_ui_toolkit.ui.managers.navigation_layers import NavigationLayer
+from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
+
+mgr = NavigationManager.get_instance()
+layer = NavigationLayer(
+    popup,
+    kind="popup",
+    rows=lambda: [popup.row_a, popup.row_b],
+    on_close=popup.close,
+)
+mgr.push_navigation_layer(layer)
+# ... navigation keys are routed only to the popup ...
+mgr.pop_navigation_layer(layer)
+```
+
+Synthetic coverage lives in `tests/test_navigation_layers.py` (top-only arrows/Tab/edges, opener
+restore and LIFO pop, nested base → flyout → menu, modal guard and coexistence with an existing modal
+section, hidden/destroyed stale pruning, dead-owner pop fallback, and the unchanged no-layer path).

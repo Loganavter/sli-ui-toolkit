@@ -15,6 +15,7 @@ Sections are registered explicitly via ``register(owner, spec)`` where
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable, Iterable
 from typing import Protocol, runtime_checkable
 
 import shiboken6
@@ -22,6 +23,17 @@ from PySide6.QtCore import QEvent, QPoint, Qt, QObject, QTimer
 from PySide6.QtWidgets import QApplication, QWidget
 
 from .navigation_debug import _key_name, nav_debug, nav_debug_enabled, widget_label
+from .navigation_layers import (
+    LAYER_KINDS,
+    NavigationLayer,
+    RowsProvider,
+    dispatch_layer_key,
+    focus_layer_first,
+    is_usable_focus_target,
+    prune_stale_navigation_layers,
+    restore_focus_after_layer_removed,
+    schedule_layer_focus_reclaim,
+)
 from .realign import ClickRealignCoordinator
 
 logger = logging.getLogger(__name__)
@@ -166,6 +178,8 @@ class NavigationManager(QObject):
     def __init__(self) -> None:
         super().__init__()
         self._sections: list[tuple[QObject, NavigationSection]] = []
+        self._navigation_layers: list[NavigationLayer] = []
+        self._layer_reclaim_pending = False
         self._extensions: dict[QWidget, dict[str, QWidget]] = {}  # anchor → {side: flyout}
         self._group_extensions: dict[QWidget, dict[str, QWidget]] = {}  # group → {side: flyout}
         self._extension_owners: dict[QWidget, QWidget] = {}
@@ -412,8 +426,150 @@ class NavigationManager(QObject):
                 "[nav] unregistered section %s total=%d",
                 type(owner).__name__, len(self._sections),
             )
-        if not self._sections:
+        if not self._sections and not self._navigation_layers:
             self._uninstall_event_filter()
+
+    # ------------------------------------------------------------------
+    # Explicit navigation layers (popup/flyout/menu/combo/modal stack)
+    # ------------------------------------------------------------------
+
+    @property
+    def navigation_layers(self) -> tuple[NavigationLayer, ...]:
+        """Live explicit navigation layers, bottom-to-top (read-only snapshot)."""
+        prune_stale_navigation_layers(self)
+        return tuple(self._navigation_layers)
+
+    @property
+    def top_navigation_layer(self) -> NavigationLayer | None:
+        """The top live explicit navigation layer, or ``None``."""
+        prune_stale_navigation_layers(self)
+        return self._navigation_layers[-1] if self._navigation_layers else None
+
+    def push_navigation_layer(
+        self,
+        owner_or_layer: QWidget | NavigationLayer,
+        kind: str = "popup",
+        *,
+        section: NavigationSection | None = None,
+        rows: RowsProvider | None = None,
+        opener: QWidget | None = None,
+        on_close: Callable[[], object] | None = None,
+        close: Callable[[], object] | None = None,
+        close_callback: Callable[[], object] | None = None,
+        name: str | None = None,
+        layer_id: str | None = None,
+        id: str | None = None,
+        extra_keys: Iterable[int] = (),
+        alive_check: Callable[..., bool] | None = None,
+        alive: Callable[..., bool] | None = None,
+    ) -> NavigationLayer:
+        """Push an explicit navigation layer and move focus into it.
+
+        *owner_or_layer* is either an existing :class:`NavigationLayer` or the
+        owner QWidget plus keyword options.  Duplicate owners are refused
+        idempotently: pushing an owner already in the stack returns its layer.
+        The current usable focus is recorded as the opener (unless supplied) and
+        restored when the layer is popped.  Layers are LIFO.
+        """
+        prune_stale_navigation_layers(self)
+        if isinstance(owner_or_layer, NavigationLayer):
+            layer = owner_or_layer
+        else:
+            layer = NavigationLayer(
+                owner_or_layer,
+                kind,
+                section=section,
+                rows=rows,
+                opener=opener,
+                on_close=on_close,
+                close=close,
+                close_callback=close_callback,
+                name=name,
+                layer_id=layer_id,
+                id=id,
+                extra_keys=extra_keys,
+                alive_check=alive_check,
+                alive=alive,
+            )
+        for existing in self._navigation_layers:
+            if existing.owner is layer.owner:
+                return existing
+        if layer.opener is None and layer.saved_focus is not None:
+            layer.opener = layer.saved_focus
+        if layer.opener is None:
+            current = QApplication.focusWidget()
+            if is_usable_focus_target(current):
+                layer.opener = current
+        layer.saved_focus = layer.opener
+        self._navigation_layers.append(layer)
+        self._layer_reclaim_pending = False
+        self._install_event_filter()
+        nav_debug(
+            "[nav-layer] push %s kind=%s depth=%d opener=%s",
+            layer.layer_id,
+            layer.kind,
+            len(self._navigation_layers),
+            widget_label(layer.opener),
+        )
+        focus_layer_first(layer, reason=self.current_focus_reason())
+        return layer
+
+    def pop_navigation_layer(
+        self,
+        layer_or_owner: NavigationLayer | QWidget | None = None,
+    ) -> bool:
+        """Pop the top explicit layer (or a named top layer/owner); LIFO.
+
+        Runs the layer's close callback when set and restores the opener if it
+        is still alive and visible; otherwise falls back to the previous
+        layer's last focus or first control.  A dead owner is handled safely:
+        the layer is removed and the opener fallback still runs.
+        """
+        if not shiboken6.isValid(self):  # type: ignore[attr-defined]
+            return False
+        stack = self._navigation_layers
+        if not stack:
+            return False
+        target: NavigationLayer | None
+        if layer_or_owner is None:
+            target = stack[-1]
+        elif isinstance(layer_or_owner, NavigationLayer):
+            target = next(
+                (layer for layer in reversed(stack) if layer is layer_or_owner),
+                None,
+            )
+        else:
+            target = next(
+                (layer for layer in reversed(stack) if layer.owner is layer_or_owner),
+                None,
+            )
+        if target is None or stack[-1] is not target:
+            return False
+        stack.pop()
+        if self._layer_reclaim_pending:
+            self._layer_reclaim_pending = False
+        prune_stale_navigation_layers(self, restore_focus=False)
+        callback = target.on_close
+        if callable(callback):
+            try:
+                callback()
+            except Exception:
+                logger.exception(
+                    "NavigationLayer close callback raised for %s", target.layer_id
+                )
+        restore_focus_after_layer_removed(self, target)
+        if not self._sections and not self._navigation_layers:
+            self._uninstall_event_filter()
+        nav_debug(
+            "[nav-layer] pop %s kind=%s depth=%d",
+            target.layer_id,
+            target.kind,
+            len(self._navigation_layers),
+        )
+        return True
+
+    push_layer = push_navigation_layer
+    pop_layer = pop_navigation_layer
 
     def link_below(self, owner: QWidget, flyout: QWidget) -> None:
         """Back-compat: link *flyout* as *owner*'s continuation on side "below".
@@ -1117,21 +1273,35 @@ class NavigationManager(QObject):
                                 )
             except Exception:
                 pass
-            # Modal sections own focus for their window while visible: a
-            # foreign widget behind the ceiling stealing focus is pulled
-            # back (deferred — see _reclaim_modal_focus). Widgets in another
-            # window and widgets owned by a section registered after the
-            # ceiling are exempt.
+            # Explicit layers guard focus first: a foreign FocusIn outside the
+            # top layer owner in the same window is reclaimed; while a layer is
+            # active it outranks any existing modal section's reclaim.
             if widget is not None:
-                ceiling = self._modal_ceiling()
-                if ceiling is not None:
-                    ceiling_idx, ceiling_owner, ceiling_spec = ceiling
-                    if widget.window() is ceiling_owner.window():
-                        inside = self._safe_owns(ceiling_spec, widget) or widget is ceiling_owner
-                        if not inside:
-                            effective = self._effective_section_index(widget)
-                            if effective is None or effective <= ceiling_idx:
-                                self._reclaim_modal_focus(ceiling_owner, ceiling_spec)
+                layer = self.top_navigation_layer
+                if layer is not None:
+                    try:
+                        same_window = widget.window() is layer.owner.window()
+                    except RuntimeError:
+                        same_window = False
+                    if same_window:
+                        try:
+                            inside = widget is layer.owner or layer.owner.isAncestorOf(widget)
+                        except RuntimeError:
+                            inside = False
+                        if inside:
+                            layer.active_focus = widget
+                        else:
+                            schedule_layer_focus_reclaim(self, layer)
+                else:
+                    ceiling = self._modal_ceiling()
+                    if ceiling is not None:
+                        ceiling_idx, ceiling_owner, ceiling_spec = ceiling
+                        if widget.window() is ceiling_owner.window():
+                            inside = self._safe_owns(ceiling_spec, widget) or widget is ceiling_owner
+                            if not inside:
+                                effective = self._effective_section_index(widget)
+                                if effective is None or effective <= ceiling_idx:
+                                    self._reclaim_modal_focus(ceiling_owner, ceiling_spec)
             return False  # never consume FocusIn
 
         if event.type() == QEvent.Type.FocusOut:
@@ -1243,6 +1413,15 @@ class NavigationManager(QObject):
             return False
         self._last_input_keyboard = True
         _debug = nav_debug_enabled()
+
+        # Explicit layers own navigation exclusively while the stack is live:
+        # dispatch only to the top layer and never fall through to the section
+        # or modal-ceiling paths below.
+        layer_result = dispatch_layer_key(self, event, key)
+        if layer_result is not None:
+            if layer_result:
+                self._realign.realign_pending = False
+            return layer_result
 
         # Whether this press already realigned focus onto the last click
         # point. The two `return False` sites below normally yield a key
