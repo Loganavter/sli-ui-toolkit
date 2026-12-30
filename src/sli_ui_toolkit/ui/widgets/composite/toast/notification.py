@@ -11,19 +11,22 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Callable, ClassVar, Iterable
 
-from PySide6.QtCore import QRectF, Qt, QTimer
-from PySide6.QtGui import QBrush, QColor, QFontMetrics, QPainter, QPen
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QFontMetrics
 from PySide6.QtWidgets import QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.inspector.spec import InspectSpec, SpecField
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_FONT, AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
-from sli_ui_toolkit.ui.widgets.buttons import Button
-from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
-    TokenOverrideMixin,
-    resolve_token,
+from sli_ui_toolkit.ui.surfaces import (
+    DismissTrigger,
+    Surface,
+    SurfaceFocus,
+    SurfaceKind,
+    SurfacePolicy,
 )
+from sli_ui_toolkit.ui.widgets.buttons import Button
 from sli_ui_toolkit.ui.widgets.text.text import Text
 
 from .progress_bar import ToastProgressBar
@@ -41,11 +44,26 @@ class ToastAction:
     variant: str = "surface"
 
 
-class ToastNotification(QWidget, TokenOverrideMixin):
+class ToastNotification(Surface):
     # Inspector metadata assigned at module bottom.
     inspect_spec: ClassVar[InspectSpec]
     widget_descriptor: ClassVar[WidgetDescriptor]
 
+    surface_policy = SurfacePolicy(
+        kind=SurfaceKind.TOAST,
+        layer=3,
+        coexist=True,
+        focus=SurfaceFocus.NONE,
+        close_on_anchor_move=False,
+        dismiss_on=frozenset({DismissTrigger.CLICK, DismissTrigger.TIMER}),
+    )
+    SURFACE_CHROME = False
+    SURFACE_FOCUS_RING = False
+    SHADOW_RADIUS = 0
+    CONTENT_RADIUS = 8
+    BORDER_TOKEN = "toast.border"
+
+    _surface_stack_token: int | None = None
     _MARGINS_WITH_ACTION = (12, 10, 12, 10)
     _MARGINS_NO_ACTION = (12, 10, 12, 6)
 
@@ -55,7 +73,6 @@ class ToastNotification(QWidget, TokenOverrideMixin):
         super().__init__(parent)
 
         self.setObjectName("ToastNotification")
-        self.setWindowFlags(Qt.WindowType.Widget)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)
         # Destruction is the registry exit: manager pops on destroyed, so
         # any close path must delete the C++ object, not just hide it.
@@ -450,17 +467,6 @@ class ToastNotification(QWidget, TokenOverrideMixin):
             if dismiss:
                 self.hide_and_close()
 
-    def paintEvent(self, event):
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        rect = self.rect().adjusted(0, 0, -1, -1)
-        painter.setBrush(QBrush(resolve_token(self, "surface.background")))
-        painter.setPen(QPen(resolve_token(self, "toast.border"), 1))
-        radius = scaled_px(8)
-        painter.drawRoundedRect(rect, radius, radius)
-        painter.end()
-        super().paintEvent(event)
-
     def mousePressEvent(self, event):
         # With the row flattened into a layout, its geometry is already in
         # toast-local coordinates (the old code mapped from the wrapper).
@@ -468,7 +474,8 @@ class ToastNotification(QWidget, TokenOverrideMixin):
             event.pos()
         ):
             return super().mousePressEvent(event)
-        self.hide_and_close()
+        if DismissTrigger.CLICK in self.policy.dismiss_on:
+            self.hide_and_close()
         event.accept()
 
 

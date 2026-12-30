@@ -36,6 +36,9 @@ class DismissTrigger(str, Enum):
     ANCHOR_MOVE = "anchor_move"
     DEACTIVATE = "deactivate"
     ANCHOR_PRESS = "anchor_press"
+    BACKGROUND_PRESS = "background_press"
+    CLICK = "click"
+    TIMER = "timer"
 
 
 class SurfaceFocus(str, Enum):
@@ -44,6 +47,7 @@ class SurfaceFocus(str, Enum):
     RESTORE_ANCHOR = "restore_anchor"
     NONE = "none"
     GRAB_FIRST = "grab_first"
+    GRAB_SELF = "grab_self"
 
 
 DEFAULT_DISMISS_TRIGGERS: frozenset[DismissTrigger] = frozenset(
@@ -150,24 +154,40 @@ class SurfacePolicyDefaults:
     def for_kind(cls, kind: SurfaceKind) -> SurfacePolicy:
         if kind is SurfaceKind.MENU:
             return SurfacePolicy(kind=kind, layer=1)
-        if kind is SurfaceKind.OVERLAY:
+        if kind in (SurfaceKind.OVERLAY, SurfaceKind.MODAL_VEIL):
             return SurfacePolicy(
                 kind=kind,
+                layer=2,
                 modal=True,
-                focus=SurfaceFocus.GRAB_FIRST,
+                focus=SurfaceFocus.GRAB_SELF,
+                close_on_anchor_move=False,
                 dismiss_on=frozenset(
                     {
-                        DismissTrigger.OUTSIDE_PRESS,
                         DismissTrigger.ESCAPE,
+                        DismissTrigger.BACKGROUND_PRESS,
                         DismissTrigger.DEACTIVATE,
                     }
                 ),
             )
-        if kind is SurfaceKind.TOAST or kind is SurfaceKind.TOOLTIP:
+        if kind is SurfaceKind.TOAST:
             return SurfacePolicy(
                 kind=kind,
-                passthrough=kind is SurfaceKind.TOOLTIP,
+                layer=3,
+                coexist=True,
                 focus=SurfaceFocus.NONE,
+                close_on_anchor_move=False,
+                dismiss_on=frozenset(
+                    {DismissTrigger.CLICK, DismissTrigger.TIMER}
+                ),
+            )
+        if kind is SurfaceKind.TOOLTIP:
+            return SurfacePolicy(
+                kind=kind,
+                layer=4,
+                coexist=True,
+                passthrough=True,
+                focus=SurfaceFocus.NONE,
+                close_on_anchor_move=False,
                 dismiss_on=frozenset(),
             )
         return SurfacePolicy(kind=kind)

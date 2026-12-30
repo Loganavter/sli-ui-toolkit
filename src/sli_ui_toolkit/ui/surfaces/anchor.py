@@ -25,6 +25,9 @@ class SurfacePlacement:
     offset: int = 5
     margin: int = 0
     allow_resize: bool = False
+    cursor_offset: tuple[int, int] | None = None
+    flip: bool = False
+    plate_inset: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,8 +65,24 @@ class SurfaceAnchor:
         )
 
     @classmethod
-    def at_global(cls, pos: QPoint, *, margin: int = 0) -> "SurfaceAnchor":
-        return cls(global_pos=QPoint(pos), placement=SurfacePlacement(margin=margin))
+    def at_global(
+        cls,
+        pos: QPoint,
+        *,
+        margin: int = 0,
+        cursor_offset: tuple[int, int] | None = None,
+        flip: bool = False,
+        plate_inset: int = 0,
+    ) -> "SurfaceAnchor":
+        return cls(
+            global_pos=QPoint(pos),
+            placement=SurfacePlacement(
+                margin=margin,
+                cursor_offset=cursor_offset,
+                flip=flip,
+                plate_inset=plate_inset,
+            ),
+        )
 
     @classmethod
     def at_rect(cls, rect: QRect, *, offset: int = 0) -> "SurfaceAnchor":

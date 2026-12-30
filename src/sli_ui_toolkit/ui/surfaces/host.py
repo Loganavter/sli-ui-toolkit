@@ -21,6 +21,7 @@ from PySide6.QtGui import QBrush, QColor, QPainter, QPen
 from PySide6.QtWidgets import QApplication, QApplication as _QApp, QWidget
 
 from sli_ui_toolkit.ui.in_window_surface import (
+    clamp_surface_rect,
     create_shadow_surface,
     paint_shadowed_surface,
 )
@@ -35,6 +36,8 @@ from sli_ui_toolkit.ui.widgets.helpers.token_overrides import resolve_token
 
 from ._debug import _flyout_debug, _flyout_debug_enabled
 from .fade import FlyoutFadeController
+from .geometry import cursor_surface_rect
+from .policy import SurfaceFocus
 
 logger = logging.getLogger(__name__)
 
@@ -234,19 +237,55 @@ class SurfaceHost(QObject):
         screen = QGuiApplication.primaryScreen()
         return screen.availableGeometry() if screen is not None else QRect(0, 0, 1, 1)
 
-    def clamp_rect(self, rect: QRect, margin: int = 8) -> QRect:
+    def clamp_rect(
+        self,
+        rect: QRect,
+        margin: int = 8,
+        *,
+        allow_resize: bool = False,
+        bounds: QRect | None = None,
+    ) -> QRect:
         layer = self._overlay_layer
-        if layer is not None and hasattr(layer, "clamp_rect"):
+        if (
+            not allow_resize
+            and bounds is None
+            and layer is not None
+            and hasattr(layer, "clamp_rect")
+        ):
             try:
                 return layer.clamp_rect(rect, margin=margin)
             except TypeError:
                 return layer.clamp_rect(rect)
-        from sli_ui_toolkit.ui.in_window_surface import clamp_surface_rect
+        available = bounds if bounds is not None else self.available_rect()
+        if margin:
+            available = available.adjusted(margin, margin, -margin, -margin)
+        return clamp_surface_rect(rect, available, allow_resize=allow_resize)
 
+    def place_cursor_rect(
+        self,
+        cursor_global: QPoint,
+        size: QSize,
+        *,
+        parent: QWidget,
+        offset_x: int,
+        offset_y: int,
+        margin: int = 0,
+        inset: int = 0,
+        flip: bool = True,
+    ) -> QRect:
         available = self.available_rect()
         if margin:
             available = available.adjusted(margin, margin, -margin, -margin)
-        return clamp_surface_rect(rect, available)
+        cursor_local = parent.mapFromGlobal(cursor_global)
+        return cursor_surface_rect(
+            cursor_local,
+            size,
+            available,
+            offset_x=offset_x,
+            offset_y=offset_y,
+            inset=inset,
+            flip=flip,
+        )
 
     def contains_global(self, widget: QWidget, global_pos: QPoint) -> bool:
         layer = self._overlay_layer
@@ -295,6 +334,8 @@ class SurfaceHost(QObject):
             surface,
             shadow_radius=shadow_radius,
             container_object_name=container_object_name,
+            content_margins=getattr(surface, "SURFACE_CONTENT_MARGINS", (4, 4, 4, 4)),
+            content_spacing=int(getattr(surface, "SURFACE_CONTENT_SPACING", 4)),
         )
         container.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)
         clip = RoundedClipEffect(surface.content_radius_px(), container)  # type: ignore[attr-defined]
@@ -304,6 +345,17 @@ class SurfaceHost(QObject):
 
     def paint_surface(self, surface: Any, event) -> None:
         """The single shadow / rounded-panel / focus-ring paint path."""
+        if not bool(getattr(surface, "SURFACE_PANEL", True)):
+            custom = getattr(surface, "paint_overlay_content", None)
+            if callable(custom):
+                painter = QPainter(surface)
+                try:
+                    custom(painter)
+                finally:
+                    painter.end()
+            if bool(getattr(surface, "SURFACE_FOCUS_RING", True)):
+                self.paint_focus_ring(surface)
+            return
         fade = getattr(surface, "_fade", None)
         if fade is not None and fade.cache is not None and fade.opacity < 1.0:
             painter = QPainter(surface)
@@ -314,14 +366,17 @@ class SurfaceHost(QObject):
         painter = QPainter(surface)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         radius = surface.content_radius_px()
-        paint_shadowed_surface(
-            painter,
-            surface.container.geometry(),
-            shadow_radius=surface.SHADOW_RADIUS,
-            corner_radius=radius,
-            shadow_color=getattr(surface, "_shadow_color", None),
-        )
-        rect = QRectF(surface.container.geometry())
+        chrome = bool(getattr(surface, "SURFACE_CHROME", True))
+        geo = QRect(surface.container.geometry()) if chrome else surface.rect()
+        if chrome:
+            paint_shadowed_surface(
+                painter,
+                geo,
+                shadow_radius=surface.SHADOW_RADIUS,
+                corner_radius=radius,
+                shadow_color=getattr(surface, "_shadow_color", None),
+            )
+        rect = QRectF(geo)
         stroke_rect = crisp_stroke_rect(rect, 1.0)
         r = radius
         path = rounded_rect_path(stroke_rect, (r, r, r, r))
@@ -329,14 +384,15 @@ class SurfaceHost(QObject):
             resolve_token(surface, "surface.background")
         )
         border = getattr(surface, "_border_color_override", None) or resolve_token(
-            surface, "flyout.border"
+            surface, getattr(surface, "BORDER_TOKEN", "flyout.border")
         )
         painter.setBrushOrigin(stroke_rect.topLeft())
         painter.setBrush(background)
         painter.setPen(QPen(border, 1))
         painter.drawPath(path)
         painter.end()
-        self.paint_focus_ring(surface)
+        if bool(getattr(surface, "SURFACE_FOCUS_RING", True)):
+            self.paint_focus_ring(surface)
 
     def paint_focus_ring(self, surface: Any) -> None:
         import logging
@@ -497,6 +553,19 @@ class SurfaceHost(QObject):
     # -- focus save / restore ---------------------------------------------
 
     def grab_focus(self, surface: Any) -> None:
+        policy = getattr(surface, "policy", None)
+        if getattr(policy, "focus", None) is SurfaceFocus.GRAB_SELF:
+            anchor_kbd = getattr(surface, "_anchor_keyboard_focus", False)
+            reason = (
+                Qt.FocusReason.OtherFocusReason
+                if anchor_kbd
+                else Qt.FocusReason.MouseFocusReason
+            )
+            surface._weakened_focus_ancestors = []
+            surface.setFocus(reason)
+            surface._grab_focus_target = None
+            surface._grab_focus_reason = reason
+            return
         surface._weakened_focus_ancestors = []
         anchor_kbd = getattr(surface, "_anchor_keyboard_focus", False)
         w = surface.parentWidget()
@@ -539,7 +608,14 @@ class SurfaceHost(QObject):
         )
 
     def restore_focus_policies(self, surface: Any) -> None:
+        policy = getattr(surface, "policy", None)
         weakened = getattr(surface, "_weakened_focus_ancestors", None)
+        if getattr(policy, "focus", None) is SurfaceFocus.NONE:
+            if weakened:
+                for w, policy_value in weakened:
+                    w.setFocusPolicy(policy_value)
+                weakened.clear()
+            return
         if weakened is None:
             _flyout_debug("[flyout-nav] _restore_focus_policies: no weakened list (preview)")
         else:

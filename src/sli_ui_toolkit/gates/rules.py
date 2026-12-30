@@ -29,6 +29,9 @@ RULE_TOKEN_OWNERSHIP = "token-ownership"
 RULE_TOKEN_OWNERSHIP_DYNAMIC = "token-ownership-dynamic"
 RULE_TOKEN_OWNERSHIP_UNRESOLVED = "token-ownership-unresolved"
 RULE_PAINTER_TOKEN_RESOLVE = "painter-token-resolve"
+RULE_SURFACE_POPUP_SUBSTRATE = "surface-popup-substrate"
+RULE_SURFACE_TRANSLUCENT_SUBSTRATE = "surface-translucent-substrate"
+RULE_SURFACE_APP_FILTER = "surface-app-filter"
 
 #: Path fragment -> widget family that owns the palette keys the file paints
 #: with. First match wins, so the order is the precedence: a rule that reads a
@@ -1185,6 +1188,188 @@ def check_painter_token_resolve(
     return sorted(findings)
 
 
+# ------------------------------------------------------- surface substrates
+
+
+def _norm_path(path: str) -> str:
+    return path.replace("\\", "/")
+
+
+def _dotted_attr(node: ast.expr) -> str:
+    if isinstance(node, ast.Attribute):
+        base = _dotted_attr(node.value)
+        return f"{base}.{node.attr}" if base else node.attr
+    if isinstance(node, ast.Name):
+        return node.id
+    return ""
+
+
+def _is_surface_core_path(path: str) -> bool:
+    normalised = _norm_path(path)
+    return "/ui/surfaces/" in normalised or normalised.startswith("ui/surfaces/")
+
+
+def _is_popup_module_path(path: str) -> bool:
+    normalised = _norm_path(path)
+    return normalised.endswith("ui/popup_surface.py") or normalised == "ui/popup_surface.py"
+
+
+def check_surface_popup_substrate(
+    tree: ast.Module, source: str, path: str = "<memory>"
+) -> list[Finding]:
+    """``surface-popup-substrate``: Qt.Popup / configure_popup_widget stays in popup_surface."""
+    del source
+    if _is_popup_module_path(path):
+        return []
+    findings: list[Finding] = []
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Attribute)
+            and node.attr == "Popup"
+            and _dotted_attr(node).endswith("WindowType.Popup")
+        ):
+            findings.append(
+                Finding(
+                    RULE_SURFACE_POPUP_SUBSTRATE,
+                    path,
+                    node.lineno,
+                    "Qt.WindowType.Popup belongs to ui/popup_surface.py; use the canonical "
+                    "in-window Surface primitive instead of a second top-level popup substrate",
+                )
+            )
+        elif isinstance(node, ast.Call):
+            if _dotted_attr(node.func).split(".")[-1] == "configure_popup_widget":
+                findings.append(
+                    Finding(
+                        RULE_SURFACE_POPUP_SUBSTRATE,
+                        path,
+                        node.lineno,
+                        "configure_popup_widget belongs to ui/popup_surface.py; do not add "
+                        "another popup-surface caller outside the approved legacy menu",
+                    )
+                )
+    return sorted(findings, key=lambda f: (f.line, f.message))
+
+
+def check_surface_translucent_substrate(
+    tree: ast.Module, source: str, path: str = "<memory>"
+) -> list[Finding]:
+    """``surface-translucent-substrate``: one Qt.Widget + WA_TranslucentBackground substrate."""
+    del source
+    normalised = _norm_path(path)
+    if _is_surface_core_path(path) or _is_popup_module_path(path):
+        return []
+    has_widget_flags = False
+    widget_line = 1
+    has_translucent = False
+    translucent_line = 1
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and _dotted_attr(node.func).split(".")[-1] == "setWindowFlags":
+            for arg in node.args:
+                if isinstance(arg, ast.BinOp):
+                    for part in ast.walk(arg):
+                        if isinstance(part, ast.Attribute) and _dotted_attr(part).endswith(".Widget"):
+                            if "WindowType.Widget" in _dotted_attr(part):
+                                has_widget_flags = True
+                                widget_line = node.lineno
+                elif isinstance(arg, ast.Attribute) and _dotted_attr(arg).endswith("WindowType.Widget"):
+                    has_widget_flags = True
+                    widget_line = node.lineno
+        elif isinstance(node, ast.Attribute) and node.attr == "WA_TranslucentBackground":
+            has_translucent = True
+            translucent_line = node.lineno
+    if has_widget_flags and has_translucent:
+        return [
+            Finding(
+                RULE_SURFACE_TRANSLUCENT_SUBSTRATE,
+                path,
+                min(widget_line, translucent_line),
+                "a Qt.WindowType.Widget + WA_TranslucentBackground substrate belongs in "
+                "ui/surfaces/Surface (or the approved popup_surface); subclass Surface instead",
+            )
+        ]
+    del normalised
+    return []
+
+
+def _app_names(tree: ast.Module) -> set[str]:
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            args = [*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs]
+            for arg in args:
+                if _annotation_is_application(arg.annotation):
+                    names.add(arg.arg)
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+            value = node.value
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            if value is None:
+                continue
+            is_app = _is_application_instance(value)
+            is_window = False
+            if isinstance(value, ast.Call):
+                func = value.func
+                name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+                if name in {"window", "activeWindow", "windowHandle"}:
+                    is_window = True
+            if is_app or is_window:
+                for target in targets:
+                    if isinstance(target, ast.Name):
+                        names.add(target.id)
+                    elif isinstance(target, ast.Attribute):
+                        names.add(target.attr)
+    return names
+
+
+def _is_app_or_window_receiver(node: ast.expr, names: set[str]) -> bool:
+    if _is_application_instance(node):
+        return True
+    if isinstance(node, ast.Name):
+        return node.id in names
+    if isinstance(node, ast.Attribute):
+        if node.attr in names:
+            return True
+        dotted = _dotted_attr(node)
+        return any(
+            part in {"_app", "app", "window", "win", "_filter_window", "_filter_parent"}
+            for part in dotted.split(".")
+        )
+    if isinstance(node, ast.Call):
+        func = node.func
+        name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+        return name in {"instance", "activeWindow", "window"}
+    return False
+
+
+def check_surface_app_filter(
+    tree: ast.Module, source: str, path: str = "<memory>"
+) -> list[Finding]:
+    """``surface-app-filter``: no app/window-wide surface filters outside ui/surfaces/."""
+    del source
+    if _is_surface_core_path(path):
+        return []
+    names = _app_names(tree)
+    findings: list[Finding] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        if _dotted_attr(node.func).split(".")[-1] != "installEventFilter":
+            continue
+        if not isinstance(node.func, ast.Attribute):
+            continue
+        if _is_app_or_window_receiver(node.func.value, names):
+            findings.append(
+                Finding(
+                    RULE_SURFACE_APP_FILTER,
+                    path,
+                    node.lineno,
+                    "app/window-wide installEventFilter for transient surfaces belongs to "
+                    "SurfaceManager / SurfaceHost in ui/surfaces/, not a separate surface module",
+                )
+            )
+    return sorted(findings, key=lambda f: (f.line, f.message))
+
+
 #: Rule registry, in the CLI/`--rule` order.
 RULES: dict[str, Rule] = {
     RULE_TOOLKIT_QSS: check_toolkit_qss,
@@ -1212,6 +1397,9 @@ __all__ = [
     "RULE_TOKEN_OWNERSHIP_DYNAMIC",
     "RULE_TOKEN_OWNERSHIP_UNRESOLVED",
     "RULE_PAINTER_TOKEN_RESOLVE",
+    "RULE_SURFACE_APP_FILTER",
+    "RULE_SURFACE_POPUP_SUBSTRATE",
+    "RULE_SURFACE_TRANSLUCENT_SUBSTRATE",
     "RULE_TOOLKIT_QSS",
     "RULES",
     "Rule",
@@ -1224,6 +1412,9 @@ __all__ = [
     "check_empty_stylesheet",
     "check_painter_token_resolve",
     "check_qcolor_at_import",
+    "check_surface_app_filter",
+    "check_surface_popup_substrate",
+    "check_surface_translucent_substrate",
     "check_raw_chrome_px",
     "check_silent_swallow",
     "check_token_ownership",
