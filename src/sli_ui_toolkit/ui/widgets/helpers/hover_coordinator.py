@@ -38,9 +38,10 @@ class HoverCoordinator(QObject):
 
     Qt delivers enter/leave per widget. Fast pointer motion over dense child
     controls can leave a custom hover animation active when the expected child
-    leave never reaches that widget. The coordinator periodically reconciles
-    registered widgets against the current global cursor position and clears
-    descendants when a containing widget/window leaves or hides.
+    leave never reaches that widget. The coordinator reconciles registered
+    widgets against the live pointer; a Leave reconciles only the leaving
+    subtree against the pointer and the in-window overlay anchor chain, while
+    hiding, disabling or deactivating a window still clears unconditionally.
     """
 
     def __init__(self) -> None:
