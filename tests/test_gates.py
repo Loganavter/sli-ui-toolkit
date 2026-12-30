@@ -320,7 +320,7 @@ def draw(tm):
 """
     assert findings_for(
         source, "painter-token-resolve",
-        path="src/sli_ui_toolkit/ui/widgets/composite/gpu_fill/widget.py") == []
+        path="src/sli_ui_toolkit/ui/widgets/helpers/motion.py") == []
 
 
 def test_painter_token_resolve_allows_the_documented_fallback_arms() -> None:

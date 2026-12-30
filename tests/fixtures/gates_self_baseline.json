@@ -10,7 +10,6 @@
     "qcolor-at-import": {
       "src/sli_ui_toolkit/ui/inspector/overlay.py": 3,
       "src/sli_ui_toolkit/ui/widgets/composite/context_menu/models.py": 1,
-      "src/sli_ui_toolkit/ui/widgets/composite/gpu_fill/widget.py": 1,
       "src/sli_ui_toolkit/ui/widgets/composite/sidebar_nav_list/rows.py": 1,
       "src/sli_ui_toolkit/ui/widgets/composite/timeline_widget/primitives.py": 1,
       "src/sli_ui_toolkit/ui/widgets/composite/timeline_widget/theme.py": 36,
@@ -45,7 +44,6 @@
       "src/sli_ui_toolkit/ui/inspector/spec.py": 1,
       "src/sli_ui_toolkit/ui/inspector/tree.py": 21,
       "src/sli_ui_toolkit/ui/managers/auto_preview.py": 9,
-      "src/sli_ui_toolkit/ui/managers/flyout_manager.py": 4,
       "src/sli_ui_toolkit/ui/managers/flyout_policy.py": 1,
       "src/sli_ui_toolkit/ui/managers/flyout_timer_service.py": 5,
       "src/sli_ui_toolkit/ui/managers/nav_graph.py": 2,
@@ -69,10 +67,6 @@
       "src/sli_ui_toolkit/ui/widgets/comboboxes/_overlay.py": 1,
       "src/sli_ui_toolkit/ui/widgets/comboboxes/combo_box.py": 3,
       "src/sli_ui_toolkit/ui/widgets/composite/adaptive_tab_strip/widget.py": 2,
-      "src/sli_ui_toolkit/ui/widgets/composite/base_flyout/animation.py": 2,
-      "src/sli_ui_toolkit/ui/widgets/composite/base_flyout/lifecycle.py": 5,
-      "src/sli_ui_toolkit/ui/widgets/composite/base_flyout/placement.py": 1,
-      "src/sli_ui_toolkit/ui/widgets/composite/base_flyout/widget.py": 1,
       "src/sli_ui_toolkit/ui/widgets/composite/calendar_widget/widget.py": 1,
       "src/sli_ui_toolkit/ui/widgets/composite/console_view.py": 2,
       "src/sli_ui_toolkit/ui/widgets/composite/context_menu/builders.py": 1,
@@ -80,7 +74,6 @@
       "src/sli_ui_toolkit/ui/widgets/composite/context_menu/submenu.py": 7,
       "src/sli_ui_toolkit/ui/widgets/composite/control_row.py": 1,
       "src/sli_ui_toolkit/ui/widgets/composite/dialog_shell.py": 5,
-      "src/sli_ui_toolkit/ui/widgets/composite/gpu_fill/widget.py": 1,
       "src/sli_ui_toolkit/ui/widgets/composite/icon_action_flyout.py": 4,
       "src/sli_ui_toolkit/ui/widgets/composite/list_panel/sizing.py": 2,
       "src/sli_ui_toolkit/ui/widgets/composite/list_panel/style.py": 4,
@@ -115,7 +108,12 @@
       "src/sli_ui_toolkit/ui/windows/frameless/platform_win.py": 3,
       "src/sli_ui_toolkit/ui/windows/frameless/resize_filter.py": 9,
       "src/sli_ui_toolkit/ui/windows/rounded_body.py": 2,
-      "src/sli_ui_toolkit/ui/windows/window_chrome.py": 3
+      "src/sli_ui_toolkit/ui/windows/window_chrome.py": 3,
+      "src/sli_ui_toolkit/ui/surfaces/fade.py": 2,
+      "src/sli_ui_toolkit/ui/surfaces/host.py": 3,
+      "src/sli_ui_toolkit/ui/surfaces/lifecycle.py": 3,
+      "src/sli_ui_toolkit/ui/surfaces/manager.py": 4,
+      "src/sli_ui_toolkit/ui/surfaces/placement.py": 1
     },
     "toolkit-qss": {
       "src/sli_ui_toolkit/ui/managers/theme_manager.py": 1,

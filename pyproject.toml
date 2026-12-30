@@ -86,7 +86,7 @@ Issues = "https://github.com/Loganavter/sli-ui-toolkit/issues"
 where = ["src"]
 
 [tool.setuptools.package-data]
-"sli_ui_toolkit" = ["py.typed", "resources/assets/icons/*.svg", "resources/assets/icons/light/*.svg", "resources/assets/icons/dark/*.svg", "ui/widgets/composite/gpu_fill/shaders/*.qsb"]
+"sli_ui_toolkit" = ["py.typed", "resources/assets/icons/*.svg", "resources/assets/icons/light/*.svg", "resources/assets/icons/dark/*.svg"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
