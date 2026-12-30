@@ -14,6 +14,9 @@ them.
   (``pip install sli-ui-toolkit[devtools]``).
 - ``nav_probe`` presses real keys on a host window and classifies every
   landing against the navigation contract in ``docs/dev/NAVIGATION.md``.
+- ``nav_monkey`` composes stateful key/mouse/wheel scenarios and a seeded
+  random monkey over a host window, judged after quiescence by the same
+  classifier a host can replay from its seed.
 - The inspector exports below are the documented extension API for host
   apps that register widget families or embed the inspector window; they are
   loaded lazily on first access so importing the audit tools stays cheap and
