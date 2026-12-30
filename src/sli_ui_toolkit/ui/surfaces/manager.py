@@ -41,6 +41,7 @@ class _SurfaceStack:
     host: SurfaceHost
     anchor_getter: Callable[[], object | None]
     spacing_getter: Callable[[], int]
+    alignment_getter: Callable[[], str] | None = None
 
 
 class ManagedFlyout(Protocol):
@@ -1030,7 +1031,16 @@ class SurfaceManager(QObject):
         parent_window: QWidget,
         anchor_getter: Callable[[], object | None],
         spacing_getter: Callable[[], int],
+        alignment_getter: Callable[[], str] | None = None,
     ) -> int:
+        """Register a surface stack and return its opaque layout token.
+
+        ``alignment_getter`` resolves the stack's alignment on each layout:
+        ``"anchor"`` (default) offsets from the anchor point by ``spacing``;
+        ``"center"`` centres each visible surface horizontally in the parent
+        window and centres the whole vertically stacked block in the parent.
+        Unknown values fall back to ``"anchor"``.
+        """
         self._surface_stack_counter += 1
         token = self._surface_stack_counter
         self._surface_stacks[token] = _SurfaceStack(
@@ -1039,6 +1049,7 @@ class SurfaceManager(QObject):
             host=self.host_for(parent_window),
             anchor_getter=anchor_getter,
             spacing_getter=spacing_getter,
+            alignment_getter=alignment_getter,
         )
         return token
 
@@ -1069,8 +1080,14 @@ class SurfaceManager(QObject):
             spacing = int(stack.spacing_getter())
         except Exception:
             spacing = 10
-        at_x = anchor_point.x() + spacing
-        at_y = anchor_point.y() + spacing
+        alignment = "anchor"
+        if stack.alignment_getter is not None:
+            try:
+                alignment = str(stack.alignment_getter())
+            except Exception:
+                alignment = "anchor"
+        if alignment not in ("anchor", "center"):
+            alignment = "anchor"
         surfaces: list[QWidget] = []
         for surface in list(self._registered_flyouts):
             if not isinstance(surface, QWidget):
@@ -1088,14 +1105,31 @@ class SurfaceManager(QObject):
                 continue
             surfaces.append(surface)
         surfaces.sort(key=lambda item: self._registration_order.get(item, 0))
-        for surface in surfaces:
-            try:
-                surface.setGeometry(
-                    QRect(at_x, at_y, surface.width(), surface.height())
-                )
-                at_y += surface.height() + spacing
-            except RuntimeError:
-                self._registered_flyouts.discard(surface)
+        if alignment == "center":
+            total_height = sum(s.height() for s in surfaces) + spacing * max(
+                0, len(surfaces) - 1
+            )
+            at_y = max(0, (parent.height() - total_height) // 2)
+            for surface in surfaces:
+                try:
+                    x = max(0, (parent.width() - surface.width()) // 2)
+                    surface.setGeometry(
+                        QRect(x, at_y, surface.width(), surface.height())
+                    )
+                    at_y += surface.height() + spacing
+                except RuntimeError:
+                    self._registered_flyouts.discard(surface)
+        else:
+            at_x = anchor_point.x() + spacing
+            at_y = anchor_point.y() + spacing
+            for surface in surfaces:
+                try:
+                    surface.setGeometry(
+                        QRect(at_x, at_y, surface.width(), surface.height())
+                    )
+                    at_y += surface.height() + spacing
+                except RuntimeError:
+                    self._registered_flyouts.discard(surface)
         if surfaces:
             self.ensure_overlay_stacking()
             self._record_host_z_orders()
