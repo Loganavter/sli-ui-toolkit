@@ -146,8 +146,7 @@ class _TitleBarDragApi:
                 )
 
                 mgr = NavigationManager.get_instance()
-                mgr._realign.realign_pending = False
-                mgr._realign.last_click_pos = None
+                mgr.cancel_click_realign()
             except Exception:
                 pass
         else:
