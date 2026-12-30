@@ -557,7 +557,10 @@ existing map with `layout=LayoutMap(...)`.
   `ControlBox` carries `label`, `class_name`, `object_name`, `text`, `rect`/`center` (window coordinates), `visible`,
   `enabled`, `focusable`/`accepts_focus`, `parent`, `surface` (nearest scroll pane, else the window), `occluder`,
   `visible_rect`, `visible_fraction` and unoccluded `sample_points`; `refresh()` rebuilds after layout changes.
-  `as_dict()` is deterministic and JSON-serialisable (no live widget references). Occlusion and sample geometry
+  `as_dict()` is deterministic and JSON-serialisable (no live widget references). `ControlBox` is a plain lazy-geometry
+  class with the same constructor arguments and public fields; it is not a dataclass, so dataclass-only helpers
+  (`dataclasses.asdict`, `dataclasses.replace`, generated equality) do not apply — use `ControlBox.as_dict()` or
+  `LayoutMap.as_dict()` for JSON. Occlusion and sample geometry
   (`occluder`, `visible_rect`, `visible_fraction`, `sample_points`) is computed lazily on first field access and
   cached per box; `refresh()` rebuilds the boxes and row/column bands from live rects/labels/visibility without
   hit-testing, invalidating the old boxes' caches. `rows`/`columns`/`nearest`/`neighbors` and box metadata access
