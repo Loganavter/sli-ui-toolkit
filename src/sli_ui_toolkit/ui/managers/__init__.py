@@ -33,6 +33,13 @@ from sli_ui_toolkit.ui.managers.navigation_manager import (
     declare_toolbar_navigation,
     widget_label,
 )
+from sli_ui_toolkit.ui.managers.navigation_model import (
+    ControlCapability,
+    NavigationControl,
+    NavigationNode,
+    NavigationRegion,
+    declare_control_capabilities,
+)
 from sli_ui_toolkit.ui.managers.navigation_sections import (
     AutoNavigationSection,
     IconListNavSection,
@@ -96,6 +103,11 @@ __all__ = [
     "NavRowBuilder",
     "NavigationManager",
     "NavigationSection",
+    "ControlCapability",
+    "NavigationControl",
+    "NavigationNode",
+    "NavigationRegion",
+    "declare_control_capabilities",
     "AutoNavigationSection",
     "auto_navigation",
     "bind_auto_preview",

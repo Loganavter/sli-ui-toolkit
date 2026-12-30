@@ -1,39 +1,39 @@
-"""Explicit navigation layer stack for ``NavigationManager``.
+"""Legacy L1 navigation-layer adapter (deprecated; private bridge to canonical model).
 
-A layer is a transient surface that owns navigation keys while it is the top
-live entry of the stack: popup, flyout, menu, combo dropdown or modal overlay.
-The page/dialog stays in the base layer (registered sections); inline
-expansions add content to that base layer instead of pushing a layer.
-
-The module owns the public descriptor ``NavigationLayer``, the kind policy
-constants and the dispatch/focus helpers the manager calls from its event
-filter.  It has no dependency on the manager at import time, so the manager can
-import it directly and ``navigation_sections`` can keep importing the manager.
+``NavigationLayer`` is now a thin compatibility descriptor subclassing
+:class:`NavigationNode`; ``NavigationManager.push_navigation_layer`` /
+``pop_navigation_layer`` build and push it through the canonical layer stack.
+The legacy ``section=``/``rows=``/``extra_keys=`` fields and their row/trial
+dispatch live only in this private adapter and are removed with the legacy
+seams in L2c.  New code declares regions/controls via ``navigation_model``.
 """
 
 from __future__ import annotations
 
-import builtins
 import logging
 from collections.abc import Callable, Iterable, Sequence
 from typing import TYPE_CHECKING, Any
 
 import shiboken6
-from PySide6.QtCore import QEvent, Qt, QTimer
+from PySide6.QtCore import QEvent, Qt
 from PySide6.QtWidgets import QApplication, QWidget
 
 from .nav_rows import accepts_keyboard_focus, group_visual_rows, is_scroll_pane
 from .navigation_debug import _key_name, nav_debug, nav_debug_enabled, widget_label
+from .navigation_model import (
+    NavigationNode,
+    prune_stale_layers,
+    restore_focus_after_node_removed,
+    schedule_node_focus_reclaim,
+    widget_inside_node,
+)
 
 if TYPE_CHECKING:
     from .navigation_manager import NavigationManager, NavigationSection
 
 logger = logging.getLogger(__name__)
 
-#: Layer kinds with a declared keyboard policy.  ``popup``, ``flyout``,
-#: ``menu`` and ``combo`` are transient surfaces: edges consume arrows, Tab
-#: cycles inside the owner, Escape pops the layer.  ``modal`` adds the same
-#: focus blocking as a modal section.
+#: Legacy L1 layer kinds (``base`` is canonical-only).
 LAYER_KINDS: tuple[str, ...] = ("popup", "flyout", "menu", "combo", "modal")
 TRANSIENT_LAYER_KINDS: frozenset[str] = frozenset({"popup", "flyout", "menu", "combo"})
 
@@ -55,33 +55,14 @@ _NAV_KEYS = _ARROWS | _HOME_END | _TAB_KEYS
 RowsProvider = Callable[[], Sequence[QWidget | None]] | Sequence[QWidget | None]
 
 
-class NavigationLayer:
-    """Descriptor of one explicit navigation layer.
+class NavigationLayer(NavigationNode):
+    """Deprecated L1 descriptor folded into the canonical layer stack.
 
-    Minimal constructor::
-
-        NavigationLayer(owner, kind="popup")
-
-    ``owner`` is the QWidget subtree the layer guards.  Without ``section`` or
-    ``rows`` the layer walks the owner's visible, enabled keyboard-focusable
-    descendants using the same visual-row geometry as ``AutoNavigationSection``
-    (rows by centre-y, x-sorted inside a row).  Hosts may pass:
-
-    - ``section=``: an explicit ``NavigationSection`` whose ``owns``/``navigate``/
-      ``focus_first``/``focus_last`` implement the layer walk;
-    - ``rows=``: a list or callable returning row widgets/controls (same row
-      scan as ``ToolbarRowsSection`` without dispatching navigation keys to
-      the focused widget's ``keyPressEvent``);
-    - ``opener=``/``saved_focus=``: explicit focus restored on pop.  When both
-      are omitted the manager captures the current focus at push;
-    - ``on_close=`` (alias ``close=``): callback run when the layer is popped,
-      including Escape auto-pop;
-    - ``extra_keys=``: keys the layer itself claims in addition to the standard
-      navigation keys;
-    - ``alive_check=``: optional predicate (taking the layer or no argument)
-      that must also hold for the layer to count as alive;
-    - ``name=``/``layer_id=`` (alias ``id=``): diagnostics labels.
+    Kept as a compatibility subclass for existing callers/tests; new code uses
+    ``NavigationNode`` via ``NavigationManager.push_layer`` / ``declare_surface``.
     """
+
+    _legacy_layer = True
 
     def __init__(
         self,
@@ -109,57 +90,25 @@ class NavigationLayer:
             raise ValueError(
                 f"Unknown navigation layer kind {kind!r}; expected one of {LAYER_KINDS!r}"
             )
-        self.owner = owner
-        self.kind = kind_norm
-        self.section = section
-        self.rows = rows
-        self.opener = opener if opener is not None else saved_focus
-        self.saved_focus = saved_focus if saved_focus is not None else opener
-        self.on_close = (
+        resolved_close = (
             on_close
             if on_close is not None
             else close if close is not None else close_callback
         )
-        self.name = name or kind_norm
-        self.layer_id = (
-            layer_id
-            or id
-            or f"{kind_norm}:{type(owner).__name__}:{builtins.id(owner):x}"
+        super().__init__(
+            owner,
+            kind_norm,
+            regions=(),
+            opener=opener if opener is not None else saved_focus,
+            on_close=resolved_close,
+            alive_check=alive_check if alive_check is not None else alive,
+            name=name,
+            layer_id=layer_id,
+            id=id,
         )
+        self.section = section
+        self.rows = rows
         self.extra_keys: frozenset[int] = frozenset(extra_keys)
-        self.alive_check = alive_check if alive_check is not None else alive
-        self.active_focus: QWidget | None = None
-
-    @property
-    def id(self) -> str:
-        """Diagnostics id (alias of ``layer_id``)."""
-        return self.layer_id
-
-    @property
-    def alive(self) -> bool:
-        """Property alias of :meth:`is_alive` for diagnostics/readers."""
-        return self.is_alive()
-
-    def is_alive(self) -> bool:
-        """True while the owner is a live, visible QWidget and ``alive_check`` passes."""
-        if not _valid_widget(self.owner):
-            return False
-        try:
-            if not self.owner.isVisible():
-                return False
-        except RuntimeError:
-            return False
-        if self.alive_check is not None:
-            try:
-                try:
-                    ok = self.alive_check(self)
-                except TypeError:
-                    ok = self.alive_check()
-            except Exception:
-                return False
-            if not ok:
-                return False
-        return True
 
     def __repr__(self) -> str:
         return (
@@ -563,145 +512,48 @@ def _navigate_layer_section(
 
 def _restore_focus_after_layer_removed(
     manager: NavigationManager,
-    removed: NavigationLayer,
+    removed: NavigationNode,
 ) -> bool:
-    reason = manager.current_focus_reason()
-    opener = removed.opener if removed.opener is not None else removed.saved_focus
-    if _usable_focus_target(opener):
-        assert isinstance(opener, QWidget)
-        try:
-            opener.setFocus(reason)
-            _ensure_visible(opener)
-            return True
-        except RuntimeError:
-            logger.debug("navigation layer opener restore skipped", exc_info=True)
-    stack = manager._navigation_layers
-    if stack:
-        previous = stack[-1]
-        active = previous.active_focus
-        if (
-            _usable_focus_target(active)
-            and isinstance(active, QWidget)
-            and _widget_inside_layer(previous, active)
-        ):
-            try:
-                active.setFocus(reason)
-                _ensure_visible(active)
-                return True
-            except RuntimeError:
-                logger.debug("navigation layer previous-focus restore skipped", exc_info=True)
-        if focus_layer_first(previous, reason=reason):
-            return True
-    return False
+    return restore_focus_after_node_removed(manager, removed)
 
 
 def prune_stale_navigation_layers(
     manager: NavigationManager,
     *,
     restore_focus: bool = True,
-) -> list[NavigationLayer]:
-    """Drop layers whose owner is gone/hidden (or whose alive check fails)."""
-    stack = manager._navigation_layers
-    if not stack:
-        return []
-    removed: list[NavigationLayer] = []
-    kept: list[NavigationLayer] = []
-    for layer in stack:
-        if layer.is_alive():
-            kept.append(layer)
-        else:
-            removed.append(layer)
-    if not removed:
-        return []
-    old_top = stack[-1]
-    stack[:] = kept
-    if any(layer is old_top for layer in removed):
-        manager._layer_reclaim_pending = False
-        if restore_focus:
-            _restore_focus_after_layer_removed(manager, old_top)
-    if not stack and not manager._sections:
-        manager._uninstall_event_filter()
-    return removed
+) -> list[NavigationNode]:
+    """Deprecated wrapper over the canonical stale-layer pruning."""
+    return prune_stale_layers(manager, restore_focus=restore_focus)
 
 
 def restore_focus_after_layer_removed(
     manager: NavigationManager,
-    removed: NavigationLayer,
+    removed: NavigationNode,
 ) -> bool:
-    return _restore_focus_after_layer_removed(manager, removed)
+    return restore_focus_after_node_removed(manager, removed)
 
 
 def schedule_layer_focus_reclaim(
     manager: NavigationManager,
-    layer: NavigationLayer,
+    layer: NavigationNode,
 ) -> None:
-    """Pull focus back into the top layer after a foreign FocusIn (deferred)."""
-    if manager._layer_reclaim_pending:
-        return
-    manager._layer_reclaim_pending = True
-
-    def _reclaim() -> None:
-        manager._layer_reclaim_pending = False
-        try:
-            if not shiboken6.isValid(manager):  # type: ignore[attr-defined]
-                return
-        except Exception:
-            return
-        stack = manager._navigation_layers
-        if not stack or stack[-1] is not layer:
-            return
-        if not layer.is_alive():
-            prune_stale_navigation_layers(manager)
-            return
-        focused = QApplication.focusWidget()
-        if isinstance(focused, QWidget):
-            try:
-                if focused.window() is not layer.owner.window():
-                    return
-            except RuntimeError:
-                return
-            if _widget_inside_layer(layer, focused):
-                return
-        reason = manager.current_focus_reason()
-        active = layer.active_focus
-        if (
-            _usable_focus_target(active)
-            and isinstance(active, QWidget)
-            and _widget_inside_layer(layer, active)
-        ):
-            try:
-                active.setFocus(reason)
-                _ensure_visible(active)
-                return
-            except RuntimeError:
-                logger.debug("navigation layer reclaim focus skipped", exc_info=True)
-        if not focus_layer_first(layer, reason=reason):
-            _focus_layer_last(layer, reason=reason)
-
-    try:
-        QTimer.singleShot(0, _reclaim)
-    except Exception:
-        manager._layer_reclaim_pending = False
+    schedule_node_focus_reclaim(manager, layer)
 
 
-def dispatch_layer_key(
+def dispatch_legacy_layer_key(
     manager: NavigationManager,
     event: QEvent,
     key: int,
-) -> bool | None:
-    """Route a KeyPress to the top layer, or return ``None`` when no layer is live."""
-    prune_stale_navigation_layers(manager)
-    stack = manager._navigation_layers
-    if not stack:
-        return None
-    layer = stack[-1]
+    layer: NavigationLayer,
+) -> bool:
+    """Private adapter: L1 ``NavigationLayer`` dispatch (sections/rows/trial)."""
     _ = event
     focused = QApplication.focusWidget()
     if isinstance(focused, QWidget):
         _record_active_focus(layer, focused)
 
     if key == Qt.Key.Key_Escape and layer.kind in TRANSIENT_LAYER_KINDS:
-        manager.pop_navigation_layer(layer)
+        manager.pop_layer(layer)
         return True
 
     section = layer.section
@@ -751,3 +603,17 @@ def dispatch_layer_key(
         return False
 
     return False
+
+
+def dispatch_layer_key(
+    manager: NavigationManager,
+    event: QEvent,
+    key: int,
+) -> bool | None:
+    """Deprecated wrapper over the canonical stack dispatch."""
+    from .navigation_model import dispatch_canonical_key
+
+    return dispatch_canonical_key(manager, event, key)
+
+
+__all__ = ["LAYER_KINDS", "NavigationLayer", "TRANSIENT_LAYER_KINDS"]
