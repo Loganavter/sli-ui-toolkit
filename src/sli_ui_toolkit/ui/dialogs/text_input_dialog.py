@@ -8,9 +8,11 @@ import and deletes its own copy in one move.
 
 from __future__ import annotations
 
+from typing import Any
+
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QColor, QValidator
-from PySide6.QtWidgets import QDialog, QVBoxLayout
+from PySide6.QtWidgets import QApplication, QDialog, QVBoxLayout
 
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.dialogs.action_bar import DialogActionBar
@@ -72,8 +74,69 @@ class TextInputDialog(BaseDialog):
         self.action_bar.accepted.connect(self._try_accept)
         self.action_bar.rejected.connect(self.reject)
 
+        self._navigation_layer: Any = None
+        self._navigation_opener: Any = None
         self.field.setFocus()
         auto_size_dialog(self, min_width=360)
+
+    # -- canonical top-layer Escape ----------------------------------------
+
+    def _ensure_navigation_layer(self) -> None:
+        from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
+        from sli_ui_toolkit.ui.managers.navigation_model import (
+            NavigationNode,
+            NavigationRegion,
+        )
+
+        manager = NavigationManager.get_instance()
+        existing = self._navigation_layer
+        if existing is not None and any(
+            layer is existing for layer in manager._navigation_layers
+        ):
+            return
+        node = NavigationNode(
+            self,
+            "popup",
+            regions=(),
+            opener=self._navigation_opener,
+            on_close=self.reject,
+        )
+        manager.push_layer(node)
+        node.opener = self._navigation_opener
+        node.regions = (
+            NavigationRegion(layout="rows", id="dialog-rows", container=self),
+        )
+        focused = QApplication.focusWidget()
+        if focused is not None and (
+            focused is self or self.isAncestorOf(focused)
+        ):
+            node.active_focus = focused
+        self._navigation_layer = node
+
+    def _drop_navigation_layer(self) -> None:
+        node = self._navigation_layer
+        self._navigation_layer = None
+        if node is None:
+            return
+        from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
+
+        manager = NavigationManager.get_instance()
+        if any(layer is node for layer in manager._navigation_layers):
+            callback = node.on_close
+            node.on_close = None
+            try:
+                manager.pop_layer(node)
+            finally:
+                node.on_close = callback
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        self._navigation_opener = QApplication.focusWidget()
+        super().showEvent(event)
+        self._ensure_navigation_layer()
+
+    def hideEvent(self, event) -> None:  # noqa: N802
+        self._drop_navigation_layer()
+        super().hideEvent(event)
 
     def _read_surface_color(self) -> None:
         """Paint the surface from ``dialog.background`` (the dialog's own token)."""
@@ -98,14 +161,6 @@ class TextInputDialog(BaseDialog):
             self.reject()
             return True
         return super().eventFilter(obj, event)
-
-    def keyPressEvent(self, event) -> None:  # noqa: N802
-        """Escape cancels even when focus sits outside the field."""
-        if event.key() == Qt.Key.Key_Escape:
-            self.reject()
-            event.accept()
-            return
-        super().keyPressEvent(event)
 
     @classmethod
     def get_text(

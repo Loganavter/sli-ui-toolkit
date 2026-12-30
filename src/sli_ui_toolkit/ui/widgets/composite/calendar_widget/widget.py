@@ -880,25 +880,29 @@ class CalendarWidget(QWidget, TokenOverrideMixin):
         day = min(date.day(), QDate(year, month, 1).daysInMonth())
         return QDate(year, month, day)
 
-    def _handle_day_key(self, key: Qt.Key) -> bool:
+    def _step_day_cursor(self, key: int) -> bool:
         base = self._focused_date
         if base is None:
-            base = self._last_vm.get_current_date() if self._last_vm is not None else QDate.currentDate()
-        if key == Qt.Key.Key_Left:
+            base = (
+                self._last_vm.get_current_date()
+                if self._last_vm is not None
+                else QDate.currentDate()
+            )
+        if key == int(Qt.Key.Key_Left):
             target = base.addDays(-1)
-        elif key == Qt.Key.Key_Right:
+        elif key == int(Qt.Key.Key_Right):
             target = base.addDays(1)
-        elif key == Qt.Key.Key_Up:
+        elif key == int(Qt.Key.Key_Up):
             target = base.addDays(-7)
-        elif key == Qt.Key.Key_Down:
+        elif key == int(Qt.Key.Key_Down):
             target = base.addDays(7)
-        elif key == Qt.Key.Key_Home:
+        elif key == int(Qt.Key.Key_Home):
             target = base.addDays(1 - base.dayOfWeek())
-        elif key == Qt.Key.Key_End:
+        elif key == int(Qt.Key.Key_End):
             target = base.addDays(7 - base.dayOfWeek())
-        elif key == Qt.Key.Key_PageUp:
+        elif key == int(Qt.Key.Key_PageUp):
             target = self._month_step(base, -1)
-        elif key == Qt.Key.Key_PageDown:
+        elif key == int(Qt.Key.Key_PageDown):
             target = self._month_step(base, 1)
         else:
             return False
@@ -907,73 +911,120 @@ class CalendarWidget(QWidget, TokenOverrideMixin):
         if cell is not None and bool(getattr(cell.info, "is_in_current_month", False)):
             self._focused_date = target
             self._pending_focus_date = None
+            self._keyboard_focus = True
+            self._update_accessible_description()
             self.update()
             return True
-        # Target outside the displayed month: ask the host to switch views and
-        # remember where focus must land once the new grid is bound.
         if base.daysTo(target) > 0:
             self.navigate_next.emit()
         else:
             self.navigate_previous.emit()
         self._pending_focus_date = target
+        self._keyboard_focus = True
         return True
 
-    def _handle_index_key(self, key: Qt.Key, count: int, attr: str) -> bool:
+    def _step_index_cursor(self, key: int, count: int, attr: str) -> bool:
         if count <= 0:
             return False
         current = getattr(self, attr)
         current = max(0, min(count - 1, current))
-        if key == Qt.Key.Key_Left:
+        if key == int(Qt.Key.Key_Left):
             target = current - 1
-        elif key == Qt.Key.Key_Right:
+        elif key == int(Qt.Key.Key_Right):
             target = current + 1
-        elif key == Qt.Key.Key_Up:
+        elif key == int(Qt.Key.Key_Up):
             target = current - 3
-        elif key == Qt.Key.Key_Down:
+        elif key == int(Qt.Key.Key_Down):
             target = current + 3
-        elif key == Qt.Key.Key_Home:
+        elif key == int(Qt.Key.Key_Home):
             target = 0
-        elif key == Qt.Key.Key_End:
+        elif key == int(Qt.Key.Key_End):
             target = count - 1
         else:
             return False
         target = max(0, min(count - 1, target))
         setattr(self, attr, target)
+        self._keyboard_focus = True
+        self._update_accessible_description()
         self.update()
         return True
 
-    def keyPressEvent(self, event) -> None:  # noqa: N802
-        key = event.key()
-        if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
-            self._activate_focused()
-            event.accept()
+    def navigation_caret_command(self, key: int) -> bool:
+        key_int = int(key)
+        if key_int not in (
+            int(Qt.Key.Key_Left),
+            int(Qt.Key.Key_Right),
+            int(Qt.Key.Key_Up),
+            int(Qt.Key.Key_Down),
+            int(Qt.Key.Key_Home),
+            int(Qt.Key.Key_End),
+        ):
+            return False
+        mode = self._view_mode
+        if mode == "days":
+            return self._step_day_cursor(key_int)
+        if mode == "months":
+            return self._step_index_cursor(key_int, 12, "_focused_month_index")
+        years = len(self._last_vm.years) if self._last_vm else 0
+        return self._step_index_cursor(key_int, years, "_focused_year_index")
+
+    def navigation_page_scroll(self, command: str) -> None:
+        if command == "page-up":
+            key = int(Qt.Key.Key_PageUp)
+        elif command == "page-down":
+            key = int(Qt.Key.Key_PageDown)
+        else:
             return
         mode = self._view_mode
         if mode == "days":
-            handled = self._handle_day_key(key)
+            self._step_day_cursor(key)
         elif mode == "months":
-            handled = self._handle_index_key(key, 12, "_focused_month_index")
+            self._step_index_cursor(key, 12, "_focused_month_index")
         else:
-            handled = self._handle_index_key(
-                key, len(self._last_vm.years) if self._last_vm else 0, "_focused_year_index"
-            )
-        if handled:
-            if key in (
-                Qt.Key.Key_Left,
-                Qt.Key.Key_Right,
-                Qt.Key.Key_Up,
-                Qt.Key.Key_Down,
-                Qt.Key.Key_PageUp,
-                Qt.Key.Key_PageDown,
-                Qt.Key.Key_Home,
-                Qt.Key.Key_End,
-            ):
-                self._keyboard_focus = True
-            self._update_accessible_description()
-            self.update()
-            event.accept()
+            years = len(self._last_vm.years) if self._last_vm else 0
+            self._step_index_cursor(key, years, "_focused_year_index")
+
+    def activate(self) -> None:
+        self._activate_focused()
+
+    # -- canonical navigation surface ---------------------------------------
+
+    def _navigation_grid_rows(self) -> list[list[object]]:
+        from sli_ui_toolkit.ui.managers.navigation_model import NavigationControl
+
+        if self._view_mode == "days":
+            row_count, col_count = 6, 7
+        elif self._view_mode == "months":
+            row_count, col_count = 4, 3
         else:
-            super().keyPressEvent(event)
+            years = len(self._last_vm.years) if self._last_vm else 12
+            col_count = 3
+            row_count = max(1, (max(1, years) + col_count - 1) // col_count)
+        control = NavigationControl(self)
+        return [
+            [control for _ in range(col_count)] for _ in range(row_count)
+        ]
+
+    def _declare_navigation_surface(self) -> None:
+        from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
+        from sli_ui_toolkit.ui.managers.navigation_model import NavigationRegion
+
+        manager = NavigationManager.get_instance()
+        manager.declare_surface(
+            self,
+            [
+                NavigationRegion(
+                    layout="grid",
+                    id="calendar-grid",
+                    rows=self._navigation_grid_rows,
+                )
+            ],
+            kind="base",
+        )
+
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().showEvent(event)
+        self._declare_navigation_surface()
 
     # -- public API ---------------------------------------------------------
 
@@ -1056,3 +1107,18 @@ class CalendarWidget(QWidget, TokenOverrideMixin):
     def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt API
         """Keep header and weekday row readable at the smallest usable size."""
         return QSize(scaled_px(224), scaled_px(192))
+
+
+from sli_ui_toolkit.ui.managers.navigation_model import (  # noqa: E402
+    ControlCapability as _ControlCapability,
+    declare_control_capabilities as _declare_control_capabilities,
+)
+
+_declare_control_capabilities(
+    CalendarWidget,
+    capabilities={
+        _ControlCapability.ACTIVATION,
+        _ControlCapability.CARET,
+        _ControlCapability.PAGE_SCROLL,
+    },
+)

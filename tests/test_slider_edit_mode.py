@@ -7,8 +7,8 @@ mandatory); in edit mode arrows (and W/A/S/D) adjust; Enter again commits; Esc
 reverts to the value captured when edit mode was entered.
 
 Before this, ``ToolbarRowsSection``/``AutoNavigationSection`` trial-dispatched
-arrows to whatever was focused and the flyout's ``_FlyoutNavigationSection``
-gave ``Slider`` unconditional Left/Right first refusal, so a focused slider ate
+arrows to whatever was focused and the old flyout navigation section gave
+``Slider`` unconditional Left/Right first refusal, so a focused slider ate
 the navigation keys (``ui/widgets/atomic/slider.py`` used to accept Left/Right
 unconditionally).
 

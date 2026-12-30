@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
+from typing import Any
 
 from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtWidgets import QApplication, QWidget
@@ -76,6 +77,8 @@ class TopLevelInWindowOverlay(QWidget):
         self._filter_parent: QWidget | None = None
         self._filter_window: QWidget | None = None
         self._dismissing = False
+        self._navigation_layer: Any = None
+        self._navigation_opener: QWidget | None = None
         self.hide()
 
     def set_anchor(self, anchor: QWidget | None) -> None:
@@ -140,12 +143,86 @@ class TopLevelInWindowOverlay(QWidget):
         parent = self.parentWidget()
         if parent is None:
             return
+        self._navigation_opener = QApplication.focusWidget()
         self.setGeometry(parent.rect())
         self.show()
         self.raise_()
         self.setFocus()
         self.reposition()
         self._install_filters()
+        self._ensure_navigation_layer()
+
+    def _navigation_regions(self):
+        from sli_ui_toolkit.ui.managers.nav_rows import accepts_keyboard_focus
+        from sli_ui_toolkit.ui.managers.navigation_model import (
+            NavigationControl,
+            NavigationRegion,
+        )
+
+        def _rows():
+            rows = []
+            for item in list(self._items):
+                widget = item.widget
+                try:
+                    if (
+                        widget is not None
+                        and accepts_keyboard_focus(widget)
+                        and widget.isVisible()
+                        and widget.isEnabled()
+                    ):
+                        rows.append([NavigationControl(widget)])
+                except RuntimeError:
+                    continue
+            return rows
+
+        return (NavigationRegion(layout="rows", id="overlay-rows", rows=_rows),)
+
+    def _ensure_navigation_layer(self) -> None:
+        from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
+        from sli_ui_toolkit.ui.managers.navigation_model import NavigationNode
+
+        manager = NavigationManager.get_instance()
+        existing = self._navigation_layer
+        if existing is not None and any(
+            layer is existing for layer in manager._navigation_layers
+        ):
+            return
+        node = NavigationNode(
+            self,
+            "popup" if self._close_on_escape else "modal",
+            regions=(),
+            opener=self._navigation_opener,
+            on_close=self.dismiss if self._close_on_escape else None,
+        )
+        manager.push_layer(node)
+        node.opener = self._navigation_opener
+        node.regions = self._navigation_regions()
+        focused = QApplication.focusWidget()
+        if focused is not None and (
+            focused is self or self.isAncestorOf(focused)
+        ):
+            node.active_focus = focused
+        self._navigation_layer = node
+
+    def _drop_navigation_layer(self) -> None:
+        node = self._navigation_layer
+        self._navigation_layer = None
+        if node is None:
+            return
+        from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
+
+        manager = NavigationManager.get_instance()
+        if any(layer is node for layer in manager._navigation_layers):
+            callback = node.on_close
+            node.on_close = None
+            try:
+                manager.pop_layer(node)
+            finally:
+                node.on_close = callback
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._ensure_navigation_layer()
 
     def dismiss(self, *, emit_signal: bool = True) -> None:
         if self._dismissing:
@@ -162,6 +239,7 @@ class TopLevelInWindowOverlay(QWidget):
             self._dismissing = False
 
     def hideEvent(self, event):
+        self._drop_navigation_layer()
         self._remove_filters()
         super().hideEvent(event)
 
@@ -268,13 +346,6 @@ class TopLevelInWindowOverlay(QWidget):
         if self._dismissing or not self.isVisible():
             return
         self.dismiss()
-
-    def keyPressEvent(self, event):
-        if self._close_on_escape and event.key() == Qt.Key.Key_Escape:
-            self.dismiss()
-            event.accept()
-            return
-        super().keyPressEvent(event)
 
     def mousePressEvent(self, event):
         if self._close_on_background:

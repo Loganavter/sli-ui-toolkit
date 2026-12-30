@@ -59,11 +59,13 @@ panel painter. Those live once in `SurfaceManager` / `SurfaceHost`.
 ## Shipped flyout family
 
 `BaseFlyout` (`ui/widgets/composite/base_flyout/widget.py`) is a thin
-`Surface` subclass adding only the content-builder mixin (`builder.py`) and
-the documented flyout keyboard map (`keyPressEvent` / `_navigate_focusable`).
-The rest of `base_flyout/` is compatibility re-export shims over
-`ui/surfaces/` (`geometry.py`, `animation.py`, `placement.py`, `lifecycle.py`,
-`style.py`, `contract.py`, `debug.py`).
+`Surface` subclass adding only the content-builder mixin (`builder.py`).
+Arrow/Escape/Tab navigation is the canonical surface navigation layer declared
+by `Surface`/`SurfaceHost` (see `docs/dev/NAVIGATION.md` §22); the old
+`keyPressEvent` key map and 2D walk are gone. The rest of `base_flyout/` is
+compatibility re-export shims over `ui/surfaces/` (`geometry.py`,
+`animation.py`, `placement.py`, `lifecycle.py`, `style.py`, `contract.py`,
+`debug.py`).
 
 Policy declarations on shipped subclasses:
 

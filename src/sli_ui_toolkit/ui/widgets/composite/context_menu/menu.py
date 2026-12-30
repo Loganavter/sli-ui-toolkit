@@ -392,11 +392,92 @@ class ContextMenu(BaseFlyout):
         self.hide()
         return True
 
+    # -------- canonical navigation layer --------
+
+    def _navigation_layer_kind(self) -> str:
+        return "menu"
+
+    def _navigation_layer_opener(self):
+        if self._is_submenu and self._owner_menu is not None:
+            row = getattr(self._owner_menu, "_submenu_owner_row", None)
+            if isinstance(row, QWidget):
+                return row
+        return super()._navigation_layer_opener()
+
+    def _navigation_layer_regions(self):
+        from sli_ui_toolkit.ui.managers.navigation_model import (
+            ControlCapability,
+            NavigationControl,
+            NavigationRegion,
+        )
+
+        def _rows():
+            try:
+                rows = list(self._rows)
+            except RuntimeError:
+                return []
+            out = []
+            for row in rows:
+                spec = getattr(row, "_spec", None)
+                if spec is None:
+                    continue
+                control = NavigationControl(
+                    row,
+                    capabilities={
+                        ControlCapability.ACTIVATION,
+                        ControlCapability.IDLE_ARROWS,
+                    },
+                    idle_keys={Qt.Key.Key_PageUp, Qt.Key.Key_PageDown},
+                    on_activate=lambda r=row, s=spec: self._on_row_clicked(r, s),
+                    on_idle_key=lambda k: self._move_by_page(
+                        1 if int(k) == int(Qt.Key.Key_PageDown) else -1
+                    ),
+                )
+                out.append([control])
+            return out
+
+        if self._enabled_rows():
+            edges = {
+                "up": "wrap",
+                "down": "wrap",
+                "left": "consume",
+                "right": "consume",
+            }
+        else:
+            edges = {
+                "up": "yield",
+                "down": "yield",
+                "left": "yield",
+                "right": "yield",
+            }
+        return (
+            NavigationRegion(
+                layout="rows",
+                id="menu-rows",
+                rows=_rows,
+                container=self.container,
+                edges=edges,
+            ),
+        )
+
+    def _on_navigation_layer_escape(self) -> None:
+        if self._is_submenu and self._owner_menu is not None:
+            submenu_ops.close_submenu(
+                self._owner_menu, reason="navigation-layer-escape"
+            )
+            return
+        self.handle_escape()
+
+    def _navigation_layer_on_close(self):
+        return self._on_navigation_layer_escape
+
     def show(self):
         if self._is_submenu or self.is_popup_surface():
             if self._pointer_anchor_widget is None and self._owner_menu is not None:
                 self._pointer_anchor_widget = self._owner_menu.hover_anchor_widget()
+            self._previous_focus_widget = QApplication.focusWidget()
             QWidget.show(self)
+            self._register_nav_section()
             return
         super().show()
 
@@ -565,6 +646,7 @@ class ContextMenu(BaseFlyout):
             return
         ephemeral = self._is_submenu or self.is_popup_surface()
         if ephemeral:
+            self.surface_host.unregister_nav_section(self)
             QWidget.hide(self)
         else:
             super().hide()
@@ -596,45 +678,6 @@ class ContextMenu(BaseFlyout):
         return False
 
     def keyPressEvent(self, event):
-        key = event.key()
-        if key == Qt.Key.Key_Escape:
-            _ctx_menu_debug("[ctx-menu] Escape pressed, submenu=%s", self._open_submenu is not None)
-            if self._open_submenu is not None:
-                submenu_ops.close_submenu(self)
-                event.accept()
-                return
-            self.hide()
-            event.accept()
-            return
-        if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-            focused = QApplication.focusWidget()
-            _ctx_menu_debug("[ctx-menu] Enter pressed, focused=%s rows=%d", type(focused).__name__ if focused else None, len(self._rows))
-            if focused is not None:
-                for row in self._rows:
-                    if row is focused or row.isAncestorOf(focused):
-                        spec = getattr(row, "_spec", None)
-                        if spec is not None:
-                            _ctx_menu_debug("[ctx-menu] Enter -> activate row action_id=%s", spec.action_id)
-                            self._on_row_clicked(row, spec)
-                            event.accept()
-                            return
-            event.accept()
-            return
-        if key in (Qt.Key.Key_Up, Qt.Key.Key_Down):
-            _ctx_menu_debug("[ctx-menu] %s pressed", "Down" if key == Qt.Key.Key_Down else "Up")
-            if self._navigate_rows(1 if key == Qt.Key.Key_Down else -1):
-                event.accept()  # a modal menu keeps its arrows, even at the wrapped edges
-            else:
-                event.ignore()  # nothing to move to — let a caller's section route the key
-            return
-        if key in (Qt.Key.Key_Home, Qt.Key.Key_End):
-            self._move_to_edge(first=key == Qt.Key.Key_Home)
-            event.accept()
-            return
-        if key in (Qt.Key.Key_PageUp, Qt.Key.Key_PageDown):
-            self._move_by_page(1 if key == Qt.Key.Key_PageDown else -1)
-            event.accept()
-            return
         if self._typeahead(event):
             event.accept()
             return

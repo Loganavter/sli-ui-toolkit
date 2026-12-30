@@ -179,8 +179,10 @@ class InspectorController(QObject):
                 self._window.hide()
             return True
         if key == Qt.Key.Key_Escape and self._enabled:
-            from sli_ui_toolkit.managers import NavigationManager
-            if NavigationManager.get_instance().should_intercept(Qt.Key.Key_Escape):
+            from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
+
+            top_layer = NavigationManager.get_instance().top_layer
+            if top_layer is not None and top_layer.kind != "base":
                 return False
             logger.debug("Escape: clearing selection")
             self._reset_selection()

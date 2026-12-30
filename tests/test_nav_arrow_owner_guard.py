@@ -112,26 +112,6 @@ ARROW_OWNERS_ALLOWLIST: dict[str, ArrowOwnerContract] = {
         reason="accepts_idle_arrows() opts into Left/Right/Home/End seek; Up/Down ignored (NAVIGATION.md §18)",
     ),
     # --- §18 documented composite key maps --------------------------------
-    "ui.widgets.comboboxes.combo_box:ComboBox.keyPressEvent": ArrowOwnerContract(
-        mode="documented-key-map",
-        contract="docs/dev/NAVIGATION.md §1, §18",
-        reason="transient dropdown mode: Up/Down accepted only while self._expanded (NAVIGATION.md §1/§18)",
-    ),
-    "ui.widgets.composite.base_flyout.widget:BaseFlyout.keyPressEvent": ArrowOwnerContract(
-        mode="documented-key-map",
-        contract="docs/dev/NAVIGATION.md §4",
-        reason="documented flyout key map: arrows walk focusable children via _navigate_focusable (NAVIGATION.md §4)",
-    ),
-    "ui.widgets.composite.base_flyout.widget:BaseFlyout._navigate_focusable": ArrowOwnerContract(
-        mode="documented-key-map",
-        contract="docs/dev/NAVIGATION.md §4",
-        reason="flyout arrow walk helper dispatched by BaseFlyout.keyPressEvent (NAVIGATION.md §4)",
-    ),
-    "ui.widgets.composite.context_menu.menu:ContextMenu.keyPressEvent": ArrowOwnerContract(
-        mode="documented-key-map",
-        contract="docs/dev/NAVIGATION.md §18",
-        reason="modal menu key map: Up/Down wrap, Home/End edges, PageUp/PageDown (NAVIGATION.md §18)",
-    ),
     "ui.widgets.composite.top_tab_bar.bar:TopTabBar._handle_tab_key": ArrowOwnerContract(
         mode="documented-key-map",
         contract="docs/dev/NAVIGATION.md §18",
@@ -142,30 +122,10 @@ ARROW_OWNERS_ALLOWLIST: dict[str, ArrowOwnerContract] = {
         contract="docs/dev/NAVIGATION.md §18",
         reason="documented list key map: Up/Down/Home/End/PageUp/PageDown; Up ignored at first row (NAVIGATION.md §18)",
     ),
-    "ui.widgets.composite.calendar_widget.widget:CalendarWidget.keyPressEvent": ArrowOwnerContract(
-        mode="documented-key-map",
-        contract="docs/dev/NAVIGATION.md §18",
-        reason="documented day/month/year grid: arrows, Home/End, PageUp/PageDown (NAVIGATION.md §18)",
-    ),
-    "ui.widgets.composite.calendar_widget.widget:CalendarWidget._handle_day_key": ArrowOwnerContract(
-        mode="documented-key-map",
-        contract="docs/dev/NAVIGATION.md §18",
-        reason="day grid handler called by CalendarWidget.keyPressEvent (NAVIGATION.md §18)",
-    ),
-    "ui.widgets.composite.calendar_widget.widget:CalendarWidget._handle_index_key": ArrowOwnerContract(
-        mode="documented-key-map",
-        contract="docs/dev/NAVIGATION.md §18",
-        reason="month/year grid handler called by CalendarWidget.keyPressEvent (NAVIGATION.md §18)",
-    ),
     "ui.widgets.composite.list_panel.widget:ListPanel._handle_row_key": ArrowOwnerContract(
         mode="documented-key-map",
         contract="docs/dev/NAVIGATION.md §18",
         reason="documented focusable-row walk: Up/Down/Home/End/PageUp/PageDown (NAVIGATION.md §18)",
-    ),
-    "ui.widgets.composite.menustrip.widget:MenuStrip.keyPressEvent": ArrowOwnerContract(
-        mode="documented-key-map",
-        contract="docs/dev/NAVIGATION.md §18",
-        reason="documented menu-strip key map: Left/Right between triggers, Down opens menu (NAVIGATION.md §18)",
     ),
     "ui.widgets.composite.adaptive_tab_strip.tab_bar:_AdaptiveTabBar.keyPressEvent": ArrowOwnerContract(
         mode="documented-key-map",

@@ -11,6 +11,7 @@ callback scheduler used for anchor snapshots/repositions.
 
 from __future__ import annotations
 
+import logging
 import traceback
 from typing import Any, Callable, cast
 
@@ -34,6 +35,8 @@ from sli_ui_toolkit.ui.widgets.helpers.token_overrides import resolve_token
 
 from ._debug import _flyout_debug, _flyout_debug_enabled
 from .fade import FlyoutFadeController
+
+logger = logging.getLogger(__name__)
 
 
 def _is_alive_and_enabled(widget: QWidget | None) -> bool:
@@ -143,122 +146,6 @@ def nearest_focusable(widget: QWidget, ref_x: float | None = None) -> QWidget | 
 
 def has_navigable_content(root: QWidget) -> bool:
     return any(accepts_keyboard_focus(child) for child in root.findChildren(QWidget))
-
-
-class _SurfaceNavigationSection:
-    """NavigationSection bridge for surfaces (moved from base_flyout/lifecycle)."""
-
-    _NAV_KEYS: frozenset[int] = frozenset(
-        {
-            0x01000012,
-            0x01000014,
-            0x01000013,
-            0x01000015,
-        }
-    )
-    _EXTRA_KEYS: frozenset[int] = frozenset(
-        {
-            0x01000005,
-            0x01000004,
-            0x01000000,
-            0x01000012,
-            0x01000014,
-        }
-    )
-
-    def __init__(self, surface: QWidget) -> None:
-        self._surface = surface
-
-    def owns(self, widget: QObject) -> bool:
-        result = widget is self._surface or self._surface.isAncestorOf(cast(QWidget, widget))
-        if result:
-            _flyout_debug(
-                "[flyout-nav] owns(%s) → True (flyout=%s)",
-                type(widget).__name__,
-                type(self._surface).__name__,
-            )
-        return result
-
-    def navigate(self, key: int, widget: QObject) -> bool:
-        if key not in self._NAV_KEYS and key not in self._EXTRA_KEYS:
-            return False
-        from sli_ui_toolkit.ui.managers.navigation_sections import (
-            arrow_gate_open,
-            value_control_is_editing,
-        )
-
-        surface = self._surface
-        widget_is_editing = (
-            widget is not None
-            and widget is not surface
-            and value_control_is_editing(widget)
-        )
-        if getattr(surface, "flyout_group", None) == "toggle":
-            if not getattr(surface, "_keyboard_navigation_active", False):
-                if key in (0x01000012, 0x01000014) and not widget_is_editing:
-                    return False
-        from PySide6.QtCore import QEvent
-        from PySide6.QtGui import QKeyEvent
-
-        if widget is not None and widget is not surface and (
-            key in (self._EXTRA_KEYS | {0x01000012, 0x01000014})
-            or widget_is_editing
-        ):
-            if key in (0x01000012, 0x01000014):
-                if getattr(surface, "flyout_group", None) == "toggle":
-                    if (
-                        not getattr(surface, "_keyboard_navigation_active", False)
-                        and not widget_is_editing
-                    ):
-                        return False
-                if arrow_gate_open(widget):
-                    trial = QKeyEvent(
-                        QEvent.Type.KeyPress, key, Qt.KeyboardModifier.NoModifier
-                    )
-                    cast(QWidget, widget).keyPressEvent(trial)
-                    if trial.isAccepted():
-                        return True
-            else:
-                child_event = QKeyEvent(
-                    QEvent.Type.KeyPress,
-                    key,
-                    Qt.KeyboardModifier.NoModifier,
-                )
-                cast(QWidget, widget).keyPressEvent(child_event)
-                if child_event.isAccepted():
-                    _flyout_debug(
-                        "[flyout-nav] navigate key=%s → delivered to focused %s (accepted)",
-                        hex(key),
-                        type(widget).__name__,
-                    )
-                    return True
-        event = QKeyEvent(
-            QEvent.Type.KeyPress, key, Qt.KeyboardModifier.NoModifier
-        )
-        surface.keyPressEvent(event)
-        _flyout_debug(
-            "[flyout-nav] navigate key=%s → delivered to %s (accepted=%s)",
-            hex(key),
-            type(surface).__name__,
-            event.isAccepted(),
-        )
-        return event.isAccepted()
-
-    def focus_first(self, ref_x: float | None = None, *, reason: Qt.FocusReason = Qt.FocusReason.OtherFocusReason) -> bool:  # type: ignore[override]
-        try:
-            return self._surface.focus_first_child(ref_x)  # type: ignore[attr-defined]
-        except TypeError:
-            return self._surface.focus_first_child()  # type: ignore[attr-defined]
-
-    def focus_last(self, ref_x: float | None = None, *, reason: Qt.FocusReason = Qt.FocusReason.OtherFocusReason) -> bool:  # type: ignore[override]
-        try:
-            return self._surface.focus_last_child(ref_x)  # type: ignore[attr-defined]
-        except TypeError:
-            return self._surface.focus_last_child()  # type: ignore[attr-defined]
-
-    @property
-    def extra_keys(self) -> frozenset[int]:
-        return self._EXTRA_KEYS
 
 
 class SurfaceHost(QObject):
@@ -642,8 +529,6 @@ class SurfaceHost(QObject):
             surface.setFocus(reason)
         surface._grab_focus_target = target
         surface._grab_focus_reason = reason
-        if target is not None:
-            self.install_focus_guard(surface)
         _flyout_debug(
             "[flyout-nav] _grab_focus weakened=%d/%s target=%s reason=%s anchor_kbd=%s",
             len(surface._weakened_focus_ancestors),
@@ -750,23 +635,59 @@ class SurfaceHost(QObject):
             )
 
     def register_nav_section(self, surface: Any) -> None:
-        from sli_ui_toolkit.managers import NavigationManager
+        """Push the surface's canonical navigation layer (no focus change).
 
+        The surface itself decides focus through ``grab_focus``; pushing with
+        empty regions first keeps preview/no-focus surfaces from stealing
+        focus while the layer still owns arrow/Escape routing immediately.
+        """
+        from sli_ui_toolkit.ui.managers.navigation_model import (
+            NavigationNode,
+            widget_inside_node,
+        )
+        from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
+
+        if getattr(surface, "_skip_nav_register", False):
+            return
         manager = NavigationManager.get_instance()
-        if not hasattr(surface, "_nav_section_registered"):
-            surface._nav_section_registered = False
-        if not surface._nav_section_registered:
-            section = _SurfaceNavigationSection(surface)
-            manager.register(surface, section)
+        existing = getattr(surface, "_navigation_layer", None)
+        if existing is not None and any(
+            layer is existing for layer in manager._navigation_layers
+        ):
             surface._nav_section_registered = True
-            window = surface.window()
-            if window is not None and getattr(surface, "_skip_focus_grab", False):
-                window.setFocusProxy(surface)
-            _flyout_debug("[flyout-nav] registered %s", type(surface).__name__)
+            return
+        kind_fn = getattr(surface, "_navigation_layer_kind", None)
+        kind = kind_fn() if callable(kind_fn) else "popup"
+        opener_fn = getattr(surface, "_navigation_layer_opener", None)
+        opener = opener_fn() if callable(opener_fn) else None
+        close_fn = getattr(surface, "_navigation_layer_on_close", None)
+        on_close = close_fn() if callable(close_fn) else None
+        regions_fn = getattr(surface, "_navigation_layer_regions", None)
+        regions = tuple(regions_fn()) if callable(regions_fn) else ()
+        node = NavigationNode(
+            surface,
+            kind,
+            regions=(),
+            opener=opener,
+            on_close=on_close,
+        )
+        manager.push_layer(node)
+        node.regions = regions
+        focused = QApplication.focusWidget()
+        if isinstance(focused, QWidget) and widget_inside_node(node, focused):
+            node.active_focus = focused
+        surface._navigation_layer = node
+        surface._nav_section_registered = True
+        window = surface.window()
+        if window is not None and getattr(surface, "_skip_focus_grab", False):
+            window.setFocusProxy(surface)
+        _flyout_debug("[flyout-nav] registered %s", type(surface).__name__)
 
     def unregister_nav_section(self, surface: Any) -> None:
         if getattr(surface, "_nav_section_registered", False):
-            from sli_ui_toolkit.managers import NavigationManager
+            from sli_ui_toolkit.ui.managers.navigation_manager import (
+                NavigationManager,
+            )
 
             window = surface.window()
             if (
@@ -775,7 +696,30 @@ class SurfaceHost(QObject):
                 and getattr(surface, "_skip_focus_grab", False)
             ):
                 window.setFocusProxy(None)
-            NavigationManager.get_instance().unregister(surface)
+            node = getattr(surface, "_navigation_layer", None)
+            if node is not None:
+                manager = NavigationManager.get_instance()
+                focused = QApplication.focusWidget()
+                callback = node.on_close
+                node.on_close = None
+                try:
+                    manager.pop_layer(node)
+                finally:
+                    node.on_close = callback
+                if (
+                    isinstance(focused, QWidget)
+                    and shiboken6.isValid(focused)  # type: ignore[attr-defined]
+                    and focused is not surface
+                    and not surface.isAncestorOf(focused)
+                    and focused.isVisible()
+                ):
+                    try:
+                        focused.setFocus(manager.current_focus_reason())
+                    except RuntimeError:
+                        logger.debug(
+                            "navigation layer focus restore skipped", exc_info=True
+                        )
+                surface._navigation_layer = None
             surface._nav_section_registered = False
             _flyout_debug("[flyout-nav] unregistered %s", type(surface).__name__)
 
@@ -802,7 +746,6 @@ class SurfaceHost(QObject):
 
 __all__ = [
     "SurfaceHost",
-    "_SurfaceNavigationSection",
     "first_focusable",
     "has_navigable_content",
     "nearest_focusable",

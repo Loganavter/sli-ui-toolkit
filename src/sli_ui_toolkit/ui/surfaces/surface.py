@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import replace
-from typing import ClassVar
+from typing import Any, ClassVar
 
 import shiboken6
 from PySide6.QtCore import QEvent, QParallelAnimationGroup, QPropertyAnimation, QRect, QSize, Qt, QVariantAnimation, Signal
@@ -278,6 +278,87 @@ class Surface(
             return False
         self.hide()
         return True
+
+    # -- canonical navigation-layer bridge --------------------------------
+
+    def _navigation_layer_kind(self) -> str:
+        kind = self.policy.kind
+        if DismissTrigger.ESCAPE not in self.policy.dismiss_on:
+            return "modal"
+        if kind is SurfaceKind.FLYOUT:
+            return "flyout"
+        if kind is SurfaceKind.MENU:
+            return "menu"
+        if kind in (SurfaceKind.DROPDOWN, SurfaceKind.OPTIONS):
+            return "combo"
+        if kind in (SurfaceKind.OVERLAY, SurfaceKind.MODAL_VEIL):
+            return "modal"
+        return "popup"
+
+    def _navigation_layer_opener(self) -> QWidget | None:
+        anchor = getattr(self, "_anchor_widget", None)
+        if isinstance(anchor, QWidget):
+            return anchor
+        prev = getattr(self, "_previous_focus_widget", None)
+        return prev if isinstance(prev, QWidget) else None
+
+    def _navigation_layer_regions(self) -> tuple[Any, ...]:
+        from sli_ui_toolkit.ui.managers.nav_rows import (
+            accepts_keyboard_focus,
+            group_visual_rows,
+        )
+        from sli_ui_toolkit.ui.managers.navigation_model import (
+            NavigationControl,
+            NavigationRegion,
+        )
+
+        def _rows():
+            try:
+                children = [
+                    child
+                    for child in self.findChildren(QWidget)
+                    if accepts_keyboard_focus(child) and child.isVisible()
+                ]
+            except RuntimeError:
+                return []
+            return [
+                [NavigationControl(widget) for widget in row]
+                for row in group_visual_rows(children)
+            ]
+
+        edges = {
+            "up": "wrap",
+            "down": "wrap",
+            "left": "wrap",
+            "right": "wrap",
+        }
+        try:
+            from sli_ui_toolkit.ui.managers.navigation_manager import (
+                NavigationManager,
+            )
+
+            side = NavigationManager.get_instance().flyout_side(self)
+        except Exception:
+            side = None
+        if side in ("above", "below", "left", "right"):
+            direction = {
+                "above": "up",
+                "below": "down",
+                "left": "left",
+                "right": "right",
+            }[side]
+            edges[direction] = "opener"
+        return (
+            NavigationRegion(
+                layout="rows",
+                id="surface-rows",
+                rows=_rows,
+                edges=edges,
+            ),
+        )
+
+    def _navigation_layer_on_close(self):
+        return self.handle_escape
 
     # -- substrate / rendering --------------------------------------------
 

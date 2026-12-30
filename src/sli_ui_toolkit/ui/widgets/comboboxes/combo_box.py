@@ -193,6 +193,9 @@ class ComboBox(Button):
         self._fit_width_saved_min_width: int | None = None
         self._fit_width_saved_max_width: int | None = None
 
+        # A canonical combo layer owns the open list's arrow/Escape routing.
+        self._combo_navigation_layer: Any = None
+        self._combo_layer_closing = False
         self.clicked.connect(self._on_field_clicked)
         connect_ui_metrics(
             self, self.on_scale_changed, axes=frozenset({AXIS_FONT, AXIS_SCALE})
@@ -1263,6 +1266,7 @@ class ComboBox(Button):
         self._center_current_visible()
         self._sync_field_tooltip()
         self._overlay.show_for_owner()
+        self._push_dropdown_navigation_layer()
         if self._typeahead_text:
             index = self._typeahead_index(self._typeahead_text, cycle=False)
             if index is not None:
@@ -1282,6 +1286,7 @@ class ComboBox(Button):
         return self._overlay.slot_for_index(index)
 
     def hideDropdown(self):
+        self._drop_dropdown_navigation_layer()
         self._end_pointer_selection()
         if self._overlay is not None:
             self._overlay.clear_hover()
@@ -1481,14 +1486,147 @@ class ComboBox(Button):
         finally:
             self._press_toggled = False
 
-    def is_editing(self) -> bool:
-        """The value-edit contract (NAVIGATION.md §1.1): arrows belong to the widget while its list is OPEN.
+    def _dropdown_restore_target(self) -> QWidget | None:
+        overlay = self._overlay
+        if overlay is None:
+            return None
+        deliberate = bool(getattr(overlay, "_field_focus_was_deliberate", True))
+        if deliberate or self._list_driven_by_keyboard:
+            return self
+        prev = getattr(overlay, "_previous_focus_widget", None)
+        if prev is self:
+            prev = getattr(self, "_focus_before_grant", None)
+        return prev if isinstance(prev, QWidget) else None
 
-        A closed combo carried no gate, so it took Down for itself and a keyboard walk through the panel stopped on it -
-        the card could not be traversed top to bottom (measured 2026-12-04: Down from the Upscale model combo did not
-        move for thirteen presses). Closed, the arrows must navigate past it.
-        """
-        return bool(getattr(self, "_expanded", False))
+    def _sync_dropdown_layer_opener(self) -> None:
+        node = self._combo_navigation_layer
+        if node is not None:
+            node.opener = self._dropdown_restore_target()
+
+    def _push_dropdown_navigation_layer(self) -> None:
+        overlay = self._overlay
+        if overlay is None:
+            return
+        from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
+        from sli_ui_toolkit.ui.managers.navigation_model import (
+            ControlCapability,
+            NavigationControl,
+            NavigationNode,
+            NavigationRegion,
+        )
+
+        manager = NavigationManager.get_instance()
+        existing = self._combo_navigation_layer
+        if existing is not None and any(
+            layer is existing for layer in manager._navigation_layers
+        ):
+            return
+
+        def _field_rows():
+            return [[NavigationControl(self, on_activate=self._commit_from_keyboard)]]
+
+        def _item_rows():
+            if overlay is None:
+                return []
+            try:
+                slots = [slot for slot in overlay._slots if slot.isVisible()]
+            except RuntimeError:
+                return []
+            rows = []
+            for slot in slots:
+                index = getattr(slot, "_item_index", -1)
+                if index is None or int(index) < 0:
+                    continue
+                rows.append(
+                    [
+                        NavigationControl(
+                            slot,
+                            capabilities={ControlCapability.ACTIVATION},
+                            on_activate=lambda i=int(index): self._commit_index(i),
+                        )
+                    ]
+                )
+            return rows
+
+        regions = (
+            NavigationRegion(layout="rows", id="combo-field", rows=_field_rows),
+            NavigationRegion(layout="rows", id="combo-items", rows=_item_rows),
+        )
+        opener = self._dropdown_restore_target()
+        node = NavigationNode(
+            overlay,
+            "combo",
+            regions=(),
+            opener=opener,
+            on_close=self._on_dropdown_layer_escape,
+        )
+        manager.push_layer(node)
+        node.opener = opener
+        node.regions = regions
+        if QApplication.focusWidget() is self:
+            node.active_focus = self
+        self._combo_navigation_layer = node
+
+    def _drop_dropdown_navigation_layer(self) -> None:
+        node = self._combo_navigation_layer
+        self._combo_navigation_layer = None
+        if node is None:
+            return
+        from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
+
+        manager = NavigationManager.get_instance()
+        if any(layer is node for layer in manager._navigation_layers):
+            callback = node.on_close
+            node.on_close = None
+            try:
+                manager.pop_layer(node)
+            finally:
+                node.on_close = callback
+
+    def _on_dropdown_layer_escape(self) -> None:
+        self._combo_layer_closing = True
+        try:
+            self._reset_typeahead()
+            self.hideDropdown()
+        finally:
+            self._combo_layer_closing = False
+
+    def _commit_index(self, index: int) -> None:
+        if not self._expanded:
+            return
+        if 0 <= int(index) < self.count():
+            self.setCurrentIndex(int(index))
+        self._reset_typeahead()
+        self.hideDropdown()
+
+    def _commit_from_keyboard(self) -> None:
+        if not self._expanded:
+            return
+        self._list_driven_by_keyboard = True
+        self._sync_dropdown_layer_opener()
+        focus = self._typing_focus_index
+        if 0 <= focus < self.count():
+            self.setCurrentIndex(focus)
+        self._reset_typeahead()
+        self.hideDropdown()
+
+    def navigation_caret_command(self, key: int) -> bool:
+        if not self._expanded:
+            return False
+        key_int = int(key)
+        if key_int == int(Qt.Key.Key_Down):
+            self._list_driven_by_keyboard = True
+            self._sync_dropdown_layer_opener()
+            if not self._step_typing_focus(1):
+                self._move_visible_selection(1)
+            return True
+        if key_int == int(Qt.Key.Key_Up):
+            self._list_driven_by_keyboard = True
+            self._sync_dropdown_layer_opener()
+            if not self._step_typing_focus(-1):
+                self._move_visible_selection(-1)
+            return True
+        return False
 
     def keyPressEvent(self, event):
         if self._expanded and event.key() not in (
@@ -1541,11 +1679,7 @@ class ComboBox(Button):
                 # Typeahead is highlight-only: Enter is what turns the walked
                 # highlight into the value (a plain arrow-navigated selection
                 # already committed through setCurrentIndex).
-                focus = self._typing_focus_index
-                if 0 <= focus < self.count():
-                    self.setCurrentIndex(focus)
-                self._reset_typeahead()
-                self.hideDropdown()
+                self._commit_from_keyboard()
             else:
                 self.showDropdown()
             event.accept()
@@ -1562,25 +1696,6 @@ class ComboBox(Button):
         if event.key() == Qt.Key.Key_Escape and self._expanded:
             self._reset_typeahead()
             self.hideDropdown()
-            event.accept()
-            return
-
-        # Only steer the selection while the dropdown is actually open
-        # (entered via Enter/Space above) -- collapsed, Up/Down must not
-        # silently spin the value. This also matters for row-to-row
-        # navigation: NavigationManager's ToolbarRowsSection trial-dispatches
-        # arrow keys to the focused widget first (see its _widget_handles),
-        # and a collapsed combo accepting them here would swallow the key
-        # instead of letting the section move focus to the next/previous row.
-        if event.key() == Qt.Key.Key_Down and self._expanded and self.count() > 0:
-            if not self._step_typing_focus(1):
-                self._move_visible_selection(1)
-            event.accept()
-            return
-
-        if event.key() == Qt.Key.Key_Up and self._expanded and self.count() > 0:
-            if not self._step_typing_focus(-1):
-                self._move_visible_selection(-1)
             event.accept()
             return
 
@@ -1705,4 +1820,17 @@ ComboBox.widget_descriptor = WidgetDescriptor(
         preview_seed=getattr(ComboBox.inspect_spec, 'preview_seed', None),
         apply_config_refresh=getattr(ComboBox.inspect_spec, 'apply_config_refresh', None),
     ),
+)
+
+from sli_ui_toolkit.ui.managers.navigation_model import (  # noqa: E402
+    ControlCapability as _ControlCapability,
+    declare_control_capabilities as _declare_control_capabilities,
+)
+
+_declare_control_capabilities(
+    ComboBox,
+    capabilities={
+        _ControlCapability.ACTIVATION,
+        _ControlCapability.CARET,
+    },
 )

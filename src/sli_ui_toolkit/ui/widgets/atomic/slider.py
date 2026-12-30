@@ -396,7 +396,7 @@ class Slider(WheelScrollPolicyMixin, TokenOverrideMixin, QSlider):
         # While merely navigating, EVERY arrow is a navigation key: never adjust
         # the value and never consume the event, so Up/Down AND Left/Right stay
         # available for NavigationManager/ToolbarRowsSection and the flyout's
-        # `_FlyoutNavigationSection` (see docs/dev/NAVIGATION.md §1.1 and the
+        # navigation layer (see docs/dev/NAVIGATION.md §1.1 and the
         # value-edit contract). QAbstractSlider's default handler would
         # otherwise step the value on all four. Enter enters edit mode above.
         if key in (Qt.Key.Key_Up, Qt.Key.Key_Down, Qt.Key.Key_Left, Qt.Key.Key_Right):
