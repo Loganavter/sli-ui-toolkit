@@ -69,109 +69,11 @@ ARROW_OWNERS_ALLOWLIST: dict[str, ArrowOwnerContract] = {
         contract="docs/dev/NAVIGATION.md §1",
         reason="single arrow owner: application event filter routes Up/Down/L/R and consumes undecided Up/Down (NAVIGATION.md §1)",
     ),
-    # --- §1.1 value-edit and typed-field controls -------------------------
-    "ui.widgets.atomic.slider:Slider.keyPressEvent": ArrowOwnerContract(
-        mode="value-edit",
-        contract="docs/dev/NAVIGATION.md §1.1",
-        reason="value-edit: gated on is_editing(); idle arrows call event.ignore() (NAVIGATION.md §1.1)",
-    ),
-    "ui.widgets.atomic.spinbox:SpinBox.keyPressEvent": ArrowOwnerContract(
-        mode="documented-key-map",
-        contract="docs/dev/NAVIGATION.md §1.1",
-        reason="typed-field: Up/Down only call event.ignore(); PageUp/PageDown step (NAVIGATION.md §1.1)",
-    ),
-    "ui.widgets.atomic.spinbox:DoubleSpinBox.keyPressEvent": ArrowOwnerContract(
-        mode="documented-key-map",
-        contract="docs/dev/NAVIGATION.md §1.1",
-        reason="float typed-field variant of SpinBox: idle Up/Down ignored, PageUp/PageDown step (NAVIGATION.md §1.1)",
-    ),
-    "ui.widgets.atomic.stepper:Stepper.keyPressEvent": ArrowOwnerContract(
-        mode="documented-key-map",
-        contract="docs/dev/NAVIGATION.md §1.1",
-        reason="typed-field with step gutter: idle Up/Down ignored, PageUp/PageDown step (NAVIGATION.md §1.1)",
-    ),
-    "ui.widgets.atomic.time_line_edit:TimeLineEdit.keyPressEvent": ArrowOwnerContract(
-        mode="documented-key-map",
-        contract="docs/dev/NAVIGATION.md §1.1",
-        reason="typed HH:mm field: idle Up/Down ignored, PageUp/PageDown step (NAVIGATION.md §1.1)",
-    ),
+    # --- legacy sub-target bridge (removed with §1 duck hooks in L2c) -----
     "ui.widgets.atomic._step_buttons:StepButtonsMixin.nav_sub_target_handles_key": ArrowOwnerContract(
         mode="documented-key-map",
         contract="docs/dev/NAVIGATION.md §1 step gutter",
-        reason="documented sub-target: Right enters the gutter, Up/Down step, Left returns (NAVIGATION.md §1)",
-    ),
-    "ui.widgets.atomic.instances_counter_button:InstancesCounterButton.keyPressEvent": ArrowOwnerContract(
-        mode="documented-key-map",
-        contract="docs/dev/NAVIGATION.md §18",
-        reason="InstancesCounterButton (Button subclass): Up/Plus/Space add, Down/Minus remove, auto-repeat suppressed",
-    ),
-    # --- §1.1 idle-arrows opt-in ------------------------------------------
-    "ui.widgets.composite.timeline_widget.widget:TimelineWidget.keyPressEvent": ArrowOwnerContract(
-        mode="idle-arrows",
-        contract="docs/dev/NAVIGATION.md §18",
-        reason="accepts_idle_arrows() opts into Left/Right/Home/End seek; Up/Down ignored (NAVIGATION.md §18)",
-    ),
-    # --- §18 documented composite key maps --------------------------------
-    "ui.widgets.composite.top_tab_bar.bar:TopTabBar._handle_tab_key": ArrowOwnerContract(
-        mode="documented-key-map",
-        contract="docs/dev/NAVIGATION.md §18",
-        reason="documented tab cursor: Left/Right/Home/End move without activating (NAVIGATION.md §18)",
-    ),
-    "ui.widgets.composite.text_list_widget:TextListWidget.keyPressEvent": ArrowOwnerContract(
-        mode="documented-key-map",
-        contract="docs/dev/NAVIGATION.md §18",
-        reason="documented list key map: Up/Down/Home/End/PageUp/PageDown; Up ignored at first row (NAVIGATION.md §18)",
-    ),
-    "ui.widgets.composite.list_panel.widget:ListPanel._handle_row_key": ArrowOwnerContract(
-        mode="documented-key-map",
-        contract="docs/dev/NAVIGATION.md §18",
-        reason="documented focusable-row walk: Up/Down/Home/End/PageUp/PageDown (NAVIGATION.md §18)",
-    ),
-    "ui.widgets.composite.adaptive_tab_strip.tab_bar:_AdaptiveTabBar.keyPressEvent": ArrowOwnerContract(
-        mode="documented-key-map",
-        contract="docs/dev/NAVIGATION.md §18 (TopTabBar family)",
-        reason="documented tab cursor with add-button and content-area handoff (NAVIGATION.md §18)",
-    ),
-    "ui.widgets.composite.adaptive_tab_strip.widget:AdaptiveTabStrip.eventFilter": ArrowOwnerContract(
-        mode="documented-key-map",
-        contract="docs/dev/NAVIGATION.md §18 (TopTabBar family)",
-        reason="documented add-button handoff: Left/Up to bar, Right/Down out of strip (NAVIGATION.md §18)",
-    ),
-    "ui.windows.custom_title_bar.widget:CustomTitleBar.eventFilter": ArrowOwnerContract(
-        mode="documented-key-map",
-        contract="docs/dev/NAVIGATION.md §18",
-        reason="documented title-bar window controls: Left/Right between buttons, yields at cluster edge (NAVIGATION.md §18)",
-    ),
-    # --- documented text/caret surfaces ----------------------------------
-    "ui.widgets.atomic.custom_line_edit:CustomLineEdit.keyPressEvent": ArrowOwnerContract(
-        mode="documented-key-map",
-        contract="docs/dev/NAVIGATION.md §1 (caret keys)",
-        reason="typed text field: Left/Right/Home/End are caret movement",
-    ),
-    "ui.widgets.atomic.custom_line_edit:CustomLineEdit._claims_shortcut": ArrowOwnerContract(
-        mode="documented-key-map",
-        contract="docs/dev/NAVIGATION.md §1 (caret keys)",
-        reason="ShortcutOverride for the typed field's caret keys (Left/Right/Home/End)",
-    ),
-    "ui.widgets.text.text:Text.keyPressEvent": ArrowOwnerContract(
-        mode="documented-key-map",
-        contract="docs/dev/NAVIGATION.md §1 (selectable text)",
-        reason="selection caret: Left/Right/Home/End move/extend selection when selectable",
-    ),
-    "ui.widgets.text.engine.events:_CanvasEventsApi.keyPressEvent": ArrowOwnerContract(
-        mode="value-edit",
-        contract="docs/dev/NAVIGATION.md §1.1",
-        reason="text canvas: arrow/Home/End caret movement only while is_editing() is true",
-    ),
-    "ui.widgets.text.engine.events:_CanvasEventsApi._claims_shortcut": ArrowOwnerContract(
-        mode="value-edit",
-        contract="docs/dev/NAVIGATION.md §1.1",
-        reason="ShortcutOverride for the text canvas's editing-mode caret keys",
-    ),
-    "ui.widgets.text.engine.document_canvas:HelpDocumentBodyCore.keyPressEvent": ArrowOwnerContract(
-        mode="documented-key-map",
-        contract="docs/dev/NAVIGATION.md §1 (A.2 read-only document)",
-        reason="read-only document scroll: Up/Down/Home/End scroll the parent pane (NAVIGATION.md §1 A.2)",
+        reason="legacy sub-target bridge until L2c: active step gutter owns Up/Down/Left/Right; canonical pages route value controls via IDLE_ARROWS",
     ),
 }
 

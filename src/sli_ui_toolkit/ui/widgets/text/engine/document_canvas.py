@@ -349,6 +349,57 @@ class HelpDocumentBodyCore(QWidget, TokenOverrideMixin):
             w = w.parentWidget()
         return None
 
+    def navigation_page_scroll(self, command: str) -> None:
+        """Canonical PAGE_SCROLL hook for the read-only document region."""
+        area = self._find_scroll_area()
+        if area is None:
+            return
+        bar = area.verticalScrollBar()
+        if bar is None:
+            return
+        before = bar.value()
+        if command == "page-up":
+            bar.setValue(before - bar.pageStep())
+        elif command == "page-down":
+            bar.setValue(before + bar.pageStep())
+        elif command == "home":
+            bar.setValue(bar.minimum())
+        elif command == "end":
+            bar.setValue(bar.maximum())
+        if _help_debug_enabled() and bar.value() == before:
+            _help_debug(
+                "[nav-help-text] scroll blocked at edge command=%s value=%s",
+                command,
+                before,
+            )
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        self._declare_navigation_surface()
+
+    def _declare_navigation_surface(self) -> None:
+        from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
+        from sli_ui_toolkit.ui.managers.navigation_model import (
+            ControlCapability,
+            NavigationControl,
+            NavigationRegion,
+        )
+
+        control = NavigationControl(
+            self, capabilities=frozenset({ControlCapability.PAGE_SCROLL})
+        )
+        NavigationManager.get_instance().declare_surface(
+            self,
+            [
+                NavigationRegion(
+                    layout="terminal",
+                    id="help-document",
+                    rows=[[control]],
+                )
+            ],
+            kind="base",
+        )
+
     def keyPressEvent(self, event) -> None:  # noqa: N802
         if event.matches(QKeySequence.StandardKey.SelectAll):
             self.select_all_text()
@@ -361,75 +412,6 @@ class HelpDocumentBodyCore(QWidget, TokenOverrideMixin):
                 self.clear_selection()
             event.accept()
             return
-        # In text sections (single-row AutoNavigation) Up/Down should scroll
-        # through the document, not jump to another row. Accept the key so
-        # NavigationManager's trial-dispatch sees it as handled and keeps focus
-        # on the canvas while we scroll the parent QScrollArea.
-        key = event.key()
-        if key in (
-            Qt.Key.Key_Up,
-            Qt.Key.Key_Down,
-            Qt.Key.Key_PageUp,
-            Qt.Key.Key_PageDown,
-            Qt.Key.Key_Home,
-            Qt.Key.Key_End,
-        ):
-            area = self._find_scroll_area()
-            if area is not None:
-                bar = area.verticalScrollBar()
-                if bar is not None:
-                    before = bar.value()
-                    at_top = before == bar.minimum()
-                    at_bottom = before == bar.maximum()
-                    # Library-level scroll handling for text sections — debug when nowhere to scroll
-                    if _help_debug_enabled():
-                        if (key == Qt.Key.Key_Up and at_top) or (
-                            key == Qt.Key.Key_PageUp and at_top
-                        ) or (key == Qt.Key.Key_Home and at_top):
-                            _help_debug(
-                                "[nav-help-text] %s at top (value=%s min=%s) — nowhere to scroll up",
-                                key,
-                                before,
-                                bar.minimum(),
-                            )
-                        if (key == Qt.Key.Key_Down and at_bottom) or (
-                            key == Qt.Key.Key_PageDown and at_bottom
-                        ) or (key == Qt.Key.Key_End and at_bottom):
-                            _help_debug(
-                                "[nav-help-text] %s at bottom (value=%s max=%s) — nowhere to scroll down",
-                                key,
-                                before,
-                                bar.maximum(),
-                            )
-                    if key == Qt.Key.Key_Up:
-                        bar.setValue(bar.value() - 40)
-                    elif key == Qt.Key.Key_Down:
-                        bar.setValue(bar.value() + 40)
-                    elif key == Qt.Key.Key_PageUp:
-                        bar.setValue(bar.value() - bar.pageStep())
-                    elif key == Qt.Key.Key_PageDown:
-                        bar.setValue(bar.value() + bar.pageStep())
-                    elif key == Qt.Key.Key_Home:
-                        bar.setValue(bar.minimum())
-                    elif key == Qt.Key.Key_End:
-                        bar.setValue(bar.maximum())
-                    # Even when at the edge and value doesn't change we still
-                    # accept so NavigationManager doesn't try to move focus to
-                    # another row — text scroll is the intended action for this
-                    # single-row AutoNavigation section.
-                    if _help_debug_enabled() and bar.value() == before and key in (
-                        Qt.Key.Key_Up,
-                        Qt.Key.Key_Down,
-                        Qt.Key.Key_PageUp,
-                        Qt.Key.Key_PageDown,
-                    ):
-                        _help_debug(
-                            "[nav-help-text] scroll blocked at edge key=%s value=%s",
-                            key,
-                            before,
-                        )
-                    event.accept()
-                    return
         super().keyPressEvent(event)
 
     def _emit_context_menu(self, pos: QPoint) -> None:
@@ -503,3 +485,14 @@ class HelpDocumentBodyCore(QWidget, TokenOverrideMixin):
                 self._anchor_markers[anchor] = anchor_marker
             anchor_marker.move(0, int(y))
             anchor_marker.show()
+
+
+from sli_ui_toolkit.ui.managers.navigation_model import (  # noqa: E402
+    ControlCapability as _ControlCapability,
+    declare_control_capabilities as _declare_control_capabilities,
+)
+
+_declare_control_capabilities(
+    HelpDocumentBodyCore,
+    capabilities={_ControlCapability.PAGE_SCROLL},
+)

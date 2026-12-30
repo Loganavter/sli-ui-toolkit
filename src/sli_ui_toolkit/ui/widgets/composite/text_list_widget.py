@@ -691,7 +691,93 @@ class TextListWidget(SurfacePanel):
         self._marquee.set_accent(accent)
         paint_marquee_band(painter, clamped, accent)
 
-    # -- keyboard -------------------------------------------------------
+    # -- canonical navigation --------------------------------------------
+
+    def _selection_extend(self) -> bool:
+        try:
+            from sli_ui_toolkit.ui.managers.navigation_manager import (
+                NavigationManager,
+            )
+
+            mods = NavigationManager.get_instance().current_key_modifiers()
+        except Exception:
+            mods = Qt.KeyboardModifier.NoModifier
+        return bool(mods & Qt.KeyboardModifier.ShiftModifier)
+
+    def activate(self) -> None:
+        if 0 <= self._current < len(self._items):
+            self.currentRowChanged.emit(self._current)
+
+    def navigation_caret_command(self, key: int) -> bool:
+        """Canonical CARET hook: Up/Down move the current row; edges yield."""
+        key_int = int(key)
+        is_down = key_int == int(Qt.Key.Key_Down)
+        is_up = key_int == int(Qt.Key.Key_Up)
+        if not (is_down or is_up):
+            return False
+        if not self._items:
+            return False
+        last = len(self._items) - 1
+        if self._current < 0:
+            self.setCurrentRow(0)
+            return True
+        target = self._current + (1 if is_down else -1)
+        if not 0 <= target <= last:
+            return False
+        self._move_current(target, self._selection_extend())
+        return True
+
+    def navigation_page_scroll(self, command: str) -> None:
+        """Canonical PAGE_SCROLL hook: PageUp/PageDown/Home/End move rows."""
+        if not self._items:
+            return
+        last = len(self._items) - 1
+        extend = self._selection_extend()
+        if command == "home":
+            self._move_current(0, extend)
+        elif command == "end":
+            self._move_current(last, extend)
+        elif command in ("page-up", "page-down"):
+            page = self.visible_row_count()
+            base = self._current if self._current >= 0 else -1
+            step = page if command == "page-down" else -page
+            self._move_current(max(0, min(last, base + step)), extend)
+
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().showEvent(event)
+        self._declare_navigation_surface()
+
+    def _declare_navigation_surface(self) -> None:
+        from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
+        from sli_ui_toolkit.ui.managers.navigation_model import (
+            ControlCapability,
+            NavigationControl,
+            NavigationRegion,
+        )
+
+        edges = {"up": "yield", "down": "yield", "left": "yield", "right": "yield"}
+        control = NavigationControl(
+            self,
+            capabilities=frozenset(
+                {
+                    ControlCapability.ACTIVATION,
+                    ControlCapability.PAGE_SCROLL,
+                    ControlCapability.CARET,
+                }
+            ),
+        )
+        NavigationManager.get_instance().declare_surface(
+            self,
+            [
+                NavigationRegion(
+                    layout="rows",
+                    id="text-list",
+                    rows=[[control]],
+                    edges=edges,
+                )
+            ],
+            kind="base",
+        )
 
     def keyPressEvent(self, event) -> None:  # noqa: N802 - Qt API
         key = event.key()
@@ -706,40 +792,19 @@ class TextListWidget(SurfacePanel):
             self._rows.update()
             event.accept()
             return
-        if not self._items:
-            super().keyPressEvent(event)
-            return
-        extend = bool(modifiers & Qt.KeyboardModifier.ShiftModifier)
-        last = len(self._items) - 1
-        if key in (Qt.Key.Key_Down, Qt.Key.Key_Up):
-            if self._current < 0:
-                # First arrow from "nothing selected" lands on the first row, whichever direction (QListWidget's own
-                # behaviour): starting from 0 and then stepping made the first Down select the second row.
-                self.setCurrentRow(0)
-                event.accept()
-                return
-            target = self._current + (1 if key == Qt.Key.Key_Down else -1)
-            if not 0 <= target <= last:
-                # Nothing to move to. Up/Down belong to the caller's navigation section at the ends (NAVIGATION.md §1);
-                # swallowing them here makes the deck and pages unreachable from a list's first/last row.
-                event.ignore()
-                return
-            self._move_current(target, extend)
-            event.accept()
-            return
-        if key == Qt.Key.Key_Home:
-            self._move_current(0, extend)
-            event.accept()
-            return
-        if key == Qt.Key.Key_End:
-            self._move_current(last, extend)
-            event.accept()
-            return
-        if key in (Qt.Key.Key_PageDown, Qt.Key.Key_PageUp):
-            page = self.visible_row_count()
-            base = self._current if self._current >= 0 else -1
-            step = page if key == Qt.Key.Key_PageDown else -page
-            self._move_current(max(0, min(last, base + step)), extend)
-            event.accept()
-            return
         super().keyPressEvent(event)
+
+
+from sli_ui_toolkit.ui.managers.navigation_model import (  # noqa: E402
+    ControlCapability as _ControlCapability,
+    declare_control_capabilities as _declare_control_capabilities,
+)
+
+_declare_control_capabilities(
+    TextListWidget,
+    capabilities={
+        _ControlCapability.ACTIVATION,
+        _ControlCapability.PAGE_SCROLL,
+        _ControlCapability.CARET,
+    },
+)

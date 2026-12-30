@@ -273,10 +273,38 @@ class TimelineWidget(QWidget, TokenOverrideMixin):
             self._layout_settle.ping()
 
     _PROMINENT_TRACK_IDS: set[str] = set()
+    _IDLE_KEY_ACTIONS: ClassVar[dict[int, str]] = {
+        Qt.Key.Key_Left: "left",
+        Qt.Key.Key_Right: "right",
+        Qt.Key.Key_Home: "home",
+        Qt.Key.Key_End: "end",
+    }
 
     def showEvent(self, event):
         super().showEvent(event)
         timeline_interaction.show_event(self)
+        self._declare_navigation_surface()
+
+    def _declare_navigation_surface(self) -> None:
+        from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
+        from sli_ui_toolkit.ui.managers.navigation_model import (
+            NavigationControl,
+            NavigationRegion,
+        )
+
+        edges = {"up": "yield", "down": "yield", "left": "yield", "right": "yield"}
+        NavigationManager.get_instance().declare_surface(
+            self,
+            [
+                NavigationRegion(
+                    layout="rows",
+                    id="timeline",
+                    rows=[[NavigationControl(self)]],
+                    edges=edges,
+                )
+            ],
+            kind="base",
+        )
 
     def hideEvent(self, event: QHideEvent) -> None:
         super().hideEvent(event)
@@ -796,87 +824,63 @@ class TimelineWidget(QWidget, TokenOverrideMixin):
                 )
         return super().event(event)
 
-    def keyPressEvent(self, event):
-        key = event.key()
-        mods = event.modifiers()
+    def _idle_key_codes(self) -> dict[int, str]:
+        return self._IDLE_KEY_ACTIONS
 
-        if key in (
-            Qt.Key.Key_Left,
-            Qt.Key.Key_Right,
-            Qt.Key.Key_Delete,
-            Qt.Key.Key_Backspace,
-            Qt.Key.Key_Space,
-        ):
-            nav_debug(
-                "[nav-timeline] KeyPress key=%s mods=%s frame=%s/%s has_selection=%s",
-                _nav_key_name(key),
-                mods,
-                self._current_index,
-                self._total_frames,
-                self._has_selection,
+    def handle_idle_key(self, key: int) -> bool:
+        """Canonical IDLE_ARROWS hook: Left/Right seek, Home/End jump."""
+        key_int = int(key)
+        action = self._IDLE_KEY_ACTIONS.get(key_int)
+        if action is None:
+            return False
+        if self._total_frames <= 0:
+            return True
+        try:
+            from sli_ui_toolkit.ui.managers.navigation_manager import (
+                NavigationManager,
             )
 
-        if key in (Qt.Key.Key_Up, Qt.Key.Key_Down):
-            # Up/Down are reserved for routing between controls (row/panel
-            # navigation, see NavigationManager/ToolbarRowsSection) -- never
-            # frame-stepping here. Leave the event unaccepted (don't call
-            # super().keyPressEvent(), which is what would consume it) so it
-            # stays available for routing (Slider precedent, NAVIGATION.md).
-            event.ignore()
-            return
-
-        if key in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
-            nav_debug("[nav-timeline] -> deletePressed emitted (key=%s)", _nav_key_name(key))
-            self.deletePressed.emit()
-            event.accept()
-            return
-
-        if key in (Qt.Key.Key_Left, Qt.Key.Key_Right):
-            if self._total_frames <= 0:
-                nav_debug(
-                    "[nav-timeline] %s ignored: total_frames=%s",
-                    _nav_key_name(key),
-                    self._total_frames,
-                )
-                event.ignore()
-                return
+            mods = NavigationManager.get_instance().current_key_modifiers()
+        except Exception:
+            mods = Qt.KeyboardModifier.NoModifier
+        if action in ("left", "right"):
             step = (
                 timeline_interaction.KEY_SHIFT_STEP_FRAMES
                 if mods & Qt.KeyboardModifier.ShiftModifier
                 else timeline_interaction.KEY_STEP_FRAMES
             )
-            direction = -1 if key == Qt.Key.Key_Left else 1
+            direction = -1 if action == "left" else 1
             before = self._current_index
-            target = before + direction * step
-            self.set_current_frame(target)
+            self.set_current_frame(before + direction * step)
             nav_debug(
-                "[nav-timeline] -> frame %s -> %s (key=%s mods=%s step=%s total=%s)",
+                "[nav-timeline] -> frame %s -> %s (action=%s mods=%s step=%s total=%s)",
                 before,
                 self._current_index,
-                _nav_key_name(key),
+                action,
                 mods,
                 step,
                 self._total_frames,
             )
             self.headMoved.emit(self._current_index)
-            event.accept()
-            return
-
-        if key == Qt.Key.Key_Home:
-            if self._total_frames <= 0:
-                event.ignore()
-                return
+            return True
+        if action == "home":
             self.set_current_frame(0)
-            self.headMoved.emit(self._current_index)
+        elif action == "end":
+            self.set_current_frame(self._total_frames - 1)
+        self.headMoved.emit(self._current_index)
+        return True
+
+    def keyPressEvent(self, event):
+        key = event.key()
+        mods = event.modifiers()
+
+        if self.handle_idle_key(key):
             event.accept()
             return
 
-        if key == Qt.Key.Key_End:
-            if self._total_frames <= 0:
-                event.ignore()
-                return
-            self.set_current_frame(self._total_frames - 1)
-            self.headMoved.emit(self._current_index)
+        if key in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
+            nav_debug("[nav-timeline] -> deletePressed emitted (key=%s)", _nav_key_name(key))
+            self.deletePressed.emit()
             event.accept()
             return
 
@@ -1004,4 +1008,20 @@ TimelineWidget.widget_descriptor = WidgetDescriptor(
         preview_seed=getattr(TimelineWidget.inspect_spec, 'preview_seed', None),
         apply_config_refresh=getattr(TimelineWidget.inspect_spec, 'apply_config_refresh', None),
     ),
+)
+
+from sli_ui_toolkit.ui.managers.navigation_model import (  # noqa: E402
+    ControlCapability as _ControlCapability,
+    declare_control_capabilities as _declare_control_capabilities,
+)
+
+_declare_control_capabilities(
+    TimelineWidget,
+    capabilities={_ControlCapability.IDLE_ARROWS},
+    idle_keys={
+        Qt.Key.Key_Left,
+        Qt.Key.Key_Right,
+        Qt.Key.Key_Home,
+        Qt.Key.Key_End,
+    },
 )

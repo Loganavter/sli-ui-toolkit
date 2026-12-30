@@ -17,6 +17,7 @@ from __future__ import annotations
 import builtins
 import enum
 import logging
+import weakref
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, ClassVar, cast
@@ -187,11 +188,19 @@ def declare_control_capabilities(
 
 
 def _control_declaration_for(widget: object) -> _ControlDeclaration:
+    capabilities: set[ControlCapability] = set()
+    idle_keys: set[int] = set()
     for cls in type(widget).__mro__:
         declaration = _CONTROL_DECLARATIONS.get(cls)
         if declaration is not None:
-            return declaration
-    return _ControlDeclaration()
+            capabilities.update(declaration.capabilities)
+            idle_keys.update(declaration.idle_keys)
+    if not capabilities and not idle_keys:
+        return _ControlDeclaration()
+    return _ControlDeclaration(
+        capabilities=frozenset(capabilities),
+        idle_keys=frozenset(idle_keys),
+    )
 
 
 def _valid_widget(widget: object) -> bool:
@@ -258,7 +267,7 @@ class NavigationNode:
         for region in regions_tuple:
             if not isinstance(region, NavigationRegion):
                 raise TypeError("NavigationNode regions must be NavigationRegion entries")
-        self.owner = owner
+        self._owner_ref = weakref.ref(owner)
         self.kind = kind_norm
         self.regions = regions_tuple
         self.opener = opener
@@ -272,6 +281,11 @@ class NavigationNode:
             or f"{kind_norm}:{type(owner).__name__}:{builtins.id(owner):x}"
         )
         self.active_focus: QWidget | None = None
+
+    @property
+    def owner(self) -> QWidget:
+        """The layer owner while its wrapper is alive (held by weakref)."""
+        return self._owner_ref()  # type: ignore[return-value]  # None once the wrapper is collected; callers check validity
 
     @property
     def id(self) -> str:
@@ -294,10 +308,11 @@ class NavigationNode:
 
     def is_alive(self) -> bool:
         """True while the owner is a live, visible QWidget and ``alive_check`` passes."""
-        if not _valid_widget(self.owner):
+        owner = self.owner
+        if owner is None or not _valid_widget(owner):
             return False
         try:
-            if not self.owner.isVisible():
+            if not owner.isVisible():
                 return False
         except RuntimeError:
             return False
@@ -314,9 +329,11 @@ class NavigationNode:
         return True
 
     def __repr__(self) -> str:
+        owner = self.owner
+        owner_name = type(owner).__name__ if owner is not None else "None"
         return (
             f"NavigationNode(id={self.layer_id!r}, kind={self.kind!r}, "
-            f"owner={type(self.owner).__name__})"
+            f"owner={owner_name})"
         )
 
 
@@ -327,12 +344,13 @@ def node_is_alive(node: NavigationNode) -> bool:
 def widget_inside_node(node: NavigationNode, widget: QWidget | None) -> bool:
     if widget is None or not _valid_widget(widget):
         return False
-    if not _valid_widget(node.owner):
+    owner = node.owner
+    if owner is None or not _valid_widget(owner):
         return False
-    if widget is node.owner:
+    if widget is owner:
         return True
     try:
-        if node.owner.isAncestorOf(widget):
+        if owner.isAncestorOf(widget):
             return True
     except RuntimeError:
         return False
@@ -366,7 +384,10 @@ def _usable_control(control: NavigationControl) -> bool:
             widget.isVisible()
             and widget.isEnabled()
             and not widget.isHidden()
-            and accepts_keyboard_focus(widget)
+            and (
+                accepts_keyboard_focus(widget)
+                or widget.focusPolicy() == Qt.FocusPolicy.ClickFocus
+            )
         )
     except RuntimeError:
         return False
@@ -456,6 +477,8 @@ def _resolve_region_rows(
     if rows:
         return rows
     container = region.container if region.container is not None else node.owner
+    if container is None:
+        return []
     return _auto_rows_for_container(container)
 
 
@@ -642,9 +665,12 @@ def schedule_node_focus_reclaim(
             prune_stale_layers(manager)
             return
         focused = QApplication.focusWidget()
+        owner = layer.owner
+        if owner is None:
+            return
         if isinstance(focused, QWidget):
             try:
-                if focused.window() is not layer.owner.window():
+                if focused.window() is not owner.window():
                     return
             except RuntimeError:
                 return
@@ -849,42 +875,6 @@ def _page_scroll(control: NavigationControl, command: str) -> None:
                 logger.debug("navigation page-scroll fallback skipped", exc_info=True)
 
 
-def _legacy_value_control_handles(
-    manager: NavigationManager,
-    control: NavigationControl,
-    key: int,
-) -> bool:
-    """Compatibility dispatch for unmigrated value controls.
-
-    Slider/SpinBox/Timeline still own their edit-state gate until the
-    value-control migration; only a widget that already opted into the legacy
-    contract (is_editing()/accepts_idle_arrows()) is trial-dispatched here.
-    A plain control with no declaration never enters this path.
-    """
-    widget = control.widget
-    has_is_editing = callable(getattr(widget, "is_editing", None))
-    has_idle = callable(getattr(widget, "accepts_idle_arrows", None))
-    if not (has_is_editing or has_idle):
-        return False
-    from .navigation_sections import arrow_gate_open
-
-    if not arrow_gate_open(widget):
-        return False
-    from PySide6.QtGui import QKeyEvent
-
-    try:
-        modifiers_fn = getattr(manager, "current_key_modifiers", None)
-        modifiers = (
-            modifiers_fn() if callable(modifiers_fn) else Qt.KeyboardModifier.NoModifier
-        )
-        trial = QKeyEvent(QEvent.Type.KeyPress, int(key), modifiers)
-        widget.keyPressEvent(trial)
-        return bool(trial.isAccepted())
-    except Exception:
-        logger.debug("legacy value control arrow dispatch skipped", exc_info=True)
-        return False
-
-
 def _is_auto_repeat(event: QEvent) -> bool:
     method = getattr(event, "isAutoRepeat", None)
     if not callable(method):
@@ -903,9 +893,7 @@ def _edge_policy(
         override = edges.get(direction)
         if override:
             return str(override)
-    if node.kind in TRANSIENT_NODE_KINDS or node.kind == MODAL_LAYER_KIND:
-        return "consume"
-    return "yield" if node.parent is not None else "consume"
+    return "consume"
 
 
 def _handle_edge(
@@ -951,7 +939,7 @@ def _cycle_node_tab(
 ) -> bool:
     owner = node.owner
     ring: list[QWidget] = []
-    if _valid_widget(owner):
+    if owner is not None and _valid_widget(owner):
         seen: set[int] = set()
         current: QWidget | None = owner
         while current is not None and id(current) not in seen:
@@ -1064,6 +1052,11 @@ def _dispatch_canonical_node(
 
     index = _ControlIndex(top)
     located = index.locate(focused if isinstance(focused, QWidget) else None)
+    if located is None and receiver is not None:
+        receiver_located = index.locate(receiver)
+        if receiver_located is not None:
+            focused = receiver
+            located = receiver_located
     focused_control = located[3] if located is not None else None
     inside = isinstance(focused, QWidget) and widget_inside_node(top, focused)
 
@@ -1155,13 +1148,6 @@ def _dispatch_canonical_node(
             _page_scroll(focused_control, command)
             return True
 
-    if (
-        focused_control is not None
-        and key in (_ARROW_KEYS | _HOME_END_KEYS)
-        and _legacy_value_control_handles(manager, focused_control, key)
-    ):
-        return True
-
     if key in (_ARROW_KEYS | _HOME_END_KEYS):
         if located is not None:
             return _navigate_controls(manager, top, index, located, key, reason)
@@ -1211,7 +1197,38 @@ def dispatch_canonical_key(
                 manager, event, key, cast(NavigationLayer, top)
             )
         )
-    return _dispatch_canonical_node(manager, top, event, key, receiver)
+    if top.kind == BASE_LAYER_KIND:
+        focused = receiver if receiver is not None else QApplication.focusWidget()
+        if focused is not None:
+            base_candidates = [top] + [
+                candidate
+                for candidate in reversed(stack[:-1])
+                if not candidate._legacy_layer
+                and candidate.kind == BASE_LAYER_KIND
+            ]
+            owning = None
+            fallback = None
+            for candidate in base_candidates:
+                if not widget_inside_node(candidate, focused):
+                    continue
+                if _ControlIndex(candidate).locate(focused) is not None:
+                    owning = candidate
+                    break
+                if fallback is None:
+                    fallback = candidate
+            if owning is not None:
+                top = owning
+            elif fallback is not None:
+                top = fallback
+            elif not widget_inside_node(top, focused):
+                return None
+    result = _dispatch_canonical_node(manager, top, event, key, receiver)
+    if top.kind == BASE_LAYER_KIND and result is False:
+        # A base region that explicitly yields at its edge hands the key back
+        # to native delivery (and, during the migration window, to any legacy
+        # section that still owns the focused widget).
+        return None
+    return result
 
 
 __all__ = [

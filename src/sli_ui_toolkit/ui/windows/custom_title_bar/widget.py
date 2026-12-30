@@ -482,6 +482,50 @@ class CustomTitleBar(
         except Exception:
             pass
 
+    def _navigation_controls(self):
+        from sli_ui_toolkit.ui.managers.navigation_model import (
+            ControlCapability,
+            NavigationControl,
+        )
+
+        row = []
+        for button in self._focusable_buttons():
+            click = getattr(button, "click", None)
+            row.append(
+                NavigationControl(
+                    button,
+                    capabilities={ControlCapability.ACTIVATION},
+                    on_activate=click if callable(click) else None,
+                )
+            )
+        return [row] if row else []
+
+    def _declare_navigation_surface(self) -> None:
+        from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
+        from sli_ui_toolkit.ui.managers.navigation_model import NavigationRegion
+
+        NavigationManager.get_instance().declare_surface(
+            self,
+            [
+                NavigationRegion(
+                    layout="rows",
+                    id="title-controls",
+                    rows=self._navigation_controls,
+                    edges={
+                        "up": "yield",
+                        "down": "yield",
+                        "left": "yield",
+                        "right": "yield",
+                    },
+                )
+            ],
+            kind="base",
+        )
+
+    def showEvent(self, event):  # noqa: N802 - Qt API
+        super().showEvent(event)
+        self._declare_navigation_surface()
+
     def eventFilter(self, obj, event):
         # Guard against calls after C++ deletion during shutdown (bootstrap
         # log shows RuntimeError: Internal C++ object already deleted ->
@@ -513,33 +557,6 @@ class CustomTitleBar(
                 return super().eventFilter(obj, event)
             except RuntimeError:
                 return False
-
-        # Left/Right arrow navigation between focusable title bar buttons.
-        # Installed on QApplication to intercept key events targeting child
-        # widgets (Button, CsdMenuTrigger, etc.).
-        if event.type() == QEvent.Type.KeyPress:
-            key = event.key()
-            if key in (Qt.Key.Key_Left, Qt.Key.Key_Right):
-                focused = QApplication.focusWidget()
-                if focused is not None and self.isAncestorOf(focused):
-                    buttons = self._focusable_buttons()
-                    idx = next(
-                        (i for i, b in enumerate(buttons) if b is focused), None
-                    )
-                    if idx is None and buttons:
-                        self._set_child_focus(buttons[0])
-                        return True
-                    if idx is not None:
-                        step = -1 if key == Qt.Key.Key_Left else 1
-                        target = idx + step
-                        if 0 <= target < len(buttons):
-                            self._set_child_focus(buttons[target])
-                            return True
-                        # Cluster end: fall through (return False) so the key
-                        # keeps propagating — NavigationManager owns
-                        # cross-section handoffs and a swallowed arrow at
-                        # the edge would trap keyboard focus in the bar.
-                        return False
 
         try:
             return super().eventFilter(obj, event)

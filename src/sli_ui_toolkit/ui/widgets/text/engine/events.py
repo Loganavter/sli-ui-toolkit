@@ -18,7 +18,7 @@ from typing import Any, Callable, cast
 from sli_ui_toolkit.core.debug_flags import any_flag
 
 from PySide6.QtCore import QEvent, QPointF, QRect, Qt
-from PySide6.QtGui import QFont, QFontMetrics, QKeySequence
+from PySide6.QtGui import QFont, QFontMetrics, QKeyEvent, QKeySequence
 from PySide6.QtWidgets import QWidget
 
 from . import constants
@@ -78,6 +78,16 @@ class _CanvasEventsApi:
     select_all: Callable[[], None]
     _paste: Callable[[], None]
     _cut: Callable[[], None]
+    _CLAIMED_CARET_KEYS: frozenset[int] = frozenset(
+        {
+            Qt.Key.Key_Left,
+            Qt.Key.Key_Right,
+            Qt.Key.Key_Up,
+            Qt.Key.Key_Down,
+            Qt.Key.Key_Home,
+            Qt.Key.Key_End,
+        }
+    )
     _undo_action: Callable[[], None]
     _move_cursor: Callable[..., None]
     _move_cursor_to_col: Callable[..., None]
@@ -321,16 +331,10 @@ class _CanvasEventsApi:
                     QKeySequence.StandardKey.SelectAll,
                 )
             )
-        if event.key() in (
+        if event.key() in self._CLAIMED_CARET_KEYS or event.key() in (
             Qt.Key.Key_Tab,
             Qt.Key.Key_Return,
             Qt.Key.Key_Enter,
-            Qt.Key.Key_Left,
-            Qt.Key.Key_Right,
-            Qt.Key.Key_Up,
-            Qt.Key.Key_Down,
-            Qt.Key.Key_Home,
-            Qt.Key.Key_End,
             Qt.Key.Key_Backspace,
             Qt.Key.Key_Delete,
         ):
@@ -432,6 +436,42 @@ class _CanvasEventsApi:
             )
         return QWidget.inputMethodQuery(self, query)  # type: ignore[arg-type]
 
+    def navigation_caret_command(self, key: int) -> bool:
+        """Canonical CARET hook: editing-mode buffer caret movement.
+
+        Read-only or document mode yields (no caret movement); the manager's
+        CARET capability replaces the old ``is_editing`` duck gate.
+        """
+        if self._document_layout is not None:
+            return False
+        if not getattr(self, "_editing", False):
+            return False
+        try:
+            from sli_ui_toolkit.ui.managers.navigation_manager import (
+                NavigationManager,
+            )
+
+            mods = NavigationManager.get_instance().current_key_modifiers()
+        except Exception:
+            mods = Qt.KeyboardModifier.NoModifier
+        event = QKeyEvent(QEvent.Type.KeyPress, int(key), mods)
+        key_int = int(key)
+        if key_int == int(Qt.Key.Key_Left):
+            self._move_cursor(-1, 0, event)
+        elif key_int == int(Qt.Key.Key_Right):
+            self._move_cursor(1, 0, event)
+        elif key_int == int(Qt.Key.Key_Up):
+            self._move_cursor(0, -1, event)
+        elif key_int == int(Qt.Key.Key_Down):
+            self._move_cursor(0, 1, event)
+        elif key_int == int(Qt.Key.Key_Home):
+            self._move_cursor_to_col(0, event)
+        elif key_int == int(Qt.Key.Key_End):
+            self._move_cursor_to_col(len(self._lines[self._cursor[0]]), event)
+        else:
+            return False
+        return True
+
     def keyPressEvent(self, event) -> None:  # noqa: N802
         if self._document_layout is not None:
             if self._document_key(event):
@@ -460,19 +500,7 @@ class _CanvasEventsApi:
             self._undo_action()
             return
         key = event.key()
-        if key == Qt.Key.Key_Left:
-            self._move_cursor(-1, 0, event)
-        elif key == Qt.Key.Key_Right:
-            self._move_cursor(1, 0, event)
-        elif key == Qt.Key.Key_Up:
-            self._move_cursor(0, -1, event)
-        elif key == Qt.Key.Key_Down:
-            self._move_cursor(0, 1, event)
-        elif key == Qt.Key.Key_Home:
-            self._move_cursor_to_col(0, event)
-        elif key == Qt.Key.Key_End:
-            self._move_cursor_to_col(len(self._lines[self._cursor[0]]), event)
-        elif key == Qt.Key.Key_Backspace:
+        if key == Qt.Key.Key_Backspace:
             self._backspace()
         elif key == Qt.Key.Key_Delete:
             self._delete()

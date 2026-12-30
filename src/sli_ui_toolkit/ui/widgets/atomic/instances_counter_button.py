@@ -84,6 +84,53 @@ class InstancesCounterButton(Button):
             return
         super().wheelEvent(event)
 
+    def navigation_caret_command(self, key: int) -> bool:
+        """Canonical CARET hook: Up adds, Down removes when allowed."""
+        key_int = int(key)
+        if key_int == int(Qt.Key.Key_Up):
+            self.addClicked.emit()
+            return True
+        if key_int == int(Qt.Key.Key_Down):
+            if self._can_remove:
+                self.removeClicked.emit()
+            return True
+        return False
+
+    def activate(self) -> None:
+        self.addClicked.emit()
+
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().showEvent(event)
+        self._declare_navigation_surface()
+
+    def _declare_navigation_surface(self) -> None:
+        from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
+        from sli_ui_toolkit.ui.managers.navigation_model import (
+            NavigationControl,
+            NavigationRegion,
+        )
+
+        edges = {"up": "yield", "down": "yield", "left": "yield", "right": "yield"}
+        NavigationManager.get_instance().declare_surface(
+            self,
+            [
+                NavigationRegion(
+                    layout="rows",
+                    id="instances-counter",
+                    rows=[
+                        [
+                            NavigationControl(
+                                self,
+                                on_activate=self.activate,
+                            )
+                        ]
+                    ],
+                    edges=edges,
+                )
+            ],
+            kind="base",
+        )
+
     def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
         if event.isAutoRepeat():
             event.accept()
@@ -94,14 +141,13 @@ class InstancesCounterButton(Button):
             Qt.Key.Key_Space,
             Qt.Key.Key_Return,
             Qt.Key.Key_Enter,
-            Qt.Key.Key_Up,
             Qt.Key.Key_Plus,
         ):
             self.addClicked.emit()
             event.accept()
             return
 
-        if key in (Qt.Key.Key_Down, Qt.Key.Key_Minus) and self._can_remove:
+        if key == Qt.Key.Key_Minus and self._can_remove:
             self.removeClicked.emit()
             event.accept()
             return
@@ -156,3 +202,17 @@ class InstancesCounterButton(Button):
             self.addClicked.emit()
         elif region_id == "bottom" and self._can_remove:
             self.removeClicked.emit()
+
+
+from sli_ui_toolkit.ui.managers.navigation_model import (  # noqa: E402
+    ControlCapability as _ControlCapability,
+    declare_control_capabilities as _declare_control_capabilities,
+)
+
+_declare_control_capabilities(
+    InstancesCounterButton,
+    capabilities={
+        _ControlCapability.ACTIVATION,
+        _ControlCapability.CARET,
+    },
+)

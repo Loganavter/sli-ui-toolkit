@@ -809,27 +809,33 @@ mgr.pop_layer(popup)
 
 | Kind | Arrows / Home / End | Tab / Backtab | Escape | Focus guard |
 | --- | --- | --- | --- | --- |
-| `base` | walk regions; edge policy defaults to consume at root, yield when a parent node exists (region `edges` can override) | Qt focus chain (native); region `tab`/`backtab` policy can consume/yield | host/native action (base is never auto-popped) | none |
+| `base` | walk regions; edge policy defaults to consume (region `edges` can declare `yield`/`wrap`/region targets) | Qt focus chain (native); region `tab`/`backtab` policy can consume/yield | host/native action (base is never auto-popped) | none |
 | `popup`, `flyout`, `menu`, `combo` | walk top layer; edges consume, never leak down; region `edges` may wrap/yield/pop/target a region | cycle visible enabled TabFocus controls inside the owner, wrap | pops layer, runs `on_close`, restores opener | foreign FocusIn outside the top layer in the same window is reclaimed |
 | `modal` | walk top layer; edges consume (lower base/layers blocked) | same owner ring | not auto-popped (owner action) | same guard, blocking lower layers and legacy modal sections |
 
 Legacy boundary: `navigation_sections.py` sections, `NavigationSection.register/declare_graph`,
-`modal` ceilings and unmigrated base/value/text widget key maps keep running as a **private legacy
-adapter** in `navigation_manager.py` until L2c; `NavigationLayer` (in `navigation_layers.py`) is a
-deprecated `NavigationNode` subclass whose `section=`/`rows=`/`extra_keys=` adapter dispatch is
-private and removed with the legacy seams. `NavigationManager.push_navigation_layer` /
-`pop_navigation_layer` and `navigation_layers` / `top_navigation_layer` are deprecated aliases over
-the canonical stack (one stack, no parallel layer API). A live canonical transient layer outranks a
-legacy `modal=True` section exactly as the L1 layer did; legacy sections resume unchanged after pop.
-L2b2a migrated popups/flyouts/menus/combos/calendars/overlays off their widget key maps (§22); only
-the remaining base-layer/text/value controls still rely on the legacy adapter until L2b3/L2c.
+`modal` ceilings and the `_widget_handles` trial-dispatch path used by legacy row sections keep
+running as a **private legacy adapter** in `navigation_manager.py` / `navigation_sections.py` until
+L2c; `NavigationLayer` (in `navigation_layers.py`) is a deprecated `NavigationNode` subclass whose
+`section=`/`rows=`/`extra_keys=` adapter dispatch is private and removed with the legacy seams.
+`NavigationManager.push_navigation_layer` / `pop_navigation_layer` and `navigation_layers` /
+`top_navigation_layer` are deprecated aliases over the canonical stack (one stack, no parallel layer
+API). A live canonical transient layer outranks a legacy `modal=True` section exactly as the L1
+layer did; legacy sections resume unchanged after pop. L2b2a migrated popups/flyouts/menus/combos/
+calendars/overlays off their widget key maps (§22) and L2b3 migrated the base-layer composites,
+value controls and text surfaces (§23); a canonical base region edge declared `yield` falls through
+to native delivery (and, during the migration window, to a legacy section that owns the focused
+widget), so host pages still registered with legacy sections keep working until L2c. The only
+remaining arrow-handling widget hook in the allowlist is the `StepButtonsMixin` step-gutter
+sub-target bridge (documented in §1).
 
 Canonical contract coverage lives in `tests/test_navigation_canonical.py` (exports/signatures,
 rows/grid/side-column/terminal navigation, activation auto-repeat, value-edit state machine, caret
 delegation/boundary, idle-arrows registry, layer kinds/top-only dispatch, Escape pop/focus restore,
 edge consume/yield/wrap/opener/region targets, Tab/Backtab, stale/destroyed pruning and legacy modal
-coexistence); widget migrations live in `tests/test_navigation_widgets_canonical.py`; the L1 bridge
-is pinned in `tests/test_navigation_canonical.py` and `tests/test_navigation_layers.py`.
+coexistence); widget migrations live in `tests/test_navigation_widgets_canonical.py` and
+`tests/test_navigation_base_composites.py`; the L1 bridge is pinned in
+`tests/test_navigation_canonical.py` and `tests/test_navigation_layers.py`.
 
 ## 22. L2b2a widget migrations to canonical layers (2026-12-30)
 
@@ -852,12 +858,48 @@ declared on any region layout (not only `terminal`); a transient layer with no l
 region edge policy `yield` yields the arrow to native delivery; Tab ring cycles owner-descendant
 TabFocus controls (not the shell owner itself); when a layer edge pops to an opener that belongs to
 a legacy-only section graph, the key hands off to the legacy adapter for that opener; a layer push
-may be created before its regions are attached so focus stays with the existing widget. Unmigrated
-value controls (`Slider`, `SpinBox`, `Stepper`, `TimeLineEdit`, idle-arrow widgets) keep a narrow
-legacy trial-dispatch path until L2b3; plain controls with no declaration never enter it.
+may be created before its regions are attached so focus stays with the existing widget. The narrow
+legacy trial-dispatch path for value controls was removed in L2b3 (§23); plain controls with no
+declaration never entered it.
 
 Allowlist shrink: `ARROW_OWNERS_ALLOWLIST` 29 → 21 entries (removed `ComboBox.keyPressEvent`,
 `BaseFlyout.keyPressEvent`, `BaseFlyout._navigate_focusable`, `ContextMenu.keyPressEvent`,
 `CalendarWidget.keyPressEvent`, `_handle_day_key`, `_handle_index_key`, `MenuStrip.keyPressEvent`);
 `tests/value_controls_allowlist.py` `ALLOWLIST` 4 → 3 (removed `ComboBox`). `docs/dev/AST_GUARDS.md`
 regenerated. No legacy manager/section seam classes were deleted (L2c).
+
+## 23. L2b3 base-layer composites, value controls and text migrations (2026-12-30)
+
+Base-layer lists, tab strips, title bar, value controls and text surfaces now declare canonical
+regions/controls and class capabilities; their widget arrow handlers are gone. Legacy section classes
+stay until L2c; a legacy section still owns the page around migrated widgets because a base region
+edge declared `yield` falls through to native delivery/legacy dispatch.
+
+| Surface / widget | Canonical declaration | Behaviour preserved / tests |
+| --- | --- | --- |
+| `TextListWidget` | Base `rows` region over one control with `ACTIVATION` + `PAGE_SCROLL` + `CARET`: Up/Down and Shift-extend move the current row, PageUp/Down move a visible page, Home/End move to the ends (reading Shift from the active key modifiers), Return/Space activate the current row; Up at first/Down at last yield to the parent. Ctrl+A/Escape stay a non-arrow key path. `keyPressEvent` arrow map removed. | Selection/marquee/Ctrl+Shift behavior, parent edge yield, Home/End/Page page sizing, currentRowChanged activation. `test_text_list_widget.py`, `test_text_list_widget_selection.py`, new canonical test. |
+| `ListPanel` | Base surface with a `panel` region (panel control `ACTIVATION` + `CARET` + `PAGE_SCROLL`) and a `rows` region of materialised focusable row controls (`ACTIVATION` + `PAGE_SCROLL`, page-scroll callbacks). Row walking/focus, Home/End/PageUp/Down and activation go through the canonical controls; `_handle_row_key`/`keyPressEvent` and the row keypress event filter branch are removed; focus tracking + marquee filter stay. | Panel-focused walk from current row, row activation via click path, no-focusable-row ignore, drag/marquee, virtualization. `test_keyboard_containers.py`, `test_list_panel*.py`, new canonical test. |
+| `TopTabBar` | Base surface with a `tab-bar` region (bar control `ACTIVATION` + `CARET` cursor hook) and a `tabs` region over the tab buttons with `CARET`; Left/Right/Home/End move the focus cursor without activating, Return/Space activate, Delete/Backspace close stays the non-arrow `_handle_tab_action_key`; painted tabs keep the single bar control. | Cursor movement without selection, activation keys, Delete/Backspace close, painted ring modality, accessible description. `test_keyboard_containers.py`, `test_top_tab*.py`, new canonical test. |
+| `AdaptiveTabStrip` / `_AdaptiveTabBar` | Strip base surface with `tabs` (bar control `ACTIVATION` + `CARET`; Left/Right wrap inside, `edges={"left": "add", "right": "add"}`) and `add` (add button `CARET`; Left/Up returns to the bar and selects the current tab, Right/Down emits `navigateOutRequested(1)`) regions; the add-button key branch in `AdaptiveTabStrip.eventFilter` and `_AdaptiveTabBar.keyPressEvent` arrows are removed. | Tabs move-focus cursor, add-button handoff as an explicit region edge, close keys/Escape drag cancel stay. `test_adaptive_tab*.py`, new canonical test. |
+| `CustomTitleBar` | Base `rows` region over visible enabled StrongFocus title-bar buttons (`ACTIVATION` via `click()`), horizontal edges yield at the cluster end; the app/window `eventFilter` Left/Right branch is removed while drag/resize/window-state branches stay. | Focus between window controls, cluster-edge yield, drag/window handling. `test_custom_title_bar*.py`, `test_title_bar*.py`, new canonical test. |
+| `Slider` | Class capability `VALUE_EDIT`; base surface `rows` region with all edges `yield`; manager-owned Enter/Escape/arrow edit state calls `beginEdit`/`commitEdit`/`revertEdit`/`adjust(direction)`; `keyPressEvent` keeps only non-arrow Enter/Escape/WASD and idle arrows never adjust. `is_editing()` remains the public state accessor. | Value-edit contract (Enter edit, arrows/WASD adjust, Enter commit, Esc revert), idle arrows navigate, flyout edit path, render affordance. `test_slider_edit_mode.py`, `test_value_control_edit_contract.py`, new canonical test. |
+| `SpinBox` / `DoubleSpinBox` / `Stepper` / `TimeLineEdit` | `CustomLineEdit` declares `CARET`; SpinBox (and subclasses via MRO merge) and TimeLineEdit declare `IDLE_ARROWS` with exact keys PageUp/PageDown and `handle_idle_key` stepping; base surface `rows` region edges yield; PageUp/PageDown keep the typed-field key path for direct calls. Step gutter keyboard target keeps the legacy `nav_sub_targets()`/`nav_sub_target_handles_key()` bridge until L2c. | Caret boundary yield, PageUp/PageDown stepping, step-gutter entry/stepping, direct keyPress parity. `test_value_control_edit_contract.py`, `test_step_gutter*.py`, `test_stepper.py`, `test_time_line_edit.py`, new canonical test. |
+| `InstancesCounterButton` | Class capabilities `ACTIVATION` + `CARET`: Space/Return activate (`activate` → `addClicked`, auto-repeat suppressed), Up `CARET` adds, Down `CARET` removes when allowed; Plus/Minus stay non-arrow keyPress keys. | Add/remove keys, auto-repeat suppression, disabled remove gate. `test_keyboard.py`, new canonical test. |
+| `CustomLineEdit` / `Text` / `TextCanvasCore` | `CARET` capability for editable leaves: `navigation_caret_command` moves the painted caret/selection (LineEdit yields at the Left/Right boundary and when the gutter is active), `Text` moves plain selectable selection, `TextCanvasCore` moves the cursor only while editing (read-only/document returns False → yields); `keyPressEvent` keeps Copy/Paste/Cut/Undo/SelectAll and typing/non-arrow keys. ShortcutOverride claims the caret keys through a class-level key set. | Cursor/selection/Shift behavior, caret boundary yield, copy/undo shortcuts, read-only typing gate, weakref lifetime. `test_custom_line_edit.py`, `test_text*.py`, new canonical test. |
+| `HelpDocumentBodyCore` | Base `terminal` region with a `PAGE_SCROLL` control; `navigation_page_scroll` scrolls the parent scroll area page-up/page-down/home/end; Up/Down stay layer walk; Ctrl+A/Copy stay non-arrow keyPress. | Direct document select/copy/scroll happy path, scroll-pane debug trace, cursor policy. `test_help_document_view.py`, `test_text_cursor_policy.py`, new canonical test. |
+| `TimelineWidget` | Class capability `IDLE_ARROWS` with exact keys Left/Right/Home/End and `handle_idle_key` seeking (Shift = ten frames), base surface `rows` region edges yield; Space/Delete/Backspace/Plus/Minus stay non-arrow keyPress actions with the ShortcutOverride claim. | Arrows/Home/End/shift seek, PageUp/Down (non-arrow keyPress), Space/Delete/Backspace/Plus/Minus, click-realign, ShortcutOverride. `test_keyboard.py`, `test_timeline*.py`, new canonical test. |
+
+Canonical dispatch extensions added in L2b3 (generic): class capability declarations merge along the
+widget MRO (so `SpinBox` inherits `CustomLineEdit`'s `CARET` and adds `IDLE_ARROWS`); an explicit
+control may be a programmatically focused `ClickFocus` leaf; base surfaces compose by choosing the
+base node that actually locates the focused control; a `NavigationNode.owner` is held by weakref so
+base surfaces do not pin widget wrappers across GC; a base region edge policy `yield` returns the key
+to native/legacy delivery. The narrow legacy canonical trial-dispatch for unmigrated value controls
+was removed; legacy section trial-dispatch remains only for the legacy section adapter until L2c.
+
+Allowlist shrink: `ARROW_OWNERS_ALLOWLIST` 21 → 2 entries (only the single manager owner and the
+legacy step-gutter `StepButtonsMixin.nav_sub_target_handles_key` bridge remain);
+`tests/value_controls_allowlist.py` keeps its existing entries (the classes still expose the public
+`is_editing()` API and the typed-field registries still drive the value-edit contract tests; no
+entry was added). `docs/dev/AST_GUARDS.md` regenerated. No legacy manager/section seam classes were
+deleted (L2c).

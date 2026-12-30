@@ -4,7 +4,7 @@ from sli_ui_toolkit.ui.inspector.spec import InspectSpec, SpecField  # noqa: E40
 import time
 from typing import TYPE_CHECKING, Callable, ClassVar
 
-from PySide6.QtCore import QEasingCurve, QPoint, QPointF, QPropertyAnimation, QRect, QRectF, QSize, Qt, Property
+from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QPointF, QPropertyAnimation, QRect, QRectF, QSize, Qt, Property
 from PySide6.QtGui import QBrush, QKeyEvent, QPainter, QPen
 from PySide6.QtWidgets import QSlider
 
@@ -59,20 +59,30 @@ class Slider(WheelScrollPolicyMixin, TokenOverrideMixin, QSlider):
     _ACCEL_RAMP_SECONDS = 1.5
     _ACCEL_MAX_MULTIPLIER = 30.0
 
-    # Keys that adjust the value while EDIT MODE is active. The arrows are the
-    # primary controls; WASD is the 2-D-surface convention the owner asked for
-    # (W/A/S/D map onto Qt's Up/Left/Down/Right). None of these adjust the value
-    # while merely navigating (see keyPressEvent).
-    _EDIT_ADJUST_KEYS: ClassVar[dict[int, int]] = {
-        Qt.Key.Key_Left: Qt.Key.Key_Left,
-        Qt.Key.Key_Right: Qt.Key.Key_Right,
-        Qt.Key.Key_Up: Qt.Key.Key_Up,
-        Qt.Key.Key_Down: Qt.Key.Key_Down,
-        Qt.Key.Key_A: Qt.Key.Key_Left,
-        Qt.Key.Key_D: Qt.Key.Key_Right,
-        Qt.Key.Key_W: Qt.Key.Key_Up,
-        Qt.Key.Key_S: Qt.Key.Key_Down,
+    # Keys that adjust the value while EDIT MODE is active. The canonical
+    # VALUE_EDIT capability sends arrows through ``adjust(direction)``; WASD is
+    # the 2-D-surface convention the owner asked for. None of these adjust the
+    # value while merely navigating.
+    _WASD_DIRECTIONS: ClassVar[dict[int, str]] = {
+        Qt.Key.Key_A: "left",
+        Qt.Key.Key_D: "right",
+        Qt.Key.Key_W: "up",
+        Qt.Key.Key_S: "down",
     }
+    _DIRECTION_KEYS: ClassVar[dict[str, int]] = {
+        "left": Qt.Key.Key_Left,
+        "right": Qt.Key.Key_Right,
+        "up": Qt.Key.Key_Up,
+        "down": Qt.Key.Key_Down,
+    }
+    _NAV_ARROWS: ClassVar[frozenset[int]] = frozenset(
+        {
+            Qt.Key.Key_Left,
+            Qt.Key.Key_Right,
+            Qt.Key.Key_Up,
+            Qt.Key.Key_Down,
+        }
+    )
 
     def __init__(
         self,
@@ -347,12 +357,26 @@ class Slider(WheelScrollPolicyMixin, TokenOverrideMixin, QSlider):
         super().focusOutEvent(event)
 
     def is_editing(self) -> bool:
-        """True while the user is in explicit edit mode (the value-edit contract).
-
-        Sections/flyouts duck-type this query to decide whether arrows belong
-        to the control or to the ring (see ``docs/dev/NAVIGATION.md`` §1.1).
-        """
+        """True while the explicit edit mode is active (the value-edit contract)."""
         return self._editing
+
+    def beginEdit(self) -> None:  # noqa: N802 - canonical capability hook
+        self._enter_edit_mode()
+
+    def commitEdit(self) -> None:  # noqa: N802 - canonical capability hook
+        self._leave_edit_mode(commit=True)
+
+    def revertEdit(self) -> None:  # noqa: N802 - canonical capability hook
+        self._leave_edit_mode(commit=False)
+
+    def adjust(self, direction: str) -> None:
+        key = self._DIRECTION_KEYS.get(str(direction))
+        if key is None:
+            return
+        event = QKeyEvent(
+            QEvent.Type.KeyPress, key, Qt.KeyboardModifier.NoModifier
+        )
+        self._adjust_value_by_arrow(key, event)
 
     def _enter_edit_mode(self) -> None:
         self._editing = True
@@ -365,12 +389,39 @@ class Slider(WheelScrollPolicyMixin, TokenOverrideMixin, QSlider):
             self.setValue(self._edit_entry_value)
         self.update()
 
+    def showEvent(self, event):  # noqa: N802 - Qt API
+        super().showEvent(event)
+        self._declare_navigation_surface()
+
+    def _declare_navigation_surface(self) -> None:
+        from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
+        from sli_ui_toolkit.ui.managers.navigation_model import (
+            NavigationControl,
+            NavigationRegion,
+        )
+
+        edges = {"up": "yield", "down": "yield", "left": "yield", "right": "yield"}
+        NavigationManager.get_instance().declare_surface(
+            self,
+            [
+                NavigationRegion(
+                    layout="rows",
+                    id="slider",
+                    rows=[[NavigationControl(self)]],
+                    edges=edges,
+                )
+            ],
+            kind="base",
+        )
+
     def keyPressEvent(self, event):
         key = event.key()
+        if key in self._NAV_ARROWS:
+            # The canonical VALUE_EDIT capability routes arrows to adjust();
+            # a direct native arrow never changes the value.
+            event.ignore()
+            return
         if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-            # Enter is the explicit edit-mode toggle: the first press enters
-            # (and captures the entry value so Esc can revert), a second press
-            # commits the adjusted value and leaves.
             if self._editing:
                 self._leave_edit_mode(commit=True)
             else:
@@ -385,22 +436,12 @@ class Slider(WheelScrollPolicyMixin, TokenOverrideMixin, QSlider):
             super().keyPressEvent(event)
             return
         if self._editing:
-            # In edit mode the arrows (and WASD) belong to the value.
-            arrow = self._EDIT_ADJUST_KEYS.get(key)
-            if arrow is not None:
-                self._adjust_value_by_arrow(arrow, event)
+            direction = self._WASD_DIRECTIONS.get(key)
+            if direction is not None:
+                self.adjust(direction)
                 event.accept()
                 return
             super().keyPressEvent(event)
-            return
-        # While merely navigating, EVERY arrow is a navigation key: never adjust
-        # the value and never consume the event, so Up/Down AND Left/Right stay
-        # available for NavigationManager/ToolbarRowsSection and the flyout's
-        # navigation layer (see docs/dev/NAVIGATION.md §1.1 and the
-        # value-edit contract). QAbstractSlider's default handler would
-        # otherwise step the value on all four. Enter enters edit mode above.
-        if key in (Qt.Key.Key_Up, Qt.Key.Key_Down, Qt.Key.Key_Left, Qt.Key.Key_Right):
-            event.ignore()
             return
         super().keyPressEvent(event)
 
@@ -572,4 +613,14 @@ Slider.widget_descriptor = WidgetDescriptor(
         layers=getattr(Slider.inspect_spec, 'layers', False),
         docs=getattr(Slider.inspect_spec, 'docs', ''),
     ),
+)
+
+from sli_ui_toolkit.ui.managers.navigation_model import (  # noqa: E402
+    ControlCapability as _ControlCapability,
+    declare_control_capabilities as _declare_control_capabilities,
+)
+
+_declare_control_capabilities(
+    Slider,
+    capabilities={_ControlCapability.VALUE_EDIT},
 )
