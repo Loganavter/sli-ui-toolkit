@@ -19,6 +19,10 @@ from sli_ui_toolkit.ui.managers.ui_scale import UiScale, scaled_px
 from sli_ui_toolkit.ui.widgets.buttons import DrawContext, Layer
 from sli_ui_toolkit.ui.widgets.buttons.button import Button
 from sli_ui_toolkit.ui.widgets.buttons.state import ButtonState
+from sli_ui_toolkit.ui.widgets.helpers.accessibility import (
+    install_roving_accessible_description,
+    update_roving_accessible_description,
+)
 from sli_ui_toolkit.ui.widgets.helpers.paint_contract import (
     crisp_stroke_rect,
     rounded_rect_path,
@@ -303,11 +307,11 @@ class TopTabBar(QWidget, TokenOverrideMixin):
         self._tab_change_guard: Callable[[int], bool] | None = None
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAccessibleName("Tabs")
-        self._base_accessible_description = (
+        install_roving_accessible_description(
+            self,
             "Left and Right move between tabs, Home and End jump to the ends, "
-            "Enter or Space selects the focused tab, Delete closes it."
+            "Enter or Space selects the focused tab, Delete closes it.",
         )
-        self.setAccessibleDescription(self._base_accessible_description)
         self.setMouseTracking(True)
 
         # Fixed-width strip inside a stretchable host: QHBoxLayout must never
@@ -569,8 +573,7 @@ class TopTabBar(QWidget, TokenOverrideMixin):
     def _update_accessible_description(self) -> None:
         index = self._focusedTab() if self._tabs else -1
         name = self._tabs[index].text if 0 <= index < len(self._tabs) else ""
-        focus = f"Focused tab: {name}. " if name else ""
-        self.setAccessibleDescription(f"{focus}{self._base_accessible_description}")
+        update_roving_accessible_description(self, "Focused tab", name)
 
     def _move_focus(self, delta: int) -> None:
         base = self._focusedTab()
