@@ -121,6 +121,7 @@ class NavigationControl:
     on_idle_key: Callable[[int], object] | None = None
     on_caret: Callable[[int], bool] | None = None
     on_page_scroll: Callable[[str], object] | None = None
+    on_escape: Callable[[], object] | None = None
     sub_targets: tuple[NavigationControl, ...] = ()
     name: str | None = None
 
@@ -373,6 +374,16 @@ def _center_x(widget: QWidget) -> float:
         return float(widget.mapToGlobal(widget.rect().center()).x())
     except Exception:
         return 0.0
+
+
+def _widget_center(widget: QWidget) -> tuple[float, float] | None:
+    if not _valid_widget(widget):
+        return None
+    try:
+        point = widget.mapToGlobal(widget.rect().center())
+        return (float(point.x()), float(point.y()))
+    except Exception:
+        return None
 
 
 def _usable_control(control: NavigationControl) -> bool:
@@ -896,6 +907,55 @@ def _edge_policy(
     return "consume"
 
 
+def _spatial_target(
+    control: NavigationControl | None,
+    candidates: Sequence[NavigationControl],
+    direction: str,
+) -> NavigationControl | None:
+    valid = [candidate for candidate in candidates if _usable_control(candidate)]
+    if not valid:
+        return None
+    origin = _widget_center(control.widget) if control is not None else None
+    if origin is None:
+        return valid[0]
+    measured = [
+        (candidate, center)
+        for candidate in valid
+        if (center := _widget_center(candidate.widget)) is not None
+    ]
+    if not measured:
+        return valid[0]
+    ox, oy = origin
+    if direction in ("left", "right"):
+        sign = -1.0 if direction == "left" else 1.0
+        preferred = [
+            (candidate, center)
+            for candidate, center in measured
+            if (center[0] - ox) * sign > 0
+        ]
+        if preferred:
+            return min(
+                preferred,
+                key=lambda item: (abs(item[1][1] - oy), abs(item[1][0] - ox)),
+            )[0]
+    elif direction in ("up", "down"):
+        sign = 1.0 if direction == "down" else -1.0
+        preferred = [
+            (candidate, center)
+            for candidate, center in measured
+            if (center[1] - oy) * sign > 0
+        ]
+        if preferred:
+            return min(
+                preferred,
+                key=lambda item: (abs(item[1][0] - ox), abs(item[1][1] - oy)),
+            )[0]
+    return min(
+        measured,
+        key=lambda item: (item[1][0] - ox) ** 2 + (item[1][1] - oy) ** 2,
+    )[0]
+
+
 def _handle_edge(
     manager: NavigationManager,
     node: NavigationNode,
@@ -904,6 +964,7 @@ def _handle_edge(
     direction: str,
     *,
     reason: Qt.FocusReason,
+    control: NavigationControl | None = None,
 ) -> bool:
     policy = _edge_policy(node, region, direction)
     if policy == "wrap":
@@ -926,10 +987,14 @@ def _handle_edge(
         return True
     for resolved in index.regions:
         if resolved.region.id == policy:
-            for row in resolved.rows:
-                for control in row:
-                    if _set_node_focus(node, control.widget, reason):
-                        return True
+            candidates = [candidate for row in resolved.rows for candidate in row]
+            target = _spatial_target(control, candidates, direction)
+            ordered = ([target] if target is not None else []) + [
+                candidate for candidate in candidates if candidate is not target
+            ]
+            for candidate in ordered:
+                if _set_node_focus(node, candidate.widget, reason):
+                    return True
             return True
     return True
 
@@ -1001,7 +1066,9 @@ def _navigate_controls(
                 target = min(target_row, key=lambda c: abs(_center_x(c.widget) - ref_x))
                 _set_node_focus(node, target.widget, reason)
                 return True
-            return _handle_edge(manager, node, index, region, "up", reason=reason)
+            return _handle_edge(
+                manager, node, index, region, "up", reason=reason, control=control
+            )
         target_row = rows[row_idx - 1]
         target = min(target_row, key=lambda c: abs(_center_x(c.widget) - ref_x))
         _set_node_focus(node, target.widget, reason)
@@ -1013,7 +1080,9 @@ def _navigate_controls(
                 target = min(target_row, key=lambda c: abs(_center_x(c.widget) - ref_x))
                 _set_node_focus(node, target.widget, reason)
                 return True
-            return _handle_edge(manager, node, index, region, "down", reason=reason)
+            return _handle_edge(
+                manager, node, index, region, "down", reason=reason, control=control
+            )
         target_row = rows[row_idx + 1]
         target = min(target_row, key=lambda c: abs(_center_x(c.widget) - ref_x))
         _set_node_focus(node, target.widget, reason)
@@ -1023,7 +1092,9 @@ def _navigate_controls(
             if _edge_policy(node, region, "left") == "wrap":
                 _set_node_focus(node, row[-1].widget, reason)
                 return True
-            return _handle_edge(manager, node, index, region, "left", reason=reason)
+            return _handle_edge(
+                manager, node, index, region, "left", reason=reason, control=control
+            )
         _set_node_focus(node, row[col_idx - 1].widget, reason)
         return True
     if key == int(Qt.Key.Key_Right):
@@ -1031,7 +1102,9 @@ def _navigate_controls(
             if _edge_policy(node, region, "right") == "wrap":
                 _set_node_focus(node, row[0].widget, reason)
                 return True
-            return _handle_edge(manager, node, index, region, "right", reason=reason)
+            return _handle_edge(
+                manager, node, index, region, "right", reason=reason, control=control
+            )
         _set_node_focus(node, row[col_idx + 1].widget, reason)
         return True
     return True
@@ -1090,6 +1163,12 @@ def _dispatch_canonical_node(
         if top.kind in TRANSIENT_NODE_KINDS:
             manager.pop_layer(top)
             return True
+        if focused_control is not None and focused_control.on_escape is not None:
+            try:
+                if bool(focused_control.on_escape()):
+                    return True
+            except Exception:
+                logger.exception("NavigationControl.on_escape raised")
         return False
 
     if key in _ACTIVATION_KEYS:
