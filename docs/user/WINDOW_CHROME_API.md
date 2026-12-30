@@ -56,12 +56,15 @@ def build_menus(parent):
     ))
     strip.add_menu("Help", (ContextMenuAction("help.about", "About"),))
     strip.actionTriggered.connect(parent.dispatch_menu_action)
-    navigation_manager.register(parent, strip.navigation_section())
     return strip
 
 bar = TitleBarPresets.app_shell("Improve ImgSLI", leading=build_menus(main_window))
 bar.attach_window(main_window)
 ```
+
+`MenuStrip` declares its own canonical base surface on show (a `rows` region over
+the strip), so the host does not register a navigation section for it. A host
+page may also include the strip in a larger base surface.
 
 `build_menus` may equally return any other `QWidget` — the title bar only needs
 something to host.
