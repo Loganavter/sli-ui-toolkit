@@ -1137,31 +1137,6 @@ def _weak_canvas_navigation_rows(ref):
     return [[NavigationControl(widget)]]
 
 
-    def navigation_page_scroll(self, command: str) -> None:
-        """PAGE_SCROLL for a read-only document hosted in a QScrollArea."""
-        if self._document_layout is None and getattr(self, "_editing", False):
-            return
-        from PySide6.QtWidgets import QScrollArea
-
-        widget: QWidget | None = self.parentWidget()
-        while widget is not None and not isinstance(widget, QScrollArea):
-            widget = widget.parentWidget()
-        if widget is None:
-            return
-        bar = widget.verticalScrollBar()
-        if bar is None:
-            return
-        value = bar.value()
-        if command == "page-up":
-            bar.setValue(value - bar.pageStep())
-        elif command == "page-down":
-            bar.setValue(value + bar.pageStep())
-        elif command == "home":
-            bar.setValue(bar.minimum())
-        elif command == "end":
-            bar.setValue(bar.maximum())
-
-
 from sli_ui_toolkit.ui.managers.navigation_model import (  # noqa: E402
     ControlCapability as _ControlCapability,
     declare_control_capabilities as _declare_control_capabilities,
@@ -1169,8 +1144,5 @@ from sli_ui_toolkit.ui.managers.navigation_model import (  # noqa: E402
 
 _declare_control_capabilities(
     TextCanvasCore,
-    capabilities={
-        _ControlCapability.CARET,
-        _ControlCapability.PAGE_SCROLL,
-    },
+    capabilities={_ControlCapability.CARET},
 )

@@ -515,6 +515,29 @@ def test_text_and_custom_line_edit_caret_capabilities(qapp, qtbot):
     assert QApplication.focusWidget() is neighbor
 
 
+def test_editable_code_canvas_page_down_scrolls_host_not_swallowed(qapp, qtbot):
+    host = _host(qtbot)
+    scroll = TextScrollArea("line\n" * 80, mode="code")
+    scroll.setParent(host)
+    scroll.resize(400, 240)
+    scroll.show()
+    qapp.processEvents()
+    canvas = scroll.enter_edit_mode()
+    qapp.processEvents()
+    from sli_ui_toolkit.ui.managers.navigation_model import _control_declaration_for
+
+    declaration = _control_declaration_for(canvas)
+    assert ControlCapability.CARET in declaration.capabilities
+    assert ControlCapability.PAGE_SCROLL not in declaration.capabilities
+    bar = scroll.verticalScrollBar()
+    assert bar.maximum() > 0
+    bar.setValue(0)
+    _focus(qapp, canvas)
+    _press(qapp, canvas, Qt.Key.Key_PageDown)
+    assert bar.value() > 0, "PageDown was swallowed instead of scrolling the host"
+    assert bar.value() == min(bar.maximum(), bar.pageStep())
+
+
 def test_text_engine_caret_only_while_editing_and_document_page_scroll(qapp, qtbot):
     host = _host(qtbot)
     scroll = TextScrollArea("line one\nline two\n", mode="code")
