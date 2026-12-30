@@ -468,6 +468,13 @@ landing), `group_visual_rows(widgets)` (centre-y row grouping used by flyouts an
 `focus_reason()` (central `Qt.FocusReason` policy: mouse vs keyboard; delegates to
 `NavigationManager.current_focus_reason()` and falls back to `OtherFocusReason`).
 
+**Cancelling a pending click realign.** `ClickRealignCoordinator.cancel()` clears both the pending flag and the
+last-click anchor (`realign_pending = False`, `last_click_pos = None`) so the next arrow key navigates from the
+current focus instead of re-anchoring on a stale click point. `NavigationManager.cancel_click_realign()` is the
+public host-facing wrapper over the manager's coordinator; hosts that change focus context after a click (for
+example opening a surface or closing a stage) should call it rather than mutating `NavigationManager._realign`
+fields directly.
+
 ## 19. The navigation probe: what it proves, and what it does not (2026-12-08)
 
 `sli_ui_toolkit.devtools.nav_probe` is the measurement half of the contracts above. A host supplies the declaration
@@ -550,7 +557,12 @@ existing map with `layout=LayoutMap(...)`.
   `ControlBox` carries `label`, `class_name`, `object_name`, `text`, `rect`/`center` (window coordinates), `visible`,
   `enabled`, `focusable`/`accepts_focus`, `parent`, `surface` (nearest scroll pane, else the window), `occluder`,
   `visible_rect`, `visible_fraction` and unoccluded `sample_points`; `refresh()` rebuilds after layout changes.
-  `as_dict()` is deterministic and JSON-serialisable (no live widget references).
+  `as_dict()` is deterministic and JSON-serialisable (no live widget references). Occlusion and sample geometry
+  (`occluder`, `visible_rect`, `visible_fraction`, `sample_points`) is computed lazily on first field access and
+  cached per box; `refresh()` rebuilds the boxes and row/column bands from live rects/labels/visibility without
+  hit-testing, invalidating the old boxes' caches. `rows`/`columns`/`nearest`/`neighbors` and box metadata access
+  perform no hit-tests; `sample_point(widget)`, `hit_test`, and geometry field access hit-test only the controls
+  whose geometry is queried (or `as_dict()`, which serialises all boxes).
 - Geometry queries: `rows`/`rows_for(controls)` and `columns`/`columns_for(controls)` band controls by centre with a
   tolerant half-size band width (`row_tolerance`/`column_tolerance`); `nearest(widget, "Up"|"Down"|"Left"|"Right")`
   picks the closest directional control preferring same-band/overlapping candidates; `neighbors(widget)` returns all
@@ -563,15 +575,17 @@ existing map with `layout=LayoutMap(...)`.
   Click/move/wheel trace entries carry `geometry`: actual `point`, `source` (`layout`/`explicit`/`center`), target
   label/rect/center, hit-test `hit`/`hit_control`/`hit_rect`, and before/after focus rects and centers.
 - Arrow consistency: `geometry_checks=True` (default on `NavScenario` and `NavMonkey`) compares the before/after focus
-  rect centers from the map after each `Left`/`Right`/`Up`/`Down` key that changes focus. A movement opposite or
+  rect centers from the map after every `Left`/`Right`/`Up`/`Down` key that changes focus. A movement opposite or
   orthogonal to the requested direction beyond the band tolerance records a `spatial-jump` violation (added to
   `VIOLATIONS`) with direction, before/after labels, rects and centers, `dx`/`dy` and tolerance in the finding and in
-  `geometry["arrow"]`. Boundary wraps in a one-column vertical list or one-row horizontal strip are left to the
-  focus chain; a 2D grid wrap is reported by default. `geometry_checks=False` disables map sampling and arrow checks
-  (legacy center/point behavior); `allowed_jumps` (callable receiving the context dict, an iterable of
-  `(from_label, direction, to_label)` tuples, dicts with optional `from`/`to`/`direction`/`kind`, or callables) exempts
-  specific jumps and records `arrow["allowed"] = True`. `focus-lost`, `focus-fight`, `dead`, `hidden` and `disabled`
-  landings do not add a spatial-jump.
+  `geometry["arrow"]`. There is no hidden strip suppression: the same center comparison applies in one-row and
+  one-column layouts, so a reverse or orthogonal move there is also a `spatial-jump`. Boundary wraps (for example
+  `Right` from the last item to the first) are flagged by default in every layout and pass only when exempted by
+  `allowed_jumps`. `geometry_checks=False` disables map sampling and arrow checks (legacy center/point behavior);
+  `allowed_jumps` (callable receiving the context dict, an iterable of `(from_label, direction, to_label)` tuples,
+  dicts with optional `from`/`to`/`direction`/`kind`, or callables) exempts specific jumps and records
+  `arrow["allowed"] = True`. `focus-lost`, `focus-fight`, `dead`, `hidden` and `disabled` landings do not add a
+  spatial-jump.
 - Host usage for a deck grid and an open card plus rail:
 
   ```python
@@ -589,5 +603,8 @@ existing map with `layout=LayoutMap(...)`.
 The geometry selftests live in `tests/devtools/test_nav_layout.py`: a 3x2 grid with exact window-coordinate rects and
 rows/columns/nearest, a partially overlapped button and overlay (`occluder`, `overlaps`, `sample_point` landing on the
 visible part), disabled button, scroll pane clipping and refresh after move/hide/show, geometry-aware
-click/move/wheel traces, deterministic seeded monkey replay with geometry, clean grid arrows, and a red x-y grid
-fixture that records `spatial-jump` (plus `geometry_checks=False` and `allowed_jumps` opt-outs).
+click/move/wheel traces, deterministic seeded monkey replay with geometry, clean grid arrows, a red x-y grid
+fixture that records `spatial-jump` (plus `geometry_checks=False` and `allowed_jumps` opt-outs), strict one-row and
+one-column strip checks (clean moves green, reverse and wrap moves flagged, `allowed_jumps` exempting wraps), and the
+lazy/cached `LayoutMap` spy check (zero hit-tests on build/refresh/lookup, per-control on field access and
+`sample_point`).

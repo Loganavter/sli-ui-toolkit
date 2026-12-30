@@ -3,7 +3,8 @@
 ``LayoutMap`` snapshots every control under a root window in window coordinates:
 its rect and centre, visibility and focus flags, parent/container ids, the
 topmost occluder over its unoccluded samples and the visible sample points a
-geometry-aware monkey should click. Rows and columns are bands by centre with a
+geometry-aware monkey should click (occlusion and sample geometry are computed
+lazily on first access, so refreshing performs no hit-tests). Rows and columns are bands by centre with a
 tolerant half-size band width; ``nearest``/``neighbors`` answer directional
 geometry queries and ``overlaps`` reports significant non-parent overlaps between
 enabled focusable controls.
@@ -23,27 +24,61 @@ from .nav_probe import _label
 _DIRECTIONS = ("Up", "Down", "Left", "Right")
 
 
-@dataclass
 class ControlBox:
-    """One mapped control in window coordinates."""
+    """One mapped control in window coordinates.
 
-    label: str
-    class_name: str
-    object_name: str
-    text: str
-    rect: tuple[int, int, int, int]
-    center: tuple[int, int]
-    visible: bool
-    enabled: bool
-    focusable: bool
-    accepts_focus: bool
-    parent: str
-    surface: str
-    occluder: str | None = None
-    visible_rect: tuple[int, int, int, int] | None = None
-    visible_fraction: float = 0.0
-    sample_points: tuple[tuple[int, int], ...] = ()
-    widget: Any = field(default=None, repr=False, compare=False)
+    Occlusion and sample geometry (``occluder``, ``visible_rect``,
+    ``visible_fraction``, ``sample_points``) is computed lazily on first
+    access from the snapshotted widget/rect and cached until the next
+    ``LayoutMap.refresh()`` builds fresh boxes.
+    """
+
+    def __init__(
+        self,
+        label: str,
+        class_name: str,
+        object_name: str,
+        text: str,
+        rect: tuple[int, int, int, int],
+        center: tuple[int, int],
+        visible: bool,
+        enabled: bool,
+        focusable: bool,
+        accepts_focus: bool,
+        parent: str,
+        surface: str,
+        occluder: str | None = None,
+        visible_rect: tuple[int, int, int, int] | None = None,
+        visible_fraction: float = 0.0,
+        sample_points: tuple[tuple[int, int], ...] = (),
+        widget: Any = None,
+        *,
+        _window: Any = None,
+        _window_rect: tuple[int, int, int, int] = (0, 0, 0, 0),
+        _lazy_geometry: bool = False,
+    ) -> None:
+        self.label = label
+        self.class_name = class_name
+        self.object_name = object_name
+        self.text = text
+        self.rect = rect
+        self.center = center
+        self.visible = visible
+        self.enabled = enabled
+        self.focusable = focusable
+        self.accepts_focus = accepts_focus
+        self.parent = parent
+        self.surface = surface
+        self.widget = widget
+        self._window = _window
+        self._window_rect = _window_rect
+        self._occluder = occluder
+        self._visible_rect = visible_rect
+        self._visible_fraction = float(visible_fraction)
+        self._sample_points = tuple(sample_points)
+        self._geometry_ready = not (
+            _lazy_geometry and widget is not None and _window is not None
+        )
 
     @property
     def x(self) -> int:
@@ -68,6 +103,74 @@ class ControlBox:
     @property
     def cy(self) -> int:
         return self.center[1]
+
+    def _ensure_geometry(self) -> None:
+        if self._geometry_ready:
+            return
+        self._geometry_ready = True
+        if not self.visible or self.widget is None or self._window is None:
+            return
+        try:
+            envelopes: list[tuple[int, int, int, int]] = [self._window_rect]
+            node = self.widget.parentWidget()
+            while node is not None and node is not self._window:
+                if _is_scroll_pane(node) and callable(getattr(node, "viewport", None)):
+                    try:
+                        viewport = node.viewport()
+                        v_origin = viewport.mapTo(self._window, viewport.rect().topLeft())
+                        envelopes.append((int(v_origin.x()), int(v_origin.y()),
+                                          int(viewport.width()), int(viewport.height())))
+                    except RuntimeError:
+                        envelopes.append((0, 0, 0, 0))
+                node = node.parentWidget()
+        except RuntimeError:
+            return
+        points = _grid_points(self.rect)
+        unoccluded: list[tuple[int, int]] = []
+        blocker_counts: dict[str, int] = {}
+        for point in points:
+            if not all(_contains(envelope, point) for envelope in envelopes):
+                continue
+            hit = _hit_widget(self._window, point)
+            if _related(self.widget, hit):
+                unoccluded.append(point)
+            elif hit is not None and not _ancestor_only(hit, self.widget):
+                hit_label = _safe_label(hit)
+                blocker_counts[hit_label] = blocker_counts.get(hit_label, 0) + 1
+        if points:
+            self._visible_fraction = len(unoccluded) / len(points)
+        self._sample_points = tuple(unoccluded)
+        if unoccluded:
+            if len(unoccluded) == len(points):
+                self._visible_rect = self.rect
+            else:
+                xs = [p[0] for p in unoccluded]
+                ys = [p[1] for p in unoccluded]
+                self._visible_rect = (
+                    min(xs), min(ys), max(xs) - min(xs) + 1, max(ys) - min(ys) + 1
+                )
+        if blocker_counts:
+            self._occluder = sorted(blocker_counts.items(), key=lambda item: (-item[1], item[0]))[0][0]
+
+    @property
+    def occluder(self) -> str | None:
+        self._ensure_geometry()
+        return self._occluder
+
+    @property
+    def visible_rect(self) -> tuple[int, int, int, int] | None:
+        self._ensure_geometry()
+        return self._visible_rect
+
+    @property
+    def visible_fraction(self) -> float:
+        self._ensure_geometry()
+        return self._visible_fraction
+
+    @property
+    def sample_points(self) -> tuple[tuple[int, int], ...]:
+        self._ensure_geometry()
+        return self._sample_points
 
     def as_dict(self) -> dict:
         return {
@@ -310,7 +413,13 @@ class LayoutMap:
     # -- snapshot ------------------------------------------------------------------------------------------------
 
     def refresh(self) -> "LayoutMap":
-        """Rebuild every box, visible sample and row/column band from live geometry."""
+        """Rebuild every box and row/column band from live geometry.
+
+        Occlusion and sample geometry (``occluder``, ``visible_rect``,
+        ``visible_fraction``, ``sample_points``) is invalidated here and
+        recomputed lazily on first access for each control that needs it,
+        so refreshing performs no hit-tests on its own.
+        """
         from PySide6.QtWidgets import QWidget
 
         self._controls = []
@@ -404,47 +513,6 @@ class LayoutMap:
         except RuntimeError:
             return None
         center = _center(rect)
-        occluder = None
-        visible_rect = None
-        visible_fraction = 0.0
-        sample_points: tuple[tuple[int, int], ...] = ()
-        if visible:
-            envelopes: list[tuple[int, int, int, int]] = [window_rect]
-            node = widget.parentWidget()
-            while node is not None and node is not self.window:
-                if _is_scroll_pane(node) and callable(getattr(node, "viewport", None)):
-                    try:
-                        viewport = node.viewport()
-                        v_origin = viewport.mapTo(self.window, viewport.rect().topLeft())
-                        envelopes.append((int(v_origin.x()), int(v_origin.y()),
-                                          int(viewport.width()), int(viewport.height())))
-                    except RuntimeError:
-                        envelopes.append((0, 0, 0, 0))
-                node = node.parentWidget()
-            points = _grid_points(rect)
-            unoccluded: list[tuple[int, int]] = []
-            blocker_counts: dict[str, int] = {}
-            for point in points:
-                if not all(_contains(envelope, point) for envelope in envelopes):
-                    continue
-                hit = _hit_widget(self.window, point)
-                if _related(widget, hit):
-                    unoccluded.append(point)
-                elif hit is not None and not _ancestor_only(hit, widget):
-                    hit_label = _safe_label(hit)
-                    blocker_counts[hit_label] = blocker_counts.get(hit_label, 0) + 1
-            if points:
-                visible_fraction = len(unoccluded) / len(points)
-            sample_points = tuple(unoccluded)
-            if unoccluded:
-                if len(unoccluded) == len(points):
-                    visible_rect = rect
-                else:
-                    xs = [p[0] for p in unoccluded]
-                    ys = [p[1] for p in unoccluded]
-                    visible_rect = (min(xs), min(ys), max(xs) - min(xs) + 1, max(ys) - min(ys) + 1)
-            if blocker_counts:
-                occluder = sorted(blocker_counts.items(), key=lambda item: (-item[1], item[0]))[0][0]
         return ControlBox(
             label=label,
             class_name=class_name,
@@ -458,11 +526,10 @@ class LayoutMap:
             accepts_focus=accepts_focus,
             parent=parent,
             surface=surface,
-            occluder=occluder,
-            visible_rect=visible_rect,
-            visible_fraction=visible_fraction,
-            sample_points=sample_points,
             widget=widget,
+            _window=self.window,
+            _window_rect=window_rect,
+            _lazy_geometry=True,
         )
 
     # -- lookup --------------------------------------------------------------------------------------------------

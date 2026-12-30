@@ -467,16 +467,6 @@ class NavScenario:
                 return None, None
         except RuntimeError:
             return None, None
-        if direction in ("Left", "Right") and len(self.layout.columns) < 2:
-            return None, None
-        if direction in ("Up", "Down") and len(self.layout.rows) < 2:
-            return None, None
-        if len(self.layout.columns) == 1 and direction in ("Up", "Down"):
-            if self.layout.nearest(before, direction) is None:
-                return None, None
-        if len(self.layout.rows) == 1 and direction in ("Left", "Right"):
-            if self.layout.nearest(before, direction) is None:
-                return None, None
         dx = int(after_center[0]) - int(before_center[0])
         dy = int(after_center[1]) - int(before_center[1])
         if direction == "Right":

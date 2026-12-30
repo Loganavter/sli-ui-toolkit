@@ -219,3 +219,44 @@ def test_one_press_after_click_into_non_item_area(qapp):
     finally:
         nav_manager.unregister(host)
         host.deleteLater()
+
+
+def test_coordinator_cancel_clears_pending_state():
+    from sli_ui_toolkit.ui.managers.realign import ClickRealignCoordinator
+
+    coordinator = ClickRealignCoordinator()
+    coordinator.last_click_pos = QPoint(12, 34)
+    coordinator.realign_pending = True
+    coordinator.cancel()
+    assert coordinator.realign_pending is False
+    assert coordinator.last_click_pos is None
+    coordinator.cancel()
+    assert coordinator.realign_pending is False
+    assert coordinator.last_click_pos is None
+
+
+def test_manager_cancel_click_realign_is_public_and_blocks_realign(qapp):
+    host, buttons = _build(qapp)
+    nav_manager = NavigationManager.get_instance()
+    assert callable(getattr(NavigationManager, "cancel_click_realign", None))
+    assert not hasattr(NavigationManager, "_cancel_click_realign")
+    nav_manager.register(host, _ButtonRowSection(buttons))
+    try:
+        assert buttons[0].setFocus(Qt.FocusReason.OtherFocusReason) is None
+        qapp.processEvents()
+
+        _click(nav_manager, host, buttons[2])
+        assert nav_manager._realign.realign_pending is True
+        assert isinstance(nav_manager._realign.last_click_pos, QPoint)
+
+        nav_manager.cancel_click_realign()
+        assert nav_manager._realign.realign_pending is False
+        assert nav_manager._realign.last_click_pos is None
+
+        # The cancelled anchor must not re-anchor on buttons[2]; the next
+        # Down navigates from the current focus (buttons[0]) to buttons[1].
+        assert _arrow(nav_manager, buttons[0], Qt.Key.Key_Down) is True
+        assert QApplication.focusWidget() is buttons[1]
+    finally:
+        nav_manager.unregister(host)
+        host.deleteLater()

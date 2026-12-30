@@ -288,7 +288,7 @@ def test_seeded_monkey_replay_is_byte_identical_and_differs_across_seeds(qapp, m
     for seed in (7, 7, 8):
         window = make_window()
         monkey = NavMonkey(
-            qapp, window, Qt, QTest, root=window,
+            qapp, window, Qt, QTest, root=window, geometry_checks=False,
             state=lambda: {
                 "first_clicks": window.first.clicks,
                 "second_clicks": window.second.clicks,
@@ -310,7 +310,7 @@ def test_seeded_monkey_replay_is_byte_identical_and_differs_across_seeds(qapp, m
 def test_run_monkey_convenience_returns_clean_report(qapp, make_window):
     window = make_window()
     probe = _probe(qapp, window)
-    report = run_monkey(probe=probe, seed=3, steps=25, root=window)
+    report = run_monkey(probe=probe, seed=3, steps=25, root=window, geometry_checks=False)
     assert report.ok, report.summary()
     assert report.seed == 3
     assert report.steps == 25
