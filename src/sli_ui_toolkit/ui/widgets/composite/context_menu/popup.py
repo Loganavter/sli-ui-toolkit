@@ -213,6 +213,12 @@ def popup_at(menu, global_pos: QPoint, *, animation: str | None = None) -> None:
     menu._fade.fade_out_enabled = "fade" in mode
     want_fade = "fade" in mode
 
+    # A cursor-positioned menu has no placement anchor; capture the screen point
+    # it opens over while the menu is still hidden so HoverCoordinator keeps the
+    # content hover beneath the menu (works for in-window and popup surfaces).
+    menu._capture_pointer_hover_anchor(global_pos)
+    menu._pointer_anchor_locked_for_show = True
+
     if menu.is_popup_surface():
         bind_popup_transient_parent(menu, menu._logical_parent)
         _apply_cursor_menu_geometry(menu, global_pos)

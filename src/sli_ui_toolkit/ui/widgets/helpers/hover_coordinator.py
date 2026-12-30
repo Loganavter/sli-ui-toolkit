@@ -129,8 +129,18 @@ class HoverCoordinator(QObject):
             if root is not None and not (widget is root or root.isAncestorOf(widget)):
                 continue
             if source_window is not None and widget.window() is not source_window:
-                self._set_hover(widget, has_set_hover, accepts_pos, False)
-                continue
+                # Hover events in another window normally clear this window's
+                # widgets. A popup surface (or a transient overlay in another
+                # window) whose anchor lives in this window is the exception:
+                # the widgets beneath its anchor keep hover ownership.
+                if not any(
+                    anchor is widget
+                    or widget.isAncestorOf(anchor)
+                    or self._in_hover_host(widget, anchor)
+                    for anchor in hover_anchors
+                ):
+                    self._set_hover(widget, has_set_hover, accepts_pos, False)
+                    continue
             self._reconcile_widget(
                 widget,
                 pos,
@@ -192,9 +202,18 @@ class HoverCoordinator(QObject):
                     # overlay path below still reconciles through its anchor.
                     self.clear_descendants(watched)
                 else:
+                    # The live pointer may have moved to another window (e.g. a
+                    # popup menu closed and the pointer is back over the main
+                    # window): scope the reconcile to the window under the
+                    # pointer, not the window that emitted the stale Leave.
+                    source_window = (
+                        top.window()
+                        if isinstance(top, QWidget) and _is_alive(top)
+                        else None
+                    )
                     self.reconcile(
                         pos,
-                        source_window=watched.window(),
+                        source_window=source_window,
                         root=watched,
                     )
             else:
