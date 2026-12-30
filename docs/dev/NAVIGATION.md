@@ -741,9 +741,10 @@ ceiling, monkey key capture or widget `keyPressEvent` arrow handler requirement.
   visual-row geometry. `edges` maps `up`/`down`/`left`/`right`/`tab`/`backtab` to `"consume"`,
   `"yield"`, `"wrap"`, `"opener"`/`"pop"`, or another region's `id` (cross-region edge target).
 - `NavigationControl(widget, *, capabilities=frozenset(), idle_keys=frozenset(), on_activate=None,
-  on_adjust=None, on_idle_key=None, on_caret=None, on_page_scroll=None, sub_targets=(),
-  name=None)` — one focusable leaf. `ControlCapability` values: `ACTIVATION` (Space/Return/Enter
-  activate; auto-repeat is suppressed), `VALUE_EDIT` (Manager-owned edit state: Enter begins/commits,
+  on_adjust=None, on_idle_key=None, on_caret=None, on_page_scroll=None, on_escape=None,
+  sub_targets=(), name=None)` — one focusable leaf (see §21.4 for `on_escape`).
+  `ControlCapability` values: `ACTIVATION` (Space/Return/Enter activate; auto-repeat is suppressed),
+  `VALUE_EDIT` (Manager-owned edit state: Enter begins/commits,
   Escape reverts before any layer pop, arrows adjust only while editing via widget
   `beginEdit`/`commitEdit`/`revertEdit`/`adjust(direction)` or `on_adjust`), `CARET` (Left/Right/
   Home/End delegated via `on_caret(key)` or widget `navigation_caret_command`; False yields at caret
@@ -837,6 +838,28 @@ coexistence); widget migrations live in `tests/test_navigation_widgets_canonical
 `tests/test_navigation_base_composites.py`; the L1 bridge is pinned in
 `tests/test_navigation_canonical.py` and `tests/test_navigation_layers.py`.
 
+### 21.4 Spatial cross-region edges and base Escape actions (2026-12-30)
+
+A region `edges` policy naming another region's `id` resolves **by widget geometry**, not by
+declaration order. On every keypress the manager resolves both regions afresh (callable `rows`
+providers are invoked each time, so dynamic cards/rail minis never use a cached list), takes the
+visible/enabled/focusable controls of the target region with usable global geometry, and picks the
+nearest to the focused control's global centre:
+
+- `left`/`right`: among controls whose centre lies on that side of the focused centre (when any
+  exist), minimize `|Δy|`, then `|Δx|`; otherwise minimize Euclidean centre distance.
+- `up`/`down`: among controls whose centre lies in that direction (when any exist), minimize
+  `|Δx|`, then `|Δy|`; otherwise minimize Euclidean centre distance.
+- Declaration order breaks ties; destroyed/invalid/hidden controls are skipped, and when no valid
+  geometry is available the first valid target control is used.
+
+`NavigationControl.on_escape: Callable[[], object] | None = None` is a generic Escape action hook
+for a focused leaf, primarily on base-layer surfaces that are never auto-popped. Escape priority is
+(1) `VALUE_EDIT` revert while editing, (2) transient-layer pop, (3) the focused control's
+`on_escape` — a truthy return consumes the key, a falsy return yields it to native/legacy delivery,
+(4) base layer with no handler yields. No widget `keyPressEvent` capture and no new capability enum
+is needed. Spatial routing and `on_escape` are covered by `tests/test_navigation_spatial_regions.py`.
+
 ## 22. L2b2a widget migrations to canonical layers (2026-12-30)
 
 Popups, flyouts, menus, combo dropdowns, calendars and overlay/dialog Escape now route through the
@@ -903,3 +926,13 @@ legacy step-gutter `StepButtonsMixin.nav_sub_target_handles_key` bridge remain);
 `is_editing()` API and the typed-field registries still drive the value-edit contract tests; no
 entry was added). `docs/dev/AST_GUARDS.md` regenerated. No legacy manager/section seam classes were
 deleted (L2c).
+
+## 24. L2b4 spatial edge routing and declared Escape actions (2026-12-30)
+
+Enabler for declaration-only host surfaces: a region `edges` target `id` now lands on the
+spatially nearest valid control in the target region rather than its first control, and
+`NavigationControl.on_escape` gives a base-layer leaf a generic declared Escape action. Both are
+host-agnostic (no widget key map, no capability enum change, no per-host names). The spatial
+selection, callable-row recomputation, fallback and Escape precedence contracts are specified in
+§21.4 and covered by `tests/test_navigation_spatial_regions.py`; all existing canonical tests stay
+unchanged.
