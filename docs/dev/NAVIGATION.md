@@ -429,6 +429,7 @@ activation is Space/Return/Enter only, and arrival is never activation. The ring
 | widget | arrows | other keys | notes |
 |---|---|---|---|
 | `Button` + subclasses (`CheckBox`, `RadioButton`, tab buttons, menu rows) | — (yield) | Space / Return / Enter activate; auto-repeat suppressed | `buttons/events.py` |
+| `InstancesCounterButton` (`Button` subclass, documented exception) | Up adds, Down removes (auto-repeat suppressed) | Space / Return / Enter / Plus add, Minus removes | `atomic/instances_counter_button.py` |
 | `TextListWidget` | Up/Down (+Shift extends), Home/End, PageUp/PageDown by a visible page; Up ignored at the first row | Ctrl+A, Escape | `composite/text_list_widget.py` |
 | `ContextMenu` | Up/Down (wrap), Home/End, PageUp/PageDown | Enter activates, Escape closes, first-letter type-ahead (600 ms two-letter prefix) | `composite/context_menu/menu.py` |
 | `TopTabBar` | Left/Right move the cursor without activating, Home/End | Return/Enter/Space activate, Delete/Backspace request close | `composite/top_tab_bar/` |
