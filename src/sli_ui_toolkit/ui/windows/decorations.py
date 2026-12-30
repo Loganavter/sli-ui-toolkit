@@ -14,11 +14,7 @@ from typing import Any
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QDialog, QWidget
 
-from .csd_helpers import (
-    CsdRoundedBackground,
-    TitleBarGeometryFilter,
-    reapply_msgbox_transparency,
-)
+from .csd_helpers import reapply_msgbox_transparency
 from .custom_title_bar import CustomTitleBar
 from .rounded_body import (
     DEFAULT_CORNER_RADIUS,
@@ -26,14 +22,6 @@ from .rounded_body import (
     resolve_window_bg_color,
 )
 from .window_chrome import WindowChrome, WindowChromeConfig, set_window_bg_color
-
-
-class _CsdRoundedBackground(CsdRoundedBackground):
-    pass
-
-
-class _TitleBarGeometryFilter(TitleBarGeometryFilter):
-    pass
 
 
 def set_dialog_bg_color(dialog: QDialog, color: QColor) -> None:

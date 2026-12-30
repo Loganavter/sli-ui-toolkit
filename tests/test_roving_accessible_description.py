@@ -99,6 +99,17 @@ def test_menu_strip_accessible_description_parity(qapp):
     strip.deleteLater()
 
 
+def test_menu_strip_empty_title_suppresses_focus_prefix(qapp):
+    strip = MenuStrip()
+    strip.set_menus(
+        [MenuStripMenu(title="", entries=(ContextMenuAction("file.new", "New"),))]
+    )
+    strip._set_focused_index(0)
+    assert strip._triggers[0].text == ""
+    assert strip.accessibleDescription() == MENU_LEGEND
+    strip.deleteLater()
+
+
 def test_calendar_widget_accessible_description_parity(qapp):
     cal = CalendarWidget()
     cal.resize(420, 320)
