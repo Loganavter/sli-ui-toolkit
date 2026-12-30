@@ -16,7 +16,10 @@ them.
   landing against the navigation contract in ``docs/dev/NAVIGATION.md``.
 - ``nav_monkey`` composes stateful key/mouse/wheel scenarios and a seeded
   random monkey over a host window, judged after quiescence by the same
-  classifier a host can replay from its seed.
+  classifier a host can replay from its seed; ``nav_layout`` snapshots the
+  window's 2D controls (rects, visible/unoccluded sample points, rows/columns,
+  directional neighbours, occluders) for geometry-aware sampling and arrow
+  consistency checks.
 - The inspector exports below are the documented extension API for host
   apps that register widget families or embed the inspector window; they are
   loaded lazily on first access so importing the audit tools stays cheap and
