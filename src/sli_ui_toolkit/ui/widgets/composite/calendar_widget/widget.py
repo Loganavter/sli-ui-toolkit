@@ -20,6 +20,10 @@ from sli_ui_toolkit.ui.widgets.atomic.focus_ring import paint_focus_ring_rect
 from sli_ui_toolkit.ui.widgets.composite.calendar_widget.models import (
     CalendarViewModel,
 )
+from sli_ui_toolkit.ui.widgets.helpers.accessibility import (
+    install_roving_accessible_description,
+    update_roving_accessible_description,
+)
 from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
     TokenOverrideMixin,
     resolve_optional_token,
@@ -200,11 +204,11 @@ class CalendarWidget(QWidget, TokenOverrideMixin):
         self._can_go_next: bool = True
 
         self.setAccessibleName("Calendar")
-        self._base_accessible_description = (
+        install_roving_accessible_description(
+            self,
             "Arrows move by day, Page Up and Page Down by month, Home and End "
-            "by week edge. Enter or Space selects the focused day."
+            "by week edge. Enter or Space selects the focused day.",
         )
-        self.setAccessibleDescription(self._base_accessible_description)
         self._update_accessible_description()
         # The surface itself is the single keyboard target; a painted cell is
         # never a child QWidget focus stop. Mouse clicks still move the roving
@@ -713,22 +717,24 @@ class CalendarWidget(QWidget, TokenOverrideMixin):
 
     def _update_accessible_description(self) -> None:
         """State the roving focus target in the widget's accessible description."""
-        focus = ""
+        focus_label = ""
+        name = ""
         vm = self._last_vm
         if vm is not None:
             if self._view_mode == "days" and self._focused_date is not None:
-                focus = f"Focused day: {self._focused_date.toString('MMMM d, yyyy')}. "
+                focus_label = "Focused day"
+                name = self._focused_date.toString("MMMM d, yyyy")
             elif self._view_mode == "months":
                 for month_info in vm.months:
                     if int(getattr(month_info, "month", 0) or 0) == self._focused_month_index + 1:
+                        focus_label = "Focused month"
                         name = getattr(month_info, "name", "") or str(self._focused_month_index + 1)
-                        focus = f"Focused month: {name}. "
                         break
             elif self._view_mode == "years" and 0 <= self._focused_year_index < len(vm.years):
                 year_info = vm.years[self._focused_year_index]
+                focus_label = "Focused year"
                 name = getattr(year_info, "name", "") or str(getattr(year_info, "year", ""))
-                focus = f"Focused year: {name}. "
-        self.setAccessibleDescription(f"{focus}{self._base_accessible_description}")
+        update_roving_accessible_description(self, focus_label, name)
 
     def mouseMoveEvent(self, event) -> None:  # noqa: N802
         cell = self._hit_test(_event_pos(event))

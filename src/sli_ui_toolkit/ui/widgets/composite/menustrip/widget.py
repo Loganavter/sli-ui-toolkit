@@ -52,6 +52,10 @@ from sli_ui_toolkit.ui.widgets.helpers import (
     TokenOverrideMixin,
     resolve_token,
 )
+from sli_ui_toolkit.ui.widgets.helpers.accessibility import (
+    install_roving_accessible_description,
+    update_roving_accessible_description,
+)
 from sli_ui_toolkit.ui.widgets.helpers.icon_pixmap import normalized_icon_pixmap
 from sli_ui_toolkit.ui.widgets.helpers.paint_device import painter_dpr
 
@@ -173,11 +177,11 @@ class MenuStrip(QWidget, TokenOverrideMixin):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setMouseTracking(True)
         self.setAccessibleName("Menu strip")
-        self._base_accessible_description = (
+        install_roving_accessible_description(
+            self,
             "Left and Right move between menu triggers, Down or Enter opens the "
-            "focused menu, Escape closes it."
+            "focused menu, Escape closes it.",
         )
-        self.setAccessibleDescription(self._base_accessible_description)
         self._focused_index = -1
         self._hover_index = -1
         self._pressed_index = -1
@@ -374,8 +378,8 @@ class MenuStrip(QWidget, TokenOverrideMixin):
 
     def _update_accessible_description(self) -> None:
         index = self._focused_trigger()
-        focus = f"Focused menu: {self._triggers[index].text}. " if index >= 0 else ""
-        self.setAccessibleDescription(f"{focus}{self._base_accessible_description}")
+        name = self._triggers[index].text if index >= 0 else ""
+        update_roving_accessible_description(self, "Focused menu", name)
 
     def _move_focus(self, delta: int) -> None:
         """Step the keyboard cursor, skipping disabled trigger regions.
