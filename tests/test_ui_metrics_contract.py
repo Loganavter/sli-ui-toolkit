@@ -59,7 +59,7 @@ MIGRATED_OFFENDERS: tuple[str, ...] = (
     "ui/widgets/atomic/switch.py",
     "ui/widgets/atomic/text_labels.py",
     "ui/widgets/comboboxes/combo_box.py",
-    "ui/widgets/composite/base_flyout/widget.py",
+    "ui/surfaces/surface.py",
     "ui/widgets/composite/console_view.py",
     "ui/widgets/composite/dialog_shell.py",
     "ui/widgets/composite/icon_action_flyout.py",

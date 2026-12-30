@@ -19,7 +19,7 @@ This page is generated from the repository's own guard modules under `tests/`. I
 - Name the module `test_<area>_contract.py` or `test_<area>_guard.py`, or place the static AST/source scan in any `test_*.py`; the generator discovers it by name or by its use of `ast` / file scanning.
 - Regenerate with `python3 scripts/gen_ast_guards_docs.py --write` and keep `--check` green in CI/tests.
 
-_Discovered guard modules: 45._
+_Discovered guard modules: 46._
 
 ## Quick reference
 
@@ -40,7 +40,7 @@ _Discovered guard modules: 45._
 | [tests/test_focus_ring_resolver.py](#tests-test-focus-ring-resolver-py) | Focus-ring resolver contract (4.2.4 unification). | 8 | 0 |
 | [tests/test_font_resolution_contract.py](#tests-test-font-resolution-contract-py) | Contract: a font copy handed to a widget must have its size asserted. | 3 | 1 |
 | [tests/test_gates.py](#tests-test-gates-py) | Host gates: each rule fires on the bad shape and stays quiet on the good one. | 60 | 34 |
-| [tests/test_gates_self.py](#tests-test-gates-self-py) | The host gates enforced on the toolkit's own source against a shrink-only baseline. | 3 | 117 |
+| [tests/test_gates_self.py](#tests-test-gates-self-py) | The host gates enforced on the toolkit's own source against a shrink-only baseline. | 3 | 115 |
 | [tests/test_hover_no_global_cursor_guard.py](#tests-test-hover-no-global-cursor-guard-py) | Guard: scoped controls keep hover ownership out of the global cursor. | 3 | 0 |
 | [tests/test_inspector_contract.py](#tests-test-inspector-contract-py) | Inspector contract: dataclasses + kind detection + extraction helpers. | 10 | 0 |
 | [tests/test_inspector_hover_contract.py](#tests-test-inspector-hover-contract-py) | Guard: inspector tree hover is tree-filtered and row signals stay off. | 6 | 0 |
@@ -51,11 +51,12 @@ _Discovered guard modules: 45._
 | [tests/test_no_font_bypass.py](#tests-test-no-font-bypass-py) | Guard: toolkit code must not call QApplication.font() or bare QFont(). | 5 | 0 |
 | [tests/test_no_theme_aliases.py](#tests-test-no-theme-aliases-py) | Guard: theme token remapping (alias machinery) must not be reintroduced. | 3 | 0 |
 | [tests/test_painter_family_tokens.py](#tests-test-painter-family-tokens-py) | The remaining painters read their own family's keys, not a neighbour's. | 11 | 0 |
-| [tests/test_px_scaling_contract.py](#tests-test-px-scaling-contract-py) | AST contract: geometry must re-derive through ``scaled_px()``, not be baked. | 11 | 22 |
+| [tests/test_px_scaling_contract.py](#tests-test-px-scaling-contract-py) | AST contract: geometry must re-derive through ``scaled_px()``, not be baked. | 11 | 20 |
 | [tests/test_radius_scaling_contract.py](#tests-test-radius-scaling-contract-py) | Radius scaling through the canonical helpers, including explicit zero (F2). | 4 | 0 |
 | [tests/test_rounded_aa_contract.py](#tests-test-rounded-aa-contract-py) | Rounded paint / AA / crisp-line contract ([docs/dev/ROUNDED_AA_CONTRACT.md](ROUNDED_AA_CONTRACT.md)). | 15 | 1 |
 | [tests/test_rounded_path_crisp_helpers.py](#tests-test-rounded-path-crisp-helpers-py) | F3/F4 rounded-path, clip and crisp-stroke helper contract. | 13 | 8 |
 | [tests/test_settle_gate.py](#tests-test-settle-gate-py) | (no module docstring) | 3 | 0 |
+| [tests/test_surface_canonical.py](#tests-test-surface-canonical-py) | Canonical surface core (Surface/SurfaceManager/SurfaceHost) contract. | 14 | 0 |
 | [tests/test_tab_hover_clean.py](#tests-test-tab-hover-clean-py) | Hover-ownership regression gates for the tab widgets. | 8 | 0 |
 | [tests/test_text_cost_contract.py](#tests-test-text-cost-contract-py) | Deterministic structural cost contract for markdown display and copy paths. | 4 | 0 |
 | [tests/test_text_cursor_guard.py](#tests-test-text-cursor-guard-py) | Guard: one shared cursor policy for the painted text engine. | 4 | 0 |
@@ -867,7 +868,7 @@ by a path exclusion.
 
 **Referenced baseline / allowlist files**
 
-- `tests/fixtures/gates_self_baseline.json` (path constant `SELF_BASELINE`) — 114 entries
+- `tests/fixtures/gates_self_baseline.json` (path constant `SELF_BASELINE`) — 112 entries
 
 #### Run
 
@@ -1318,13 +1319,12 @@ another offender. See the module docstring there for the ratchet rules.
 
 #### Allowlists and exemptions
 
-**`EXEMPTED_SITES`** — 11 entries (from `tests/px_scaling_allowlist.py`)
+**`EXEMPTED_SITES`** — 10 entries (from `tests/px_scaling_allowlist.py`)
 
 | Key | Value |
 | --- | --- |
 | `ui/inspector/tree.py` | 1 |
 | `ui/widgets/composite/base_flyout/builder.py` | 2 |
-| `ui/widgets/composite/gpu_fill/widget.py` | 1 |
 | `ui/widgets/composite/list_panel/widget.py` | 1 |
 | `ui/widgets/composite/process_console_widget.py` | 2 |
 | `ui/widgets/composite/sidebar_nav_list/icons.py` | 2 |
@@ -1334,13 +1334,12 @@ another offender. See the module docstring there for the ratchet rules.
 | `ui/widgets/overlays/in_window_overlay.py` | 1 |
 | `ui/widgets/text/engine/document_canvas.py` | 2 |
 
-**`EXEMPTIONS`** — 11 entries (from `tests/px_scaling_allowlist.py`)
+**`EXEMPTIONS`** — 10 entries (from `tests/px_scaling_allowlist.py`)
 
 | Key | Reason |
 | --- | --- |
 | `ui/inspector/tree.py` | offender: cursor label contents margins (3, 3, 3, 3) are raw design px, not yet migrated to scaled_px() |
 | `ui/widgets/composite/base_flyout/builder.py` | offender: two row setSpacing(8) calls are raw design px, not yet migrated to scaled_px() |
-| `ui/widgets/composite/gpu_fill/widget.py` | by design: sizeHint() QSize(1, 1) is a degenerate placeholder for a full-bleed GPU filler surface, not a design metric |
 | `ui/widgets/composite/list_panel/widget.py` | offender: layout_outer contents margins (1, 1, 1, 1) are raw design px, not yet migrated to scaled_px() |
 | `ui/widgets/composite/process_console_widget.py` | offender: two layout setSpacing(8) calls are raw design px, not yet migrated to scaled_px() |
 | `ui/widgets/composite/sidebar_nav_list/icons.py` | by design: QSize(24, 24) is a design-px carrier — only its .height() is handed to scaled_px() at the pixmap boundary, so the literal itself must stay unscaled |
@@ -1518,6 +1517,42 @@ _None._
 
 ```bash
 QT_QPA_PLATFORM=offscreen PYTHONPATH="$PWD/src" python3 -m pytest tests/test_settle_gate.py -q -o addopts="" -p no:cacheprovider
+```
+
+<a id="tests-test-surface-canonical-py"></a>
+### `tests/test_surface_canonical.py`
+
+> Canonical surface core (Surface/SurfaceManager/SurfaceHost) contract.
+
+#### Contract
+
+Canonical surface core (Surface/SurfaceManager/SurfaceHost) contract.
+
+#### Tests (14)
+
+- `test_canonical_attach_placement_and_layer_tie_break`
+- `test_canonical_painter_renders_shadow_panel_without_gpu_plate`
+- `test_fade_pipeline_is_host_owned`
+- `test_fade_shadow_clip_canonical_paint_path`
+- `test_flyout_manager_adapter_parity_with_surface_manager`
+- `test_focus_save_and_restore`
+- `test_gpu_fill_path_is_absent`
+- `test_link_family_cascade_through_canonical_manager`
+- `test_one_host_per_window_and_shared_by_surfaces`
+- `test_outside_press_and_escape_dismiss`
+- `test_policy_and_anchor_are_frozen_data_objects`
+- `test_policy_coexist_keeps_existing_surface_open`
+- `test_policy_dismiss_on_and_passthrough_are_honored`
+- `test_shipped_flyout_families_declare_policy_kinds`
+
+#### Allowlists and exemptions
+
+_None._
+
+#### Run
+
+```bash
+QT_QPA_PLATFORM=offscreen PYTHONPATH="$PWD/src" python3 -m pytest tests/test_surface_canonical.py -q -o addopts="" -p no:cacheprovider
 ```
 
 <a id="tests-test-tab-hover-clean-py"></a>

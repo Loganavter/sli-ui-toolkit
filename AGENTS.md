@@ -66,7 +66,7 @@ Read these files before changing code:
   offenders -- the stub package lags current PySide6 releases), suppress with
   a narrowly-scoped `# type: ignore[<code>]` and a one-line comment saying
   why, following the existing examples in `ui/widgets/buttons/events.py` and
-  `ui/widgets/composite/gpu_fill/widget.py`.
+  `ui/widgets/comboboxes/_overlay.py`.
 
 ## Comments — default to none, keep why, keep them code-true
 

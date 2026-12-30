@@ -36,10 +36,6 @@ from __future__ import annotations
 #: ``relative_path -> reason``. Ratchet: never grow this list without a
 #: recorded reason; delete the entry once its last offender is fixed.
 EXEMPTIONS: dict[str, str] = {
-    "ui/widgets/composite/gpu_fill/widget.py": (
-        "by design: sizeHint() QSize(1, 1) is a degenerate placeholder for a "
-        "full-bleed GPU filler surface, not a design metric"
-    ),
     "ui/widgets/composite/sidebar_nav_list/icons.py": (
         "by design: QSize(24, 24) is a design-px carrier — only its .height() "
         "is handed to scaled_px() at the pixmap boundary, so the literal itself "
@@ -91,7 +87,6 @@ EXEMPTIONS: dict[str, str] = {
 #: Fixing a site means lowering one number here (and dropping the file from
 #: ``EXEMPTIONS`` when it reaches 0).
 EXEMPTED_SITES: dict[str, int] = {
-    "ui/widgets/composite/gpu_fill/widget.py": 1,
     "ui/widgets/composite/sidebar_nav_list/icons.py": 2,
     "ui/widgets/composite/sidebar_nav_list/widget.py": 1,
     "ui/widgets/overlays/in_window_overlay.py": 1,

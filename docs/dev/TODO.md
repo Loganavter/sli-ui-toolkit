@@ -125,8 +125,6 @@ Ranked by silent-breakage risk:
    rewriting is unpinned; a regex regression blinds both hosts).
 3. Parametrize widget-level token-resolution tests over BOTH themes.
 4. Pin `WidgetDescriptor.from_inspect_spec` legacy adapter.
-5. Structural test for `gpu_fill/widget.py` QRhi path (incl.
-   releaseResources-before-initialize safety).
 6. ToolkitDragDropService lifecycle coverage (+ fix its host coupling).
 7. Negative-path tests: invalid theme name, UiScale garbage factors,
    unregistering unknown items.

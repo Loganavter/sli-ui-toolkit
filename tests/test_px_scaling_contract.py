@@ -263,9 +263,9 @@ def test_detector_is_not_blind_on_the_current_tree() -> None:
     refactor makes the contract "green" by making the detector see nothing,
     this fails."""
     raw = _raw_findings()
-    assert len(raw) == 11, f"detector found {len(raw)} offender files, expected 11"
-    assert sum(len(messages) for messages in raw.values()) == 17
-    assert "ui/widgets/composite/gpu_fill/widget.py" in raw
+    assert len(raw) == 10, f"detector found {len(raw)} offender files, expected 10"
+    assert sum(len(messages) for messages in raw.values()) == 16
+    assert "ui/widgets/composite/gpu_fill/widget.py" not in raw
     assert "ui/widgets/composite/sidebar_nav_list/icons.py" in raw
     assert "ui/inspector/tree.py" in raw
     assert "ui/dialogs/message_dialog.py" not in raw
@@ -273,8 +273,8 @@ def test_detector_is_not_blind_on_the_current_tree() -> None:
 
 def test_exemption_list_is_recorded_and_justified() -> None:
     """Every entry exists, carries a reason, and is genuinely needed."""
-    assert len(EXEMPTIONS) == 11, (
-        f"expected the 11 recorded by-design/offender files, got {len(EXEMPTIONS)} "
+    assert len(EXEMPTIONS) == 10, (
+        f"expected the 10 recorded by-design/offender files, got {len(EXEMPTIONS)} "
         "— fix an offender (and drop its entry) instead of letting the list "
         "drift"
     )

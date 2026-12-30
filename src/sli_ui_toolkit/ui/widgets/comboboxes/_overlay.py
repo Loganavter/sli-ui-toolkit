@@ -20,6 +20,7 @@ from sli_ui_toolkit.ui.widgets.buttons import Button
 from sli_ui_toolkit.ui.widgets.buttons.layers import RippleLayer
 from sli_ui_toolkit.ui.widgets.buttons.layers._base import Layer
 from sli_ui_toolkit.ui.widgets.buttons.state import ButtonState
+from sli_ui_toolkit.ui.surfaces import SurfaceKind, SurfacePolicy
 from sli_ui_toolkit.ui.widgets.composite.base_flyout import BaseFlyout
 from sli_ui_toolkit.ui.widgets.helpers import (
     calculate_centered_overlay_geometry,
@@ -255,6 +256,7 @@ class _DropdownItemSlot(Button):
 
 
 class _DropdownOverlay(BaseFlyout):
+    surface_policy = SurfacePolicy(kind=SurfaceKind.DROPDOWN, layer=0)
 
     def __init__(self, owner: "ComboBox", parent: QWidget):
         super().__init__(parent)

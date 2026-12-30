@@ -12,6 +12,7 @@ from sli_ui_toolkit.managers import AnchoredFlyoutAutoHide
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_SCALE, connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
 from sli_ui_toolkit.ui.widgets.buttons import Button
+from sli_ui_toolkit.ui.surfaces import SurfaceKind, SurfacePolicy
 from sli_ui_toolkit.ui.widgets.composite.base_flyout import BaseFlyout
 
 logger = logging.getLogger(__name__)
@@ -23,6 +24,7 @@ class IndexedToggleFlyout(BaseFlyout):
 
     # Identity for host ``GroupShowPolicy``.
     flyout_group = "toggle"
+    surface_policy = SurfacePolicy(kind=SurfaceKind.FLYOUT, layer=0)
 
     def __init__(
         self,

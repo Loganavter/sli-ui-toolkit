@@ -37,6 +37,7 @@ from sli_ui_toolkit.ui.managers.ui_font import (
     ui_font,
 )
 from sli_ui_toolkit.ui.widgets.atomic.minimalist_scrollbar import MinimalistScrollBar
+from sli_ui_toolkit.ui.surfaces import SurfaceKind, SurfacePolicy
 from sli_ui_toolkit.ui.widgets.composite.base_flyout import (
     BaseFlyout,
     resolve_flyout_animation,
@@ -62,6 +63,7 @@ class SimpleOptionsFlyout(BaseFlyout):
 
     # Identity for host ``GroupShowPolicy`` (interp / combo pickers, etc.).
     flyout_group = "options"
+    surface_policy = SurfacePolicy(kind=SurfaceKind.DROPDOWN, layer=0)
 
     MARGIN = 8
     APPEAR_EXTRA_Y = 6

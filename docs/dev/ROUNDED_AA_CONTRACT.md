@@ -182,10 +182,6 @@ alpha edge (the two coverage ramps stack into a halo or a hard seam).
 
 Current toolkit GPU surface:
 
-- `ui/widgets/composite/gpu_fill/widget.py` is an **opaque** fullscreen-triangle
-  solid fill (`_configure_opaque_pipeline`, no blend state, alpha forced to
-  `_OPAQUE_FILL_ALPHA`); `shaders/flyout_fill.frag` is a flat colour with no
-  edge/alpha ramp, so there is no feathered GPU edge to overlay today;
 - any future rounded/edge SDF shader must follow the rule above, keep its
   feather in device pixels (>= 1), and not be combined with a CPU-AA stroke on
   the same edge.

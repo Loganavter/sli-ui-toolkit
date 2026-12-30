@@ -224,17 +224,17 @@ Responsibilities:
 
 If a widget family starts needing private helpers, models, renderers, or interaction controllers, it should become a folder like this. There is no `unified_flyout/` folder in this tree — the toolkit's flyout specializations are `icon_action_flyout.py`, `indexed_toggle_flyout.py`, and `simple_options_flyout/`; `UnifiedFlyout` itself is an app-side class (it appears only in toolkit comments, e.g. `ui/managers/flyout_policy.py:6`).
 
-`base_flyout/` is the flyout shell split by concern: `widget.py` is a thin
-facade; `geometry.py` holds the pure placement math (point specs,
-alignment, slide deltas); `animation.py:43` owns ALL fade state in a
-`FlyoutFadeController` (the widget only references it); style, content
-building, placement, show/hide lifecycle and the FlyoutManager contract
-live in `style.py` / `builder.py` / `placement.py` / `lifecycle.py` /
-`contract.py`. State-owning helpers take the widget as an explicit
-argument where they must touch it (grab/update); decision logic is pure.
-Mixins precede `QWidget` in the MRO so their overrides
-(`show`/`hide`/`raise_`/`paintEvent`) win while `super()` still resolves
-to QWidget's methods.
+The canonical surface primitive lives in `ui/surfaces/` — `Surface`,
+`SurfaceManager`, `SurfaceHost`, data-only `SurfacePolicy`/`SurfaceAnchor`,
+with placement/style/fade/lifecycle/contract mixins. See
+[SURFACE_SYSTEM.md](SURFACE_SYSTEM.md) for the API and adapter boundary.
+`base_flyout/` is now a thin compatibility layer: `widget.py` adds only the
+flyout builder + keyboard map on `Surface`; `geometry.py`, `animation.py`,
+`placement.py`, `lifecycle.py`, `style.py`, `contract.py` and `debug.py` are
+re-export shims over `ui/surfaces/`. `FlyoutManager` is a proxy adapter over
+`SurfaceManager`; its legacy attribute access (including test/tooling fields
+such as `_registered_flyouts` and `_active_flyout`) forwards to the canonical
+singleton.
 
 The same split applies to `ui/windows/custom_title_bar/` (zones/balance in
 `zones.py`, the min/max/close buttons as a real self-contained child

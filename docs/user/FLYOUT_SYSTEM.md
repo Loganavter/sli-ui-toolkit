@@ -29,6 +29,11 @@ hosts compose their own swatches.
 
 ---
 
+> Canonical implementation: the in-window substrate, policy, placement and
+> manager live in `src/sli_ui_toolkit/ui/surfaces/`; see
+> [docs/dev/SURFACE_SYSTEM.md](../dev/SURFACE_SYSTEM.md). `BaseFlyout` and
+> `FlyoutManager` remain thin compatibility facades over that core.
+
 ## Concepts
 
 ### Anchor
@@ -448,11 +453,9 @@ Notes:
   `alpha_max` — not currently exposed as a per-instance override, since
   nothing has needed it yet — `src/sli_ui_toolkit/ui/widgets/helpers/shadow_painter.py:12`,
   `src/sli_ui_toolkit/ui/widgets/composite/base_flyout/style.py:86`).
-- `BaseFlyout(..., gpu_fill=True)` moves a solid-colour fill onto a
-  `QRhiWidget` plate instead of the QPainter fill. The plate is **opaque**:
-  a `QRhiWidget` is blitted over the sibling widgets under it, so it cannot
-  blend against them — a colour with alpha < 255 still paints opaque.
-  Gradients, textures and translucency stay on the default QPainter path.
+  All fills (solid, gradient, texture, translucent) use the single QPainter
+  paint path owned by `SurfaceHost`; the removed `gpu_fill` QRhi plate is no
+  longer part of the surface primitive (see `docs/dev/SURFACE_SYSTEM.md`).
 - **No real backdrop blur / frosted-glass**: this only changes what's
   painted *behind* the panel's own fill (solid/gradient/texture), not a
   live blur of whatever is rendered underneath it. A true "glass" effect

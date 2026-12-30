@@ -28,6 +28,7 @@ from sli_ui_toolkit.ui.managers.ui_metrics import (
     AXIS_SCALE,
     connect_ui_metrics,
 )
+from sli_ui_toolkit.ui.surfaces import SurfaceKind, SurfacePolicy
 from sli_ui_toolkit.ui.widgets.composite.base_flyout import BaseFlyout
 from sli_ui_toolkit.ui.widgets.composite.context_menu import content as content_ops
 from sli_ui_toolkit.ui.widgets.composite.context_menu import popup as popup_ops
@@ -80,6 +81,7 @@ class ContextMenu(BaseFlyout):
     CONTENT_RADIUS = 6
     # Identity tag for host ``GroupShowPolicy`` rules — no behavior by itself.
     flyout_group = "context_menu"
+    surface_policy = SurfacePolicy(kind=SurfaceKind.MENU, layer=1)
 
     # Class-level set of currently visible in-window ContextMenus.
     # The host app checks this on Escape to close the topmost menu before
@@ -382,6 +384,13 @@ class ContextMenu(BaseFlyout):
         if self.is_popup_surface():
             return
         super()._ensure_overlay_parent(anchor_widget)
+
+    def handle_escape(self) -> bool:
+        if self._open_submenu is not None:
+            submenu_ops.close_submenu(self)
+            return True
+        self.hide()
+        return True
 
     def show(self):
         if self._is_submenu or self.is_popup_surface():

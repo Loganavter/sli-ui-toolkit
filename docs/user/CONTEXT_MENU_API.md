@@ -72,7 +72,7 @@ explicitly (`src/sli_ui_toolkit/config.py:31`, `:68`; consumed at
 **Popup mode and QRhiWidgets.** A `popup` menu is a real `Qt.Popup` top-level
 whose QWidget parent is the host's top-level window. In a window that also
 hosts a `QRhiWidget` (including the toolkit's own `StripBand` and
-`FlyoutGpuFillWidget`), that combination breaks the window's compositing on
+a `QRhiWidget` child), that combination breaks the window's compositing on
 Wayland/XWayland with NVIDIA: in-window translucent surfaces (toasts, flyouts)
 render opaque and existing QRhiWidgets slow down. The first popup menu opened
 in such a window logs one `logging` warning naming the `QRhiWidget` subclasses
