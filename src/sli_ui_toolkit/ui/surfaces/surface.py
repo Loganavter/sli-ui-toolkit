@@ -60,6 +60,13 @@ class Surface(
     wait_for_close_before_show: bool = False
     SHADOW_RADIUS = 8
     CONTENT_RADIUS = 8
+    SURFACE_CHROME = True
+    SURFACE_PANEL = True
+    SURFACE_FOCUS_RING = True
+    SURFACE_CONTENT_MARGINS: tuple[int, int, int, int] = (4, 4, 4, 4)
+    SURFACE_CONTENT_SPACING = 4
+    SURFACE_CONTAINER_OBJECT_NAME = "FlyoutContainer"
+    BORDER_TOKEN = "flyout.border"
 
     #: Data-only policy declaration for subclasses. ``None`` = default flyout.
     surface_policy: ClassVar[SurfacePolicy | None] = None
@@ -100,14 +107,20 @@ class Surface(
         self._pointer_anchor_widget: QWidget | None = None
         self._surface_anchor: SurfaceAnchor | None = None
 
-        self._main_layout, self.container, self.content_layout = (
-            self.surface_host.build_chrome(
-                self,
-                shadow_radius=self.SHADOW_RADIUS,
-                container_object_name="FlyoutContainer",
+        if self.SURFACE_CHROME:
+            self._main_layout, self.container, self.content_layout = (
+                self.surface_host.build_chrome(
+                    self,
+                    shadow_radius=self.SHADOW_RADIUS,
+                    container_object_name=self.SURFACE_CONTAINER_OBJECT_NAME,
+                )
             )
-        )
-        self._container_clip = getattr(self, "_container_clip", None)
+            self._container_clip = getattr(self, "_container_clip", None)
+        else:
+            self._main_layout = None
+            self.container = self
+            self.content_layout = None
+            self._container_clip = None
 
         self._background_brush: QBrush | None = None
         self._border_color_override: QColor | None = None
@@ -122,7 +135,6 @@ class Surface(
             self.flyout_manager.register_flyout(self)
             self.destroyed.connect(lambda: self.flyout_manager.unregister_flyout(self))
 
-        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self._focus_guard_installed = False
         from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_SCALE, connect_ui_metrics
         from sli_ui_toolkit.ui.managers.ui_scale import scaled_px as _sp
@@ -175,9 +187,22 @@ class Surface(
         if policy.focus is SurfaceFocus.NONE:
             self._skip_focus_grab = True
             self._skip_nav_register = True
+            self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        elif policy.focus is SurfaceFocus.GRAB_SELF:
+            self._skip_focus_grab = False
+            self._skip_nav_register = False
+            self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         elif policy.focus is SurfaceFocus.GRAB_FIRST:
             self._skip_focus_grab = False
             self._skip_nav_register = False
+            self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        else:
+            self._skip_focus_grab = False
+            self._skip_nav_register = False
+            self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+
+    def restore_focus_on_hide(self) -> bool:
+        return self.policy.focus is not SurfaceFocus.NONE
 
     def show_at(
         self,
@@ -209,6 +234,24 @@ class Surface(
 
         parent = self.parentWidget()
         size = anchor.size_override or self.size()
+        pl = anchor.placement
+        if (
+            anchor.global_pos is not None
+            and parent is not None
+            and not self.isWindow()
+            and (pl.cursor_offset is not None or pl.flip or pl.plate_inset)
+        ):
+            offset_x, offset_y = pl.cursor_offset or (0, 0)
+            return self.surface_host.place_cursor_rect(
+                anchor.global_pos,
+                size,
+                parent=parent,
+                offset_x=offset_x,
+                offset_y=offset_y,
+                margin=pl.margin,
+                inset=pl.plate_inset,
+                flip=pl.flip,
+            )
         if anchor.rect_override is not None:
             target = QRect(anchor.rect_override.topLeft(), size)
         elif anchor.global_pos is not None:
@@ -273,16 +316,22 @@ class Surface(
             return
         self.setGeometry(self._compute_unanchored_rect(anchor))
 
+    def request_dismiss(self, trigger: DismissTrigger | None = None) -> None:
+        del trigger
+        self.hide()
+
     def handle_escape(self) -> bool:
         if DismissTrigger.ESCAPE not in self.policy.dismiss_on:
             return False
-        self.hide()
+        self.request_dismiss(DismissTrigger.ESCAPE)
         return True
 
     # -- canonical navigation-layer bridge --------------------------------
 
     def _navigation_layer_kind(self) -> str:
         kind = self.policy.kind
+        if kind in (SurfaceKind.OVERLAY, SurfaceKind.MODAL_VEIL):
+            return "popup" if DismissTrigger.ESCAPE in self.policy.dismiss_on else "modal"
         if DismissTrigger.ESCAPE not in self.policy.dismiss_on:
             return "modal"
         if kind is SurfaceKind.FLYOUT:
@@ -291,8 +340,6 @@ class Surface(
             return "menu"
         if kind in (SurfaceKind.DROPDOWN, SurfaceKind.OPTIONS):
             return "combo"
-        if kind in (SurfaceKind.OVERLAY, SurfaceKind.MODAL_VEIL):
-            return "modal"
         return "popup"
 
     def _navigation_layer_opener(self) -> QWidget | None:
@@ -358,6 +405,8 @@ class Surface(
         )
 
     def _navigation_layer_on_close(self):
+        if DismissTrigger.ESCAPE not in self.policy.dismiss_on:
+            return None
         return self.handle_escape
 
     # -- substrate / rendering --------------------------------------------
@@ -370,6 +419,8 @@ class Surface(
         return scaled_radius(self.CONTENT_RADIUS)
 
     def _on_scale_for_focus_ring(self, *_args: object) -> None:
+        if not shiboken6.isValid(self):  # type: ignore[attr-defined]  # PySide6-stubs gap
+            return
         from sli_ui_toolkit.ui.managers.ui_scale import scaled_px as _sp
 
         base = getattr(self, "_focus_ring_base_width", 2)
@@ -377,7 +428,10 @@ class Surface(
         clip = getattr(self, "_container_clip", None)
         if clip is not None:
             clip.set_radius(self.content_radius_px())
-        self.update()
+        try:
+            self.update()
+        except RuntimeError:
+            return
 
     def set_focus_ring_width(self, width: int) -> None:
         self._focus_ring_base_width = int(width)
@@ -432,6 +486,8 @@ class Surface(
         return self._fade.opacity
 
     def add_widget(self, widget):
+        if self.content_layout is None:
+            raise RuntimeError("this surface kind does not use a content layout")
         self.content_layout.addWidget(widget)
 
 

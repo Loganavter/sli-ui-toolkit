@@ -291,4 +291,54 @@ def aligned_flyout_rect(
     return clamp_surface_rect(preferred, available)
 
 
-__all__ = ["AnimationAxis", "aligned_flyout_rect", "slide_start_delta"]
+def cursor_surface_rect(
+    cursor_local: QPoint,
+    outer_size: QSize,
+    bounds: QRect,
+    *,
+    offset_x: int,
+    offset_y: int,
+    inset: int = 0,
+    flip: bool = True,
+) -> QRect:
+    """Place a cursor-anchored surface by its visible plate, not its outer rect.
+
+    The plate sits ``offset_x``/``offset_y`` right/below the cursor and flips
+    above/left near the bounds edge. ``inset`` is the shadow halo around the
+    visible plate inside the outer widget rect.
+    """
+    plate_w = max(1, int(outer_size.width()) - 2 * int(inset))
+    plate_h = max(1, int(outer_size.height()) - 2 * int(inset))
+    x = int(cursor_local.x()) + int(offset_x)
+    y = int(cursor_local.y()) + int(offset_y)
+    if bounds.width() > 0 and bounds.height() > 0:
+        right = bounds.left() + bounds.width() - 1
+        bottom = bounds.top() + bounds.height() - 1
+        if x + plate_w - 1 > right:
+            if flip:
+                flipped_x = int(cursor_local.x()) - int(offset_x) - plate_w
+                x = (
+                    flipped_x
+                    if flipped_x >= bounds.left()
+                    else max(bounds.left(), min(x, right - plate_w + 1))
+                )
+            else:
+                x = max(bounds.left(), min(x, right - plate_w + 1))
+        else:
+            x = max(bounds.left(), x)
+        if y + plate_h - 1 > bottom:
+            if flip:
+                flipped_y = int(cursor_local.y()) - int(offset_y) - plate_h
+                y = (
+                    flipped_y
+                    if flipped_y >= bounds.top()
+                    else max(bounds.top(), min(y, bottom - plate_h + 1))
+                )
+            else:
+                y = max(bounds.top(), min(y, bottom - plate_h + 1))
+        else:
+            y = max(bounds.top(), y)
+    return QRect(int(x) - int(inset), int(y) - int(inset), int(outer_size.width()), int(outer_size.height()))
+
+
+__all__ = ["AnimationAxis", "aligned_flyout_rect", "cursor_surface_rect", "slide_start_delta"]

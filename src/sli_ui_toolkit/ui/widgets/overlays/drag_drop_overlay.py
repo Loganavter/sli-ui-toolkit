@@ -1,14 +1,14 @@
 from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QPainter, QPen
+from PySide6.QtGui import QColor, QPen
 
 import logging
 
 from sli_ui_toolkit.core.debug_flags import any_flag
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.ui_font import paint_font
+from sli_ui_toolkit.ui.surfaces import SurfaceFocus, SurfaceKind, SurfacePolicy
 from sli_ui_toolkit.ui.widgets.helpers.paint_contract import rounded_rect_path
 from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
-    TokenOverrideMixin,
     resolve_optional_token,
     resolve_token,
 )
@@ -32,7 +32,7 @@ def _dnd_debug(message: str, *args) -> None:
         _dnd_logger.debug("[dnd-overlay] " + message, *args)
 
 
-class DragDropOverlay(TopLevelInWindowOverlay, TokenOverrideMixin):
+class DragDropOverlay(TopLevelInWindowOverlay):
     def __init__(self, parent=None):
         super().__init__(
             parent,
@@ -43,9 +43,18 @@ class DragDropOverlay(TopLevelInWindowOverlay, TokenOverrideMixin):
         self._horizontal = False
         self._texts = ("", "")
         self._target_rect = None
-
-        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.set_surface_policy(
+            SurfacePolicy(
+                kind=SurfaceKind.OVERLAY,
+                layer=2,
+                modal=False,
+                coexist=True,
+                passthrough=True,
+                focus=SurfaceFocus.NONE,
+                close_on_anchor_move=False,
+                dismiss_on=frozenset(),
+            )
+        )
         # React to theme changes – otherwise border/text stay with old theme's
         # HighlightedText.
         try:
@@ -105,13 +114,15 @@ class DragDropOverlay(TopLevelInWindowOverlay, TokenOverrideMixin):
         if state_changed and visible:
             self.update()
 
-    def paintEvent(self, event):
+    def handle_host_geometry_event(self, watched, event_type) -> None:
+        del watched, event_type
+
+    def paint_overlay_content(self, painter):
         if not self.isVisible():
             return
 
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+        painter.setRenderHint(painter.RenderHint.Antialiasing, True)
+        painter.setRenderHint(painter.RenderHint.TextAntialiasing, True)
 
         font = paint_font(self, pixel_size=20, bold=True)
         painter.setFont(font)

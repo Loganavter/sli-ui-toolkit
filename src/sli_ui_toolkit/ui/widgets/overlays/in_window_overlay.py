@@ -2,6 +2,8 @@
 
 The overlay fills its parent window, stays inside Qt's normal widget hierarchy,
 and can host arbitrary child widgets from this toolkit or from the host app.
+It is a canonical :class:`Surface` (kind ``overlay``, modal policy) so attach,
+stacking, dismissal, focus and navigation come from the surface core.
 """
 
 from __future__ import annotations
@@ -10,8 +12,16 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any
 
-from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt, Signal
 from PySide6.QtWidgets import QApplication, QWidget
+
+from sli_ui_toolkit.ui.surfaces import (
+    DismissTrigger,
+    Surface,
+    SurfaceFocus,
+    SurfaceKind,
+    SurfacePolicy,
+)
 
 
 class OverlaySlot(Enum):
@@ -39,7 +49,7 @@ class OverlayItem:
     geometry: QRect | None
 
 
-class TopLevelInWindowOverlay(QWidget):
+class TopLevelInWindowOverlay(Surface):
     """A modal full-parent overlay that can host arbitrary widgets.
 
     Widgets can be placed either in an ``OverlaySlot`` around the anchor center
@@ -47,6 +57,10 @@ class TopLevelInWindowOverlay(QWidget):
     """
 
     dismissed = Signal()
+    SURFACE_CHROME = False
+    SURFACE_PANEL = False
+    SURFACE_FOCUS_RING = False
+    SHADOW_RADIUS = 0
 
     def __init__(
         self,
@@ -60,26 +74,33 @@ class TopLevelInWindowOverlay(QWidget):
     ):
         if parent is None:
             raise ValueError("TopLevelInWindowOverlay requires an in-window parent widget")
-        super().__init__(parent)
-        self.setWindowFlags(Qt.WindowType.Widget)
-        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.setMouseTracking(True)
-
         self._anchor = anchor
         self._close_on_background = close_on_background
         self._close_on_escape = close_on_escape
         self._close_on_deactivate = close_on_deactivate
         self._default_distance = default_distance
         self._items: list[OverlayItem] = []
-        self._filters_installed = False
-        self._filter_parent: QWidget | None = None
-        self._filter_window: QWidget | None = None
         self._dismissing = False
-        self._navigation_layer: Any = None
         self._navigation_opener: QWidget | None = None
-        self.hide()
+        super().__init__(parent)
+        self.setMouseTracking(True)
+        dismiss = set()
+        if close_on_escape:
+            dismiss.add(DismissTrigger.ESCAPE)
+        if close_on_background:
+            dismiss.add(DismissTrigger.BACKGROUND_PRESS)
+        if close_on_deactivate:
+            dismiss.add(DismissTrigger.DEACTIVATE)
+        self.set_surface_policy(
+            SurfacePolicy(
+                kind=SurfaceKind.OVERLAY,
+                layer=2,
+                modal=True,
+                focus=SurfaceFocus.GRAB_SELF,
+                close_on_anchor_move=False,
+                dismiss_on=frozenset(dismiss),
+            )
+        )
 
     def set_anchor(self, anchor: QWidget | None) -> None:
         self._anchor = anchor
@@ -147,12 +168,30 @@ class TopLevelInWindowOverlay(QWidget):
         self.setGeometry(parent.rect())
         self.show()
         self.raise_()
-        self.setFocus()
         self.reposition()
-        self._install_filters()
-        self._ensure_navigation_layer()
 
-    def _navigation_regions(self):
+    def request_dismiss(self, trigger: DismissTrigger | None = None) -> None:
+        del trigger
+        self.dismiss()
+
+    def dismiss(self, *, emit_signal: bool = True) -> None:
+        if self._dismissing:
+            return
+        self._dismissing = True
+        try:
+            if emit_signal:
+                self.dismissed.emit()
+            if self.isVisible():
+                self.hide()
+        finally:
+            self._dismissing = False
+
+    def _navigation_layer_kind(self) -> str:
+        if DismissTrigger.ESCAPE not in self.policy.dismiss_on:
+            return "modal"
+        return "popup"
+
+    def _navigation_layer_regions(self):
         from sli_ui_toolkit.ui.managers.nav_rows import accepts_keyboard_focus
         from sli_ui_toolkit.ui.managers.navigation_model import (
             NavigationControl,
@@ -177,75 +216,19 @@ class TopLevelInWindowOverlay(QWidget):
 
         return (NavigationRegion(layout="rows", id="overlay-rows", rows=_rows),)
 
-    def _ensure_navigation_layer(self) -> None:
-        from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
-        from sli_ui_toolkit.ui.managers.navigation_model import NavigationNode
-
-        manager = NavigationManager.get_instance()
-        existing = self._navigation_layer
-        if existing is not None and any(
-            layer is existing for layer in manager._navigation_layers
-        ):
-            return
-        node = NavigationNode(
-            self,
-            "popup" if self._close_on_escape else "modal",
-            regions=(),
-            opener=self._navigation_opener,
-            on_close=self.dismiss if self._close_on_escape else None,
-        )
-        manager.push_layer(node)
-        node.opener = self._navigation_opener
-        node.regions = self._navigation_regions()
-        focused = QApplication.focusWidget()
-        if focused is not None and (
-            focused is self or self.isAncestorOf(focused)
-        ):
-            node.active_focus = focused
-        self._navigation_layer = node
-
-    def _drop_navigation_layer(self) -> None:
-        node = self._navigation_layer
-        self._navigation_layer = None
-        if node is None:
-            return
-        from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
-
-        manager = NavigationManager.get_instance()
-        if any(layer is node for layer in manager._navigation_layers):
-            callback = node.on_close
-            node.on_close = None
-            try:
-                manager.pop_layer(node)
-            finally:
-                node.on_close = callback
-
-    def showEvent(self, event):
-        super().showEvent(event)
-        self._ensure_navigation_layer()
-
-    def dismiss(self, *, emit_signal: bool = True) -> None:
-        if self._dismissing:
-            return
-        self._dismissing = True
-        try:
-            # Drop filters before hide so deactivate delivery cannot re-enter.
-            self._remove_filters()
-            if emit_signal:
-                self.dismissed.emit()
-            if self.isVisible():
-                self.hide()
-        finally:
-            self._dismissing = False
-
-    def hideEvent(self, event):
-        self._drop_navigation_layer()
-        self._remove_filters()
-        super().hideEvent(event)
-
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self.reposition()
+
+    def handle_host_geometry_event(self, watched, event_type) -> None:
+        parent = self.parentWidget()
+        if (
+            parent is not None
+            and watched is parent
+            and event_type == QEvent.Type.Resize
+        ):
+            self.setGeometry(parent.rect())
+            self.reposition()
 
     def reposition(self) -> None:
         center = self._anchor_center()
@@ -280,97 +263,16 @@ class TopLevelInWindowOverlay(QWidget):
         return QPoint(self.width() // 2, self.height() // 2)
 
     def _clamp_rect(self, rect: QRect) -> QRect:
-        result = QRect(rect)
-        bounds = self.rect()
-        if result.width() > bounds.width():
-            result.setWidth(bounds.width())
-        if result.height() > bounds.height():
-            result.setHeight(bounds.height())
-        if result.right() > bounds.right():
-            result.moveRight(bounds.right())
-        if result.left() < bounds.left():
-            result.moveLeft(bounds.left())
-        if result.bottom() > bounds.bottom():
-            result.moveBottom(bounds.bottom())
-        if result.top() < bounds.top():
-            result.moveTop(bounds.top())
-        return result
-
-    def _install_filters(self) -> None:
-        if self._filters_installed:
-            return
-        app = QApplication.instance()
-        if app is not None:
-            app.installEventFilter(self)
-        self._filter_parent = self.parentWidget()
-        self._filter_window = self.window()
-        if self._filter_parent is not None:
-            self._filter_parent.installEventFilter(self)
-        if self._filter_window is not None and self._filter_window is not self._filter_parent:
-            self._filter_window.installEventFilter(self)
-        self._filters_installed = True
-
-    def _remove_filters(self) -> None:
-        if not self._filters_installed:
-            return
-        app = QApplication.instance()
-        if app is not None:
-            app.removeEventFilter(self)
-        if self._filter_parent is not None:
-            self._filter_parent.removeEventFilter(self)
-        if self._filter_window is not None and self._filter_window is not self._filter_parent:
-            self._filter_window.removeEventFilter(self)
-        self._filter_parent = None
-        self._filter_window = None
-        self._filters_installed = False
-
-    def _schedule_dismiss_from_deactivate(self) -> None:
-        """Hide after the current deactivate/focus delivery finishes.
-
-        Calling ``hide()`` synchronously from ``WindowDeactivate`` segfaults in
-        Qt's ``hideChildren`` under PySide6 + offscreen. Drop filters immediately
-        so teardown cannot re-enter ``eventFilter`` on a dying widget.
-        """
-        if self._dismissing or not self.isVisible():
-            return
-        self._remove_filters()
-        QTimer.singleShot(0, self._dismiss_after_deactivate)
-
-    def _dismiss_after_deactivate(self) -> None:
-        try:
-            from shiboken6 import isValid  # type: ignore[attr-defined]
-        except ImportError:  # pragma: no cover
-            isValid = None  # type: ignore[assignment]
-        if isValid is not None and not isValid(self):
-            return
-        if self._dismissing or not self.isVisible():
-            return
-        self.dismiss()
+        return self.surface_host.clamp_rect(
+            rect,
+            margin=0,
+            allow_resize=True,
+            bounds=self.rect(),
+        )
 
     def mousePressEvent(self, event):
-        if self._close_on_background:
+        if DismissTrigger.BACKGROUND_PRESS in self.policy.dismiss_on:
             self.dismiss()
             event.accept()
             return
         super().mousePressEvent(event)
-
-    def eventFilter(self, watched, event):
-        if not self._filters_installed or self._dismissing:
-            return False
-        et = event.type()
-        if self._close_on_deactivate and et in (
-            QEvent.Type.WindowDeactivate,
-            QEvent.Type.ApplicationDeactivate,
-        ):
-            # App-wide filter sees every window's deactivate; only our window.
-            if et == QEvent.Type.WindowDeactivate:
-                window = self._filter_window
-                if window is not None and watched is not window:
-                    return False
-            self._schedule_dismiss_from_deactivate()
-            return False
-        parent = self.parentWidget()
-        if parent is not None and watched is parent and et == QEvent.Type.Resize:
-            self.setGeometry(parent.rect())
-            self.reposition()
-        return False

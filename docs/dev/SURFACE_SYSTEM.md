@@ -1,26 +1,34 @@
 # Surface system — canonical in-window transient surfaces
 
 `src/sli_ui_toolkit/ui/surfaces/` is the single in-app surface primitive.
-Every transient in-window surface (flyouts, menus, dropdowns, future toasts
-and tooltips) is a `Surface` on one substrate, resolved through one
-`SurfaceManager` and painted/focused by one per-window `SurfaceHost`.
+Every transient in-window surface (flyouts, menus, dropdowns, toasts, tooltips,
+generic overlays and modal in-window veils) is a `Surface` on one substrate,
+resolved through one `SurfaceManager` and painted/focused by one per-window
+`SurfaceHost`.
 
 ## Model
 
-- **`Surface`** (`ui/surfaces/surface.py`) — a `Qt.WindowType.Widget` child
-  with `WA_TranslucentBackground`, single shadow/rounded-panel paint path,
-  canonical placement (`show_at` / `show_aligned` / `reposition`),
-  focus save/restore, fade, and hit-testing contract (`contains_global`,
-  `anchor_contains_global`, `trigger_widgets`, `restore_focus_on_hide`).
-  Subclasses declare a data-only `surface_policy` class attribute or call
-  `set_surface_policy()`; content is added to `content_layout`/`container`
-  (plus `add_widget`).
+- **`Surface`** (`ui/surfaces/surface.py`) — one `Qt.WindowType.Widget` +
+  `WA_TranslucentBackground` substrate (boolean chrome-free kinds inherit the
+  same substrate with `SURFACE_CHROME = False`), single shadow/rounded-panel/
+  focus-ring paint path (`SurfaceHost.paint_surface`), canonical placement
+  (`show_at` / `show_aligned` / `reposition`, including cursor placement with
+  flip), focus save/restore or self-grab (`SurfaceFocus`), fade, and
+  hit-testing contract (`contains_global`, `anchor_contains_global`,
+  `trigger_widgets`, `restore_focus_on_hide`). Subclasses declare a data-only
+  `surface_policy` class attribute or call `set_surface_policy()`; content is
+  added to `content_layout`/`container` (plus `add_widget`) for chrome kinds.
+  `request_dismiss()` is the manager-facing dismissal hook; `handle_escape()`
+  and the navigation-layer bridge delegate to it.
 - **`SurfaceManager`** (`ui/surfaces/manager.py`) — singleton owning
   window-scoped host resolution (`host_for`), registration and z-order
   (`ensure_overlay_stacking` with layer + registration-order tie-break),
   the single app-wide event filter (outside press, wheel, deactivate, anchor
-  move, Escape), show policy, link families, deferred show sequencing and
-  `close_all`/`close_if_outside`/`show`/`hide`/`reposition`. Canonical
+  move, Escape, geometry notifications), show policy, link families, deferred
+  show sequencing and `close_all`/`close_if_outside`/`show`/`hide`/`reposition`.
+  It also owns canonical surface stacks (`register_surface_stack`,
+  `layout_surface_stack`, `schedule_surface_stack` over the host scheduler) for
+  toast placement and resize-triggered deferred reposition. Canonical
   `show(surface, anchor=..., policy=...)`, `hide`, `reposition`, `link`,
   `close_all(window=..., passive=...)`, `close_if_outside`.
 - **`SurfaceHost`** (`ui/surfaces/host.py`) — one per top-level window
@@ -28,29 +36,36 @@ and tooltips) is a `Surface` on one substrate, resolved through one
   the overlay-layer binding (`attach_surface`/`ensure_overlay_parent` reuse
   `ui/in_window_surface.py` and the host `overlay_resolver` hook with the
   same-window guard), the canonical shadow/rounded-clip/fade/focus-ring
-  paint path (`paint_surface`), overlay delegation (`anchor_rect`,
-  `available_rect`, `clamp_rect`, `contains_global`), one focus-guard event
-  filter (`install_focus_guard` / `focus_guard_filter`), the single focus
-  save/restore + navigation-section bridge (`grab_focus`,
+  paint path (`paint_surface`, with kind border tokens and a custom content
+  hook for painted overlays), overlay delegation (`anchor_rect`,
+  `available_rect`, `clamp_rect`, `place_cursor_rect`, `contains_global`), one
+  focus-guard event filter (`install_focus_guard` / `focus_guard_filter`), the
+  single focus save/restore + navigation-section bridge (`grab_focus`,
   `restore_focus_policies`, `register_nav_section`,
   `unregister_nav_section`), and one deferred-key scheduler
-  (`schedule_once`) used for anchor snapshots/repositions.
+  (`schedule_once`) used for anchor snapshots and stack repositions.
 - **`SurfacePolicy`** (`ui/surfaces/policy.py`) — frozen dataclass:
   `kind` (`SurfaceKind`: flyout/menu/dropdown/options/toast/tooltip/overlay/
   modal_veil), `layer` (int, 0 = base), `coexist`, `pinned`, `modal`,
   `passthrough`, `dismiss_on` (frozenset of `DismissTrigger`:
-  outside_press/wheel/escape/anchor_move/deactivate/anchor_press), `focus`
-  (`SurfaceFocus`: restore_anchor/none/grab_first), `animation`,
-  `close_on_anchor_move`, `wait_for_close_before_show`. `SurfacePolicyDefaults
-  .for_kind(kind)` supplies kind defaults. Policy carries no widget state and
-  no behaviour methods beyond small pure helpers (`allows`,
-  `allows_passive`, `allows_anchor_move`, `allows_anchor_press`).
+  outside_press/wheel/escape/anchor_move/deactivate/anchor_press/
+  background_press/click/timer), `focus` (`SurfaceFocus`: restore_anchor/none/
+  grab_first/grab_self), `animation`, `close_on_anchor_move`,
+  `wait_for_close_before_show`. `SurfacePolicyDefaults.for_kind(kind)`
+  supplies kind defaults: overlay/modal_veil layer 2, modal, self-grab,
+  escape/background/deactivate dismissal; toast layer 3, coexist, focus none,
+  click/timer dismissal; tooltip layer 4, coexist, passthrough, focus none, no
+  dismissal; menu layer 1. Policy carries no widget state and no behaviour
+  methods beyond small pure helpers (`allows`, `allows_passive`,
+  `allows_anchor_move`, `allows_anchor_press`).
 - **`SurfaceAnchor`** / **`SurfacePlacement`** (`ui/surfaces/anchor.py`) —
   frozen anchor data: `widget`, `global_pos`, `rect_override`,
   `size_override` and named-point placement (`anchor_point`, `flyout_point`,
-  `position`, `offset`, `margin`, `allow_resize`). Placement reuses
-  `geometry.aligned_flyout_rect` / `in_window_surface.place_surface_rect` —
-  no second clamp/alignment implementation.
+  `position`, `offset`, `margin`, `allow_resize`, plus cursor placement
+  `cursor_offset`/`flip`/`plate_inset`). Placement reuses
+  `geometry.aligned_flyout_rect` / `geometry.cursor_surface_rect` /
+  `in_window_surface.place_surface_rect` — no second clamp/alignment
+  implementation.
 
 Key rule: a `Surface` does not install its own app-wide event filter,
 z-order stack, clamping formula, fade controller, focus guard or rounded
@@ -74,51 +89,86 @@ Policy declarations on shipped subclasses:
 - `SimpleOptionsFlyout` — `kind=dropdown`, `layer=0`.
 - `IconActionFlyout`, `IndexedToggleFlyout` — `kind=flyout`, `layer=0`.
 - `_DropdownOverlay` (ComboBox) — `kind=dropdown`, `layer=0`.
+- `ToastNotification` — `kind=toast`, `layer=3`, no chrome/panel shadow,
+  `toast.border` panel token; click dismissal reads the policy `CLICK` trigger.
+- `_TooltipBubble` — `kind=tooltip`, `layer=4`, passthrough, `tooltip.border`
+  token, canonical shadow/rounded paint and cursor placement/flip.
+- `TopLevelInWindowOverlay` — `kind=overlay`, `layer=2`, modal, self-grab,
+  policy-built escape/background/deactivate dismissal; `DragDropOverlay`
+  overrides to passthrough/non-modal/no-dismiss with painted overlay content.
 
-## Compatibility adapter boundary
+## Migrated in this wave (S3)
 
-- **`FlyoutManager`** (`ui/managers/flyout_manager.py`) is a proxy singleton
-  over `SurfaceManager.get_instance()`. Public API (`get_instance`,
-  `set_show_policy`/`show_policy`, `set_layer_stack`/`layer_stack`,
-  `link`/`unlink`/`linked_children`, `register_flyout`/`unregister_flyout`,
-  `request_show`/`request_hide`, `ensure_overlay_stacking`, `close_all`,
-  `close_if_outside`, `is_flyout_active`, `get_active_flyout`, `eventFilter`)
-  and legacy attribute access forward to the canonical manager, so existing
-  call sites and tests keep working.
-- **`GroupShowPolicy` / `ExclusiveShowPolicy` / `ChainShowPolicy` /
-  `CallableShowPolicy`** (`ui/managers/flyout_policy.py`) and
-  **`LayerStack`** (`ui/managers/layer_stack.py`) remain the legacy adapter
-  inputs to the manager: a surface with `coexist=True` in its canonical
-  policy is skipped by default exclusive dismissal; legacy `flyout_group`
-  assignments still map through the layer stack (registration-order
-  tie-break preserved).
-- `BaseFlyout(attach_overlay=False)` is kept because `ContextMenu` popup mode
-  still needs it and frozen tests pin it; public deletion is deferred to the
-  popup-removal wave.
+- **Overlays** — `TopLevelInWindowOverlay` (and `ChoiceOverlay`) are now
+  `Surface` subclasses (chrome/panel false, full-parent geometry). Attach,
+  stacking, Escape/background/deactivate dismissal (still deferred through the
+  manager's `singleShot(0)` deactivate path), focus self-grab and navigation
+  layers come from the canonical core; `add_widget`/`OverlaySlot`/
+  `OverlayItem`/`dismissed`/`show_overlay`/`close_on_*` and
+  `findChildren(TopLevelInWindowOverlay)` compatibility are unchanged.
+  Slot clamp uses `SurfaceHost.clamp_rect(..., allow_resize=True)`; parent
+  resize notifications come from `SurfaceManager`. `DragDropOverlay` is a
+  passthrough `Surface` (`WA_TransparentForMouseEvents`, no focus, no
+  dismissal) painting its two-zone content through `SurfaceHost`.
+- **Toasts** — `ToastNotification` is a chrome-free `Surface` painted by the
+  canonical host (`toast.border`); `ToastManager` no longer installs parent/
+  anchor event filters, calls `raise_()` or runs its own geometry stack/
+  `QTimer.singleShot` reposition. It keeps the public id registry, width
+  formula, `spacing`, `set_anchor`, actions/progress/duration timer and
+  `WA_DeleteOnClose` cleanup; `SurfaceManager` owns stack placement
+  (`layout_surface_stack`), z-order and deferred reposition via
+  `SurfaceHost.schedule_once`.
+- **Tooltips** — `_TooltipBubble` is a passthrough `Surface` (`kind=tooltip`,
+  no focus, no outside/Escape dismissal) with one canonical host paint and
+  cursor placement/flip (`SurfaceHost.place_cursor_rect` /
+  `geometry.cursor_surface_rect`). `PathTooltip` preserves text resolution
+  (plain/HTML width cap, fractional metrics, provisional height sync), cursor
+  offset (`SLI_TOOLTIP_OFFSET`), per-point `tooltip_at`, hover delay,
+  move-hide threshold, the host leave/resize hide filter and the approved
+  application `QEvent.ToolTip` interceptor (`install_application_tooltips`).
+- **Removed dead knobs / duplication** — unexported zero-caller
+  `install_custom_tooltip`, tooltip's own paint/placement/substrate code and
+  legacy hide timer/session hand-over machinery; toast's manual
+  paint/mouse-dismiss and manager filters; overlay's own app/parent/window
+  filters, clamp and navigation-layer implementation.
 
-## Removed in this wave
+## Compatibility adapter boundary (host-used APIs kept for S4)
 
-- **`gpu_fill` QRhi paint path** (`FlyoutGpuFillWidget`,
-  `ui/widgets/composite/gpu_fill/`, `BaseFlyout(gpu_fill=..., gpu_fill_api=...)`,
-  the style paint branch, shader files, px-scaling allowlist/baseline entries,
-  `tests/test_gpu_fill_qrhi.py`). It had zero toolkit and zero known host
-  callers and was documented as an opaque plate incompatible with translucent
-  surfaces/popup compositing. Canonical painter coverage lives in
-  `tests/test_surface_canonical.py`.
+Supervisor host grep found real host consumers, so these stay behavior-
+identical until the S4 host migration:
 
-## Legacy knobs kept for S3/S4 (with reasons)
-
-| Knob / path | Why it stays in this wave |
+| Kept API / knob | Host evidence / reason |
 |---|---|
-| `ContextMenu(surface="popup")`, `context_menu_surface` config, `popup_surface.py`, `context_menu/popup.py` | documented real host user (Improve-ImgSLI `ContextMenuManager`), BlinkTable host grep uses `context_menu_surface="popup"`; needs S3/S4 live verification before removal |
-| `BaseFlyout(attach_overlay=False)` | popup `ContextMenu` still needs a non-overlay top-level parent; frozen parity tests pass it |
-| `LayerStack`, `set_layer_stack`, `assign_group`, `flyout_group` tags | BlinkTable uses `assign_group`/`set_layer_stack`; default layer mapping preserves context_menu ordering |
-| `GroupShowPolicy`, `set_show_policy`, `FlyoutManager.link` | BlinkTable uses `GroupShowPolicy`/`set_show_policy`; docs + tests pin coexistence/link cascades |
+| `GroupShowPolicy` / `ExclusiveShowPolicy` / `ChainShowPolicy` / `CallableShowPolicy`, `set_show_policy` | BlinkTable uses `GroupShowPolicy`/`set_show_policy` |
+| `LayerStack`, `set_layer_stack`, `assign_group`, `flyout_group` tags | BlinkTable uses `assign_group`/`set_layer_stack`; default layer mapping preserves context-menu ordering |
+| `ContextMenu` popup mode, `context_menu_surface="popup"`, `popup_surface.py` API (`configure_popup_widget`, `bind_popup_transient_parent`, `popup_contains_global`, warning and placement helpers) | BlinkTable uses `context_menu_surface="popup"`; documented host popup use; S4 live migration |
+| `BaseFlyout(attach_overlay=False)` | popup `ContextMenu` still needs a non-overlay top-level parent; frozen parity tests pin it |
+| `FlyoutManager.link`, `AnchoredFlyoutAutoHide`, `DelayedActionTimer`, `DecisionJournal` | BlinkTable uses `DelayedActionTimer`; `link`/auto-hide/decision journal remain host-facing timer/link API |
 | `set_background_brush` / `set_border_color` / `set_shadow_color` | documented host gradient/texture styling and `test_flyout_surface_style.py` |
-| `AnchoredFlyoutAutoHide`, `DelayedActionTimer`, `DecisionJournal` | timer/auto-hide service still used by `IconActionFlyout`/`IndexedToggleFlyout`; `DelayedActionTimer` cleanup deferred to S3 |
-| `SnapshotAlphaOverlay` / `render_widget_snapshot` | RVE uses it (tile_deck) per supervisor host grep; S3 folds/removes only after host migration |
-| `ToastManager`, `PathTooltip`/`install_application_tooltips`, `TopLevelInWindowOverlay`/`DragDropOverlay`/`ChoiceOverlay` | BlinkTable/RVE host consumers; S3 migrates them onto canonical kinds and deletes parallel managers/filters |
-| `resolve_overlay_layer` / `configure_toolkit(overlay_resolver=...)` | host injection point; `SurfaceManager.host_for` / `attach_surface` consume it through `in_window_surface.attach_in_window_widget` |
+| `SnapshotAlphaOverlay` / `render_widget_snapshot` | RVE uses it (`tile_deck`) |
+| `ToastManager` / `ToastNotification` / `ToastAction` / `ToastProgressBar` | BlinkTable uses `ToastManager`; now canonical-kind adapters |
+| `PathTooltip` / `install_application_tooltips` / `set_tooltip_offset` / `tooltip_offset` | BlinkTable + RVE use `install_application_tooltips`; offset API is public |
+| `TopLevelInWindowOverlay` / `DragDropOverlay` / `ChoiceOverlay` | BlinkTable uses `TopLevelInWindowOverlay` (layout dump `findChildren`); `ChoiceOverlay` is deprecated but still pinned by tests/deprecation registry |
+| `resolve_overlay_layer` / `configure_toolkit(overlay_resolver=...)` | host injection point consumed through `SurfaceManager.attach_surface` |
+| `set_application_tooltips_enabled` / `application_tooltips_enabled` / `defer_hide_tooltip`, `SESSION_IDLE_MS` | documented public API / deprecated alias kept because host caller absence could not be proven offline |
+
+`FlyoutManager` (`ui/managers/flyout_manager.py`) remains a proxy singleton
+over `SurfaceManager.get_instance()`. Existing call sites and tests keep
+working through the legacy attribute/API surface.
+
+## Guards
+
+New AST checkers in `src/sli_ui_toolkit/gates/rules.py` reject a new parallel
+substrate outside `ui/surfaces/`: `Qt.WindowType.Popup` /
+`configure_popup_widget` outside `ui/popup_surface.py`,
+`Qt.WindowType.Widget` + `WA_TranslucentBackground` outside the surface core
+(or `popup_surface.py`), and app/window-wide `installEventFilter` in separate
+transient-surface modules. `tests/test_surface_substrates_guard.py` proves
+synthetic red/green shapes, scans the toolkit source and enforces shrink-only
+allowlists for the approved legacy popup-menu caller and the existing
+app/window-wide filters outside `ui/surfaces/` (approved application tooltip
+interceptor, marquee gesture state, combobox dropdown routing, inspector/nav/
+font/drag-drop/hover/editable-text/title-bar/frameless infrastructure).
 
 ## Tests
 
@@ -127,6 +177,11 @@ Policy declarations on shipped subclasses:
   save/restore, fade/shadow/clip canonical paint path, policy data,
   coexist/dismiss_on/passthrough, link family, FlyoutManager adapter parity,
   gpu_fill absence + canonical painter regression).
+- Remaining canonical kinds: `tests/test_surface_remaining.py` (overlay slot/
+  escape/background/deferred-deactivate/parent-resize, DragDrop passthrough
+  paint, ToastManager stacking/anchor-resize/click/duration/action/progress,
+  tooltip canonical passthrough/paint/hover-delay/move-hide).
+- Guards: `tests/test_surface_substrates_guard.py`.
 - Frozen parity oracle (unchanged assertions): all `tests/test_flyout_*.py`,
   `test_manager_lifecycle.py`, `test_overlay_hover_anchor.py`,
   `test_custom_title_bar_hide_active_flyouts.py`,

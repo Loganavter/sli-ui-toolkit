@@ -7,21 +7,23 @@ import re
 import time
 
 import shiboken6
-from PySide6.QtCore import QEvent, QObject, QPoint, QRect, Qt, QTimer
-from PySide6.QtGui import QCursor, QFontMetricsF, QPainter, QPen
-from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
+from PySide6.QtCore import QEvent, QObject, QPoint, Qt, QTimer
+from PySide6.QtGui import QCursor, QFontMetricsF
+from PySide6.QtWidgets import QApplication, QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers.ui_font import ui_font
 from sli_ui_toolkit.ui.managers.ui_scale import scaled_px
-from sli_ui_toolkit.ui.widgets.helpers.paint_contract import scaled_radius
-from sli_ui_toolkit.ui.widgets.helpers.token_overrides import (
-    TokenOverrideMixin,
-    resolve_token,
+from sli_ui_toolkit.ui.surfaces import (
+    Surface,
+    SurfaceAnchor,
+    SurfaceFocus,
+    SurfaceKind,
+    SurfacePlacement,
+    SurfacePolicy,
 )
-from ..helpers import draw_rounded_shadow
 
-class _TooltipBubble(QWidget, TokenOverrideMixin):
+class _TooltipBubble(Surface):
     SHADOW_RADIUS = 8
     CONTENT_RADIUS = 5
     #: Widest a tooltip's text column ever gets, DESIGN px. Without a cap a long paragraph
@@ -30,23 +32,24 @@ class _TooltipBubble(QWidget, TokenOverrideMixin):
     #: while the bubble's own placement clamp only moved it, never shrank it. The host's
     #: width caps it further in `_show_now`, so a narrow window keeps the bubble inside.
     MAX_CONTENT_WIDTH_PX = 560
+    SURFACE_CONTENT_MARGINS = (0, 0, 0, 0)
+    SURFACE_CONTENT_SPACING = 0
+    SURFACE_FOCUS_RING = False
+    BORDER_TOKEN = "tooltip.border"
+    surface_policy = SurfacePolicy(
+        kind=SurfaceKind.TOOLTIP,
+        layer=4,
+        coexist=True,
+        passthrough=True,
+        focus=SurfaceFocus.NONE,
+        close_on_anchor_move=False,
+        dismiss_on=frozenset(),
+    )
 
     def __init__(self, parent: QWidget):
         if parent is None:
             raise ValueError("_TooltipBubble requires an in-window parent widget")
         super().__init__(parent)
-        self.setWindowFlags(Qt.WindowType.Widget)
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        # The bubble floats over the host: it must never steal hover/click events from the control under it.
-        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(
-            self.SHADOW_RADIUS,
-            self.SHADOW_RADIUS,
-            self.SHADOW_RADIUS,
-            self.SHADOW_RADIUS,
-        )
-        layout.setSpacing(0)
         # Local import: `text.text` imports `atomic.label_context_menu`, and this module is
         # loaded through the atomic package - a module-level import would cycle through it.
         # HTML is the one setting (`mode="rich"` + `set_html`): the same body `RichTextView`
@@ -54,7 +57,7 @@ class _TooltipBubble(QWidget, TokenOverrideMixin):
         from sli_ui_toolkit.ui.widgets.text.text import Text
 
         self.label = Text(
-            mode="rich", parent=self, word_wrap=True, color_token="tooltip.text"
+            mode="rich", parent=self.container, word_wrap=True, color_token="tooltip.text"
         )
         self.label.setObjectName("TooltipContentWidget")
         self.label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
@@ -62,7 +65,7 @@ class _TooltipBubble(QWidget, TokenOverrideMixin):
         if engine is not None:
             engine.set_doc_inset((4, 4, 4, 4))
         self.label.set_rich_font(ui_font())
-        layout.addWidget(self.label)
+        self.content_layout.addWidget(self.label)
         self.hide()
 
     def set_text(self, text: str, max_content_width: int | None = None) -> int:
@@ -115,23 +118,13 @@ class _TooltipBubble(QWidget, TokenOverrideMixin):
         height = engine.minimumHeight()
         if height > 0:
             self.label.setFixedHeight(height)
+        if self.content_layout is not None:
+            self.content_layout.invalidate()
+        self.container.updateGeometry()
+        if self._main_layout is not None:
+            self._main_layout.invalidate()
+            self._main_layout.activate()
         self.adjustSize()
-
-    def paintEvent(self, event):
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        geo = self.label.geometry()
-        radius = scaled_radius(self.CONTENT_RADIUS)
-        draw_rounded_shadow(
-            painter,
-            geo,
-            steps=self.SHADOW_RADIUS,
-            radius=radius,
-        )
-        painter.setBrush(resolve_token(self, "surface.background"))
-        painter.setPen(QPen(resolve_token(self, "tooltip.border"), 1))
-        painter.drawRoundedRect(geo, radius, radius)
-        painter.end()
 
 def _is_tab_bar_like(watched) -> bool:
     return hasattr(watched, "tabAt") and hasattr(watched, "tabToolTip")
@@ -309,14 +302,6 @@ def _should_handle_tooltip_widget(watched) -> bool:
         return False
     return bool(watched.toolTip())
 
-def install_custom_tooltip(widget: QWidget):
-    if widget is None or getattr(widget, "_custom_tooltip_installed", False):
-        return
-    interceptor = _TooltipInterceptor(widget)
-    widget.installEventFilter(interceptor)
-    setattr(widget, "_custom_tooltip_installed", True)
-    setattr(widget, "_custom_tooltip_interceptor", interceptor)
-
 def install_application_tooltips(app: QApplication | None):
     if app is None or getattr(app, "_custom_tooltip_installed", False):
         return
@@ -368,12 +353,8 @@ class PathTooltip(QObject):
         self._show_timer = QTimer(self)
         self._show_timer.setSingleShot(True)
         self._show_timer.timeout.connect(self._show_pending_tooltip)
-        #: Legacy field (kept so old callers can read it); session hand-over is no longer auto-instant.
+        #: Legacy field kept so old callers can read it; session hand-over is no longer auto-instant.
         self._session_until_ms = 0.0
-        #: Legacy timer kept for the deprecated `defer_hide_tooltip` method.
-        self._hide_timer = QTimer(self)
-        self._hide_timer.setSingleShot(True)
-        self._hide_timer.timeout.connect(self._complete_deferred_hide)
         self.theme_manager = ThemeManager.get_instance()
         self.theme_manager.theme_changed.connect(self._apply_style)
 
@@ -439,7 +420,9 @@ class PathTooltip(QObject):
         except RuntimeError:
             return False
 
-    def _clear_label_ref(self):
+    def _clear_label_ref(self, widget: QWidget | None = None) -> None:
+        if widget is not None and self._label is not widget:
+            return
         self._label = None
         self._host = None
 
@@ -473,14 +456,18 @@ class PathTooltip(QObject):
                 self._host.removeEventFilter(self)
             except Exception:
                 pass
+        if self._label is not None:
+            old_label = self._label
+            if shiboken6.isValid(old_label):  # type: ignore[attr-defined]  # PySide6-stubs gap
+                old_label.hide()
+            old_label.deleteLater()
+            self._label = None
 
-        if self._label is None:
-            self._label = _TooltipBubble(host)
-            self._label.destroyed.connect(lambda *_: self._clear_label_ref())
-            self._label.hide()
-        else:
-            self._label.setParent(host)
-
+        self._label = _TooltipBubble(host)
+        self._label.destroyed.connect(
+            lambda *_, widget=self._label: self._clear_label_ref(widget)
+        )
+        self._label.hide()
         self._host = host
         self._host.installEventFilter(self)
         self._apply_style()
@@ -516,43 +503,28 @@ class PathTooltip(QObject):
         inset = int(getattr(label, "SHADOW_RADIUS", 0) or 0)
         bounds = host.rect().adjusted(8, 8, -8, -8)
         # The text column may not take more than the host gives it: the design cap alone would
-        # still overflow a narrow window, and the placement clamp below only MOVES a too-wide
-        # bubble (its right edge then leaves the window).
+        # still overflow a narrow window, and canonical placement only MOVES a too-wide bubble
+        # (its right edge then leaves the window).
         available = bounds.width() - 2 * inset if bounds.width() > 0 else None
         label.set_text(text, available)
-        cursor_local = host.mapFromGlobal(pos)
         gap_x = int(scaled_px(self._offset_x))
         gap_y = int(scaled_px(self._offset_y))
-
-        def _placed_rect() -> QRect:
-            plate_w = max(1, int(label.width()) - 2 * inset)
-            plate_h = max(1, int(label.height()) - 2 * inset)
-            x = cursor_local.x() + gap_x
-            y = cursor_local.y() + gap_y
-            if bounds.width() > 0 and bounds.height() > 0:
-                right = bounds.left() + bounds.width() - 1
-                bottom = bounds.top() + bounds.height() - 1
-                if x + plate_w - 1 > right:
-                    flipped_x = cursor_local.x() - gap_x - plate_w
-                    x = flipped_x if flipped_x >= bounds.left() else max(bounds.left(), min(x, right - plate_w + 1))
-                else:
-                    x = max(bounds.left(), x)
-                if y + plate_h - 1 > bottom:
-                    flipped_y = cursor_local.y() - gap_y - plate_h
-                    y = flipped_y if flipped_y >= bounds.top() else max(bounds.top(), min(y, bottom - plate_h + 1))
-                else:
-                    y = max(bounds.top(), y)
-            return QRect(x - inset, y - inset, int(label.width()), int(label.height()))
-
+        anchor = SurfaceAnchor(
+            global_pos=QPoint(pos),
+            placement=SurfacePlacement(
+                margin=8,
+                flip=True,
+                cursor_offset=(gap_x, gap_y),
+                plate_inset=inset,
+            ),
+        )
         # Provisional show at the pinned width: the document engine only lays out at its true
         # width once visible there, and `sync_height` then reads its real height. Both geometry
         # passes run synchronously before any paint is delivered, so this never flashes tall.
-        label.setGeometry(_placed_rect())
-        label.show()
+        label.show_at(anchor)
         label.sync_height()
-        label.setGeometry(_placed_rect())
+        label.reposition()
         label.raise_()
-        self._hide_timer.stop()
         self._shown_cursor_pos = QPoint(pos)
         self._shown_text = str(text)
         self._session_until_ms = self._now_ms() + self.SESSION_IDLE_MS
@@ -589,7 +561,6 @@ class PathTooltip(QObject):
             if self._pending_pos == pos and self._pending_text == body:
                 return
             self.hide_tooltip()
-        self._hide_timer.stop()
         self._pending_pos = pos
         self._pending_text = body
         self._pending_delay_ms = delay
@@ -602,11 +573,8 @@ class PathTooltip(QObject):
         self._show_timer.start(delay)
 
     def hide_tooltip(self):
-        # The timers outlive the C++ side during interpreter shutdown: an eventFilter can still call this after Qt
-        # deleted the QTimer (measured 2026-12-08 on a leased display - the shutdown traceback buried the exit code of
-        # a run that had succeeded). `_is_alive` is the same guard the label and the host already go through.
-        if self._is_alive(self._hide_timer):
-            self._hide_timer.stop()
+        # The timer can outlive the executing code during interpreter shutdown; guard it
+        # the same way as the label and host (measured 2026-12-08 on a leased display).
         if self._is_alive(self._show_timer):
             self._show_timer.stop()
         self._pending_pos = None
@@ -622,9 +590,6 @@ class PathTooltip(QObject):
 
     def defer_hide_tooltip(self) -> None:
         """Deprecated alias for `hide_tooltip()`: there is no instant hand-over to preserve across Leave/Enter."""
-        self.hide_tooltip()
-
-    def _complete_deferred_hide(self) -> None:
         self.hide_tooltip()
 
     def set_enabled(self, enabled: bool) -> None:
