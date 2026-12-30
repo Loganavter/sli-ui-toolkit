@@ -7,7 +7,7 @@ with layer policy, link families, show policy, and close/reposition actions.
 """
 
 import logging
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import Callable, Optional, Protocol, Set
 
 import shiboken6
@@ -32,6 +32,15 @@ from .policy import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass
+class _SurfaceStack:
+    kind: SurfaceKind
+    parent_window: QWidget
+    host: SurfaceHost
+    anchor_getter: Callable[[], object | None]
+    spacing_getter: Callable[[], int]
 
 
 class ManagedFlyout(Protocol):
@@ -62,6 +71,8 @@ class SurfaceManager(QObject):
         self._deferred_show: Optional[ManagedFlyout] = None
         self._armed_closing: Optional[ManagedFlyout] = None
         self._hosts: dict[int, SurfaceHost] = {}
+        self._surface_stacks: dict[int, _SurfaceStack] = {}
+        self._surface_stack_counter = 0
 
     @classmethod
     def get_instance(cls) -> "SurfaceManager":
@@ -305,6 +316,17 @@ class SurfaceManager(QObject):
 
         self._install_event_filter()
 
+        surface_policy = self.policy_of(flyout)
+        if surface_policy.kind in (
+            SurfaceKind.TOAST,
+            SurfaceKind.TOOLTIP,
+        ) or (
+            surface_policy.kind is SurfaceKind.OVERLAY and surface_policy.passthrough
+        ):
+            self.ensure_overlay_stacking(raised=flyout)
+            self._reposition_children(flyout)
+            return True
+
         if self._active_flyout is flyout and flyout.isVisible():
             self._schedule_anchor_snapshot(flyout)
             self.ensure_overlay_stacking(raised=flyout)
@@ -523,12 +545,17 @@ class SurfaceManager(QObject):
             try:
                 if not flyout.isVisible():
                     continue
+                if self.policy_of(flyout).kind in (
+                    SurfaceKind.TOAST,
+                    SurfaceKind.TOOLTIP,
+                ):
+                    continue
                 if target_window is not None and isinstance(flyout, QWidget):
                     if flyout.window() is not target_window:
                         continue
                 if passive and self._is_pinned(flyout):
                     continue
-                flyout.hide()
+                self._request_dismiss_surface(flyout)
             except RuntimeError:
                 self._registered_flyouts.discard(flyout)
             except Exception:
@@ -555,18 +582,41 @@ class SurfaceManager(QObject):
         policy = getattr(flyout, "policy", None)
         return bool(policy.pinned) if isinstance(policy, SurfacePolicy) else False
 
-    def _dismiss_passive(self, trigger: DismissTrigger | None = None):
+    @staticmethod
+    def _request_dismiss_surface(flyout) -> None:
+        dismiss = getattr(flyout, "request_dismiss", None)
+        if callable(dismiss):
+            dismiss()
+        else:
+            flyout.hide()
+
+    def _dismiss_passive(
+        self,
+        trigger: DismissTrigger | None = None,
+        *,
+        kinds: frozenset[SurfaceKind] | None = None,
+        window: QWidget | None = None,
+    ):
         """Close every dismissable (non-``pinned``) visible flyout."""
         any_dismissed = False
         for flyout in list(self._registered_flyouts):
             policy = self.policy_of(flyout)
             if policy.pinned:
                 continue
+            if kinds is not None and policy.kind not in kinds:
+                continue
+            if window is not None and isinstance(flyout, QWidget):
+                try:
+                    if flyout.window() is not window:
+                        continue
+                except RuntimeError:
+                    self._registered_flyouts.discard(flyout)
+                    continue
             if trigger is not None and trigger not in policy.dismiss_on:
                 continue
             try:
                 if flyout.isVisible():
-                    flyout.hide()
+                    self._request_dismiss_surface(flyout)
                     any_dismissed = True
             except RuntimeError:
                 self._registered_flyouts.discard(flyout)
@@ -629,6 +679,12 @@ class SurfaceManager(QObject):
             if getattr(self, "_deactivate_close_scheduled", False):
                 return False
             self._deactivate_close_scheduled = True
+            deactivated_window = None
+            if event_type == QEvent.Type.WindowDeactivate and isinstance(obj, QWidget):
+                try:
+                    deactivated_window = obj.window()
+                except RuntimeError:
+                    deactivated_window = None
 
             def _maybe_close() -> None:
                 self._deactivate_close_scheduled = False
@@ -648,6 +704,13 @@ class SurfaceManager(QObject):
                             app.applicationState()
                             == Qt.ApplicationState.ApplicationActive
                         ):
+                            self._dismiss_passive(
+                                DismissTrigger.DEACTIVATE,
+                                kinds=frozenset(
+                                    {SurfaceKind.OVERLAY, SurfaceKind.MODAL_VEIL}
+                                ),
+                                window=deactivated_window,
+                            )
                             return
                     except Exception:
                         pass
@@ -663,8 +726,10 @@ class SurfaceManager(QObject):
             QEvent.Type.Show,
             QEvent.Type.ParentChange,
             QEvent.Type.LayoutRequest,
+            QEvent.Type.WindowStateChange,
         ):
             self._close_flyouts_with_moved_anchors()
+            self._notify_surface_geometry(obj, event_type)
             return False
 
         if event_type == QEvent.Type.Wheel:
@@ -939,6 +1004,11 @@ class SurfaceManager(QObject):
             try:
                 if not flyout.isVisible():
                     continue
+                if self.policy_of(flyout).kind in (
+                    SurfaceKind.TOAST,
+                    SurfaceKind.TOOLTIP,
+                ):
+                    continue
                 contains = getattr(flyout, "contains_global", None)
                 if contains is not None and contains(global_pos):
                     return True
@@ -950,6 +1020,124 @@ class SurfaceManager(QObject):
             except Exception:
                 continue
         return False
+
+    # -- canonical surface stacks (toasts) / geometry notifications ------
+
+    def register_surface_stack(
+        self,
+        kind: SurfaceKind,
+        *,
+        parent_window: QWidget,
+        anchor_getter: Callable[[], object | None],
+        spacing_getter: Callable[[], int],
+    ) -> int:
+        self._surface_stack_counter += 1
+        token = self._surface_stack_counter
+        self._surface_stacks[token] = _SurfaceStack(
+            kind=kind,
+            parent_window=parent_window,
+            host=self.host_for(parent_window),
+            anchor_getter=anchor_getter,
+            spacing_getter=spacing_getter,
+        )
+        return token
+
+    def unregister_surface_stack(self, token: int) -> None:
+        self._surface_stacks.pop(token, None)
+
+    def layout_surface_stack(self, token: int) -> None:
+        stack = self._surface_stacks.get(token)
+        if stack is None:
+            return
+        parent = stack.parent_window
+        if not isinstance(parent, QWidget):
+            return
+        try:
+            if not shiboken6.isValid(parent):  # type: ignore[attr-defined]  # PySide6-stubs gap
+                return
+        except Exception:
+            return
+        anchor_point = QPoint(0, 0)
+        anchor = stack.anchor_getter()
+        if isinstance(anchor, QWidget):
+            try:
+                if shiboken6.isValid(anchor):  # type: ignore[attr-defined]  # PySide6-stubs gap
+                    anchor_point = anchor.mapTo(parent, QPoint(0, 0))
+            except RuntimeError:
+                logger.debug("toast stack anchor vanished during map", exc_info=True)
+        try:
+            spacing = int(stack.spacing_getter())
+        except Exception:
+            spacing = 10
+        at_x = anchor_point.x() + spacing
+        at_y = anchor_point.y() + spacing
+        surfaces: list[QWidget] = []
+        for surface in list(self._registered_flyouts):
+            if not isinstance(surface, QWidget):
+                continue
+            if getattr(surface, "_surface_stack_token", None) != token:
+                continue
+            try:
+                if not shiboken6.isValid(surface):  # type: ignore[attr-defined]
+                    self._registered_flyouts.discard(surface)
+                    continue
+                if not surface.isVisible():
+                    continue
+            except RuntimeError:
+                self._registered_flyouts.discard(surface)
+                continue
+            surfaces.append(surface)
+        surfaces.sort(key=lambda item: self._registration_order.get(item, 0))
+        for surface in surfaces:
+            try:
+                surface.setGeometry(
+                    QRect(at_x, at_y, surface.width(), surface.height())
+                )
+                at_y += surface.height() + spacing
+            except RuntimeError:
+                self._registered_flyouts.discard(surface)
+        if surfaces:
+            self.ensure_overlay_stacking()
+            self._record_host_z_orders()
+
+    def schedule_surface_stack(self, token: int) -> None:
+        stack = self._surface_stacks.get(token)
+        if stack is None:
+            return
+        stack.host.schedule_once(
+            ("surface-stack", token),
+            lambda: self.layout_surface_stack(token),
+        )
+
+    def _notify_surface_geometry(self, watched, event_type) -> None:
+        for token, stack in list(self._surface_stacks.items()):
+            anchor = None
+            try:
+                anchor = stack.anchor_getter()
+            except Exception:
+                anchor = None
+            if watched is stack.parent_window or (
+                isinstance(anchor, QWidget) and watched is anchor
+            ):
+                self.schedule_surface_stack(token)
+        for surface in list(self._registered_flyouts):
+            if not isinstance(surface, QWidget):
+                continue
+            handler = getattr(surface, "handle_host_geometry_event", None)
+            if not callable(handler):
+                continue
+            try:
+                if not surface.isVisible():
+                    continue
+            except RuntimeError:
+                self._registered_flyouts.discard(surface)
+                continue
+            try:
+                handler(watched, event_type)
+            except RuntimeError:
+                self._registered_flyouts.discard(surface)
+            except Exception:
+                continue
 
     def _any_visible(self) -> bool:
         for flyout in list(self._registered_flyouts):

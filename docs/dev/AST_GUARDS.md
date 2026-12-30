@@ -19,7 +19,7 @@ This page is generated from the repository's own guard modules under `tests/`. I
 - Name the module `test_<area>_contract.py` or `test_<area>_guard.py`, or place the static AST/source scan in any `test_*.py`; the generator discovers it by name or by its use of `ast` / file scanning.
 - Regenerate with `python3 scripts/gen_ast_guards_docs.py --write` and keep `--check` green in CI/tests.
 
-_Discovered guard modules: 46._
+_Discovered guard modules: 47._
 
 ## Quick reference
 
@@ -57,6 +57,7 @@ _Discovered guard modules: 46._
 | [tests/test_rounded_path_crisp_helpers.py](#tests-test-rounded-path-crisp-helpers-py) | F3/F4 rounded-path, clip and crisp-stroke helper contract. | 13 | 8 |
 | [tests/test_settle_gate.py](#tests-test-settle-gate-py) | (no module docstring) | 3 | 0 |
 | [tests/test_surface_canonical.py](#tests-test-surface-canonical-py) | Canonical surface core (Surface/SurfaceManager/SurfaceHost) contract. | 14 | 0 |
+| [tests/test_surface_substrates_guard.py](#tests-test-surface-substrates-guard-py) | Guard: no new parallel transient-surface substrates outside ui/surfaces/. | 5 | 12 |
 | [tests/test_tab_hover_clean.py](#tests-test-tab-hover-clean-py) | Hover-ownership regression gates for the tab widgets. | 8 | 0 |
 | [tests/test_text_cost_contract.py](#tests-test-text-cost-contract-py) | Deterministic structural cost contract for markdown display and copy paths. | 4 | 0 |
 | [tests/test_text_cursor_guard.py](#tests-test-text-cursor-guard-py) | Guard: one shared cursor policy for the painted text engine. | 4 | 0 |
@@ -1545,6 +1546,61 @@ _None._
 
 ```bash
 QT_QPA_PLATFORM=offscreen PYTHONPATH="$PWD/src" python3 -m pytest tests/test_surface_canonical.py -q -o addopts="" -p no:cacheprovider
+```
+
+<a id="tests-test-surface-substrates-guard-py"></a>
+### `tests/test_surface_substrates_guard.py`
+
+> Guard: no new parallel transient-surface substrates outside ui/surfaces/.
+
+#### Contract
+
+Guard: no new parallel transient-surface substrates outside ui/surfaces/.
+
+The canonical in-window surface primitive lives in ``ui/surfaces/``. New
+surfaces subclass :class:`Surface`; only the approved legacy popup surface
+(``ui/popup_surface.py``) may build a ``Qt.Popup`` top-level, only the
+canonical core may set ``Qt.WindowType.Widget`` + ``WA_TranslucentBackground``,
+and app/window-wide event filters for transient surfaces belong to
+``SurfaceManager`` / ``SurfaceHost``. The allowlists below are shrink-only:
+each entry names an existing legacy path and why it is tolerated.
+
+#### Tests (5)
+
+- `test_app_filter_fires_in_separate_transient_surface_module`
+- `test_popup_substrate_fires_outside_popup_module`
+- `test_popup_substrate_is_quiet_inside_popup_surface_module`
+- `test_toolkit_source_has_no_new_surface_substrates`
+- `test_translucent_widget_substrate_fires_outside_canonical_core`
+
+#### Allowlists and exemptions
+
+**`POPUP_SUBSTRATE_ALLOWLIST`** — 1 entry
+
+| Key | Reason |
+| --- | --- |
+| `ui/widgets/composite/context_menu/menu.py` | existing ContextMenu popup mode consumer kept until S4 host migration |
+
+**`SURFACE_APP_FILTER_ALLOWLIST`** — 11 entries
+
+| Key | Reason |
+| --- | --- |
+| `ui/inspector/controller.py` | existing inspector ESC filtering app filter (not a transient surface) |
+| `ui/managers/navigation_manager.py` | existing canonical navigation input/lifecycle app filter |
+| `ui/managers/ui_font.py` | existing application font-change propagation filter |
+| `ui/services/dragdrop_service.py` | existing toolkit drag/drop coordination app filter |
+| `ui/widgets/atomic/tooltips.py` | approved application ToolTip event interceptor (install_application_tooltips) |
+| `ui/widgets/comboboxes/combo_box.py` | existing dropdown key/wheel routing; combo popup migration is outside S3 scope |
+| `ui/widgets/helpers/editable_text.py` | existing editable-text key filter, not a transient surface |
+| `ui/widgets/helpers/hover_coordinator.py` | existing hover ownership app filter, not a transient surface |
+| `ui/widgets/overlays/marquee_state.py` | marquee drag gesture state, not a transient surface substrate |
+| `ui/windows/custom_title_bar/widget.py` | existing title-bar app filter for CSD chrome |
+| `ui/windows/frameless/lifecycle.py` | existing frameless-window lifecycle app/window filter |
+
+#### Run
+
+```bash
+QT_QPA_PLATFORM=offscreen PYTHONPATH="$PWD/src" python3 -m pytest tests/test_surface_substrates_guard.py -q -o addopts="" -p no:cacheprovider
 ```
 
 <a id="tests-test-tab-hover-clean-py"></a>

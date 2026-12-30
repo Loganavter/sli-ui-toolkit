@@ -1,9 +1,8 @@
-"""Toast family - progress bar, notification, and the stacking manager.
+"""Toast manager - id registry and anchor configuration over canonical surfaces.
 
-Folder split (the buttons/ folder is the model): one module per widget
-class - ``progress_bar.py`` (painted track), ``notification.py``
-(message/actions/progress layout + geometry), ``manager.py`` (id
-registry, anchoring, stacking).
+Stacking, placement, z-order and deferred re-layout belong to
+:class:`SurfaceManager` / :class:`SurfaceHost`; this manager only owns the
+public id registry, width formula and anchor metadata.
 """
 
 from __future__ import annotations
@@ -11,8 +10,10 @@ from __future__ import annotations
 import shiboken6
 from typing import Any, Iterable
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QTimer
+from PySide6.QtCore import QObject
 from PySide6.QtWidgets import QWidget
+
+from sli_ui_toolkit.ui.surfaces import SurfaceKind, SurfaceManager
 
 from .notification import ToastAction, ToastNotification, _PROGRESS_UNSET
 
@@ -31,12 +32,20 @@ class ToastManager(QObject):
         self._next_id = 1
         self._toasts: dict[int, ToastNotification] = {}
         self.spacing = 10
-        self._reposition_pending = False
+        self._surface_manager = SurfaceManager.get_instance()
+        self._stack_token = self._surface_manager.register_surface_stack(
+            SurfaceKind.TOAST,
+            parent_window=self.parent_window,
+            anchor_getter=lambda: self.image_label,
+            spacing_getter=lambda: self.spacing,
+        )
+        self.destroyed.connect(self._on_destroyed)
 
-        if self.parent_window is not None:
-            self.parent_window.installEventFilter(self)
-        if self.image_label is not None:
-            self.image_label.installEventFilter(self)
+    def _on_destroyed(self, *_args: object) -> None:
+        manager = getattr(self, "_surface_manager", None)
+        token = getattr(self, "_stack_token", None)
+        if manager is not None and token is not None:
+            manager.unregister_surface_stack(token)
 
     def set_anchor(self, image_label) -> None:
         """Repoint the anchor widget used for toast placement/sizing.
@@ -47,13 +56,9 @@ class ToastManager(QObject):
         """
         if image_label is self.image_label:
             return
-        if self.image_label is not None:
-            if shiboken6.isValid(self.image_label):  # type: ignore[attr-defined]
-                self.image_label.removeEventFilter(self)
         self.image_label = image_label
-        if self.image_label is not None and shiboken6.isValid(self.image_label):  # type: ignore[attr-defined]
-            self.image_label.installEventFilter(self)
         self._position_toasts()
+        self._schedule_reposition()
 
     def show_toast(
         self,
@@ -68,6 +73,7 @@ class ToastManager(QObject):
         self._next_id += 1
 
         toast = ToastNotification(self.parent_window)
+        toast._surface_stack_token = self._stack_token
         toast.setProperty("toastSuccess", bool(success))
         self._toasts[toast_id] = toast
         toast.destroyed.connect(lambda: self._toasts.pop(toast_id, None))
@@ -79,8 +85,6 @@ class ToastManager(QObject):
             progress=progress,
         )
         self._position_toasts()
-        toast.show()
-        toast.raise_()
         self._schedule_reposition()
         return toast_id
 
@@ -113,7 +117,7 @@ class ToastManager(QObject):
         )
         if not toast.isVisible():
             toast.show()
-            toast.raise_()
+        self._position_toasts()
         self._schedule_reposition()
 
     def close_toast(self, toast_id: int) -> None:
@@ -123,7 +127,7 @@ class ToastManager(QObject):
         if not shiboken6.isValid(toast):  # type: ignore[attr-defined]
             self._toasts.pop(toast_id, None)
             return
-        # No pop here: destroyed→pop is the single registry exit.
+        # No pop here: destroyed->pop is the single registry exit.
         toast.hide_and_close()
 
     def _toast_max_width(self) -> int:
@@ -138,57 +142,11 @@ class ToastManager(QObject):
         return 360
 
     def _position_toasts(self) -> None:
-        if self.parent_window is None:
-            return
-        if not shiboken6.isValid(self.parent_window):  # type: ignore[attr-defined]
-            return
-        anchor_point = QPoint(0, 0)
-        if self.image_label is not None and shiboken6.isValid(self.image_label):  # type: ignore[attr-defined]
-            anchor_point = self.image_label.mapTo(self.parent_window, QPoint(0, 0))
-
-        at_x = anchor_point.x() + self.spacing
-        at_y = anchor_point.y() + self.spacing
-
-        for toast_id, toast in list(self._toasts.items()):
-            if not shiboken6.isValid(toast):  # type: ignore[attr-defined]
-                self._toasts.pop(toast_id, None)
-                continue
-            if not toast.isVisible():
-                continue
-            toast.setGeometry(QRect(at_x, at_y, toast.width(), toast.height()))
-            toast.raise_()
-            at_y += toast.height() + self.spacing
+        self._surface_manager.layout_surface_stack(self._stack_token)
 
     def _schedule_reposition(self) -> None:
-        if self._reposition_pending:
-            return
-        self._reposition_pending = True
-        QTimer.singleShot(0, self._do_reposition)
-
-    def _do_reposition(self) -> None:
-        self._reposition_pending = False
-        self._position_toasts()
+        self._surface_manager.schedule_surface_stack(self._stack_token)
 
     def _position_toast(self, toast: ToastNotification) -> None:
+        del toast
         self._position_toasts()
-
-    def eventFilter(self, watched, event):
-        if event is None:
-            return False
-        if self.parent_window is not None and not shiboken6.isValid(self.parent_window):  # type: ignore[attr-defined]
-            return False
-        is_parent = watched is self.parent_window
-        is_anchor = self.image_label is not None and watched is self.image_label
-        if not (is_parent or is_anchor):
-            return False
-        if isinstance(watched, QObject) and not shiboken6.isValid(watched):  # type: ignore[attr-defined]
-            return False
-        if event.type() in (
-            QEvent.Type.Resize,
-            QEvent.Type.Move,
-            QEvent.Type.Show,
-            QEvent.Type.WindowStateChange,
-            QEvent.Type.LayoutRequest,
-        ):
-            self._schedule_reposition()
-        return False
