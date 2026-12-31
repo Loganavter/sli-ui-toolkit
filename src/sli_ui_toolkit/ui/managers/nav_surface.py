@@ -9,8 +9,8 @@ behaviour on top of the one strict directional-band runtime
   bounds (explicit region ``edges`` are semantic overrides only — ``opener``,
   ``yield``, ``wrap``, ``consume`` or a region id);
 * active-region selection for ``visible`` regions and non-empty
-  ``overlay_scoop``/``modal`` regions that suppress the underlying visible
-  regions for arrows and click-origin;
+  overlay_scoop/modal regions that suppress the underlying visible regions
+  for arrows and click-origin;
 * scroll containers excluded from focus/group rows and published as coordinate
   scopes entered through ``scope_entry`` and scrolled into view on focus;
 * CSD title-bar role controls (``min``/``max``/``close``) keyboard-capable by
