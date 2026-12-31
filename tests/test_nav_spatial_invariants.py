@@ -1,9 +1,10 @@
-"""Devtools spatial-map delegation and neighbor-correctness invariants.
+"""Devtools spatial-oracle delegation and neighbor-correctness invariants.
 
-``LayoutMap.nearest`` must answer from the same rect-edge ``SpatialNavMap`` as
-the runtime, not from center/band distance. ``NavProbe``, ``NavScenario`` and
-``NavMonkey`` must flag an arrow landing that differs from the map's directional
-neighbor while leaving edge/wrap/policy moves alone.
+``LayoutMap.nearest`` and the probe/scenario oracle must answer from the runtime
+``NavSnapshot`` + ``select_target`` strict band, not from center/band distance.
+``NavProbe``, ``NavScenario`` and ``NavMonkey`` must flag an arrow landing that
+differs from the runtime's directional neighbor while leaving capability and
+explicit edge/consume-policy moves alone; reverse-axis landings are flagged too.
 """
 
 from __future__ import annotations
@@ -238,16 +239,18 @@ def test_clean_fixture_and_edge_policy_stay_green(qapp, make_window):
     assert report.ok, report.summary()
 
 
-def test_explicit_allowed_jump_exempts_wrong_neighbor(qapp, make_window):
+def test_allowed_jumps_exemption_is_deleted(qapp, make_window):
     window = make_window()
     window.source.setFocus(Qt.FocusReason.OtherFocusReason)
     qapp.processEvents()
-    scenario = NavScenario(
-        _probe(qapp, window),
-        allowed_jumps=[("ArrowBox#source", "Right", "ArrowBox#far_right")],
-    )
-    record = scenario.key("Right")
-    assert record["after"] == "ArrowBox#far_right"
-    assert record["geometry"]["neighbor_correct"] is True
-    assert "wrong-neighbor" not in [v["kind"] for v in record["violations"]]
-    assert scenario.report().ok is True
+    probe = _probe(qapp, window)
+    with pytest.raises(TypeError):
+        NavScenario(
+            probe,
+            allowed_jumps=[("ArrowBox#source", "Right", "ArrowBox#far_right")],
+        )
+    with pytest.raises(TypeError):
+        NavMonkey(
+            qapp, window, Qt, QTest, root=window,
+            allowed_jumps=[("ArrowBox#source", "Right", "ArrowBox#far_right")],
+        )

@@ -5,8 +5,8 @@ its rect and centre, visibility and focus flags, parent/container ids, the
 topmost occluder over its unoccluded samples and the visible sample points a
 geometry-aware monkey should click (occlusion and sample geometry are computed
 lazily on first access, so refreshing performs no hit-tests). Rows and columns are bands by centre with a
-tolerant half-size band width for reporting; ``nearest``/``neighbors`` delegate
-directional queries to the runtime ``SpatialNavMap`` built from these rects, and
+tolerant half-size band width for reporting only; ``nearest``/``neighbors`` call
+the runtime ``select_target`` on the ``NavSnapshot`` built from these rects, and
 ``overlaps`` reports significant non-parent overlaps between enabled focusable
 controls.
 
@@ -21,8 +21,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ..ui.managers.nav_rows import accepts_navigation_focus, is_scroll_pane
-from ..ui.managers.spatial_map import ControlEntry, SpatialNavMap
-from .nav_probe import _label, _leaf_control_widgets
+from ..ui.managers.spatial_map import ControlEntry, SpatialNavMap, select_target
+from .nav_probe import _label, _leaf_control_widgets, _snapshot_of
 
 _DIRECTIONS = ("Up", "Down", "Left", "Right")
 
@@ -675,7 +675,7 @@ class LayoutMap:
         pool = list(controls if controls is not None else self.visible_controls)
         if not all(isinstance(box, ControlBox) for box in pool):
             pool = [self.box(item) or item for item in pool]
-        boxes = [box for box in pool if isinstance(box, ControlBox)]
+        boxes = [box for box in pool if isinstance(box, ControlBox) and box.focusable]
         allowed = set(_leaf_control_widgets(boxes))
         entries = [
             ControlEntry(
@@ -692,7 +692,7 @@ class LayoutMap:
         return SpatialNavMap((0, 0, *window_size), entries)
 
     def nearest(self, widget, direction: str, *, controls=None) -> ControlBox | None:
-        """Directional neighbor from the runtime ``SpatialNavMap`` over control rects."""
+        """Directional neighbor via the runtime ``NavSnapshot`` + ``select_target``."""
         key = direction.strip().title()
         if key not in _DIRECTIONS:
             raise ValueError(f"unknown direction: {direction!r}")
@@ -702,8 +702,19 @@ class LayoutMap:
         candidates = [box for box in (controls if controls is not None else self.visible_controls)
                       if isinstance(box, ControlBox) and box is not source and box.widget is not source.widget]
         nav = self.spatial_map(controls=[source] + candidates)
-        entry = nav.neighbor_from_control(source, key.lower())
-        result = entry.control if entry is not None else None
+        snapshot = _snapshot_of(nav)
+        source_target = snapshot.target_for(source.widget)
+        if source_target is None:
+            return None
+        selected = select_target(
+            snapshot,
+            source_target,
+            key.lower(),
+            band_tolerance=nav.tolerance,
+        )
+        if selected is None:
+            return None
+        result = selected.control if isinstance(selected.control, ControlBox) else self.box(selected.widget)
         return result if isinstance(result, ControlBox) else None
 
     def neighbors(self, widget, *, controls=None) -> dict[str, ControlBox | None]:

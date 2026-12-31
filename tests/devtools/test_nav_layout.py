@@ -466,7 +466,7 @@ def test_clean_grid_arrow_movement_has_no_spatial_jump(make_widget, qapp):
     assert all(finding["kind"] != "spatial-jump" for finding in report.findings)
 
 
-def test_spatial_jump_red_fixture_opt_out_and_allowed_jump(make_widget, qapp):
+def test_spatial_jump_red_fixture_flags_wrong_neighbor_and_opt_out(make_widget, qapp):
     window = make_widget(RedJumpWindow)
     window.middle.setFocus(Qt.FocusReason.OtherFocusReason)
     qapp.processEvents()
@@ -474,7 +474,11 @@ def test_spatial_jump_red_fixture_opt_out_and_allowed_jump(make_widget, qapp):
     record = scenario.key("Right")
     assert record["before"] == "ArrowBox#middle"
     assert record["after"] == "ArrowBox#left"
-    assert [violation["kind"] for violation in record["violations"]] == ["spatial-jump"]
+    assert [violation["kind"] for violation in record["violations"]] == [
+        "wrong-neighbor", "spatial-jump",
+    ]
+    assert record["geometry"]["neighbor_correct"] is False
+    assert record["geometry"]["expected"] == "ArrowBox#right"
     arrow = record["geometry"]["arrow"]
     assert arrow["direction"] == "Right"
     assert arrow["before_rect"] == [160, 20, 80, 40]
@@ -495,28 +499,6 @@ def test_spatial_jump_red_fixture_opt_out_and_allowed_jump(make_widget, qapp):
     assert record["after"] == "ArrowBox#left"
     assert record["geometry"]["arrow"] is None
     assert opted.report().ok is True
-
-    allowed_window = make_widget(RedJumpWindow)
-    allowed_window.middle.setFocus(Qt.FocusReason.OtherFocusReason)
-    qapp.processEvents()
-    allowed = NavScenario(
-        _probe(qapp, allowed_window),
-        allowed_jumps=[("ArrowBox#middle", "Right", "ArrowBox#left")],
-    )
-    record = allowed.key("Right")
-    assert record["geometry"]["arrow"]["allowed"] is True
-    assert record["violations"] == []
-    assert allowed.report().ok is True
-
-    callback_window = make_widget(RedJumpWindow)
-    callback_window.middle.setFocus(Qt.FocusReason.OtherFocusReason)
-    qapp.processEvents()
-    callback = NavScenario(
-        _probe(qapp, callback_window),
-        allowed_jumps=lambda ctx: ctx["direction"] == "Right" and ctx["dx"] < 0,
-    )
-    callback.key("Right")
-    assert callback.report().ok is True
 
 
 def test_two_dimensional_row_wrap_right_is_reported_honestly(make_widget, qapp):
@@ -570,12 +552,15 @@ def test_single_row_strip_reverse_right_is_spatial_jump(make_widget, qapp):
     record = scenario.key("Right")
     assert record["before"] == "ArrowBox#item1"
     assert record["after"] == "ArrowBox#item0"
-    assert [violation["kind"] for violation in record["violations"]] == ["spatial-jump"]
+    assert [violation["kind"] for violation in record["violations"]] == [
+        "wrong-neighbor", "spatial-jump",
+    ]
+    assert record["geometry"]["neighbor_correct"] is False
     assert record["geometry"]["arrow"]["ok"] is False
     assert scenario.report().ok is False
 
 
-def test_single_row_strip_wrap_right_is_flagged_and_allowed_jumps_exempts(make_widget, qapp):
+def test_single_row_strip_wrap_right_is_flagged(make_widget, qapp):
     window = make_widget(StripWindow, horizontal=True, overrides={2: {"Right": "item0"}})
     layout = LayoutMap(window, window)
     assert len(layout.rows) == 1
@@ -588,19 +573,6 @@ def test_single_row_strip_wrap_right_is_flagged_and_allowed_jumps_exempts(make_w
     assert [violation["kind"] for violation in record["violations"]] == ["spatial-jump"]
     assert record["geometry"]["arrow"]["dx"] < 0
     assert scenario.report().ok is False
-
-    allowed_window = make_widget(StripWindow, horizontal=True, overrides={2: {"Right": "item0"}})
-    allowed_window.boxes[2].setFocus(Qt.FocusReason.OtherFocusReason)
-    qapp.processEvents()
-    allowed = NavScenario(
-        _probe(qapp, allowed_window),
-        allowed_jumps=[("ArrowBox#item2", "Right", "ArrowBox#item0")],
-    )
-    record = allowed.key("Right")
-    assert record["after"] == "ArrowBox#item0"
-    assert record["geometry"]["arrow"]["allowed"] is True
-    assert record["violations"] == []
-    assert allowed.report().ok is True
 
 
 def test_single_column_strip_clean_up_down_has_no_spatial_jump(make_widget, qapp):
@@ -631,12 +603,15 @@ def test_single_column_strip_reverse_down_is_spatial_jump(make_widget, qapp):
     record = scenario.key("Down")
     assert record["before"] == "ArrowBox#item1"
     assert record["after"] == "ArrowBox#item0"
-    assert [violation["kind"] for violation in record["violations"]] == ["spatial-jump"]
+    assert [violation["kind"] for violation in record["violations"]] == [
+        "wrong-neighbor", "spatial-jump",
+    ]
+    assert record["geometry"]["neighbor_correct"] is False
     assert record["geometry"]["arrow"]["ok"] is False
     assert scenario.report().ok is False
 
 
-def test_single_column_strip_wrap_down_is_flagged_and_allowed_jumps_exempts(make_widget, qapp):
+def test_single_column_strip_wrap_down_is_flagged(make_widget, qapp):
     window = make_widget(StripWindow, horizontal=False, overrides={2: {"Down": "item0"}})
     layout = LayoutMap(window, window)
     assert len(layout.columns) == 1
@@ -649,19 +624,6 @@ def test_single_column_strip_wrap_down_is_flagged_and_allowed_jumps_exempts(make
     assert [violation["kind"] for violation in record["violations"]] == ["spatial-jump"]
     assert record["geometry"]["arrow"]["dy"] < 0
     assert scenario.report().ok is False
-
-    allowed_window = make_widget(StripWindow, horizontal=False, overrides={2: {"Down": "item0"}})
-    allowed_window.boxes[2].setFocus(Qt.FocusReason.OtherFocusReason)
-    qapp.processEvents()
-    allowed = NavScenario(
-        _probe(qapp, allowed_window),
-        allowed_jumps=[("ArrowBox#item2", "Down", "ArrowBox#item0")],
-    )
-    record = allowed.key("Down")
-    assert record["after"] == "ArrowBox#item0"
-    assert record["geometry"]["arrow"]["allowed"] is True
-    assert record["violations"] == []
-    assert allowed.report().ok is True
 
 
 def test_layout_map_geometry_is_lazy_cached_and_hit_tested_per_control(make_widget, monkeypatch):
