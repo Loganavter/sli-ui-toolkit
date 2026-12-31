@@ -196,6 +196,10 @@ class ComboBox(Button):
         # A canonical combo layer owns the open list's arrow/Escape routing.
         self._combo_navigation_layer: Any = None
         self._combo_layer_closing = False
+        # True while _cancel_dropdown is hiding the overlay; the Hide event
+        # must not re-enter hideDropdown() and clear _index_before_open before
+        # the pre-open index has been restored.
+        self._cancelling_dropdown = False
         # The value the field showed when the current open dropdown cycle began; Escape restores it so a
         # walked selection is cancelled rather than committed.
         self._index_before_open = -1
@@ -1591,11 +1595,17 @@ class ComboBox(Button):
 
     def _cancel_dropdown(self) -> None:
         """Escape: close the dropdown and restore the value shown when it opened."""
+        if self._cancelling_dropdown:
+            return
         target = self._index_before_open
-        self._reset_typeahead()
-        self.hideDropdown()
-        if 0 <= target < self.count() and target != self._current_index:
-            self.setCurrentIndex(target)
+        self._cancelling_dropdown = True
+        try:
+            self._reset_typeahead()
+            self.hideDropdown()
+            if 0 <= target < self.count() and target != self._current_index:
+                self.setCurrentIndex(target)
+        finally:
+            self._cancelling_dropdown = False
 
     def _on_dropdown_layer_escape(self) -> None:
         self._combo_layer_closing = True
@@ -1783,10 +1793,10 @@ class ComboBox(Button):
         # own host leaving should collapse it — an app-wide filter would
         # otherwise collapse the list when Find Action's pulse overlay hides
         # after its blink timer.
-        if event.type() in (QEvent.Type.Hide, QEvent.Type.Close) and watched in (
-            self,
-            self._overlay,
-            self.window(),
+        if (
+            event.type() in (QEvent.Type.Hide, QEvent.Type.Close)
+            and watched in (self, self._overlay, self.window())
+            and not getattr(self, "_cancelling_dropdown", False)
         ):
             self.hideDropdown()
             return False

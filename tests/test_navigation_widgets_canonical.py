@@ -12,7 +12,7 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PySide6.QtCore import QDate, QEvent, Qt
+from PySide6.QtCore import QDate, QEvent, QPoint, Qt
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
@@ -454,6 +454,92 @@ def test_combo_enter_keeps_the_walked_index(qapp, qtbot):
     assert combo.currentIndex() == 1
     assert changes == [1]
     assert QApplication.focusWidget() is combo
+
+
+def test_combo_surface_manager_escape_restores_pre_open_index(qapp, qtbot):
+    """Escape intercepted by SurfaceManager's app filter cancels like direct key."""
+    from sli_ui_toolkit.ui.surfaces.manager import SurfaceManager
+
+    host = _host(qtbot)
+    combo = ComboBox(parent=host)
+    combo.setGeometry(40, 40, 200, combo.BASE_HEIGHT)
+    combo.addItems(["Alpha", "Beta", "Gamma"])
+    combo.setCurrentIndex(0)
+    combo.show()
+    qapp.processEvents()
+    _focus(qapp, combo)
+    changes: list[int] = []
+    combo.currentIndexChanged.connect(changes.append)
+
+    combo.showDropdown()
+    qapp.processEvents()
+    mgr = NavigationManager.get_instance()
+    node = mgr.top_layer
+    assert node is not None and node.kind == "combo"
+    surface_mgr = SurfaceManager.get_instance()
+    assert surface_mgr.get_active_flyout() is combo._overlay
+
+    QTest.keyClick(combo, Qt.Key.Key_Down)
+    qapp.processEvents()
+    assert combo.currentIndex() == 1
+    assert changes == [1]
+
+    assert surface_mgr._handle_escape_event() is True
+    qapp.processEvents()
+    assert not combo._expanded
+    assert combo.currentIndex() == 0
+    assert changes == [1, 0]
+    assert node not in mgr.layers
+    assert QApplication.focusWidget() is combo
+
+
+def test_combo_non_escape_close_keeps_walked_index(qapp, qtbot):
+    """Only Escape restores; direct hide, outside press and Enter keep the walked value."""
+    from sli_ui_toolkit.ui.surfaces.manager import SurfaceManager
+
+    host = _host(qtbot)
+    combo = ComboBox(parent=host)
+    combo.setGeometry(40, 40, 200, combo.BASE_HEIGHT)
+    combo.addItems(["Alpha", "Beta", "Gamma"])
+    combo.setCurrentIndex(0)
+    combo.show()
+    qapp.processEvents()
+    _focus(qapp, combo)
+    changes: list[int] = []
+    combo.currentIndexChanged.connect(changes.append)
+
+    combo.showDropdown()
+    qapp.processEvents()
+    QTest.keyClick(combo, Qt.Key.Key_Down)
+    qapp.processEvents()
+    assert combo.currentIndex() == 1
+    combo.hideDropdown()
+    qapp.processEvents()
+    assert not combo._expanded
+    assert combo.currentIndex() == 1
+    assert changes == [1]
+
+    combo.showDropdown()
+    qapp.processEvents()
+    QTest.keyClick(combo, Qt.Key.Key_Down)
+    qapp.processEvents()
+    assert combo.currentIndex() == 2
+    assert SurfaceManager.get_instance().close_if_outside(QPoint(600, 400))
+    qapp.processEvents()
+    assert not combo._expanded
+    assert combo.currentIndex() == 2
+    assert changes == [1, 2]
+
+    combo.showDropdown()
+    qapp.processEvents()
+    QTest.keyClick(combo, Qt.Key.Key_Up)
+    qapp.processEvents()
+    assert combo.currentIndex() == 1
+    QTest.keyClick(combo, Qt.Key.Key_Return)
+    qapp.processEvents()
+    assert not combo._expanded
+    assert combo.currentIndex() == 1
+    assert changes == [1, 2, 1]
 
 
 # ---------------------------------------------------------------------------
