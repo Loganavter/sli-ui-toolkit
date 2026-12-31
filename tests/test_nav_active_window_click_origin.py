@@ -149,11 +149,12 @@ def test_non_gesture_focus_in_preserves_pending_click_origin(
 
     key_target = QApplication.focusWidget() or picker
     _key(qapp, key_target, Qt.Key.Key_Down)
-    assert QApplication.focusWidget() is right, (
-        f"first Down after {reason.name} FocusIn must use the click's x near the "
-        "right column; a cleared click origin navigates from the wide control centre"
+    assert QApplication.focusWidget() is wide, (
+        f"first Down after {reason.name} FocusIn must use the preserved click "
+        "point's free-cell neighbor (wide); a cleared click origin navigates "
+        "from the wide control centre to left"
     )
-    assert right._keyboard_focus is True
+    assert wide._keyboard_focus is True
     assert left._keyboard_focus is False
     assert mgr._realign.realign_pending is False
 
