@@ -11,9 +11,16 @@ the window into coordinate-compressed cells from the window bounds and every
 clipped control edge; each cell belongs to the topmost control covering it,
 otherwise it is free. Directional queries use rectangle edges, never center
 half-planes: candidates must lie beyond the source edge in the requested
-direction (exact touching allowed; optional tolerance admits near-touching),
-and are ranked by perpendicular overlap, directional gap, perpendicular center
-distance, then a stable rect/key/label tie-break. No candidate means no target;
+direction (exact touching allowed; optional tolerance admits near-touching).
+Control-source queries first prefer controls strictly contained in the source
+whose center lies ahead in the requested direction (nested child controls such
+as row action buttons), nearest along that direction first. External control
+candidates are then ranked by directional gap, perpendicular interval distance
+(zero when the perpendicular intervals overlap), perpendicular center distance,
+then a stable rect/key/label tie-break. Point-source queries keep perpendicular
+alignment ahead of gap and, when the strict edge gate finds no candidate, fall
+back to candidates whose center lies strictly in the requested direction from
+the point with the same gap/perpendicular score. No candidate means no target;
 explicit edge policies such as wrap or consume stay caller-side.
 """
 
@@ -192,6 +199,39 @@ def _intersect(a: RectTuple, b: RectTuple) -> RectTuple | None:
     if right <= left or bottom <= top:
         return None
     return (left, top, right - left, bottom - top)
+
+
+def _interval_distance(
+    a_start: float, a_end: float, b_start: float, b_end: float
+) -> float:
+    if a_end < b_start:
+        return b_start - a_end
+    if b_end < a_start:
+        return a_start - b_end
+    return 0.0
+
+
+def _strictly_contained(
+    candidate: RectTuple, source: RectTuple, tolerance: float
+) -> bool:
+    if candidate[2] <= 0.0 or candidate[3] <= 0.0:
+        return False
+    if candidate == source:
+        return False
+    cl, ct, cr, cb = _edges(candidate)
+    sl, st, sr, sb = _edges(source)
+    return (
+        cl >= sl - tolerance
+        and ct >= st - tolerance
+        and cr <= sr + tolerance
+        and cb <= sb + tolerance
+        and not (
+            math.isclose(cl, sl, abs_tol=1e-9)
+            and math.isclose(ct, st, abs_tol=1e-9)
+            and math.isclose(cr, sr, abs_tol=1e-9)
+            and math.isclose(cb, sb, abs_tol=1e-9)
+        )
+    )
 
 
 def _coerce_direction(direction: str) -> str:
@@ -462,7 +502,11 @@ class SpatialNavMap:
         if source is None:
             return None
         return self._pick_neighbor(
-            normalized, source_rect=source.rect, point=None, exclude=source
+            normalized,
+            source_rect=source.rect,
+            point=None,
+            exclude=source,
+            prefer_contained=True,
         )
 
     def _resolve_entry(self, target: object) -> ControlEntry | None:
@@ -514,6 +558,7 @@ class SpatialNavMap:
         source_rect: RectTuple | None,
         point: PointTuple | None,
         exclude: ControlEntry | None,
+        prefer_contained: bool = False,
     ) -> ControlEntry | None:
         if source_rect is not None:
             source_left, source_top, source_right, source_bottom = _edges(
@@ -524,6 +569,8 @@ class SpatialNavMap:
             assert point is not None
             px, py = point
         tolerance = self._tolerance
+        best_contained_score: tuple[object, ...] | None = None
+        best_contained: ControlEntry | None = None
         best_score: tuple[object, ...] | None = None
         best_entry: ControlEntry | None = None
         for entry in self._entries:
@@ -531,22 +578,83 @@ class SpatialNavMap:
                 continue
             left, top, right, bottom = _edges(entry.rect)
             if source_rect is not None:
+                if prefer_contained and _strictly_contained(
+                    entry.rect, source_rect, tolerance
+                ):
+                    center_x = (left + right) / 2.0
+                    center_y = (top + bottom) / 2.0
+                    if direction == "down":
+                        delta = center_y - source_cy
+                        cross = abs(center_x - source_cx)
+                    elif direction == "up":
+                        delta = source_cy - center_y
+                        cross = abs(center_x - source_cx)
+                    elif direction == "right":
+                        delta = center_x - source_cx
+                        cross = abs(center_y - source_cy)
+                    else:
+                        delta = source_cx - center_x
+                        cross = abs(center_y - source_cy)
+                    if delta > 0.0:
+                        contained_score: tuple[object, ...] = (
+                            delta,
+                            cross,
+                            entry.rect,
+                            entry.key or "",
+                            entry.label,
+                            entry.region_id or "",
+                            entry.row_idx,
+                            entry.order,
+                        )
+                        if (
+                            best_contained_score is None
+                            or contained_score < best_contained_score
+                        ):
+                            best_contained_score = contained_score
+                            best_contained = entry
                 if direction == "down":
                     gap = top - source_bottom
-                    overlaps = min(source_right, right) > max(source_left, left)
+                    if gap < -tolerance:
+                        continue
+                    perp_interval = _interval_distance(
+                        source_left, source_right, left, right
+                    )
                     perp_distance = abs((left + right) / 2.0 - source_cx)
                 elif direction == "up":
                     gap = source_top - bottom
-                    overlaps = min(source_right, right) > max(source_left, left)
+                    if gap < -tolerance:
+                        continue
+                    perp_interval = _interval_distance(
+                        source_left, source_right, left, right
+                    )
                     perp_distance = abs((left + right) / 2.0 - source_cx)
                 elif direction == "right":
                     gap = left - source_right
-                    overlaps = min(source_bottom, bottom) > max(source_top, top)
+                    if gap < -tolerance:
+                        continue
+                    perp_interval = _interval_distance(
+                        source_top, source_bottom, top, bottom
+                    )
                     perp_distance = abs((top + bottom) / 2.0 - source_cy)
                 else:
                     gap = source_left - right
-                    overlaps = min(source_bottom, bottom) > max(source_top, top)
+                    if gap < -tolerance:
+                        continue
+                    perp_interval = _interval_distance(
+                        source_top, source_bottom, top, bottom
+                    )
                     perp_distance = abs((top + bottom) / 2.0 - source_cy)
+                score = (
+                    max(0.0, gap),
+                    perp_interval,
+                    perp_distance,
+                    entry.rect,
+                    entry.key or "",
+                    entry.label,
+                    entry.region_id or "",
+                    entry.row_idx,
+                    entry.order,
+                )
             else:
                 if direction == "down":
                     gap = top - py
@@ -564,12 +672,62 @@ class SpatialNavMap:
                     gap = px - right
                     overlaps = top <= py < bottom
                     perp_distance = abs((top + bottom) / 2.0 - py)
-            if gap < -tolerance:
+                if gap < -tolerance:
+                    continue
+                score = (
+                    0 if overlaps else 1,
+                    max(0.0, gap),
+                    perp_distance,
+                    entry.rect,
+                    entry.key or "",
+                    entry.label,
+                    entry.region_id or "",
+                    entry.row_idx,
+                    entry.order,
+                )
+            if best_score is None or score < best_score:
+                best_score = score
+                best_entry = entry
+        if best_contained is not None:
+            return best_contained
+        if best_entry is not None or source_rect is not None:
+            return best_entry
+        # Point source with no strict rect-edge candidate: allow candidates
+        # whose center lies strictly ahead in the requested direction.
+        assert point is not None
+        for entry in self._entries:
+            if exclude is not None and entry.order == exclude.order:
                 continue
-            gap_distance = max(0.0, gap)
+            left, top, right, bottom = _edges(entry.rect)
+            center_x = (left + right) / 2.0
+            center_y = (top + bottom) / 2.0
+            if direction == "down":
+                if not center_y > py:
+                    continue
+                gap = top - py
+                overlaps = left <= px < right
+                perp_distance = abs(center_x - px)
+            elif direction == "up":
+                if not center_y < py:
+                    continue
+                gap = py - bottom
+                overlaps = left <= px < right
+                perp_distance = abs(center_x - px)
+            elif direction == "right":
+                if not center_x > px:
+                    continue
+                gap = left - px
+                overlaps = top <= py < bottom
+                perp_distance = abs(center_y - py)
+            else:
+                if not center_x < px:
+                    continue
+                gap = px - right
+                overlaps = top <= py < bottom
+                perp_distance = abs(center_y - py)
             score = (
                 0 if overlaps else 1,
-                gap_distance,
+                max(0.0, gap),
                 perp_distance,
                 entry.rect,
                 entry.key or "",

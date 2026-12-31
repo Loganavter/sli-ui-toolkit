@@ -583,6 +583,18 @@ def _window_visible_rect(widget: QWidget, window: QWidget) -> QRect | None:
     return rect if not rect.isEmpty() else None
 
 
+def _window_layout_rect(widget: QWidget, window: QWidget) -> QRect | None:
+    """Unclipped layout rectangle of *widget* in *window*-local logical pixels."""
+    if not _valid_widget(widget) or not _valid_widget(window):
+        return None
+    try:
+        if widget.width() <= 0 or widget.height() <= 0:
+            return None
+        return QRect(widget.mapTo(window, QPoint(0, 0)), widget.size())
+    except Exception:
+        return None
+
+
 def _rect_edges(rect: QRect) -> _RectEdges:
     x = float(rect.x())
     y = float(rect.y())
@@ -649,28 +661,57 @@ class _WindowSpatialIndex:
         self._full_map: SpatialNavMap | None = None
         if self.window is None:
             return
-        for order, hit in enumerate(self.hits):
-            control = hit.control
-            widget = control.widget
-            if _widget_center(widget) is None:
-                # Compatibility signal: frozen oracle patches _widget_center
-                # to None to model missing geometry; values are never scored.
-                continue
-            local_rect = _window_visible_rect(widget, self.window)
-            if local_rect is None:
-                continue
-            entry = _make_control_entry(
-                control,
-                local_rect,
-                region_id=hit.region_id,
-                row_idx=hit.row_idx,
-                order=order,
-            )
-            self.entries.append(entry)
-            widget_id = id(widget)
-            self.local_rects.setdefault(widget_id, _rect_edges(local_rect))
-            self.entry_by_widget.setdefault(widget_id, entry)
-            self.control_by_widget.setdefault(widget_id, control)
+        # The walk map uses layout rects unclipped by scroll viewports so
+        # controls scrolled off-screen remain reachable; focusing still goes
+        # through _set_node_focus -> _ensure_visible which scrolls them in.
+        # Click/hit_at keeps its own visible-clipped map in realign.
+        for resolved in _resolve_node_regions(node):
+            region_id = resolved.region.id
+            painted = resolved.painted_sub_ids
+            for row_idx, row in enumerate(resolved.rows):
+                for control in row:
+                    if id(control) in painted:
+                        continue
+                    widget = control.widget
+                    if not accepts_keyboard_focus(widget):
+                        continue
+                    if not _usable_focus_target(widget):
+                        continue
+                    if _widget_center(widget) is None:
+                        # Compatibility signal: frozen oracle patches _widget_center
+                        # to None to model missing geometry; values are never scored.
+                        continue
+                    local_rect = _window_layout_rect(widget, self.window)
+                    if local_rect is None:
+                        continue
+                    entry = _make_control_entry(
+                        control,
+                        local_rect,
+                        region_id=region_id,
+                        row_idx=row_idx,
+                        order=len(self.entries),
+                    )
+                    self.entries.append(entry)
+                    widget_id = id(widget)
+                    self.local_rects.setdefault(widget_id, _rect_edges(local_rect))
+                    self.entry_by_widget.setdefault(widget_id, entry)
+                    self.control_by_widget.setdefault(widget_id, control)
+
+    def _map_bounds(self, entries: Sequence[ControlEntry]) -> tuple[
+        float, float, float, float
+    ]:
+        assert self.window is not None
+        left = 0.0
+        top = 0.0
+        right = float(self.window.width())
+        bottom = float(self.window.height())
+        for entry in entries:
+            x, y, width, height = entry.rect
+            left = min(left, x)
+            top = min(top, y)
+            right = max(right, x + width)
+            bottom = max(bottom, y + height)
+        return (left, top, max(0.0, right - left), max(0.0, bottom - top))
 
     def build_map(
         self,
@@ -680,7 +721,6 @@ class _WindowSpatialIndex:
     ) -> SpatialNavMap | None:
         if self.window is None:
             return None
-        window_rect = QRect(0, 0, self.window.width(), self.window.height())
         if region_id is None:
             selected = list(self.entries)
         else:
@@ -693,7 +733,7 @@ class _WindowSpatialIndex:
                     entry is not source for entry in selected
                 ):
                     selected.append(source)
-        return SpatialNavMap(window_rect, selected)
+        return SpatialNavMap(self._map_bounds(selected), selected)
 
     def full_map(self) -> SpatialNavMap | None:
         if self._full_map is None:
@@ -1932,11 +1972,10 @@ def _navigate_controls(
                 return _focus_transition(
                     manager, node, index, control, row[target_col], reason
                 )
+        # Left/Right stay inside the declared row while an adjacent column
+        # exists; vertical moves and region edges still use the spatial map.
         adjacent_col = col_idx + step
-        if (
-            0 <= adjacent_col < len(row)
-            and id(row[adjacent_col]) in resolved.painted_sub_ids
-        ):
+        if 0 <= adjacent_col < len(row):
             return _focus_transition(
                 manager, node, index, control, row[adjacent_col], reason
             )
