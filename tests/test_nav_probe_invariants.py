@@ -231,6 +231,29 @@ def test_bare_modifiers_and_clicks_do_not_report_ring_missing(
     assert "ring-missing" not in [finding["kind"] for finding in scenario.report().findings]
 
 
+def test_pointer_actions_on_scroll_pane_are_not_pane_focus_violations(
+    qapp, make_window, navigation_manager_reset
+):
+    window = make_window("pane-landing")
+    pane = window.findChild(QScrollArea, "strong_pane")
+    _declare_pane_opt_in(window, pane)
+    scenario = NavScenario(_probe(qapp, window))
+
+    move = scenario.move(pane)
+    assert "pane-focus" not in [finding["kind"] for finding in scenario.report().findings]
+    assert scenario.report().ok, scenario.report().summary()
+
+    click = scenario.click(pane)
+    assert "pane-focus" not in [finding["kind"] for finding in scenario.report().findings]
+    assert scenario.report().ok, scenario.report().summary()
+
+    record = scenario.key("Right")
+    assert QApplication.focusWidget() is pane
+    assert record["outcome"] == "pane-focus"
+    assert "pane-focus" in [finding["kind"] for finding in scenario.report().findings]
+    assert scenario.report().ok is False
+
+
 def test_allowed_panes_opt_in_suppresses_pane_focus(
     qapp, make_window, navigation_manager_reset
 ):

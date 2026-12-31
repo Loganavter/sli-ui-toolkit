@@ -94,7 +94,6 @@ _CLASSIFICATION_VIOLATIONS = (
     "clipped",
     "not-scrolled",
     "occluded",
-    "pane-focus",
 )
 
 
@@ -640,6 +639,9 @@ class NavScenario:
             outcome, details = self.probe.classify(settled, scrolled=scrolled)
             if settled is before and outcome != "pane-focus":
                 outcome = "handled-scroll" if scrolled else "no-move"
+            if outcome == "pane-focus":
+                violations.append({"kind": "pane-focus",
+                                   "detail": {"to": _safe_label(settled), "details": details}})
             if outcome in _CLASSIFICATION_VIOLATIONS:
                 violations.append({"kind": outcome, "detail": {"to": _safe_label(settled), "details": details}})
             ring_reason = self.probe.ring_missing_reason(
