@@ -633,3 +633,181 @@ def test_canvas_save_result_and_wide_click_x_preserved():
     # Wide control click point Right keeps perpendicular overlap over center.
     right = wide_map.neighbor_from_point((390, 135), "right", anchor_control=False)
     assert right is not None and right.key == "tall-overlap"
+
+
+def _scroll_overlap_fixture(qapp, qtbot):
+    """Scrolled pane whose offscreen row layout rects spill onto outer rows.
+
+    Mirrors the video editor geometry: a scroll viewport holds rows whose
+    unclipped layout rectangles extend across an external export row, a
+    toolbar row and a timeline scroll area, and the bottom row sits strictly
+    inside the timeline rectangle.
+    """
+    host = QWidget()
+    host.resize(800, 800)
+    pane = QScrollArea(host)
+    pane.setGeometry(384, 305, 375, 128)
+    pane.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+    inner = QWidget()
+    inner.resize(360, 413)
+    pane.setWidget(inner)
+    pane_rows = [
+        ("row_export_container", 11, 40, 351, 33),
+        ("row_export_codec", 11, 105, 351, 33),
+        ("row_export_pixel_format", 11, 170, 351, 33),
+        ("row_export_quality_mode", 11, 235, 351, 33),
+        ("row_export_quality_value", 11, 300, 80, 32),
+        ("row_export_preset", 11, 364, 351, 33),
+    ]
+    rows_by_name: dict[str, _Cell] = {}
+    for name, x, y, w, h in pane_rows:
+        cell = _Cell(name, inner)
+        cell.setGeometry(x, y, w, h)
+        cell.show()
+        rows_by_name[name] = cell
+    inner.show()
+    pane.show()
+
+    top_tab = _cell(host, "TopTabBar", 40, 220, 200, 30)
+    export_row = _cell(host, "export_row", 373, 466, 397, 48)
+    toolbar_frame = _cell(host, "toolbar_frame", 18, 539, 36, 36)
+    timeline_area = QScrollArea(host)
+    timeline_area.setGeometry(8, 582, 784, 210)
+    timeline_area.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+    timeline_inner = QWidget()
+    timeline_inner.resize(774, 200)
+    timeline_area.setWidget(timeline_inner)
+    timeline = _Cell("timeline", timeline_inner)
+    timeline.setGeometry(0, 0, 770, 190)
+    timeline.show()
+    timeline_inner.show()
+    timeline_area.show()
+    _show(host, qtbot, qapp)
+
+    ordered_rows = [
+        top_tab,
+        rows_by_name["row_export_container"],
+        rows_by_name["row_export_codec"],
+        rows_by_name["row_export_pixel_format"],
+        rows_by_name["row_export_quality_mode"],
+        rows_by_name["row_export_quality_value"],
+        rows_by_name["row_export_preset"],
+        export_row,
+        toolbar_frame,
+        timeline,
+    ]
+    _declare(host, [[widget] for widget in ordered_rows], region_id="editor")
+    return host, pane, ordered_rows, rows_by_name, timeline
+
+
+def test_external_vertical_entry_into_scrolled_pane_lands_declared_edge_rows(
+    qapp, qtbot
+):
+    host, pane, _ordered, rows, _timeline = _scroll_overlap_fixture(qapp, qtbot)
+    assert pane.verticalScrollBar().maximum() > 0
+    container = rows["row_export_container"]
+    codec = rows["row_export_codec"]
+    preset = rows["row_export_preset"]
+    top_tab = _ordered[0]
+    export_row = _ordered[7]
+    toolbar_frame = _ordered[8]
+    timeline = _ordered[9]
+
+    # External Up from below the pane enters its bottom/last declared row.
+    pane.verticalScrollBar().setValue(0)
+    _focus(qapp, export_row)
+    _key(qapp, export_row, Qt.Key.Key_Up)
+    assert QApplication.focusWidget() is preset, (
+        "Up from an external row below the scroll pane must enter the pane's "
+        "last declared row, not a visible-field geometry coincidence"
+    )
+    assert pane.verticalScrollBar().value() > 0
+    viewport_rect = pane.viewport().rect()
+    last_local = preset.mapTo(pane.viewport(), QPoint(0, 0))
+    assert viewport_rect.intersects(QRect(last_local, preset.size())), (
+        "landing on the offscreen entering-edge row must scroll it into view"
+    )
+
+    # Same-scope Up continues through the scrolled declared rows in reverse.
+    _key(qapp, QApplication.focusWidget() or host, Qt.Key.Key_Up)
+    assert QApplication.focusWidget() is rows["row_export_quality_value"]
+    _key(qapp, QApplication.focusWidget() or host, Qt.Key.Key_Up)
+    assert QApplication.focusWidget() is rows["row_export_quality_mode"]
+    _key(qapp, QApplication.focusWidget() or host, Qt.Key.Key_Up)
+    assert QApplication.focusWidget() is rows["row_export_pixel_format"]
+    _key(qapp, QApplication.focusWidget() or host, Qt.Key.Key_Up)
+    assert QApplication.focusWidget() is codec
+    _key(qapp, QApplication.focusWidget() or host, Qt.Key.Key_Up)
+    assert QApplication.focusWidget() is container
+
+    # External Down from above the pane enters its first/top declared row.
+    _focus(qapp, top_tab)
+    _key(qapp, top_tab, Qt.Key.Key_Down)
+    assert QApplication.focusWidget() is container, (
+        "Down from an external row above the scroll pane must enter the "
+        "pane's first declared row"
+    )
+    _key(qapp, QApplication.focusWidget() or host, Qt.Key.Key_Down)
+    assert QApplication.focusWidget() is codec
+    _key(qapp, QApplication.focusWidget() or host, Qt.Key.Key_Down)
+    assert QApplication.focusWidget() is rows["row_export_pixel_format"]
+    _key(qapp, QApplication.focusWidget() or host, Qt.Key.Key_Down)
+    assert QApplication.focusWidget() is rows["row_export_quality_mode"]
+    _key(qapp, QApplication.focusWidget() or host, Qt.Key.Key_Down)
+    assert QApplication.focusWidget() is rows["row_export_quality_value"]
+    _key(qapp, QApplication.focusWidget() or host, Qt.Key.Key_Down)
+    assert QApplication.focusWidget() is preset
+
+    # Down from the pane's last row retraces back to the external rows.
+    _key(qapp, QApplication.focusWidget() or host, Qt.Key.Key_Down)
+    assert QApplication.focusWidget() is export_row
+    _key(qapp, QApplication.focusWidget() or host, Qt.Key.Key_Down)
+    assert QApplication.focusWidget() is toolbar_frame
+    _key(qapp, QApplication.focusWidget() or host, Qt.Key.Key_Down)
+    assert QApplication.focusWidget() is timeline
+
+
+def test_scrolled_pane_offscreen_rows_do_not_hijack_outer_walk_sequence(
+    qapp, qtbot
+):
+    host, _pane, ordered, rows, timeline = _scroll_overlap_fixture(qapp, qtbot)
+    top_tab = ordered[0]
+    export_row = ordered[7]
+    toolbar_frame = ordered[8]
+    container = rows["row_export_container"]
+    codec = rows["row_export_codec"]
+    expected_up = [
+        toolbar_frame,
+        export_row,
+        rows["row_export_preset"],
+        rows["row_export_quality_value"],
+        rows["row_export_quality_mode"],
+        rows["row_export_pixel_format"],
+        codec,
+        container,
+        top_tab,
+    ]
+
+    _focus(qapp, timeline)
+    visited: list[QWidget] = []
+    for _ in range(len(expected_up)):
+        _key(qapp, QApplication.focusWidget() or host, Qt.Key.Key_Up)
+        focused = QApplication.focusWidget()
+        assert focused is not None
+        visited.append(focused)
+    assert visited == expected_up, (
+        "outer Up from the timeline must keep the declared toolbar/export "
+        "order and enter the pane on its last declared row, never a "
+        "contained-like offscreen row"
+    )
+    assert timeline not in visited
+
+    _key(qapp, QApplication.focusWidget() or host, Qt.Key.Key_Up)
+    assert QApplication.focusWidget() is top_tab, "Up at the top row consumes"
+
+    for expected in list(reversed(expected_up[:-1])) + [timeline]:
+        _key(qapp, QApplication.focusWidget() or host, Qt.Key.Key_Down)
+        assert QApplication.focusWidget() is expected, (
+            "Down must retrace the outer sequence and enter the pane on its "
+            "first declared row"
+        )
