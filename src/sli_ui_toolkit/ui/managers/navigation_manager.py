@@ -29,6 +29,7 @@ from .navigation_debug import _key_name, nav_debug, nav_debug_enabled, widget_la
 from .navigation_model import (
     NavigationNode,
     NavigationRegion,
+    VisibleControlHit,
     dispatch_canonical_key,
     focus_node_first,
     is_usable_focus_target,
@@ -36,6 +37,7 @@ from .navigation_model import (
     restore_focus_after_node_removed,
     schedule_node_focus_reclaim,
     top_focus_guard_node,
+    visible_control_hits as compute_visible_control_hits,
     widget_inside_node,
 )
 from .realign import ClickRealignCoordinator
@@ -43,6 +45,12 @@ from .realign import ClickRealignCoordinator
 logger = logging.getLogger(__name__)
 
 _ARROWS = frozenset({Qt.Key.Key_Down, Qt.Key.Key_Up, Qt.Key.Key_Left, Qt.Key.Key_Right})
+_ARROW_DIRECTIONS = {
+    Qt.Key.Key_Up: "up",
+    Qt.Key.Key_Down: "down",
+    Qt.Key.Key_Left: "left",
+    Qt.Key.Key_Right: "right",
+}
 # Bare modifier keys are NOT keyboard navigation: holding Ctrl to move the
 # window (Ctrl+drag) or take a screenshot (Ctrl+Print) fires a KeyPress, but the
 # user is not navigating. Counting it flipped ``_last_input_keyboard`` and made
@@ -135,12 +143,32 @@ class NavigationManager(QObject):
     def cancel_click_realign(self) -> None:
         """Cancel any pending click-to-keyboard realign.
 
-        Clears the last click position and the pending flag so a later arrow
-        key navigates from the current focus rather than re-anchoring on a
-        stale click point. Public wrapper around
-        :meth:`ClickRealignCoordinator.cancel`.
+        Clears the last click position, captured click-time widget/layer
+        state and the pending flag so a later arrow key navigates from the
+        current focus rather than re-anchoring on a stale click point. Public
+        wrapper around :meth:`ClickRealignCoordinator.cancel`.
         """
         self._realign.cancel()
+
+    def click_origin(self) -> tuple[QPoint, QWidget | None, str | None] | None:
+        """Diagnostics: the captured click position, widget and layer id."""
+        pos = self._realign.last_click_pos
+        if not isinstance(pos, QPoint):
+            return None
+        widget = self._realign.last_click_widget
+        if widget is not None and not shiboken6.isValid(widget):  # type: ignore[attr-defined]
+            widget = None
+        layer_id = self._realign.last_click_layer_id
+        layer = self._realign.last_click_layer
+        if layer is not None:
+            layer_id = getattr(layer, "layer_id", layer_id)
+        return (QPoint(pos), widget, layer_id)
+
+    def visible_control_hits(
+        self, node: NavigationNode
+    ) -> tuple[VisibleControlHit, ...]:
+        """Visible keyboard-focusable controls of *node* with global rects."""
+        return compute_visible_control_hits(node)
 
     def current_focus_reason(self) -> Qt.FocusReason:
         """Central FocusReason policy — mouse → no ring, keyboard → ring.
@@ -282,6 +310,13 @@ class NavigationManager(QObject):
         prune_stale_layers(self)
         self._clear_active_sub_targets()
         stack = self._navigation_layers
+        replaced = [
+            existing
+            for existing in stack
+            if existing.owner is owner and existing.kind == node.kind
+        ]
+        for existing in replaced:
+            self._realign.cancel_if_layer_removed(existing, existing.owner)
         stack[:] = [
             existing
             for existing in stack
@@ -393,6 +428,7 @@ class NavigationManager(QObject):
             )
         if target is None or stack[-1] is not target:
             return False
+        self._realign.cancel_if_layer_removed(target, target.owner)
         self._clear_active_sub_targets()
         stack.pop()
         if self._layer_reclaim_pending:
@@ -583,7 +619,13 @@ class NavigationManager(QObject):
                     self._keyboard_focus_registry.add(widget)
                     try:
                         ref = weakref.ref(widget)
-                        widget.destroyed.connect(lambda _obj=None, r=ref: self._keyboard_focus_registry.discard(r()))  # type: ignore[attr-defined]
+
+                        def _forget_tracked(_obj=None, r=ref) -> None:
+                            alive = r()
+                            if alive is not None:
+                                self._keyboard_focus_registry.discard(alive)
+
+                        widget.destroyed.connect(_forget_tracked)  # type: ignore[attr-defined]
                     except Exception:
                         pass
             else:
@@ -863,14 +905,25 @@ class NavigationManager(QObject):
                 except Exception:
                     _pt = None
                 if isinstance(_pt, QPoint):
-                    self._realign.last_click_pos = _pt
-                    self._realign.realign_pending = True
+                    clicked_at = None
+                    try:
+                        clicked_at = QApplication.widgetAt(_pt)
+                    except Exception:
+                        clicked_at = None
+                    if clicked_at is None and isinstance(obj, QWidget):
+                        try:
+                            local = obj.mapFromGlobal(_pt)
+                            if obj.rect().contains(local):
+                                child = obj.childAt(local)
+                                clicked_at = child if child is not None else obj
+                        except Exception:
+                            clicked_at = None
+                    self._realign.record_click(self, _pt, clicked_at)
                 else:
                     self._realign.cancel()
                 if _debug:
                     _dbg_pos = self._realign.last_click_pos
                     if isinstance(_dbg_pos, QPoint):
-                        clicked_at = QApplication.widgetAt(_dbg_pos)
                         nav_debug(
                             "[nav] MouseButtonPress pos=(%d, %d) widgetAt=%s",
                             _dbg_pos.x(),
@@ -942,12 +995,22 @@ class NavigationManager(QObject):
         _debug = nav_debug_enabled()
         receiver = obj if isinstance(obj, QWidget) else None
         realigned = False
+        origin: tuple[float, float] | None = None
         if key in _ARROWS and self._realign.realign_pending:
             self._realign.realign_pending = False
-            realigned = self._realign.realign_to_last_click(self)
+            direction = _ARROW_DIRECTIONS.get(key)
+            realigned = self._realign.realign_to_last_click(
+                self, direction=direction
+            )
+            if realigned:
+                click_pos = self._realign.last_click_pos
+                if isinstance(click_pos, QPoint):
+                    origin = (float(click_pos.x()), float(click_pos.y()))
             if _debug and realigned:
                 nav_debug("[nav] %s realigned to click", _key_name(key))
-        layer_result = dispatch_canonical_key(self, event, key, receiver)
+        layer_result = dispatch_canonical_key(
+            self, event, key, receiver, origin=origin
+        )
         if layer_result is not None:
             if layer_result:
                 self._realign.realign_pending = False

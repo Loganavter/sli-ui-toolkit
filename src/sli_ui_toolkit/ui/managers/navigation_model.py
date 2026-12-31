@@ -23,7 +23,7 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 import shiboken6
-from PySide6.QtCore import QEvent, Qt
+from PySide6.QtCore import QEvent, QPoint, QRect, Qt
 from PySide6.QtWidgets import QApplication, QWidget
 
 from .nav_rows import accepts_keyboard_focus, group_visual_rows
@@ -457,6 +457,83 @@ def _usable_control(control: NavigationControl) -> bool:
         )
     except RuntimeError:
         return False
+
+
+@dataclass(frozen=True)
+class VisibleControlHit:
+    """One visible, keyboard-focusable declared control with its global rect."""
+
+    control: NavigationControl
+    rect: QRect
+    region_id: str | None
+    row_idx: int
+
+
+def _global_widget_rect(widget: QWidget) -> QRect | None:
+    if not _valid_widget(widget):
+        return None
+    try:
+        if widget.width() <= 0 or widget.height() <= 0:
+            return None
+        return QRect(widget.mapToGlobal(QPoint(0, 0)), widget.size())
+    except Exception:
+        return None
+
+
+def _global_visible_rect(widget: QWidget) -> QRect | None:
+    rect = _global_widget_rect(widget)
+    if rect is None or rect.isEmpty():
+        return None
+    try:
+        region = widget.visibleRegion()
+        if not region.isEmpty():
+            bounds = region.boundingRect()
+            if bounds.isEmpty():
+                return None
+            top_left = widget.mapToGlobal(bounds.topLeft())
+            rect = rect.intersected(QRect(top_left, bounds.size()))
+            if rect.isEmpty():
+                return None
+    except Exception:
+        # Native visibleRegion can fail on a torn-down widget; parent clipping still applies.
+        pass
+    current = widget.parentWidget()
+    while current is not None and _valid_widget(current):
+        parent_rect = _global_widget_rect(current)
+        if parent_rect is not None:
+            rect = rect.intersected(parent_rect)
+            if rect.isEmpty():
+                return None
+        current = current.parentWidget()
+    return rect if not rect.isEmpty() else None
+
+
+def visible_control_hits(node: NavigationNode) -> tuple[VisibleControlHit, ...]:
+    """Visible keyboard-focusable controls of *node* with globally clipped rects."""
+    hits: list[VisibleControlHit] = []
+    for resolved in _resolve_node_regions(node):
+        region_id = resolved.region.id
+        for row_idx, row in enumerate(resolved.rows):
+            for control in row:
+                if id(control) in resolved.painted_sub_ids:
+                    continue
+                widget = control.widget
+                if not accepts_keyboard_focus(widget):
+                    continue
+                if not _usable_focus_target(widget):
+                    continue
+                rect = _global_visible_rect(widget)
+                if rect is None:
+                    continue
+                hits.append(
+                    VisibleControlHit(
+                        control=control,
+                        rect=rect,
+                        region_id=region_id,
+                        row_idx=row_idx,
+                    )
+                )
+    return tuple(hits)
 
 
 def _coerce_control(item: object) -> NavigationControl | None:
@@ -1028,11 +1105,14 @@ def _spatial_target(
     control: NavigationControl | None,
     candidates: Sequence[NavigationControl],
     direction: str,
+    *,
+    origin: tuple[float, float] | None = None,
 ) -> NavigationControl | None:
     valid = [candidate for candidate in candidates if _usable_control(candidate)]
     if not valid:
         return None
-    origin = _widget_center(control.widget) if control is not None else None
+    if origin is None:
+        origin = _widget_center(control.widget) if control is not None else None
     if origin is None:
         return valid[0]
     measured = [
@@ -1082,6 +1162,7 @@ def _handle_edge(
     *,
     reason: Qt.FocusReason,
     control: NavigationControl | None = None,
+    origin: tuple[float, float] | None = None,
 ) -> bool:
     policy = _edge_policy(node, region, direction)
     if policy == "wrap":
@@ -1101,7 +1182,9 @@ def _handle_edge(
                 for candidate in row
                 if id(candidate) not in resolved.painted_sub_ids
             ]
-            target = _spatial_target(control, candidates, direction)
+            target = _spatial_target(
+                control, candidates, direction, origin=origin
+            )
             ordered = ([target] if target is not None else []) + [
                 candidate for candidate in candidates if candidate is not target
             ]
@@ -1198,6 +1281,36 @@ def _focus_transition(
     return _set_node_focus(node, target.widget, reason)
 
 
+def _row_directional_target(
+    row: Sequence[NavigationControl],
+    current: NavigationControl,
+    direction: str,
+    origin: tuple[float, float],
+    painted_sub_ids: set[int],
+) -> NavigationControl | None:
+    ox, oy = origin
+    sign = -1.0 if direction == "left" else 1.0
+    preferred: list[tuple[NavigationControl, tuple[float, float]]] = []
+    for candidate in row:
+        if candidate is current or id(candidate) in painted_sub_ids:
+            continue
+        if candidate.widget is current.widget:
+            continue
+        if not _usable_control(candidate):
+            continue
+        center = _widget_center(candidate.widget)
+        if center is None:
+            continue
+        if (center[0] - ox) * sign > 0:
+            preferred.append((candidate, center))
+    if not preferred:
+        return None
+    return min(
+        preferred,
+        key=lambda item: (abs(item[1][1] - oy), abs(item[1][0] - ox)),
+    )[0]
+
+
 def _navigate_controls(
     manager: NavigationManager,
     node: NavigationNode,
@@ -1205,6 +1318,7 @@ def _navigate_controls(
     located: tuple[int, int, int, NavigationControl],
     key: int,
     reason: Qt.FocusReason,
+    origin: tuple[float, float] | None = None,
 ) -> bool:
     region_idx, row_idx, col_idx, control = located
     resolved = index.regions[region_idx]
@@ -1213,7 +1327,7 @@ def _navigate_controls(
     if not rows:
         return True
     row = rows[row_idx]
-    ref_x = _center_x(control.widget)
+    ref_x = float(origin[0]) if origin is not None else _center_x(control.widget)
     if key in _HOME_END_KEYS:
         target_row = rows[0] if key == int(Qt.Key.Key_Home) else rows[-1]
         candidates = [
@@ -1230,7 +1344,14 @@ def _navigate_controls(
                 target = min(target_row, key=lambda c: abs(_center_x(c.widget) - ref_x))
                 return _focus_transition(manager, node, index, control, target, reason)
             return _handle_edge(
-                manager, node, index, region, "up", reason=reason, control=control
+                manager,
+                node,
+                index,
+                region,
+                "up",
+                reason=reason,
+                control=control,
+                origin=origin,
             )
         target_row = rows[row_idx - 1]
         candidates = [
@@ -1247,7 +1368,14 @@ def _navigate_controls(
                 target = min(target_row, key=lambda c: abs(_center_x(c.widget) - ref_x))
                 return _focus_transition(manager, node, index, control, target, reason)
             return _handle_edge(
-                manager, node, index, region, "down", reason=reason, control=control
+                manager,
+                node,
+                index,
+                region,
+                "down",
+                reason=reason,
+                control=control,
+                origin=origin,
             )
         target_row = rows[row_idx + 1]
         candidates = [
@@ -1258,21 +1386,51 @@ def _navigate_controls(
         target = min(candidates, key=lambda c: abs(_center_x(c.widget) - ref_x))
         return _focus_transition(manager, node, index, control, target, reason)
     if key == int(Qt.Key.Key_Left):
+        if origin is not None:
+            directional = _row_directional_target(
+                row, control, "left", origin, resolved.painted_sub_ids
+            )
+            if directional is not None:
+                return _focus_transition(
+                    manager, node, index, control, directional, reason
+                )
         if col_idx == 0:
             if _edge_policy(node, region, "left") == "wrap":
                 return _focus_transition(manager, node, index, control, row[-1], reason)
             return _handle_edge(
-                manager, node, index, region, "left", reason=reason, control=control
+                manager,
+                node,
+                index,
+                region,
+                "left",
+                reason=reason,
+                control=control,
+                origin=origin,
             )
         return _focus_transition(
             manager, node, index, control, row[col_idx - 1], reason
         )
     if key == int(Qt.Key.Key_Right):
+        if origin is not None:
+            directional = _row_directional_target(
+                row, control, "right", origin, resolved.painted_sub_ids
+            )
+            if directional is not None:
+                return _focus_transition(
+                    manager, node, index, control, directional, reason
+                )
         if col_idx == len(row) - 1:
             if _edge_policy(node, region, "right") == "wrap":
                 return _focus_transition(manager, node, index, control, row[0], reason)
             return _handle_edge(
-                manager, node, index, region, "right", reason=reason, control=control
+                manager,
+                node,
+                index,
+                region,
+                "right",
+                reason=reason,
+                control=control,
+                origin=origin,
             )
         return _focus_transition(
             manager, node, index, control, row[col_idx + 1], reason
@@ -1286,6 +1444,7 @@ def _dispatch_canonical_node(
     event: QEvent,
     key: int,
     receiver: QWidget | None = None,
+    origin: tuple[float, float] | None = None,
 ) -> bool | None:
     focused = QApplication.focusWidget()
     if not isinstance(focused, QWidget) and receiver is not None:
@@ -1432,7 +1591,9 @@ def _dispatch_canonical_node(
 
     if key in (_ARROW_KEYS | _HOME_END_KEYS):
         if located is not None:
-            return _navigate_controls(manager, top, index, located, key, reason)
+            return _navigate_controls(
+                manager, top, index, located, key, reason, origin=origin
+            )
         if top.kind != BASE_LAYER_KIND:
             direction = {
                 int(Qt.Key.Key_Up): "up",
@@ -1457,6 +1618,8 @@ def dispatch_canonical_key(
     event: QEvent,
     key: int,
     receiver: QWidget | None = None,
+    *,
+    origin: tuple[float, float] | None = None,
 ) -> bool | None:
     """Dispatch *key* through the canonical layer stack.
 
@@ -1494,7 +1657,7 @@ def dispatch_canonical_key(
                 top = fallback
             elif not widget_inside_node(top, focused):
                 return None
-    return _dispatch_canonical_node(manager, top, event, key, receiver)
+    return _dispatch_canonical_node(manager, top, event, key, receiver, origin=origin)
 
 
 __all__ = [
@@ -1502,5 +1665,6 @@ __all__ = [
     "NavigationControl",
     "NavigationNode",
     "NavigationRegion",
+    "VisibleControlHit",
     "declare_control_capabilities",
 ]
