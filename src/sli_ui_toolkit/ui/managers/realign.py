@@ -226,6 +226,24 @@ def _control_owns_arrow_key(
     return False
 
 
+def _scope_for_point(snapshot: Any, point: tuple[float, float]) -> int | None:
+    """Resolve the innermost ``NavScope`` viewport containing a free click point.
+
+    Nested scopes pick the smallest enclosing viewport area; ties break by
+    declaration ``order`` then ``scope_id`` so the same point always resolves
+    to the same scope.
+    """
+    px, py = point
+    enclosing: list[tuple[float, int, int]] = []
+    for scope in snapshot.scopes.values():
+        x, y, w, h = scope.rect
+        if x <= px < x + w and y <= py < y + h:
+            enclosing.append((w * h, scope.order, scope.scope_id))
+    if not enclosing:
+        return None
+    return min(enclosing)[2]
+
+
 class ClickRealignCoordinator:
     """Owns the last-click position/state and whether a realign is pending."""
 
@@ -546,8 +564,10 @@ class ClickRealignCoordinator:
             return True
 
         click_scope = None
-        if containing is not None and containing.scroll_scope is not None:
+        if containing is not None:
             click_scope = containing.scroll_scope
+        else:
+            click_scope = _scope_for_point(snapshot, point)
         target = select_target(
             snapshot,
             NavPoint(point[0], point[1]),
@@ -556,7 +576,11 @@ class ClickRealignCoordinator:
             scope=click_scope,
         )
         if target is not None and target.is_scope_boundary:
-            target = scope_entry(snapshot, target.scroll_scope or 0, direction_norm)
+            target = scope_entry(
+                snapshot,
+                click_scope if click_scope is not None else (target.scroll_scope or 0),
+                direction_norm,
+            )
         if target is None:
             if containing is not None:
                 target_widget = containing.widget

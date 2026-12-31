@@ -30,6 +30,7 @@ from sli_ui_toolkit.managers import (
 from sli_ui_toolkit.ui.managers.navigation_model import build_nav_snapshot
 from sli_ui_toolkit.ui.managers.spatial_map import (
     ControlEntry,
+    NavPoint,
     NavSnapshot,
     NavTarget,
     SpatialNavMap,
@@ -665,3 +666,143 @@ def test_cross_container_off_band_down_strict_no_move(qapp, qtbot):
         "sibling lies behind/above pane_row: explicit rows must not bypass "
         "the strict-band axis gate"
     )
+
+
+def _scoped_cards_host(qapp, qtbot):
+    host = QWidget()
+    host.resize(600, 420)
+    pane = QScrollArea(host)
+    pane.setGeometry(20, 20, 360, 220)
+    pane.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+    inner = QWidget()
+    inner.resize(340, 900)
+    pane.setWidget(inner)
+    cards: list[_Cell] = []
+    for index, y in enumerate((10, 100, 190, 280, 370, 460, 550, 640)):
+        card = _Cell(f"card{index}", inner)
+        card.setGeometry(10, y, 300, 70)
+        card.show()
+        cards.append(card)
+    inner.show()
+    pane.show()
+    outer = _cell(host, "outer", 40, 300, 140, 30)
+    _show(host, qtbot, qapp)
+    assert pane.verticalScrollBar().maximum() > 0
+    mgr = NavigationManager.get_instance()
+    node = mgr.declare_surface(
+        host,
+        [
+            NavigationRegion(
+                layout="rows",
+                id="cards",
+                rows=[[NavigationControl(card)] for card in cards],
+            ),
+            NavigationRegion(
+                layout="rows",
+                id="outer",
+                rows=[[NavigationControl(outer)]],
+            ),
+        ],
+        kind="base",
+    )
+    snapshot = build_nav_snapshot(node, host)
+    return host, pane, inner, cards, outer, snapshot
+
+
+def test_free_click_inside_scroll_scope_viewport_realizes_scope_arrow(
+    qapp, qtbot
+):
+    host, pane, inner, cards, outer, snapshot = _scoped_cards_host(qapp, qtbot)
+    scope = next(iter(snapshot.scopes))
+    viewport = pane.viewport()
+    viewport_rect = viewport.geometry()
+    assert scope == id(viewport)
+    card0 = cards[0].mapTo(host, cards[0].rect().topLeft())
+    gap = QPoint(card0.x() + 60, card0.y() + 80)
+    assert select_target(
+        snapshot, NavPoint(gap.x(), gap.y()), "down", scope=scope
+    ).widget is cards[1]
+    assert select_target(
+        snapshot, NavPoint(gap.x(), gap.y()), "down"
+    ).widget is outer
+    assert viewport_rect.width() > 0
+
+    outer.setFocus(Qt.FocusReason.OtherFocusReason)
+    qapp.processEvents()
+    _click(viewport, qapp, viewport.mapFrom(host, gap))
+    _key(qapp, outer, Qt.Key.Key_Down)
+    assert QApplication.focusWidget() is cards[1], (
+        "free click inside a scroll scope must arrow within that scope"
+    )
+    assert NavigationManager.get_instance()._realign.last_realign_outcome == "transition"
+
+
+def test_free_click_inside_scroll_scope_blank_gap_and_blank_right(
+    qapp, qtbot
+):
+    host, pane, inner, cards, outer, snapshot = _scoped_cards_host(qapp, qtbot)
+    scope = next(iter(snapshot.scopes))
+    card0 = cards[0].mapTo(host, cards[0].rect().topLeft())
+    gap_host = QPoint(card0.x() + 60, card0.y() + 80)
+    expected_gap = select_target(
+        snapshot, NavPoint(gap_host.x(), gap_host.y()), "down", scope=scope
+    )
+    assert expected_gap is not None and expected_gap.widget is cards[1]
+
+    outer.setFocus(Qt.FocusReason.OtherFocusReason)
+    qapp.processEvents()
+    _click(pane.viewport(), qapp, pane.viewport().mapFrom(host, gap_host))
+    _key(qapp, outer, Qt.Key.Key_Down)
+    assert QApplication.focusWidget() is expected_gap.widget
+    assert NavigationManager.get_instance()._realign.last_realign_outcome == "transition"
+
+    outer.setFocus(Qt.FocusReason.OtherFocusReason)
+    qapp.processEvents()
+    blank_left = QPoint(25, card0.y() + 30)
+    expected_right = select_target(
+        snapshot, NavPoint(blank_left.x(), blank_left.y()), "right", scope=scope
+    )
+    assert expected_right is not None and expected_right.widget is cards[0]
+    _click(pane.viewport(), qapp, pane.viewport().mapFrom(host, blank_left))
+    _key(qapp, outer, Qt.Key.Key_Right)
+    assert QApplication.focusWidget() is cards[0]
+    assert NavigationManager.get_instance()._realign.last_realign_outcome == "transition"
+
+
+def test_free_click_inside_scroll_scope_no_in_band_target_is_free_consume(
+    qapp, qtbot
+):
+    host, pane, inner, cards, outer, snapshot = _scoped_cards_host(qapp, qtbot)
+    scope = next(iter(snapshot.scopes))
+    # Point in the viewport right of all cards: horizontal band has no candidate.
+    viewport = pane.viewport()
+    no_band = QPoint(viewport.width() - 10, 40)
+    assert (
+        select_target(
+            snapshot, NavPoint(no_band.x(), no_band.y()), "right", scope=scope
+        )
+        is None
+    )
+    outer.setFocus(Qt.FocusReason.OtherFocusReason)
+    qapp.processEvents()
+    _click(viewport, qapp, no_band)
+    _key(qapp, outer, Qt.Key.Key_Right)
+    assert QApplication.focusWidget() is outer
+    assert NavigationManager.get_instance()._realign.last_realign_outcome == "free_consume"
+
+
+def test_free_click_in_scope_boundary_and_declared_control_keep_scope(
+    qapp, qtbot
+):
+    host, pane, inner, cards, outer, snapshot = _scoped_cards_host(qapp, qtbot)
+    scope = next(iter(snapshot.scopes))
+    # Click a declared control inside the scope: its own scope still applies.
+    outer.setFocus(Qt.FocusReason.OtherFocusReason)
+    qapp.processEvents()
+    _click(cards[1], qapp, QPoint(40, 30))
+    _key(qapp, outer, Qt.Key.Key_Down)
+    assert QApplication.focusWidget() is cards[2]
+    assert NavigationManager.get_instance()._realign.last_realign_outcome == "transition"
+
+    assert scope_entry(snapshot, scope, "up").widget is cards[-1]
+    assert scope_entry(snapshot, scope, "down").widget is cards[0]
