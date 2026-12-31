@@ -345,7 +345,7 @@ def test_scroll_pane_focus_never_replaces_last_keyboard_focus(qapp, qtbot):
 
     area.setFocus(Qt.FocusReason.OtherFocusReason)
     _settle(qapp)
-    assert QApplication.focusWidget() is area
+    assert QApplication.focusWidget() is button
     assert mgr.last_keyboard_focus() is button, (
         "a non-ringable scroll pane must not overwrite last_keyboard_focus"
     )

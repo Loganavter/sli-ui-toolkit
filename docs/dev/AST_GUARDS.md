@@ -19,7 +19,7 @@ This page is generated from the repository's own guard modules under `tests/`. I
 - Name the module `test_<area>_contract.py` or `test_<area>_guard.py`, or place the static AST/source scan in any `test_*.py`; the generator discovers it by name or by its use of `ast` / file scanning.
 - Regenerate with `python3 scripts/gen_ast_guards_docs.py --write` and keep `--check` green in CI/tests.
 
-_Discovered guard modules: 48._
+_Discovered guard modules: 49._
 
 ## Quick reference
 
@@ -49,6 +49,7 @@ _Discovered guard modules: 48._
 | [tests/test_nav_arrow_key_contract.py](#tests-test-nav-arrow-key-contract-py) | Widget-level trial-dispatch contract: Up/Down must stay unaccepted while | 4 | 5 |
 | [tests/test_nav_arrow_owner_guard.py](#tests-test-nav-arrow-owner-guard-py) | Guard: every widget arrow-key owner must be declared in a contract registry. | 9 | 0 |
 | [tests/test_nav_legacy_seams_guard.py](#tests-test-nav-legacy-seams-guard-py) | Guard: legacy navigation seams stay deleted; one canonical surface only. | 3 | 0 |
+| [tests/test_nav_scroll_contract.py](#tests-test-nav-scroll-contract-py) | Systemic scroll-pane focus contract: one predicate for auto-discovery and | 11 | 0 |
 | [tests/test_no_font_bypass.py](#tests-test-no-font-bypass-py) | Guard: toolkit code must not call QApplication.font() or bare QFont(). | 5 | 0 |
 | [tests/test_no_theme_aliases.py](#tests-test-no-theme-aliases-py) | Guard: theme token remapping (alias machinery) must not be reintroduced. | 3 | 0 |
 | [tests/test_painter_family_tokens.py](#tests-test-painter-family-tokens-py) | The remaining painters read their own family's keys, not a neighbour's. | 11 | 0 |
@@ -1174,6 +1175,43 @@ _None._
 
 ```bash
 QT_QPA_PLATFORM=offscreen PYTHONPATH="$PWD/src" python3 -m pytest tests/test_nav_legacy_seams_guard.py -q -o addopts="" -p no:cacheprovider
+```
+
+<a id="tests-test-nav-scroll-contract-py"></a>
+### `tests/test_nav_scroll_contract.py`
+
+> Systemic scroll-pane focus contract: one predicate for auto-discovery and
+
+#### Contract
+
+Systemic scroll-pane focus contract: one predicate for auto-discovery and
+a focus guard for undeclared panes.
+
+Generic widgets only (fresh QWidget / BaseFlyout / overlay), so the contract is
+proved outside any one flyout implementation.
+
+#### Tests (11)
+
+- `test_arrows_land_only_on_controls_with_pane_present`
+- `test_auto_discovery_explicit_then_auto_keeps_pane_only_when_declared`
+- `test_auto_rows_and_flyout_rows_exclude_scroll_pane`
+- `test_explicit_declared_scroll_pane_control_remains_usable_opt_in`
+- `test_host_and_flyout_discovery_skip_default_strong_scroll_panes`
+- `test_in_window_overlay_rows_exclude_scroll_pane`
+- `test_keyboard_focus_in_on_undeclared_pane_redirects_to_real_control`
+- `test_mouse_click_on_undeclared_pane_does_not_park_focus_on_pane`
+- `test_note_keyboard_input_declares_modality_before_host_filter_consumes`
+- `test_shared_predicate_excludes_scroll_panes_and_keeps_raw_policy`
+- `test_transient_tab_cycle_skips_scroll_pane`
+
+#### Allowlists and exemptions
+
+_None._
+
+#### Run
+
+```bash
+QT_QPA_PLATFORM=offscreen PYTHONPATH="$PWD/src" python3 -m pytest tests/test_nav_scroll_contract.py -q -o addopts="" -p no:cacheprovider
 ```
 
 <a id="tests-test-no-font-bypass-py"></a>

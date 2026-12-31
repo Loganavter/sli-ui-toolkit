@@ -25,7 +25,7 @@ import shiboken6
 from PySide6.QtCore import QPoint, QRect, Qt
 from PySide6.QtWidgets import QApplication, QWidget
 
-from .nav_rows import accepts_keyboard_focus, is_scroll_pane
+from .nav_rows import accepts_keyboard_focus, accepts_navigation_focus
 from .navigation_debug import nav_debug, nav_debug_enabled, widget_label
 
 if TYPE_CHECKING:
@@ -173,6 +173,8 @@ def _select_layer(
         if not node.is_alive():
             continue
         hits = _visible_hits(manager, node)
+        if not hits:
+            continue
         if _node_claims_click(node, pos, clicked, hits):
             return node
     best: Any | None = None
@@ -210,26 +212,45 @@ def _choose_hit(
                 _center_distance_sq(hit.rect, pos),
             ),
         )
-    band = [
-        hit
-        for hit in hits
-        if hit.region_id == anchor.region_id and hit.row_idx == anchor.row_idx
-    ]
-    candidates = band or list(hits)
-    if direction is None:
+
+    def nearest(items: list[Any] | tuple[Any, ...]) -> Any:
         return min(
-            candidates,
+            items,
             key=lambda hit: (
                 _rect_distance_sq(hit.rect, pos),
                 _center_distance_sq(hit.rect, pos),
             ),
         )
+
+    if direction is None:
+        return anchor
     ox, oy = float(pos.x()), float(pos.y())
+    if direction in ("up", "down"):
+        sign = 1.0 if direction == "down" else -1.0
+        vertical = [
+            (hit, center)
+            for hit in hits
+            if (center := _hit_center(hit.rect)) and (center[1] - oy) * sign > 0
+        ]
+        if not vertical:
+            return nearest(hits)
+        return min(
+            vertical,
+            key=lambda item: (
+                abs(item[1][1] - oy),
+                abs(item[1][0] - ox),
+            ),
+        )[0]
     if direction in ("left", "right"):
         sign = -1.0 if direction == "left" else 1.0
+        band = [
+            hit
+            for hit in hits
+            if hit.region_id == anchor.region_id and hit.row_idx == anchor.row_idx
+        ]
         preferred = [
             (hit, center)
-            for hit in candidates
+            for hit in band
             if (center := _hit_center(hit.rect)) and (center[0] - ox) * sign > 0
         ]
         if preferred:
@@ -240,28 +261,21 @@ def _choose_hit(
                     abs(item[1][0] - ox),
                 ),
             )[0]
-    elif direction in ("up", "down"):
-        sign = 1.0 if direction == "down" else -1.0
-        preferred = [
+        directional = [
             (hit, center)
-            for hit in candidates
-            if (center := _hit_center(hit.rect)) and (center[1] - oy) * sign > 0
+            for hit in hits
+            if (center := _hit_center(hit.rect)) and (center[0] - ox) * sign > 0
         ]
-        if preferred:
+        if directional:
             return min(
-                preferred,
+                directional,
                 key=lambda item: (
-                    abs(item[1][0] - ox),
                     abs(item[1][1] - oy),
+                    abs(item[1][0] - ox),
                 ),
             )[0]
-    return min(
-        candidates,
-        key=lambda hit: (
-            _rect_distance_sq(hit.rect, pos),
-            _center_distance_sq(hit.rect, pos),
-        ),
-    )
+        return nearest(hits)
+    return nearest(hits)
 
 
 class ClickRealignCoordinator:
@@ -429,7 +443,7 @@ class ClickRealignCoordinator:
                     for control in row:
                         if id(control) in resolved.painted_sub_ids:
                             continue
-                        if not accepts_keyboard_focus(control.widget):
+                        if not accepts_navigation_focus(control.widget):
                             continue
                         widget = control.widget
                         if widget is clicked or widget.isAncestorOf(clicked):
@@ -452,7 +466,7 @@ class ClickRealignCoordinator:
                     if id(control) in resolved.painted_sub_ids:
                         continue
                     widget = control.widget
-                    if not accepts_keyboard_focus(widget):
+                    if not accepts_navigation_focus(widget):
                         continue
                     if not _widget_usable(widget):
                         continue
@@ -580,7 +594,7 @@ class ClickRealignCoordinator:
         candidates = [
             w
             for w in owner.findChildren(QWidget)
-            if accepts_keyboard_focus(w) and not is_scroll_pane(w)
+            if accepts_navigation_focus(w)
         ]
         if not candidates:
             return None

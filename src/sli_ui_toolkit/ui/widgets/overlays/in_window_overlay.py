@@ -192,7 +192,7 @@ class TopLevelInWindowOverlay(Surface):
         return "popup"
 
     def _navigation_layer_regions(self):
-        from sli_ui_toolkit.ui.managers.nav_rows import accepts_keyboard_focus
+        from sli_ui_toolkit.ui.managers.nav_rows import accepts_navigation_focus
         from sli_ui_toolkit.ui.managers.navigation_model import (
             NavigationControl,
             NavigationRegion,
@@ -205,7 +205,7 @@ class TopLevelInWindowOverlay(Surface):
                 try:
                     if (
                         widget is not None
-                        and accepts_keyboard_focus(widget)
+                        and accepts_navigation_focus(widget)
                         and widget.isVisible()
                         and widget.isEnabled()
                     ):

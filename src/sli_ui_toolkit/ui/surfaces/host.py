@@ -25,7 +25,7 @@ from sli_ui_toolkit.ui.in_window_surface import (
     create_shadow_surface,
     paint_shadowed_surface,
 )
-from sli_ui_toolkit.ui.managers.nav_rows import accepts_keyboard_focus
+from sli_ui_toolkit.ui.managers.nav_rows import accepts_navigation_focus
 from sli_ui_toolkit.ui.widgets.buttons.layers.background import rounded_rect_path
 from sli_ui_toolkit.ui.widgets.helpers.paint_contract import (
     crisp_stroke_rect,
@@ -109,9 +109,9 @@ def first_focusable(widget: QWidget, *, reverse: bool = False) -> QWidget | None
     if reverse:
         children = list(reversed(children))
     for child in children:
-        if accepts_keyboard_focus(child):
+        if accepts_navigation_focus(child):
             has_focusable_child = any(
-                accepts_keyboard_focus(c) for c in child.findChildren(QWidget)
+                accepts_navigation_focus(c) for c in child.findChildren(QWidget)
             )
             if not has_focusable_child:
                 return child
@@ -122,9 +122,9 @@ def nearest_focusable(widget: QWidget, ref_x: float | None = None) -> QWidget | 
     children = [
         c
         for c in widget.findChildren(QWidget)
-        if accepts_keyboard_focus(c)
+        if accepts_navigation_focus(c)
         and not any(
-            accepts_keyboard_focus(ch) for ch in c.findChildren(QWidget)
+            accepts_navigation_focus(ch) for ch in c.findChildren(QWidget)
         )
     ]
     if not children:
@@ -148,7 +148,7 @@ def nearest_focusable(widget: QWidget, ref_x: float | None = None) -> QWidget | 
 
 
 def has_navigable_content(root: QWidget) -> bool:
-    return any(accepts_keyboard_focus(child) for child in root.findChildren(QWidget))
+    return any(accepts_navigation_focus(child) for child in root.findChildren(QWidget))
 
 
 class SurfaceHost(QObject):

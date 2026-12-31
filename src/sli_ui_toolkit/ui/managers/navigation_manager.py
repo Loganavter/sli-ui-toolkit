@@ -26,7 +26,7 @@ from PySide6.QtCore import QEvent, QPoint, Qt, QObject, QTimer
 from PySide6.QtWidgets import QApplication, QWidget
 
 from .navigation_debug import _key_name, nav_debug, nav_debug_enabled, widget_label
-from .nav_rows import accepts_keyboard_focus, is_scroll_pane
+from .nav_rows import accepts_keyboard_focus, accepts_navigation_focus, is_scroll_pane
 from .navigation_model import (
     NavigationNode,
     NavigationRegion,
@@ -106,6 +106,7 @@ class NavigationManager(QObject):
             int, tuple[str, Callable[[], object] | None]
         ] = {}
         self._layer_reclaim_pending = False
+        self._scroll_focus_redirecting = False
         # Side metadata for host flyout bindings (visited by SurfaceHost/Surface).
         self._extensions: dict[QWidget, dict[str, QWidget]] = {}  # anchor → {side: flyout}
         self._group_extensions: dict[QWidget, dict[str, QWidget]] = {}  # group → {side: flyout}
@@ -143,6 +144,21 @@ class NavigationManager(QObject):
         focus ring even when the close was mouse-driven.
         """
         return self._last_input_keyboard
+
+    def note_keyboard_input(self, key: int | None = None) -> None:
+        """Declare keyboard input modality before a host filter consumes the key.
+
+        A host filter installed after NavigationManager runs first and may
+        consume a KeyPress after moving focus (e.g. ``flyout.focus_first_child``),
+        bypassing the manager's KeyPress branch. Call this before that focus
+        move so ``_last_input_keyboard`` is True and the ring modality is in
+        sync. Bare modifier keys are ignored; the pointer-arm and idle-arrow
+        guards remain in ``_sync_ring_on_modality_change``.
+        """
+        if key is not None and key in _MODIFIER_KEYS:
+            return
+        self._last_input_keyboard = True
+        self._sync_ring_on_modality_change(key)
 
     def cancel_click_realign(self) -> None:
         """Cancel any pending click-to-keyboard realign.
@@ -669,6 +685,90 @@ class NavigationManager(QObject):
             return
         self._track_keyboard_focus(widget)
 
+    def _is_declared_navigation_control(self, widget: QWidget) -> bool:
+        """Whether *widget* is explicitly declared in any live navigation layer."""
+        from .navigation_model import _resolve_node_regions, prune_stale_layers
+
+        try:
+            prune_stale_layers(self, restore_focus=False)
+            for node in list(self._navigation_layers):
+                try:
+                    if not node.is_alive():
+                        continue
+                    for resolved in _resolve_node_regions(node):
+                        for row in resolved.rows:
+                            for control in row:
+                                if id(control) in resolved.painted_sub_ids:
+                                    continue
+                                if control.widget is widget:
+                                    return True
+                except Exception:
+                    continue
+        except Exception:
+            return False
+        return False
+
+    def _redirect_scroll_pane_focus(self, pane: QWidget, reason) -> bool:
+        """Move focus from an undeclared scroll pane to the nearest real control."""
+        if getattr(self, "_scroll_focus_redirecting", False):
+            return False
+        ref_x: float | None = None
+        ref_y: float | None = None
+        if reason == Qt.FocusReason.MouseFocusReason:
+            pos = self._realign.last_click_pos
+            if isinstance(pos, QPoint):
+                ref_x, ref_y = float(pos.x()), float(pos.y())
+        if ref_x is None or ref_y is None:
+            try:
+                center = pane.mapToGlobal(pane.rect().center())
+                ref_x, ref_y = float(center.x()), float(center.y())
+            except RuntimeError:
+                return False
+        candidates: list[QWidget] = []
+        try:
+            children = pane.findChildren(QWidget)
+        except RuntimeError:
+            children = []
+        for child in children:
+            try:
+                if child.isVisible() and accepts_navigation_focus(child):
+                    candidates.append(child)
+            except RuntimeError:
+                continue
+        if not candidates:
+            try:
+                window = pane.window()
+            except RuntimeError:
+                window = None
+            if window is not None:
+                for child in window.findChildren(QWidget):
+                    if child is pane:
+                        continue
+                    try:
+                        if child.isVisible() and accepts_navigation_focus(child):
+                            candidates.append(child)
+                    except RuntimeError:
+                        continue
+        if not candidates:
+            return False
+
+        def _distance(widget: QWidget) -> float:
+            try:
+                center = widget.mapToGlobal(widget.rect().center())
+            except Exception:
+                return float("inf")
+            return float((center.x() - ref_x) ** 2 + (center.y() - ref_y) ** 2)
+
+        target = min(candidates, key=_distance)
+        self._scroll_focus_redirecting = True
+        try:
+            target.setFocus(reason)
+        except RuntimeError:
+            return False
+        finally:
+            self._scroll_focus_redirecting = False
+        return True
+
     @staticmethod
     def _is_ring_capable(widget: QWidget) -> bool:
         if not isinstance(widget, QWidget):
@@ -853,6 +953,14 @@ class NavigationManager(QObject):
             # _scroll_focus_into_view gates on when the signal arrives.
             self._pending_focus_reason = reason
             widget = obj if isinstance(obj, QWidget) else None
+            if (
+                widget is not None
+                and is_scroll_pane(widget)
+                and not self._scroll_focus_redirecting
+                and not self._is_declared_navigation_control(widget)
+                and self._redirect_scroll_pane_focus(widget, reason)
+            ):
+                return False
             _debug = nav_debug_enabled()
             if _debug and widget is not None:
                 nav_debug(
