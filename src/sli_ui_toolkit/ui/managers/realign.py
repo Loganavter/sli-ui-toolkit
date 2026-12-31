@@ -341,6 +341,44 @@ class ClickRealignCoordinator:
             node is not None and getattr(node, "kind", "base") != "base"
         )
 
+    def replace_base_layer(
+        self,
+        old: Any,
+        new: Any,
+        owner: QWidget | None = None,
+    ) -> bool:
+        """Retarget a pending click realign when a base surface is refreshed.
+
+        A host rebuilding its base surface replaces the base node in place;
+        that is not a layer dismissal.  Preserve the click origin only when the
+        pending layer is the replaced base node, both nodes are ``base`` under
+        the same owner, and the clicked widget is still usable.  Returns
+        ``True`` when the pending click state was retargeted.
+        """
+        pending_layer = self.last_click_layer
+        if not self.realign_pending or pending_layer is not old:
+            return False
+        if getattr(old, "kind", None) != "base" or getattr(new, "kind", None) != "base":
+            return False
+        old_owner = getattr(old, "owner", None)
+        new_owner = getattr(new, "owner", None)
+        if owner is None or old_owner is not owner or new_owner is not owner:
+            return False
+        if self.last_click_transient:
+            return False
+        clicked = self.last_click_widget
+        if clicked is None or not _widget_usable(clicked):
+            return False
+        try:
+            if clicked.window() is not None and not _widget_usable(clicked.window()):
+                return False
+        except RuntimeError:
+            return False
+        self.last_click_layer = new
+        self.last_click_layer_id = getattr(new, "layer_id", None)
+        self.last_click_transient = False
+        return True
+
     def cancel_if_layer_removed(
         self,
         layer: Any | None = None,

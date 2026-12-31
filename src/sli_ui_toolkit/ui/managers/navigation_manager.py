@@ -335,8 +335,6 @@ class NavigationManager(QObject):
             for existing in stack
             if existing.owner is owner and existing.kind == node.kind
         ]
-        for existing in replaced:
-            self._realign.cancel_if_layer_removed(existing, existing.owner)
         stack[:] = [
             existing
             for existing in stack
@@ -351,6 +349,9 @@ class NavigationManager(QObject):
         else:
             node.parent = stack[-1] if stack else None
             stack.append(node)
+        for existing in replaced:
+            if not self._realign.replace_base_layer(existing, node, owner):
+                self._realign.cancel_if_layer_removed(existing, existing.owner)
         self._install_event_filter()
         nav_debug(
             "[nav] declare_surface %s kind=%s regions=%d depth=%d",
