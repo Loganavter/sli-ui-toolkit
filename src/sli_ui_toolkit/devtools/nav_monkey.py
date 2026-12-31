@@ -360,7 +360,7 @@ class NavScenario:
 
     def __init__(self, app=None, window=None, Qt=None, QTest=None, *, probe=None,
                  root=None, state=None, checks=None, traps=None, layout=None,
-                 geometry_checks: bool = True, allowed_jumps=None) -> None:
+                 geometry_checks: bool = True) -> None:
         if probe is not None:
             self.probe = probe
         elif isinstance(app, NavProbe):
@@ -382,7 +382,6 @@ class NavScenario:
         else:
             self.layout = LayoutMap(layout if layout is not None else self.root, self.window)
         self.geometry_checks = bool(geometry_checks)
-        self.allowed_jumps = allowed_jumps
         self.trace: list[dict] = []
         self.findings: list[dict] = []
         self._trap_entered: dict[str, int] = {}
@@ -429,49 +428,11 @@ class NavScenario:
             "arrow": arrow,
         }
 
-    def _jump_permitted(self, context: dict) -> bool:
-        allowed = self.allowed_jumps
-        if allowed is None:
-            return False
-        if callable(allowed):
-            try:
-                return bool(allowed(context))
-            except Exception:
-                return False
-        try:
-            entries = list(allowed)
-        except TypeError:
-            return False
-        for entry in entries:
-            if callable(entry):
-                try:
-                    if bool(entry(context)):
-                        return True
-                except Exception:
-                    continue
-            elif isinstance(entry, dict):
-                ok = True
-                mapping = {"direction": "direction", "kind": "kind", "from": "from",
-                           "to": "to", "before": "from", "after": "to"}
-                for key, actual_key in mapping.items():
-                    if key in entry and str(entry[key]) != str(context.get(actual_key)):
-                        ok = False
-                        break
-                if ok:
-                    return True
-            elif isinstance(entry, (tuple, list)) and len(entry) >= 3:
-                if (str(entry[0]) == str(context.get("from"))
-                        and str(entry[1]) == str(context.get("direction"))
-                        and str(entry[2]) == str(context.get("to"))):
-                    return True
-        return False
-
     def _spatial_map(self):
         return spatial_map_for(self.window, pool=self.layout.controls)
 
     def _expected_neighbor(self, nav, direction: str, before):
-        point = self._click_origin
-        return expected_neighbor(nav, direction, source=before, point=point)
+        return expected_neighbor(nav, direction, source=before, point=self._click_origin)
 
     def _check_neighbor(self, nav, direction: str, before, settled, outcome: str, geometry: dict):
         if direction not in _ARROW_KEYS:
@@ -482,19 +443,10 @@ class NavScenario:
         expected_widget = expected.control if expected is not None else None
         geometry["expected"] = _safe_label(expected_widget)
         geometry["expected_rect"] = list(expected.rect) if expected is not None else None
-        context = {
-            "kind": "spatial-jump",
-            "direction": direction,
-            "from": _safe_label(before),
-            "to": _safe_label(settled),
-        }
-        policy = (outcome in ("focus-lost", "focus-fight", "dead", "hidden", "disabled",
-                              "pane-focus", "no-move", "handled-scroll")
-                  or self._jump_permitted(context))
+        policy = outcome in ("focus-lost", "focus-fight", "dead", "hidden", "disabled",
+                             "pane-focus", "no-move", "handled-scroll")
         violation = neighbor_violation(
-            nav, expected, settled, direction,
-            before=None if self._click_origin is not None else before,
-            window=self.window, policy=policy,
+            nav, expected, settled, direction, policy=policy,
         )
         geometry["neighbor_correct"] = violation is None
         if violation is None:
@@ -549,7 +501,6 @@ class NavScenario:
             "direction": direction,
             "ok": kind is None,
             "kind": kind,
-            "allowed": False,
             "before": _safe_label(before),
             "after": _safe_label(settled),
             "before_rect": list(before_rect),
@@ -561,28 +512,6 @@ class NavScenario:
             "tolerance": tolerance,
         }
         if kind is None:
-            return arrow, None
-        context = {
-            "kind": "spatial-jump",
-            "jump": kind,
-            "direction": direction,
-            "from": arrow["before"],
-            "to": arrow["after"],
-            "before": arrow["before"],
-            "after": arrow["after"],
-            "before_rect": arrow["before_rect"],
-            "before_center": arrow["before_center"],
-            "after_rect": arrow["after_rect"],
-            "after_center": arrow["after_center"],
-            "dx": dx,
-            "dy": dy,
-            "tolerance": tolerance,
-        }
-        if self._jump_permitted(context):
-            arrow["allowed"] = True
-            arrow["ok"] = True
-            arrow["kind"] = None
-            arrow["permitted_kind"] = kind
             return arrow, None
         detail = {
             "direction": direction,
@@ -1231,7 +1160,7 @@ class NavMonkey:
                  root=None, state=None, checks=None, traps=None, targets=None,
                  keys=MONKEY_KEYS, mouse=MONKEY_MOUSE, actions=None,
                  buttons=("Left",), wheel_deltas=(120, -120), layout=None,
-                 geometry_checks: bool = True, allowed_jumps=None) -> None:
+                 geometry_checks: bool = True) -> None:
         if probe is not None:
             self.probe = probe
         elif isinstance(app, NavProbe):
@@ -1260,7 +1189,6 @@ class NavMonkey:
         else:
             self.layout = LayoutMap(layout if layout is not None else self.root, self.window)
         self.geometry_checks = bool(geometry_checks)
-        self.allowed_jumps = allowed_jumps
 
     def discover_targets(self) -> list:
         """Visible and enabled keyboard-focusable widgets under the root, in tree order."""
@@ -1330,7 +1258,7 @@ class NavMonkey:
         rng = random.Random(seed)
         scenario = NavScenario(
             self.probe, root=self.root, state=self.state, checks=self.checks, traps=self.traps,
-            layout=self.layout, geometry_checks=self.geometry_checks, allowed_jumps=self.allowed_jumps,
+            layout=self.layout, geometry_checks=self.geometry_checks,
         )
         choices = list(self.actions)
         if not choices:

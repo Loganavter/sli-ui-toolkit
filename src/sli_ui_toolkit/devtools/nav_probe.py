@@ -80,6 +80,16 @@ from __future__ import annotations
 import platform
 from dataclasses import dataclass, field
 
+from ..ui.managers.spatial_map import (
+    ControlEntry,
+    NavPoint,
+    NavSnapshot,
+    NavTarget,
+    SpatialNavMap,
+    scope_entry,
+    select_target,
+)
+
 #: Every legal classification of one key press. One press, one outcome.
 OUTCOMES = (
     "moved-visible",    # focus moved and the target is fully visible
@@ -264,7 +274,6 @@ def spatial_map_for(window, *, root=None, pool=None):
     from PySide6.QtWidgets import QWidget
 
     from ..ui.managers.nav_rows import accepts_navigation_focus
-    from ..ui.managers.spatial_map import ControlEntry, SpatialNavMap
 
     raw = list(pool) if pool is not None else list((root or window).findChildren(QWidget))
     entries = []
@@ -301,14 +310,146 @@ def spatial_map_for(window, *, root=None, pool=None):
     )
 
 
-def expected_neighbor(nav, direction: str, *, source=None, point=None,
-                      anchor_control: bool = True):
-    """The ``ControlEntry`` the runtime map selects for one directional move."""
-    if point is not None:
-        return nav.neighbor_from_point(point, direction, anchor_control=anchor_control)
-    if source is not None:
-        return nav.neighbor_from_control(source, direction)
+def _snapshot_of(nav) -> NavSnapshot:
+    """The runtime ``NavSnapshot`` backing a ``SpatialNavMap`` or snapshot."""
+    if isinstance(nav, NavSnapshot):
+        return nav
+    snapshot = getattr(nav, "_snapshot", None)
+    if isinstance(snapshot, NavSnapshot):
+        return snapshot
+    raise TypeError("expected a SpatialNavMap or NavSnapshot")
+
+
+def _tolerance_of(nav) -> float:
+    try:
+        return float(getattr(nav, "tolerance", 0.0))
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _point_xy(point) -> tuple[float, float]:
+    if isinstance(point, NavPoint):
+        return float(point.x), float(point.y)
+    if isinstance(point, (tuple, list)):
+        return float(point[0]), float(point[1])
+    x = getattr(point, "x", None)
+    y = getattr(point, "y", None)
+    if callable(x):
+        x = x()
+    if callable(y):
+        y = y()
+    if x is None or y is None:
+        raise TypeError("point must be (x, y) or expose x()/y()")
+    return float(x), float(y)
+
+
+def _resolve_target(snapshot: NavSnapshot, source) -> NavTarget | None:
+    if isinstance(source, NavTarget):
+        for target in snapshot.targets:
+            if target is source:
+                return target
+        for target in snapshot.targets:
+            if target.order == source.order and target.key == source.key:
+                return target
+        if source.widget is not None:
+            return snapshot.target_for(source.widget)
+        return None
+    for target in snapshot.targets:
+        if target.widget is source or target.control is source:
+            return target
+    if isinstance(source, str):
+        for target in snapshot.targets:
+            if target.key == source:
+                return target
+        return None
+    if isinstance(source, ControlEntry):
+        for target in snapshot.targets:
+            if target.order == source.order and target.key == (source.key or ""):
+                return target
+        for target in snapshot.targets:
+            if source.control is not None and (
+                target.control is source.control or target.widget is source.control
+            ):
+                return target
+        if source.key is not None:
+            for target in snapshot.targets:
+                if target.key == source.key:
+                    return target
+        return None
+    widget = getattr(source, "widget", None)
+    if widget is not None:
+        return snapshot.target_for(widget)
     return None
+
+
+def _target_at_point(snapshot: NavSnapshot, px: float, py: float) -> NavTarget | None:
+    for target in reversed(snapshot.targets):
+        if target.is_scope_boundary:
+            continue
+        rect = target.visible_rect
+        if rect is None:
+            continue
+        left = rect[0]
+        top = rect[1]
+        right = left + rect[2]
+        bottom = top + rect[3]
+        if left <= px < right and top <= py < bottom:
+            return target
+    return None
+
+
+def expected_neighbor(
+    nav,
+    direction: str,
+    *,
+    source=None,
+    point=None,
+) -> ControlEntry | NavTarget | None:
+    """The entry the runtime ``select_target`` picks for one directional move.
+
+    The query runs against the runtime ``NavSnapshot`` with the one strict
+    band primitive: a ``point`` is a zero-size ``NavPoint`` source (the
+    runtime click-origin source, excluding the target containing the click),
+    a ``source`` is its published target rectangle. There is no second scorer
+    and no legacy anchoring mode in devtools.
+    """
+    snapshot = _snapshot_of(nav)
+    tolerance = _tolerance_of(nav)
+    direction_norm = direction.strip().lower()
+    if point is not None:
+        px, py = _point_xy(point)
+        containing = _target_at_point(snapshot, px, py)
+        excluded = (containing,) if containing is not None else None
+        scope = containing.scroll_scope if containing is not None else None
+        target = select_target(
+            snapshot,
+            NavPoint(px, py),
+            direction_norm,
+            exclude=excluded,
+            band_tolerance=tolerance,
+            scope=scope,
+        )
+    elif source is not None:
+        source_target = _resolve_target(snapshot, source)
+        if source_target is None:
+            return None
+        target = select_target(
+            snapshot,
+            source_target,
+            direction_norm,
+            band_tolerance=tolerance,
+        )
+    else:
+        return None
+    if target is not None and target.is_scope_boundary:
+        target = scope_entry(snapshot, target.scroll_scope or 0, direction_norm)
+    if target is None:
+        return None
+    if isinstance(nav, SpatialNavMap):
+        entries = nav.entries
+        if 0 <= target.order < len(entries):
+            return entries[target.order]
+    return target
 
 
 def neighbor_violation(nav, expected, actual, direction: str, *, before=None,
@@ -316,29 +457,25 @@ def neighbor_violation(nav, expected, actual, direction: str, *, before=None,
     """Describe a wrong-neighbor landing, or None when an edge policy applies.
 
     No violation when the map has no directional candidate (edge/consume), the
-    landing is the expected control, the landing belongs to another surface
-    (opener/pop), or the move reverses the requested axis (wrap/yield/pop policy,
-    already judged by the ``spatial-jump`` check).
+    landing is the expected control, an explicit policy owns the key, or the
+    landing belongs to another surface (opener/pop). A reverse-axis landing is
+    not exempt: moving against the requested axis with a named directional
+    expectation is a wrong neighbor (the geometric ``spatial-jump`` check
+    reports the jump alongside it). ``before``/``window`` stay accepted for
+    call-shape compatibility only.
     """
+    del before, window
     if expected is None or policy:
         return None
     target = expected.control
     if actual is target:
         return None
-    if before is not None and window is not None:
-        try:
-            before_rect = _rect_tuple(_rect_in(window, before))
-            actual_rect = _rect_tuple(_rect_in(window, actual))
-        except RuntimeError:
-            return None
-        dx = (actual_rect[0] + actual_rect[2] / 2.0) - (before_rect[0] + before_rect[2] / 2.0)
-        dy = (actual_rect[1] + actual_rect[3] / 2.0) - (before_rect[1] + before_rect[3] / 2.0)
-        key = direction.strip().title()
-        primary = {"Right": dx, "Left": -dx, "Down": dy, "Up": -dy}.get(key, 0.0)
-        reverse_tolerance = max(1.0, min(before_rect[2], before_rect[3]) / 2.0)
-        if primary < -reverse_tolerance:
-            return None
-    if not any(entry.control is actual for entry in nav.entries):
+    snapshot = _snapshot_of(nav)
+    if not any(
+        target_entry.widget is actual or target_entry.control is actual
+        for target_entry in snapshot.targets
+        if not target_entry.is_scope_boundary
+    ):
         return None
     return {
         "direction": direction,
@@ -594,8 +731,7 @@ class NavProbe:
             policy = outcome in ("pane-focus", "focus-fight", "dead", "hidden", "disabled",
                                  "no-move", "handled-scroll")
             violation = neighbor_violation(
-                nav, expected, after, key_name, before=before,
-                window=self.window, policy=policy,
+                nav, expected, after, key_name, policy=policy,
             )
             if violation is not None:
                 wrong_neighbor = True
