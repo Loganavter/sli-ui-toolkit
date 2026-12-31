@@ -20,7 +20,7 @@ from sli_ui_toolkit.ui.widgets.buttons import Button
 from sli_ui_toolkit.ui.widgets.buttons.layers import RippleLayer
 from sli_ui_toolkit.ui.widgets.buttons.layers._base import Layer
 from sli_ui_toolkit.ui.widgets.buttons.state import ButtonState
-from sli_ui_toolkit.ui.surfaces import SurfaceKind, SurfacePolicy
+from sli_ui_toolkit.ui.surfaces import DismissTrigger, SurfaceKind, SurfacePolicy
 from sli_ui_toolkit.ui.widgets.composite.base_flyout import BaseFlyout
 from sli_ui_toolkit.ui.widgets.helpers import (
     calculate_centered_overlay_geometry,
@@ -298,6 +298,19 @@ class _DropdownOverlay(BaseFlyout):
     def hover_anchor_widget(self) -> QWidget:
         """The dropdown extends its owner combo's hover chain."""
         return self._owner
+
+    def handle_escape(self) -> bool:
+        """Route Escape through the owner so a walked index is restored.
+
+        SurfaceManager's app-wide event filter reaches this before the combo's
+        own keyPressEvent; a bare ``Surface.handle_escape`` -> ``hide()`` would
+        trigger ComboBox.eventFilter(Hide) -> ``hideDropdown()`` and discard
+        ``_index_before_open`` before the owner could restore it.
+        """
+        if DismissTrigger.ESCAPE not in self.policy.dismiss_on:
+            return False
+        self._owner._cancel_dropdown()
+        return True
 
     def _item_height(self) -> int:
         return self._owner._item_height()
