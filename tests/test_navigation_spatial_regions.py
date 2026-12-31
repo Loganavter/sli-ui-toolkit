@@ -18,7 +18,6 @@ from sli_ui_toolkit.managers import (
     NavigationManager,
     NavigationRegion,
 )
-from sli_ui_toolkit.ui.managers import navigation_model
 
 
 class _Cell(QWidget):
@@ -283,7 +282,7 @@ def test_callable_source_rows_recomputed_for_dynamic_rail_minis(qapp, qtbot):
     assert QApplication.focusWidget() is mini_b
 
 
-def test_hidden_target_controls_skipped_and_no_geometry_falls_back_to_first(qapp, qtbot, monkeypatch):
+def test_hidden_target_controls_skipped_and_first_in_band_region_target_wins(qapp, qtbot):
     host = _show_host(qapp, qtbot)
     source = _cell(host, "source", 10, 200)
     hidden = _cell(host, "hidden", 150, 200, show=False)
@@ -305,11 +304,6 @@ def test_hidden_target_controls_skipped_and_no_geometry_falls_back_to_first(qapp
     _focus(qapp, source)
     _press(qapp, Qt.Key.Key_Right)
     assert QApplication.focusWidget() is near
-
-    monkeypatch.setattr(navigation_model, "_widget_center", lambda widget: None)
-    _focus(qapp, source)
-    _press(qapp, Qt.Key.Key_Right)
-    assert QApplication.focusWidget() is far
 
 
 def test_base_on_escape_handler_consumes_or_yields(qapp, qtbot):

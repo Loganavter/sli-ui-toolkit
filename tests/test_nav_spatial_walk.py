@@ -17,7 +17,8 @@ from sli_ui_toolkit.managers import (
     NavigationManager,
     NavigationRegion,
 )
-from sli_ui_toolkit.ui.managers.navigation_model import _spatial_target
+from sli_ui_toolkit.ui.managers.navigation_model import build_nav_snapshot
+from sli_ui_toolkit.ui.managers.spatial_map import select_target
 
 
 class _Cell(QWidget):
@@ -185,7 +186,7 @@ def test_walk_gap_primary_prefers_near_row_over_far_wide_overlap(qapp, qtbot):
     host.resize(700, 420)
     source = _cell(host, "source", 400, 100, 80, 28)
     wide_overlap = _cell(host, "wide_overlap", 20, 240, 600, 28)
-    narrow_nearer_center = _cell(host, "narrow_nearer_center", 490, 140, 40, 28)
+    narrow_nearer_center = _cell(host, "narrow_nearer_center", 440, 140, 40, 28)
     _show(host, qtbot, qapp)
     mgr = NavigationManager.get_instance()
     mgr.declare_surface(
@@ -213,14 +214,13 @@ def test_walk_gap_primary_prefers_near_row_over_far_wide_overlap(qapp, qtbot):
         "whose perpendicular interval overlaps"
     )
 
-    wrapped_wide = NavigationControl(wide_overlap)
-    wrapped_narrow = NavigationControl(narrow_nearer_center)
-    selected = _spatial_target(
-        NavigationControl(source),
-        [wrapped_wide, wrapped_narrow],
-        "down",
+    snapshot = build_nav_snapshot(mgr.top_layer, host)
+    source_target = snapshot.target_for(source)
+    assert source_target is not None
+    selected = select_target(
+        snapshot, source_target, "down", exclude=(source_target,)
     )
-    assert selected is wrapped_narrow
+    assert selected is not None and selected.widget is narrow_nearer_center
 
 
 def test_region_id_edge_jump_uses_gap_primary_rect_query(qapp, qtbot):
@@ -228,7 +228,7 @@ def test_region_id_edge_jump_uses_gap_primary_rect_query(qapp, qtbot):
     host.resize(900, 420)
     source = _cell(host, "source", 420, 100, 80, 28)
     wide_overlap = _cell(host, "wide_overlap", 20, 300, 600, 28)
-    narrow_nearer_center = _cell(host, "narrow_nearer_center", 510, 140, 40, 28)
+    narrow_nearer_center = _cell(host, "narrow_nearer_center", 460, 140, 40, 28)
     _show(host, qtbot, qapp)
     NavigationManager.get_instance().declare_surface(
         host,
@@ -413,7 +413,7 @@ def test_capabilities_stay_ahead_of_spatial_walk(qapp, qtbot):
 
 
 def test_window_local_geometry_with_non_zero_window_origin(qapp, qtbot):
-    from sli_ui_toolkit.ui.managers.navigation_model import _WindowSpatialIndex
+    from sli_ui_toolkit.ui.managers.navigation_model import build_nav_snapshot
 
     host = QWidget()
     host.resize(420, 240)
@@ -435,10 +435,8 @@ def test_window_local_geometry_with_non_zero_window_origin(qapp, qtbot):
         kind="base",
     )
 
-    spatial = _WindowSpatialIndex(node, host)
-    rects = {
-        entry.label: entry.rect for entry in spatial.full_map().entries
-    }
+    snapshot = build_nav_snapshot(node, host)
+    rects = {target.label: target.rect for target in snapshot.targets}
     assert rects["top"] == (40.0, 30.0, 80.0, 28.0)
     assert rects["bottom"] == (40.0, 150.0, 80.0, 28.0)
 

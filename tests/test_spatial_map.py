@@ -105,7 +105,7 @@ def test_click_upper_and_lower_half_of_first_card_and_point_semantics():
         )
 
 
-def test_point_inside_control_raw_point_option_differs_on_wide_control():
+def test_point_source_uses_strict_point_band_while_control_source_uses_rect_band():
     nav = SpatialNavMap.from_hits(
         [
             _entry("wide", (100, 100, 300, 40)),
@@ -118,15 +118,8 @@ def test_point_inside_control_raw_point_option_differs_on_wide_control():
     hit = nav.hit_at(point)
     assert hit is not None and hit.key == "wide"
     assert nav.neighbor_from_control(hit, "right").key == "right_top"
-    assert nav.neighbor_from_point(point, "right").key == "right_top"
-    assert (
-        nav.neighbor_from_point(point, "right", anchor_control=False).key
-        == "right_bottom"
-    )
-    assert (
-        nav.neighbor_from_point((150, 105), "right", anchor_control=False).key
-        == "right_top"
-    )
+    assert nav.neighbor_from_point(point, "right").key == "right_bottom"
+    assert nav.neighbor_from_point((150, 105), "right").key == "right_top"
 
 
 def test_left_right_multiple_columns_and_wide_control_neighbors():
@@ -158,7 +151,7 @@ def test_left_right_multiple_columns_and_wide_control_neighbors():
     assert wide.neighbor_from_point((310, 220), "left").key == "wide_left_anchor"
 
 
-def test_control_gap_primary_prefers_smaller_gap_over_perpendicular_overlap():
+def test_control_strict_band_rejects_off_axis_smaller_gap():
     nav = SpatialNavMap.from_hits(
         [
             _entry("source", (100, 100, 100, 40)),
@@ -167,7 +160,19 @@ def test_control_gap_primary_prefers_smaller_gap_over_perpendicular_overlap():
         ],
         (0, 0, 600, 300),
     )
-    assert nav.neighbor_from_control("source", "down").key == "off_axis_small_gap"
+    assert nav.neighbor_from_control("source", "down").key == "aligned_far_gap"
+
+    in_band = SpatialNavMap.from_hits(
+        [
+            _entry("source", (100, 100, 100, 40)),
+            _entry("aligned_far_gap", (100, 160, 100, 30)),
+            _entry("in_band_small_gap", (100, 145, 100, 30)),
+        ],
+        (0, 0, 600, 300),
+    )
+    assert in_band.neighbor_from_control("source", "down").key == (
+        "in_band_small_gap"
+    )
 
 
 def test_point_source_keeps_perpendicular_overlap_preference_over_smaller_gap():
@@ -186,7 +191,7 @@ def test_point_source_keeps_perpendicular_overlap_preference_over_smaller_gap():
 def test_diagonal_candidates_rank_gap_then_perpendicular_center_distance():
     nav = SpatialNavMap.from_hits(
         [
-            _entry("source", (100, 100, 100, 40)),
+            _entry("source", (100, 100, 200, 40)),
             _entry("diag_far_center", (300, 150, 20, 20)),
             _entry("diag_near_center", (210, 150, 20, 20)),
             _entry("closer_gap", (100, 145, 100, 20)),
@@ -199,8 +204,8 @@ def test_diagonal_candidates_rank_gap_then_perpendicular_center_distance():
 
     no_gap_tie = SpatialNavMap.from_hits(
         [
-            _entry("source", (100, 100, 100, 40)),
-            _entry("diag_far_center", (300, 150, 20, 20)),
+            _entry("source", (100, 100, 300, 40)),
+            _entry("diag_far_center", (330, 150, 20, 20)),
             _entry("diag_near_center", (210, 150, 20, 20)),
         ],
         (0, 0, 500, 300),
@@ -431,7 +436,7 @@ def test_touching_edges_are_allowed_and_tolerance_only_admits_near_touch():
         [_entry("target", (50, 80, 100, 20))],
         (0, 0, 300, 200),
     )
-    assert free_touch.neighbor_from_point((20, 80), "down").key == "target"
+    assert free_touch.neighbor_from_point((60, 80), "down").key == "target"
 
     overlapping = SpatialNavMap.from_hits(
         [
@@ -441,7 +446,7 @@ def test_touching_edges_are_allowed_and_tolerance_only_admits_near_touch():
         (0, 0, 300, 200),
     )
     assert overlapping.neighbor_from_control("upper", "down") is None
-    assert overlapping.neighbor_from_point((20, 45), "down") is None
+    assert overlapping.neighbor_from_point((60, 50), "down") is None
     tolerant = SpatialNavMap.from_hits(
         [
             _entry("upper", (10, 10, 100, 40)),
@@ -453,6 +458,7 @@ def test_touching_edges_are_allowed_and_tolerance_only_admits_near_touch():
     target = tolerant.neighbor_from_control("upper", "down")
     assert target is not None and target.key == "lower"
     assert tolerant.neighbor_from_control("upper", "up") is None
+    assert tolerant.neighbor_from_point((60, 50), "down").key == "lower"
 
 
 def test_entry_identity_resolution_by_widget_key_and_hit():

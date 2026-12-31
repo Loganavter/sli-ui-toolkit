@@ -1190,30 +1190,39 @@ class NavigationManager(QObject):
         _debug = nav_debug_enabled()
         receiver = obj if isinstance(obj, QWidget) else None
         realigned = False
-        origin: tuple[float, float] | None = None
         if key in _ARROWS and self._realign.realign_pending:
             self._realign.realign_pending = False
             direction = _ARROW_DIRECTIONS.get(key)
             realigned = self._realign.realign_to_last_click(
                 self, direction=direction, key=key
             )
-            if realigned and self._realign.last_realign_transitioned:
-                if _debug:
-                    nav_debug(
-                        "[nav] %s realigned one map transition", _key_name(key)
-                    )
-                if modality_changed:
-                    self._sync_ring_on_modality_change(key)
-                return True
             if realigned:
-                click_pos = self._realign.last_click_pos
-                if isinstance(click_pos, QPoint):
-                    origin = (float(click_pos.x()), float(click_pos.y()))
-            if _debug and realigned:
-                nav_debug("[nav] %s realigned to click", _key_name(key))
-        layer_result = dispatch_canonical_key(
-            self, event, key, receiver, origin=origin
-        )
+                outcome = self._realign.last_realign_outcome
+                if outcome == "transition":
+                    if _debug:
+                        nav_debug(
+                            "[nav] %s realigned one map transition", _key_name(key)
+                        )
+                    if modality_changed:
+                        self._sync_ring_on_modality_change(key)
+                    return True
+                if outcome == "contained_consume":
+                    if _debug:
+                        nav_debug(
+                            "[nav] %s realign kept containing control", _key_name(key)
+                        )
+                    if modality_changed:
+                        self._sync_ring_on_modality_change(key)
+                    return True
+                if outcome == "free_consume":
+                    if _debug:
+                        nav_debug(
+                            "[nav] %s realign consumed with no target", _key_name(key)
+                        )
+                    return True
+                if _debug:
+                    nav_debug("[nav] %s realigned capability anchor", _key_name(key))
+        layer_result = dispatch_canonical_key(self, event, key, receiver)
         if layer_result is not None:
             if layer_result:
                 self._realign.realign_pending = False

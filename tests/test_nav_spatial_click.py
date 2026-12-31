@@ -99,9 +99,29 @@ def _declare(host: QWidget, rows: list[list[QWidget]]):
 
 
 def _window_map(mgr: NavigationManager, node, host: QWidget):
-    from sli_ui_toolkit.ui.managers.realign import build_spatial_map_for_node
+    from sli_ui_toolkit.ui.managers.navigation_model import build_nav_snapshot
+    from sli_ui_toolkit.ui.managers.spatial_map import ControlEntry, SpatialNavMap
 
-    return build_spatial_map_for_node(mgr, node, host)
+    snapshot = build_nav_snapshot(node, host)
+    entries = []
+    for target in snapshot.targets:
+        rect = target.visible_rect
+        if rect is None:
+            continue
+        entries.append(
+            ControlEntry(
+                rect=rect,
+                control=target.control,
+                key=target.key,
+                region_id=target.region_id,
+                row_idx=target.row_idx,
+                label=target.label,
+                order=target.order,
+            )
+        )
+    return SpatialNavMap(
+        (0.0, 0.0, float(host.width()), float(host.height())), entries
+    )
 
 
 def _picker_cards(qapp, qtbot):

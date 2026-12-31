@@ -31,7 +31,9 @@ def _dialog_with_rows(qtbot):
     """Dialog → container(owner) → three rows with deterministic geometry.
 
     centre points: Row1-full x=60 y=22 · Row2-left x=40 y=62 ·
-    Row2-right x=180 y=62 · Row3-tail x=330 y=102.
+    Row2-right x=110 y=62 · Row3-tail x=40 y=102.
+    Columns overlap their adjacent rows so strict directional-band navigation
+    reaches each declared visual row; off-band row order is not a fallback.
     """
     dialog = QWidget()
     dialog.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -46,9 +48,9 @@ def _dialog_with_rows(qtbot):
     row2_left = _Focusable("Row2-left", container)
     row2_left.setGeometry(10, 50, 60, 24)
     row2_right = _Focusable("Row2-right", container)
-    row2_right.setGeometry(150, 50, 60, 24)
+    row2_right.setGeometry(80, 50, 60, 24)
     row3 = _Focusable("Row3-right-aligned", container)
-    row3.setGeometry(300, 90, 60, 24)
+    row3.setGeometry(10, 90, 60, 24)
 
     dialog.show()
     qtbot.waitExposed(dialog)

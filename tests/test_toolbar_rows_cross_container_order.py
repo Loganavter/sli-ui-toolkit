@@ -50,7 +50,7 @@ def test_auto_container_rows_follow_visual_geometry(qtbot) -> None:
 
 
 def test_cross_container_rows_keep_the_host_order(qtbot) -> None:
-    """Different parents (a scroll pane among siblings): explicit order wins."""
+    """Explicit rows do not override strict-band vertical direction."""
     host = _host(qtbot)
     outer = QVBoxLayout(host)
     outer.setContentsMargins(0, 0, 0, 0)
@@ -89,6 +89,7 @@ def test_cross_container_rows_keep_the_host_order(qtbot) -> None:
     QApplication.processEvents()
     QTest.keyClick(pane_row, Qt.Key.Key_Down)
     QApplication.processEvents()
-    assert QApplication.focusWidget() is sibling, (
-        "explicit cross-container row order must win over global y"
+    assert QApplication.focusWidget() is pane_row, (
+        "sibling lies behind/above pane_row: declared row order must not "
+        "bypass the strict-band axis gate"
     )

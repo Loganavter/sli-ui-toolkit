@@ -22,7 +22,11 @@ from sli_ui_toolkit.managers import (
     NavigationManager,
     NavigationRegion,
 )
-from sli_ui_toolkit.ui.managers.spatial_map import ControlEntry, SpatialNavMap
+from sli_ui_toolkit.ui.managers.spatial_map import (
+    ControlEntry,
+    SpatialNavMap,
+    select_target,
+)
 
 
 class _Cell(QWidget):
@@ -167,18 +171,25 @@ def test_nested_control_widget_walk_right_through_children_and_back(
 
     _focus(qapp, panel)
     _key(qapp, panel, Qt.Key.Key_Left)
-    assert QApplication.focusWidget() is plus
+    assert QApplication.focusWidget() is row, (
+        "Left from an external sibling uses strict-band select_target and "
+        "enters the containing row target, not declared col-1 adjacency"
+    )
+    _focus(qapp, plus)
     _key(qapp, plus, Qt.Key.Key_Left)
     assert QApplication.focusWidget() is minus
+    _focus(qapp, minus)
     _key(qapp, minus, Qt.Key.Key_Left)
-    assert QApplication.focusWidget() is row
+    assert QApplication.focusWidget() is row, (
+        "a contained child exits Left to its containing parent"
+    )
 
 
 def test_gap_primary_prefers_near_row_over_far_wide_overlap():
     nav = SpatialNavMap.from_hits(
         [
             _entry("close", (400, 20, 40, 28)),
-            _entry("near_res_row", (450, 54, 140, 30)),
+            _entry("near_res_row", (430, 54, 140, 30)),
             _entry("far_wide_tab_bar", (0, 120, 700, 30)),
         ],
         (0, 0, 700, 200),
@@ -189,7 +200,7 @@ def test_gap_primary_prefers_near_row_over_far_wide_overlap():
     ctx = SpatialNavMap.from_hits(
         [
             _entry("header", (20, 20, 120, 30)),
-            _entry("near_strip_restore", (160, 56, 120, 28)),
+            _entry("near_strip_restore", (130, 56, 120, 28)),
             _entry("far_action_bar_move", (0, 110, 500, 28)),
         ],
         (0, 0, 520, 180),
@@ -202,7 +213,7 @@ def test_gap_primary_widget_title_bar_down_lands_near_row(qapp, qtbot):
     host = QWidget()
     host.resize(700, 300)
     close = _cell(host, "close", 400, 20, 40, 28)
-    near = _cell(host, "near_res_row", 450, 54, 140, 30)
+    near = _cell(host, "near_res_row", 435, 54, 140, 30)
     far = _cell(host, "far_wide_tab_bar", 0, 120, 700, 30)
     _show(host, qtbot, qapp)
     _declare(host, [[close], [near, far]])
@@ -215,7 +226,7 @@ def test_gap_primary_widget_title_bar_down_lands_near_row(qapp, qtbot):
     )
 
 
-def test_point_strict_empty_falls_back_to_directional_center():
+def test_point_strict_band_returns_none_for_off_band_centers():
     nav = SpatialNavMap.from_hits(
         [
             _entry("a", (100, 100, 80, 40)),
@@ -223,18 +234,14 @@ def test_point_strict_empty_falls_back_to_directional_center():
         ],
         (0, 0, 400, 240),
     )
-    # Point below the row with x spanning b's left half: no candidate edge
-    # lies beyond point.x (strict Right gate empty), but b's center is ahead.
+    # Point below the row has no candidate on its y-band: strict band means
+    # no movement, never a directional-center fallback.
     point = (220, 160)
-    target = nav.neighbor_from_point(point, "right", anchor_control=False)
-    assert target is not None and target.key == "b"
-    assert nav.neighbor_from_point(point, "right").key == "b"
+    assert nav.neighbor_from_point(point, "right") is None
+    assert nav.neighbor_from_point((300, 160), "right") is None
 
-    # No directional centers at all -> None (no nearest-center fallback).
-    assert nav.neighbor_from_point((300, 160), "right", anchor_control=False) is None
-
-    # Blank above full-width Session Picker cards: title/subtitle Right in the
-    # left half of the card falls back to the first card's center.
+    # Blank above full-width Session Picker cards: Down is on the card x-band
+    # and lands the first card; Right has no in-band target.
     cards = SpatialNavMap.from_hits(
         [
             _entry("image_compare", (156, 327, 928, 76)),
@@ -242,11 +249,12 @@ def test_point_strict_empty_falls_back_to_directional_center():
         ],
         (0, 0, 1084, 686),
     )
-    first = cards.neighbor_from_point((300, 205), "right", anchor_control=False)
-    assert first is not None and first.key == "image_compare"
+    assert cards.neighbor_from_point((300, 205), "right") is None
+    down = cards.neighbor_from_point((300, 205), "down")
+    assert down is not None and down.key == "image_compare"
 
 
-def test_point_fallback_widget_label_below_right_lands_spanning_control(
+def test_point_label_click_off_band_right_consumes_with_no_focus_move(
     qapp, qtbot
 ):
     host = QWidget()
@@ -257,30 +265,26 @@ def test_point_fallback_widget_label_below_right_lands_spanning_control(
     label.setGeometry(20, 120, 300, 24)
     label.show()
     _show(host, qtbot, qapp)
-    node = _declare(host, [[a, b]])
+    _declare(host, [[a, b]])
     mgr = NavigationManager.get_instance()
+    focused = QApplication.focusWidget()
+    if focused is not None:
+        focused.clearFocus()
+        qapp.processEvents()
 
     _click(label, qapp, QPoint(160, 12))
     assert mgr._realign.realign_pending is True
-    from sli_ui_toolkit.ui.managers.realign import build_spatial_map_for_node
-
-    nav_map = build_spatial_map_for_node(mgr, node, host)
-    window_point = (180, 132)
-    assert nav_map.hit_at(window_point) is None
-    expected = nav_map.neighbor_from_point(
-        window_point, "right", anchor_control=False
-    )
-    assert expected is not None and expected.control.widget is b
 
     _key(qapp, host, Qt.Key.Key_Right)
-    assert QApplication.focusWidget() is b, (
-        "click below the control row at an x spanning b's left half then Right "
-        "must land b via the point center fallback"
+    assert QApplication.focusWidget() is None, (
+        "a free click with no in-band candidate must consume with no focus "
+        "move and no stale canonical dispatch"
     )
+    assert mgr._realign.realign_pending is False
 
 
 def test_runtime_walk_map_excludes_hidden_disabled_and_zero_size(qapp, qtbot):
-    from sli_ui_toolkit.ui.managers.navigation_model import _WindowSpatialIndex
+    from sli_ui_toolkit.ui.managers.navigation_model import build_nav_snapshot
 
     host = QWidget()
     host.resize(500, 300)
@@ -311,10 +315,8 @@ def test_runtime_walk_map_excludes_hidden_disabled_and_zero_size(qapp, qtbot):
         ],
         kind="base",
     )
-    spatial = _WindowSpatialIndex(node, host)
-    nav_map = spatial.full_map()
-    assert nav_map is not None
-    assert [entry.label for entry in nav_map.entries] == ["visible"]
+    snapshot = build_nav_snapshot(node, host)
+    assert [target.label for target in snapshot.targets] == ["visible"]
 
 
 def _scroll_fixture(qapp, qtbot):
@@ -340,27 +342,29 @@ def _scroll_fixture(qapp, qtbot):
 
 
 def test_scroll_offscreen_controls_enter_runtime_walk_map(qapp, qtbot):
-    from sli_ui_toolkit.ui.managers.navigation_model import _WindowSpatialIndex
+    from sli_ui_toolkit.ui.managers.navigation_model import build_nav_snapshot
 
     host, pane, buttons, node = _scroll_fixture(qapp, qtbot)
     assert pane.verticalScrollBar().maximum() > 0
-    spatial = _WindowSpatialIndex(node, host)
-    nav_map = spatial.full_map()
-    assert nav_map is not None
-    labels = [entry.label for entry in nav_map.entries]
+    snapshot = build_nav_snapshot(node, host)
+    labels = [target.label for target in snapshot.targets]
     assert labels == ["b0", "b1", "b2", "b3", "b4", "reset_all"], labels
-    last_rect = next(
-        entry.rect for entry in nav_map.entries if entry.label == "reset_all"
+    last = next(
+        target for target in snapshot.targets if target.label == "reset_all"
     )
+    last_rect = last.layout_rect
+    assert last_rect is not None
     assert last_rect[1] + last_rect[3] > host.height(), (
-        "scroll-offscreen entries keep their unclipped layout rect"
+        "scroll-offscreen targets keep their unclipped layout rect"
     )
-    assert (
-        nav_map.window_rect[1] + nav_map.window_rect[3]
-        >= last_rect[1] + last_rect[3]
-    ), "map bounds cover the window union offscreen entries"
-    down = nav_map.neighbor_from_control(buttons[1], "down")
-    assert down is not None and down.control is buttons[2]
+    assert snapshot.window_rect == (0.0, 0.0, float(host.width()), float(host.height()))
+    assert len(snapshot.scopes) == 1
+    source = snapshot.target_for(buttons[1])
+    assert source is not None and source.scroll_scope is not None
+    down = select_target(
+        snapshot, source, "down", exclude=(source,), scope=source.scroll_scope
+    )
+    assert down is not None and down.widget is buttons[2]
 
 
 def test_scroll_offscreen_walk_down_reaches_reset_and_up_retraces(
@@ -494,7 +498,7 @@ def test_scroll_scope_blocks_outside_hijack_and_keeps_edge_fallback(
         chord_captures.append(capture)
         chord_resets.append(reset_btn)
     reset_all = _Cell("reset_all", inner)
-    reset_all.setGeometry(0, 2893, 200, 32)
+    reset_all.setGeometry(700, 2893, 200, 32)
     reset_all.show()
     inner.show()
     pane.show()
@@ -600,10 +604,7 @@ def test_session_picker_blank_gap_upper_lower_card_sequence_preserved():
         hit = nav.hit_at(point)
         assert hit is not None and hit.key == "card1"
         assert nav.neighbor_from_point(point, "down").key == "card2"
-        assert (
-            nav.neighbor_from_point(point, "down", anchor_control=False).key
-            == "card2"
-        )
+        assert nav.neighbor_from_point(point, "down").key == "card2"
 
 
 def test_canvas_save_result_and_wide_click_x_preserved():
@@ -619,7 +620,7 @@ def test_canvas_save_result_and_wide_click_x_preserved():
         (0, 0, 1000, 760),
     )
     # Canvas free-space click point (500, 186) then Down still lands Save Result.
-    save = canvas_map.neighbor_from_point((500, 186), "down", anchor_control=False)
+    save = canvas_map.neighbor_from_point((500, 186), "down")
     assert save is not None and save.key == "save"
 
     wide_map = SpatialNavMap.from_hits(
@@ -631,7 +632,7 @@ def test_canvas_save_result_and_wide_click_x_preserved():
         (0, 0, 700, 300),
     )
     # Wide control click point Right keeps perpendicular overlap over center.
-    right = wide_map.neighbor_from_point((390, 135), "right", anchor_control=False)
+    right = wide_map.neighbor_from_point((390, 135), "right")
     assert right is not None and right.key == "tall-overlap"
 
 
@@ -668,9 +669,9 @@ def _scroll_overlap_fixture(qapp, qtbot):
     inner.show()
     pane.show()
 
-    top_tab = _cell(host, "TopTabBar", 40, 220, 200, 30)
-    export_row = _cell(host, "export_row", 373, 466, 397, 48)
-    toolbar_frame = _cell(host, "toolbar_frame", 18, 539, 36, 36)
+    top_tab = _cell(host, "TopTabBar", 400, 220, 200, 30)
+    export_row = _cell(host, "export_row", 395, 466, 397, 48)
+    toolbar_frame = _cell(host, "toolbar_frame", 400, 539, 36, 36)
     timeline_area = QScrollArea(host)
     timeline_area.setGeometry(8, 582, 784, 210)
     timeline_area.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
