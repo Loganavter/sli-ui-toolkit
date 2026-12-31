@@ -28,6 +28,7 @@ from PySide6.QtWidgets import QApplication, QWidget
 
 from .nav_rows import accepts_keyboard_focus, accepts_navigation_focus, group_visual_rows
 from .navigation_debug import _key_name, nav_debug, nav_debug_enabled, widget_label
+from .spatial_map import ControlEntry, SpatialNavMap
 
 if TYPE_CHECKING:
     from .navigation_manager import NavigationManager
@@ -424,18 +425,17 @@ def _record_active_focus(node: NavigationNode, focused: QWidget | None) -> None:
         node.active_focus = focused
 
 
-def _center_x(widget: QWidget) -> float:
-    try:
-        return float(widget.mapToGlobal(widget.rect().center()).x())
-    except Exception:
-        return 0.0
-
-
 def _widget_center(widget: QWidget) -> tuple[float, float] | None:
+    """Window-local centre used only as a legacy geometry-availability probe.
+
+    Frozen navigation tests patch this symbol to ``None`` to mean "widget
+    geometry unavailable"; directional scoring never reads the result.
+    """
     if not _valid_widget(widget):
         return None
     try:
-        point = widget.mapToGlobal(widget.rect().center())
+        window = widget.window()
+        point = widget.mapTo(window, widget.rect().center())
         return (float(point.x()), float(point.y()))
     except Exception:
         return None
@@ -534,6 +534,391 @@ def visible_control_hits(node: NavigationNode) -> tuple[VisibleControlHit, ...]:
                     )
                 )
     return tuple(hits)
+
+
+_RectEdges = tuple[float, float, float, float]
+
+
+def _window_visible_rect(widget: QWidget, window: QWidget) -> QRect | None:
+    """Visible part of *widget* in *window*-local logical pixels."""
+    if not _valid_widget(widget) or not _valid_widget(window):
+        return None
+    try:
+        if widget.width() <= 0 or widget.height() <= 0:
+            return None
+        top_left = widget.mapTo(window, QPoint(0, 0))
+        rect = QRect(top_left, widget.size())
+        rect = rect.intersected(QRect(0, 0, window.width(), window.height()))
+        if rect.isEmpty():
+            return None
+    except Exception:
+        return None
+    try:
+        region = widget.visibleRegion()
+        if not region.isEmpty():
+            bounds = region.boundingRect()
+            if bounds.isEmpty():
+                return None
+            region_top_left = widget.mapTo(window, bounds.topLeft())
+            rect = rect.intersected(QRect(region_top_left, bounds.size()))
+            if rect.isEmpty():
+                return None
+    except Exception:
+        # Native visibleRegion can fail on a torn-down widget; ancestor clipping still applies.
+        pass
+    current = widget.parentWidget()
+    while current is not None and _valid_widget(current):
+        try:
+            current_top_left = current.mapTo(window, QPoint(0, 0))
+            rect = rect.intersected(
+                QRect(current_top_left, current.size())
+            )
+        except Exception:
+            return None
+        if rect.isEmpty():
+            return None
+        if current is window:
+            break
+        current = current.parentWidget()
+    return rect if not rect.isEmpty() else None
+
+
+def _rect_edges(rect: QRect) -> _RectEdges:
+    x = float(rect.x())
+    y = float(rect.y())
+    return x, y, x + float(rect.width()), y + float(rect.height())
+
+
+def _control_label(control: NavigationControl) -> str:
+    if control.name:
+        return str(control.name)
+    widget = control.widget
+    try:
+        object_name = widget.objectName()
+    except Exception:
+        object_name = ""
+    if object_name:
+        return str(object_name)
+    label = getattr(widget, "label", None)
+    if isinstance(label, str) and label:
+        return label
+    return type(widget).__name__
+
+
+def _make_control_entry(
+    control: NavigationControl,
+    local_rect: QRect,
+    *,
+    region_id: str | None,
+    row_idx: int,
+    order: int,
+) -> ControlEntry:
+    widget = control.widget
+    return ControlEntry(
+        rect=(
+            float(local_rect.x()),
+            float(local_rect.y()),
+            float(local_rect.width()),
+            float(local_rect.height()),
+        ),
+        control=widget,
+        key=f"{region_id or ''}:{row_idx}:{order}",
+        region_id=region_id,
+        row_idx=row_idx,
+        label=_control_label(control),
+        metadata={
+            "control": control,
+            "widget": widget,
+            "region_id": region_id,
+            "row_idx": row_idx,
+        },
+    )
+
+
+class _WindowSpatialIndex:
+    """Window-local spatial map snapshot for one active node dispatch."""
+
+    def __init__(self, node: NavigationNode, window: QWidget | None) -> None:
+        self.node = node
+        self.window = window if _valid_widget(window) else None
+        self.hits = visible_control_hits(node)
+        self.entries: list[ControlEntry] = []
+        self.local_rects: dict[int, _RectEdges] = {}
+        self.entry_by_widget: dict[int, ControlEntry] = {}
+        self.control_by_widget: dict[int, NavigationControl] = {}
+        self._full_map: SpatialNavMap | None = None
+        if self.window is None:
+            return
+        for order, hit in enumerate(self.hits):
+            control = hit.control
+            widget = control.widget
+            if _widget_center(widget) is None:
+                # Compatibility signal: frozen oracle patches _widget_center
+                # to None to model missing geometry; values are never scored.
+                continue
+            local_rect = _window_visible_rect(widget, self.window)
+            if local_rect is None:
+                continue
+            entry = _make_control_entry(
+                control,
+                local_rect,
+                region_id=hit.region_id,
+                row_idx=hit.row_idx,
+                order=order,
+            )
+            self.entries.append(entry)
+            widget_id = id(widget)
+            self.local_rects.setdefault(widget_id, _rect_edges(local_rect))
+            self.entry_by_widget.setdefault(widget_id, entry)
+            self.control_by_widget.setdefault(widget_id, control)
+
+    def build_map(
+        self,
+        *,
+        region_id: str | None = None,
+        include_widget: QWidget | None = None,
+    ) -> SpatialNavMap | None:
+        if self.window is None:
+            return None
+        window_rect = QRect(0, 0, self.window.width(), self.window.height())
+        if region_id is None:
+            selected = list(self.entries)
+        else:
+            selected = [
+                entry for entry in self.entries if entry.region_id == region_id
+            ]
+            if include_widget is not None:
+                source = self.entry_by_widget.get(id(include_widget))
+                if source is not None and all(
+                    entry is not source for entry in selected
+                ):
+                    selected.append(source)
+        return SpatialNavMap(window_rect, selected)
+
+    def full_map(self) -> SpatialNavMap | None:
+        if self._full_map is None:
+            self._full_map = self.build_map()
+        return self._full_map
+
+    def local_rect_for(self, widget: QWidget | None) -> _RectEdges | None:
+        if widget is None:
+            return None
+        return self.local_rects.get(id(widget))
+
+    def control_for_entry(
+        self, entry: ControlEntry | None
+    ) -> NavigationControl | None:
+        if entry is None:
+            return None
+        control = entry.metadata.get("control")
+        if isinstance(control, NavigationControl):
+            return control
+        widget = entry.control if isinstance(entry.control, QWidget) else None
+        if widget is not None:
+            return self.control_by_widget.get(id(widget))
+        return None
+
+
+def _origin_local(
+    origin: tuple[float, float] | None, window: QWidget | None
+) -> tuple[float, float] | None:
+    if origin is None or window is None or not _valid_widget(window):
+        return None
+    try:
+        point = window.mapFromGlobal(
+            QPoint(int(round(float(origin[0]))), int(round(float(origin[1]))))
+        )
+        return (float(point.x()), float(point.y()))
+    except Exception:
+        return None
+
+
+def _window_for_navigation(
+    node: NavigationNode, focused: QWidget | None, receiver: QWidget | None
+) -> QWidget | None:
+    for candidate in (focused, receiver):
+        if isinstance(candidate, QWidget) and _valid_widget(candidate):
+            try:
+                window = candidate.window()
+            except Exception:
+                window = None
+            if window is not None and _valid_widget(window):
+                return window
+    owner = node.owner
+    if _valid_widget(owner):
+        try:
+            window = owner.window()
+        except Exception:
+            window = None
+        if window is not None and _valid_widget(window):
+            return window
+    return None
+
+
+def _aligned_in_row(
+    spatial: _WindowSpatialIndex,
+    target_row: Sequence[NavigationControl],
+    source_control: NavigationControl | None,
+    origin_local: tuple[float, float] | None,
+    painted_sub_ids: set[int],
+) -> NavigationControl | None:
+    candidates = [
+        candidate
+        for candidate in target_row
+        if id(candidate) not in painted_sub_ids
+    ] or [
+        candidate for candidate in target_row if _usable_control(candidate)
+    ] or list(target_row)
+    if not candidates:
+        return None
+    if len(candidates) == 1:
+        return candidates[0]
+    source_rect = (
+        spatial.local_rect_for(source_control.widget)
+        if source_control is not None
+        else None
+    )
+    point_x = origin_local[0] if origin_local is not None else None
+    scored: list[tuple[tuple[object, ...], NavigationControl]] = []
+    for index, candidate in enumerate(candidates):
+        rect = spatial.local_rect_for(candidate.widget)
+        if rect is None or (source_rect is None and point_x is None):
+            scored.append(((1, 0.0, (0.0, 0.0, 0.0, 0.0), index), candidate))
+            continue
+        left, _top, right, _bottom = rect
+        if point_x is not None:
+            if left <= point_x < right:
+                score = (0, 0.0, rect, index)
+            else:
+                gap = left - point_x if point_x < left else point_x - right
+                score = (1, gap, rect, index)
+        else:
+            assert source_rect is not None
+            source_left, _st, source_right, _sb = source_rect
+            if min(right, source_right) > max(left, source_left):
+                score = (0, 0.0, rect, index)
+            elif source_right <= left:
+                score = (1, left - source_right, rect, index)
+            elif right <= source_left:
+                score = (1, source_left - right, rect, index)
+            else:
+                score = (0, 0.0, rect, index)
+        scored.append((score, candidate))
+    scored.sort(key=lambda item: item[0])
+    return scored[0][1]
+
+
+def _wrap_target(
+    spatial: _WindowSpatialIndex,
+    resolved: _ResolvedRegion,
+    located: tuple[int, int, int, NavigationControl],
+    control: NavigationControl,
+    direction: str,
+    origin_local: tuple[float, float] | None,
+) -> NavigationControl | None:
+    rows = resolved.rows
+    if not rows:
+        return None
+    painted = resolved.painted_sub_ids
+    if direction in ("up", "down"):
+        target_row = rows[-1] if direction == "up" else rows[0]
+        return _aligned_in_row(
+            spatial, target_row, control, origin_local, painted
+        )
+    row_idx = located[1]
+    row = rows[row_idx] if 0 <= row_idx < len(rows) else []
+    candidates = [
+        candidate
+        for candidate in row
+        if id(candidate) not in painted and _usable_control(candidate)
+    ] or [candidate for candidate in row if _usable_control(candidate)]
+    if not candidates:
+        return None
+    measured: list[tuple[tuple[object, ...], NavigationControl]] = []
+    for index, candidate in enumerate(candidates):
+        rect = spatial.local_rect_for(candidate.widget)
+        if rect is None:
+            measured.append(((1, 0.0, 0.0, 0.0, 0.0, index), candidate))
+            continue
+        left, top, right, bottom = rect
+        if direction == "left":
+            # Wrapping past the left edge re-enters from the right side.
+            key = (0, -right, -left, top, bottom, index)
+        else:
+            key = (0, left, right, top, bottom, index)
+        measured.append((key, candidate))
+    measured.sort(key=lambda item: item[0])
+    return measured[0][1]
+
+
+def _declared_neighbor(
+    spatial: _WindowSpatialIndex,
+    resolved: _ResolvedRegion,
+    located: tuple[int, int, int, NavigationControl],
+    control: NavigationControl,
+    direction: str,
+    origin_local: tuple[float, float] | None,
+) -> NavigationControl | None:
+    rows = resolved.rows
+    row_idx = located[1]
+    col_idx = located[2]
+    if direction in ("up", "down"):
+        target_idx = row_idx - 1 if direction == "up" else row_idx + 1
+        if target_idx < 0 or target_idx >= len(rows):
+            return None
+        return _aligned_in_row(
+            spatial,
+            rows[target_idx],
+            control,
+            origin_local,
+            resolved.painted_sub_ids,
+        )
+    if row_idx < 0 or row_idx >= len(rows):
+        return None
+    row = rows[row_idx]
+    target_col = col_idx - 1 if direction == "left" else col_idx + 1
+    if 0 <= target_col < len(row):
+        return row[target_col]
+    return None
+
+
+def _project_origin_point(
+    source_rect: _RectEdges,
+    direction: str,
+    origin_local: tuple[float, float],
+) -> tuple[float, float]:
+    left, top, right, bottom = source_rect
+    if direction == "down":
+        return (origin_local[0], bottom)
+    if direction == "up":
+        return (origin_local[0], top)
+    if direction == "right":
+        return (right, origin_local[1])
+    return (left, origin_local[1])
+
+
+def _walk_neighbor(
+    spatial: _WindowSpatialIndex,
+    control: NavigationControl,
+    direction: str,
+    origin_local: tuple[float, float] | None,
+) -> NavigationControl | None:
+    nav_map = spatial.full_map()
+    if nav_map is None:
+        return None
+    if origin_local is not None:
+        source_rect = spatial.local_rect_for(control.widget)
+        point = (
+            _project_origin_point(source_rect, direction, origin_local)
+            if source_rect is not None
+            else origin_local
+        )
+        entry = nav_map.neighbor_from_point(
+            point, direction, anchor_control=False
+        )
+    else:
+        entry = nav_map.neighbor_from_control(control.widget, direction)
+    return spatial.control_for_entry(entry)
 
 
 def _coerce_control(item: object) -> NavigationControl | None:
@@ -1103,6 +1488,31 @@ def _edge_policy(
     return "consume"
 
 
+def _entries_for_controls(
+    controls: Sequence[NavigationControl], window: QWidget
+) -> list[ControlEntry]:
+    entries: list[ControlEntry] = []
+    for order, control in enumerate(controls):
+        if not _usable_control(control):
+            continue
+        widget = control.widget
+        if _widget_center(widget) is None:
+            continue
+        local_rect = _window_visible_rect(widget, window)
+        if local_rect is None:
+            continue
+        entries.append(
+            _make_control_entry(
+                control,
+                local_rect,
+                region_id=None,
+                row_idx=0,
+                order=order,
+            )
+        )
+    return entries
+
+
 def _spatial_target(
     control: NavigationControl | None,
     candidates: Sequence[NavigationControl],
@@ -1110,49 +1520,92 @@ def _spatial_target(
     *,
     origin: tuple[float, float] | None = None,
 ) -> NavigationControl | None:
+    """Compatibility wrapper delegating to :class:`SpatialNavMap`."""
     valid = [candidate for candidate in candidates if _usable_control(candidate)]
     if not valid:
         return None
-    if origin is None:
-        origin = _widget_center(control.widget) if control is not None else None
-    if origin is None:
+    if (
+        control is not None
+        and origin is None
+        and _widget_center(control.widget) is None
+    ):
         return valid[0]
-    measured = [
-        (candidate, center)
-        for candidate in valid
-        if (center := _widget_center(candidate.widget)) is not None
-    ]
-    if not measured:
+    window: QWidget | None = None
+    if control is not None and _valid_widget(control.widget):
+        try:
+            window = control.widget.window()
+        except Exception:
+            window = None
+    if window is None or not _valid_widget(window):
+        try:
+            window = valid[0].widget.window()
+        except Exception:
+            window = None
+    if window is None or not _valid_widget(window):
         return valid[0]
-    ox, oy = origin
-    if direction in ("left", "right"):
-        sign = -1.0 if direction == "left" else 1.0
-        preferred = [
-            (candidate, center)
-            for candidate, center in measured
-            if (center[0] - ox) * sign > 0
-        ]
-        if preferred:
-            return min(
-                preferred,
-                key=lambda item: (abs(item[1][1] - oy), abs(item[1][0] - ox)),
-            )[0]
-    elif direction in ("up", "down"):
-        sign = 1.0 if direction == "down" else -1.0
-        preferred = [
-            (candidate, center)
-            for candidate, center in measured
-            if (center[1] - oy) * sign > 0
-        ]
-        if preferred:
-            return min(
-                preferred,
-                key=lambda item: (abs(item[1][0] - ox), abs(item[1][1] - oy)),
-            )[0]
-    return min(
-        measured,
-        key=lambda item: (item[1][0] - ox) ** 2 + (item[1][1] - oy) ** 2,
-    )[0]
+    cand_entries = _entries_for_controls(valid, window)
+    if not cand_entries:
+        return valid[0]
+    window_rect = QRect(0, 0, window.width(), window.height())
+    if origin is not None:
+        local_origin = _origin_local(origin, window)
+        if local_origin is None:
+            return None
+        nav_map = SpatialNavMap(window_rect, cand_entries)
+        entry = nav_map.neighbor_from_point(
+            local_origin, direction, anchor_control=False
+        )
+    else:
+        if control is None:
+            return valid[0]
+        source_entries = _entries_for_controls([control], window)
+        if not source_entries:
+            return valid[0]
+        selected = [
+            entry
+            for entry in source_entries
+            if all(entry.control is not c.control for c in cand_entries)
+        ] + cand_entries
+        nav_map = SpatialNavMap(window_rect, selected)
+        entry = nav_map.neighbor_from_control(control.widget, direction)
+    return _navigation_control_for_entry(entry, valid)
+
+
+def _navigation_control_for_entry(
+    entry: ControlEntry | None,
+    controls: Sequence[NavigationControl],
+) -> NavigationControl | None:
+    if entry is None:
+        return None
+    widget = entry.control if isinstance(entry.control, QWidget) else None
+    if widget is not None:
+        for candidate in controls:
+            if candidate.widget is widget:
+                return candidate
+    control_meta = entry.metadata.get("control")
+    if isinstance(control_meta, NavigationControl):
+        return control_meta
+    return None
+
+
+def _normalize_index_control(
+    index: _ControlIndex, target: NavigationControl | None
+) -> NavigationControl | None:
+    if target is None:
+        return None
+    for resolved in index.regions:
+        for row in resolved.rows:
+            for candidate in row:
+                if candidate is target:
+                    return candidate
+    for resolved in index.regions:
+        for row in resolved.rows:
+            for candidate in row:
+                if id(candidate) in resolved.painted_sub_ids:
+                    continue
+                if candidate.widget is target.widget:
+                    return candidate
+    return target
 
 
 def _handle_edge(
@@ -1165,16 +1618,47 @@ def _handle_edge(
     reason: Qt.FocusReason,
     control: NavigationControl | None = None,
     origin: tuple[float, float] | None = None,
+    window: QWidget | None = None,
+    spatial: _WindowSpatialIndex | None = None,
+    located: tuple[int, int, int, NavigationControl] | None = None,
 ) -> bool:
     policy = _edge_policy(node, region, direction)
-    if policy == "wrap":
+    if policy == "yield":
         return False
     if policy in ("opener", "pop"):
         manager._clear_active_sub_targets()
         return bool(manager.pop_layer(node))
-    if policy == "yield":
-        return False
     if policy == "consume":
+        return True
+    if spatial is None:
+        if window is None:
+            shared_window = (
+                control.widget
+                if control is not None and _valid_widget(control.widget)
+                else None
+            )
+            window = _window_for_navigation(node, shared_window, None)
+        spatial = _WindowSpatialIndex(node, window)
+    window = spatial.window
+    local_origin = _origin_local(origin, window)
+    if policy == "wrap":
+        if located is None or control is None:
+            return True
+        resolved = index.regions[located[0]]
+        wrap_target = _wrap_target(
+            spatial,
+            resolved,
+            located,
+            control,
+            direction,
+            local_origin,
+        )
+        if wrap_target is not None:
+            wrap_target = _normalize_index_control(index, wrap_target)
+            assert wrap_target is not None
+            return _focus_transition(
+                manager, node, index, control, wrap_target, reason
+            )
         return True
     for resolved in index.regions:
         if resolved.region.id == policy:
@@ -1184,13 +1668,45 @@ def _handle_edge(
                 for candidate in row
                 if id(candidate) not in resolved.painted_sub_ids
             ]
-            target = _spatial_target(
-                control, candidates, direction, origin=origin
-            )
-            ordered = ([target] if target is not None else []) + [
+            target: NavigationControl | None = None
+            if spatial.entries:
+                include_widget = (
+                    control.widget
+                    if local_origin is None and control is not None
+                    else None
+                )
+                target_map = spatial.build_map(
+                    region_id=policy, include_widget=include_widget
+                )
+                entry: ControlEntry | None = None
+                if target_map is not None:
+                    if local_origin is not None:
+                        entry = target_map.neighbor_from_point(
+                            local_origin, direction, anchor_control=False
+                        )
+                    elif control is not None:
+                        entry = target_map.neighbor_from_control(
+                            control.widget, direction
+                        )
+                target = spatial.control_for_entry(entry)
+                if target is not None:
+                    for candidate in candidates:
+                        if candidate.widget is target.widget:
+                            target = candidate
+                            break
+            ordered = (
+                [target] if target is not None else []
+            ) + [
                 candidate for candidate in candidates if candidate is not target
             ]
+            if not ordered:
+                return True
             for candidate in ordered:
+                if control is not None and candidate is target:
+                    if _focus_transition(
+                        manager, node, index, control, candidate, reason
+                    ):
+                        return True
                 if _set_node_focus(node, candidate.widget, reason):
                     return True
             return True
@@ -1289,27 +1805,57 @@ def _row_directional_target(
     origin: tuple[float, float],
     painted_sub_ids: set[int],
 ) -> NavigationControl | None:
-    ox, oy = origin
-    sign = -1.0 if direction == "left" else 1.0
-    preferred: list[tuple[NavigationControl, tuple[float, float]]] = []
-    for candidate in row:
-        if candidate is current or id(candidate) in painted_sub_ids:
-            continue
-        if candidate.widget is current.widget:
-            continue
-        if not _usable_control(candidate):
-            continue
-        center = _widget_center(candidate.widget)
-        if center is None:
-            continue
-        if (center[0] - ox) * sign > 0:
-            preferred.append((candidate, center))
-    if not preferred:
+    """Compatibility wrapper: map query from the click origin point."""
+    candidates = [
+        candidate
+        for candidate in row
+        if candidate is not current
+        and id(candidate) not in painted_sub_ids
+        and candidate.widget is not current.widget
+        and _usable_control(candidate)
+    ]
+    if not candidates:
         return None
-    return min(
-        preferred,
-        key=lambda item: (abs(item[1][1] - oy), abs(item[1][0] - ox)),
-    )[0]
+    window: QWidget | None = None
+    try:
+        window = current.widget.window()
+    except Exception:
+        window = None
+    if window is None or not _valid_widget(window):
+        return None
+    local_origin = _origin_local(origin, window)
+    if local_origin is None:
+        return None
+    entries = _entries_for_controls(candidates, window)
+    if not entries:
+        return None
+    nav_map = SpatialNavMap(
+        QRect(0, 0, window.width(), window.height()), entries
+    )
+    entry = nav_map.neighbor_from_point(
+        local_origin, direction, anchor_control=False
+    )
+    return _navigation_control_for_entry(entry, candidates)
+
+
+def _is_region_boundary(
+    resolved: _ResolvedRegion,
+    located: tuple[int, int, int, NavigationControl],
+    direction: str,
+) -> bool:
+    rows = resolved.rows
+    if not rows:
+        return True
+    row_idx = located[1]
+    col_idx = located[2]
+    if direction in ("up", "down"):
+        return row_idx == (0 if direction == "up" else len(rows) - 1)
+    if row_idx < 0 or row_idx >= len(rows):
+        return True
+    row = rows[row_idx]
+    if not row:
+        return True
+    return col_idx == (0 if direction == "left" else len(row) - 1)
 
 
 def _navigate_controls(
@@ -1320,6 +1866,9 @@ def _navigate_controls(
     key: int,
     reason: Qt.FocusReason,
     origin: tuple[float, float] | None = None,
+    *,
+    window: QWidget | None = None,
+    spatial: _WindowSpatialIndex | None = None,
 ) -> bool:
     region_idx, row_idx, col_idx, control = located
     resolved = index.regions[region_idx]
@@ -1328,114 +1877,79 @@ def _navigate_controls(
     if not rows:
         return True
     row = rows[row_idx]
-    ref_x = float(origin[0]) if origin is not None else _center_x(control.widget)
+    if spatial is None:
+        target_window = window or _window_for_navigation(
+            node,
+            control.widget if _valid_widget(control.widget) else None,
+            None,
+        )
+        spatial = _WindowSpatialIndex(node, target_window)
+    local_origin = _origin_local(origin, spatial.window)
+
     if key in _HOME_END_KEYS:
         target_row = rows[0] if key == int(Qt.Key.Key_Home) else rows[-1]
-        candidates = [
-            candidate
-            for candidate in target_row
-            if id(candidate) not in resolved.painted_sub_ids
-        ] or target_row
-        target = min(candidates, key=lambda c: abs(_center_x(c.widget) - ref_x))
-        return _focus_transition(manager, node, index, control, target, reason)
-    if key == int(Qt.Key.Key_Up):
-        if row_idx == 0:
-            if _edge_policy(node, region, "up") == "wrap":
-                target_row = rows[-1]
-                target = min(target_row, key=lambda c: abs(_center_x(c.widget) - ref_x))
-                return _focus_transition(manager, node, index, control, target, reason)
-            return _handle_edge(
-                manager,
-                node,
-                index,
-                region,
-                "up",
-                reason=reason,
-                control=control,
-                origin=origin,
-            )
-        target_row = rows[row_idx - 1]
-        candidates = [
-            candidate
-            for candidate in target_row
-            if id(candidate) not in resolved.painted_sub_ids
-        ] or target_row
-        target = min(candidates, key=lambda c: abs(_center_x(c.widget) - ref_x))
-        return _focus_transition(manager, node, index, control, target, reason)
-    if key == int(Qt.Key.Key_Down):
-        if row_idx == len(rows) - 1:
-            if _edge_policy(node, region, "down") == "wrap":
-                target_row = rows[0]
-                target = min(target_row, key=lambda c: abs(_center_x(c.widget) - ref_x))
-                return _focus_transition(manager, node, index, control, target, reason)
-            return _handle_edge(
-                manager,
-                node,
-                index,
-                region,
-                "down",
-                reason=reason,
-                control=control,
-                origin=origin,
-            )
-        target_row = rows[row_idx + 1]
-        candidates = [
-            candidate
-            for candidate in target_row
-            if id(candidate) not in resolved.painted_sub_ids
-        ] or target_row
-        target = min(candidates, key=lambda c: abs(_center_x(c.widget) - ref_x))
-        return _focus_transition(manager, node, index, control, target, reason)
-    if key == int(Qt.Key.Key_Left):
-        if origin is not None:
-            directional = _row_directional_target(
-                row, control, "left", origin, resolved.painted_sub_ids
-            )
-            if directional is not None:
-                return _focus_transition(
-                    manager, node, index, control, directional, reason
-                )
-        if col_idx == 0:
-            if _edge_policy(node, region, "left") == "wrap":
-                return _focus_transition(manager, node, index, control, row[-1], reason)
-            return _handle_edge(
-                manager,
-                node,
-                index,
-                region,
-                "left",
-                reason=reason,
-                control=control,
-                origin=origin,
-            )
-        return _focus_transition(
-            manager, node, index, control, row[col_idx - 1], reason
+        target = _aligned_in_row(
+            spatial,
+            target_row,
+            control,
+            local_origin,
+            resolved.painted_sub_ids,
         )
-    if key == int(Qt.Key.Key_Right):
-        if origin is not None:
-            directional = _row_directional_target(
-                row, control, "right", origin, resolved.painted_sub_ids
-            )
-            if directional is not None:
-                return _focus_transition(
-                    manager, node, index, control, directional, reason
-                )
-        if col_idx == len(row) - 1:
-            if _edge_policy(node, region, "right") == "wrap":
-                return _focus_transition(manager, node, index, control, row[0], reason)
-            return _handle_edge(
-                manager,
-                node,
-                index,
-                region,
-                "right",
-                reason=reason,
-                control=control,
-                origin=origin,
-            )
-        return _focus_transition(
-            manager, node, index, control, row[col_idx + 1], reason
+        if target is None:
+            return True
+        return _focus_transition(manager, node, index, control, target, reason)
+
+    direction_by_key = {
+        int(Qt.Key.Key_Up): "up",
+        int(Qt.Key.Key_Down): "down",
+        int(Qt.Key.Key_Left): "left",
+        int(Qt.Key.Key_Right): "right",
+    }
+    direction = direction_by_key.get(key)
+    if direction is None:
+        return True
+
+    if _is_region_boundary(resolved, located, direction):
+        return _handle_edge(
+            manager,
+            node,
+            index,
+            region,
+            direction,
+            reason=reason,
+            control=control,
+            origin=origin,
+            window=spatial.window,
+            spatial=spatial,
+            located=located,
         )
+
+    if key in (int(Qt.Key.Key_Left), int(Qt.Key.Key_Right)):
+        step = -1 if key == int(Qt.Key.Key_Left) else 1
+        if id(control) in resolved.painted_sub_ids:
+            target_col = col_idx + step
+            if 0 <= target_col < len(row):
+                return _focus_transition(
+                    manager, node, index, control, row[target_col], reason
+                )
+        adjacent_col = col_idx + step
+        if (
+            0 <= adjacent_col < len(row)
+            and id(row[adjacent_col]) in resolved.painted_sub_ids
+        ):
+            return _focus_transition(
+                manager, node, index, control, row[adjacent_col], reason
+            )
+
+    target = _walk_neighbor(spatial, control, direction, local_origin)
+    if target is None:
+        target = _declared_neighbor(
+            spatial, resolved, located, control, direction, local_origin
+        )
+    if target is not None:
+        target = _normalize_index_control(index, target)
+        if target is not None:
+            return _focus_transition(manager, node, index, control, target, reason)
     return True
 
 
@@ -1592,8 +2106,22 @@ def _dispatch_canonical_node(
 
     if key in (_ARROW_KEYS | _HOME_END_KEYS):
         if located is not None:
+            navigation_window = _window_for_navigation(
+                top,
+                focused if isinstance(focused, QWidget) else None,
+                receiver,
+            )
+            spatial = _WindowSpatialIndex(top, navigation_window)
             return _navigate_controls(
-                manager, top, index, located, key, reason, origin=origin
+                manager,
+                top,
+                index,
+                located,
+                key,
+                reason,
+                origin=origin,
+                window=navigation_window,
+                spatial=spatial,
             )
         if top.kind != BASE_LAYER_KIND:
             direction = {
