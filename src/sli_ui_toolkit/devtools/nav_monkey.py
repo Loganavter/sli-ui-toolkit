@@ -19,8 +19,8 @@ rules:
   names the step and the violation: ``focus-lost``, ``focus-fight``,
   ``click-missing``, ``click-disabled``, ``click-occluded``, ``dead``, the
   existing classification outcomes (``off-window``, ``clipped``,
-  ``not-scrolled``, ``occluded``, ``disabled``, ``hidden``), ``trap`` and
-  ``check-failed``.
+  ``not-scrolled``, ``occluded``, ``disabled``, ``hidden``, ``pane-focus``,
+  ``ring-missing``), ``trap`` and ``check-failed``.
 
 Usage:
 
@@ -76,6 +76,8 @@ VIOLATIONS = (
     "occluded",
     "disabled",
     "hidden",
+    "pane-focus",
+    "ring-missing",
     "trap",
     "check-failed",
 )
@@ -92,6 +94,7 @@ _CLASSIFICATION_VIOLATIONS = (
     "clipped",
     "not-scrolled",
     "occluded",
+    "pane-focus",
 )
 
 
@@ -635,10 +638,21 @@ class NavScenario:
             outcome = "focus-fight"
         else:
             outcome, details = self.probe.classify(settled, scrolled=scrolled)
-            if settled is before:
+            if settled is before and outcome != "pane-focus":
                 outcome = "handled-scroll" if scrolled else "no-move"
             if outcome in _CLASSIFICATION_VIOLATIONS:
                 violations.append({"kind": outcome, "detail": {"to": _safe_label(settled), "details": details}})
+            ring_reason = self.probe.ring_missing_reason(
+                settled, key_name=key_name, key=key_enum,
+            )
+            if ring_reason is not None:
+                details["ring_missing"] = ring_reason
+                violations.append({
+                    "kind": "ring-missing",
+                    "detail": {"to": _safe_label(settled), "reason": ring_reason},
+                })
+                if outcome not in _CLASSIFICATION_VIOLATIONS:
+                    outcome = "ring-missing"
         if fight and settled is None:
             violations.append({"kind": "focus-fight", "detail": "focus left the landing after quiescence"})
         arrow = None
@@ -1184,7 +1198,7 @@ class NavMonkey:
         """Visible and enabled keyboard-focusable widgets under the root, in tree order."""
         from PySide6.QtWidgets import QWidget
 
-        from ..ui.managers.nav_rows import accepts_keyboard_focus
+        from ..ui.managers.nav_rows import accepts_navigation_focus
 
         found: list[object] = []
         try:
@@ -1197,7 +1211,7 @@ class NavMonkey:
                     continue
                 if widget.width() <= 0 or widget.height() <= 0:
                     continue
-                if accepts_keyboard_focus(widget):
+                if accepts_navigation_focus(widget):
                     found.append(widget)
             except RuntimeError:
                 continue

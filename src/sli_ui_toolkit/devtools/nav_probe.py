@@ -3,7 +3,7 @@
 This is the measurement half of the audit of the keyboard contract this
 library already owns (``docs/dev/NAVIGATION.md``): ``NavigationManager``
 installs the trial-dispatch filter, the sections own the row walk, and
-``nav_rows.accepts_keyboard_focus`` is the single "is this a landing target"
+``nav_rows.accepts_navigation_focus`` is the single "is this a landing target"
 predicate. The probe presses real keys through that same graph instead of
 seeding focus, so it measures the path a user walks in from outside.
 
@@ -95,11 +95,73 @@ OUTCOMES = (
     "disabled",         # target not enabled
     "occluded",         # target covered by another visible widget
     "focus-fight",      # after quiescence the focus is not the widget the key landed on
+    "pane-focus",       # a key landed on a scroll pane (contract §2.3: panes are Tab-only)
+    "ring-missing",     # a keyboard landing on a ring-capable control with _keyboard_focus False
     "dead",             # the widget was destroyed while measuring
 )
 
 #: Keys the contract gives the ring. Tab/Backtab are the order, Escape is the way out of a surface.
 RING_KEYS = ("Down", "Up", "Left", "Right")
+
+_MODIFIER_KEY_NAMES = frozenset(
+    {"Shift", "Control", "Ctrl", "Alt", "Meta", "AltGr", "CapsLock", "NumLock"}
+)
+
+
+def _widget_owns_key(widget, key) -> bool:
+    """Whether canonical capabilities let *widget* own *key* instead of the ring."""
+    try:
+        from ..ui.managers.navigation_model import (
+            ControlCapability,
+            _EDIT_ARROW_DIRECTIONS,
+            _control_declaration_for,
+        )
+        from ..ui.managers.navigation_manager import NavigationManager
+
+        declaration = _control_declaration_for(widget)
+        if (ControlCapability.IDLE_ARROWS in declaration.capabilities
+                and key in declaration.idle_keys):
+            return True
+        if (ControlCapability.VALUE_EDIT in declaration.capabilities
+                and key in _EDIT_ARROW_DIRECTIONS):
+            mgr = NavigationManager._instance
+            states = getattr(mgr, "_control_edit_states", None)
+            if isinstance(states, dict) and states.get(id(widget), False):
+                return True
+    except Exception:
+        return False
+    return False
+
+
+def ring_missing_reason(widget, *, key_name=None, key=None, reason=None) -> str | None:
+    """Why a keyboard landing on *widget* lost its focus ring, or ``None``.
+
+    Only ring-capable toolkit controls (those exposing ``_keyboard_focus``) are
+    judged. Bare modifiers and keys owned by IDLE_ARROWS/VALUE_EDIT declarations
+    are not ring moves; pointer-only clicks do not set keyboard modality here.
+    """
+    from ..ui.managers.nav_rows import is_scroll_pane
+
+    if widget is None or is_scroll_pane(widget):
+        return None
+    try:
+        if not hasattr(widget, "_keyboard_focus") or bool(widget._keyboard_focus):
+            return None
+    except RuntimeError:
+        return None
+    if key_name in _MODIFIER_KEY_NAMES:
+        return None
+    try:
+        from ..ui.managers.navigation_manager import NavigationManager
+
+        mgr = NavigationManager._instance
+        if mgr is None or not mgr.is_keyboard_focus(reason):
+            return None
+    except (ImportError, RuntimeError, AttributeError):
+        return None
+    if key is not None and _widget_owns_key(widget, key):
+        return None
+    return "keyboard modality active without _keyboard_focus"
 
 
 def environment(app=None) -> dict:
@@ -181,11 +243,12 @@ def _panes(widget):
 class NavProbe:
     """Measures one window: quiescence, a single key press, and the reachable graph of a surface."""
 
-    def __init__(self, app, window, Qt, QTest) -> None:
+    def __init__(self, app, window, Qt, QTest, *, allowed_panes=()) -> None:
         self.app = app
         self.window = window
         self.Qt = Qt
         self.QTest = QTest
+        self.allowed_panes = tuple(allowed_panes)
         # The navigation manager reads the APPLICATION's focus widget and offscreen nothing activates a window on its
         # own: without this every key is a no-op and the walk reports a dead ring (measured 2026-12-04 - the seeded
         # matrix had always activated first, so the gap only showed once the walk became the gate).
@@ -257,13 +320,28 @@ class NavProbe:
                 continue
         return out
 
-    def classify(self, widget, *, scrolled: bool = False) -> tuple[str, dict]:
+    def is_pane_focus(self, widget) -> bool:
+        """Whether *widget* is a scroll pane that was not explicitly opted in."""
+        from ..ui.managers.nav_rows import is_scroll_pane
+
+        if widget is None or not is_scroll_pane(widget):
+            return False
+        return not any(widget is allowed for allowed in self.allowed_panes)
+
+    def ring_missing_reason(self, widget, *, key_name=None, key=None, reason=None) -> str | None:
+        """Delegate the shared focus-ring invariant check."""
+        return ring_missing_reason(widget, key_name=key_name, key=key, reason=reason)
+
+    def classify(self, widget, *, scrolled: bool = False,
+                 allowed_panes=None) -> tuple[str, dict]:
         """The outcome class of a landing, with the facts that produced it.
 
-        The order matters: a destroyed widget first, then the coarse gates, then the pane verdict, then occlusion.
+        The order matters: a destroyed or unusable widget first, then the pane
+        verdict, then the geometry gates, then occlusion.
         """
         if widget is None:
             return "dead", {}
+        allowed = self.allowed_panes if allowed_panes is None else tuple(allowed_panes)
         try:
             valid = widget.isVisible() and widget.isEnabled()
             rect = _rect_in(self.window, widget)
@@ -275,6 +353,12 @@ class NavProbe:
             except RuntimeError:
                 return "dead", {}
         details: dict = {"rect": _rect_key(rect), "panes": []}
+        from ..ui.managers.nav_rows import is_scroll_pane
+
+        # A pane is a Tab-only member (contract §2.3): its arrows scroll it rather than move the ring, so landing on
+        # one is a non-control landing, not `moved-visible`. Hosts with an explicit caret opt-in pass `allowed_panes`.
+        if is_scroll_pane(widget) and not any(widget is pane for pane in allowed):
+            return "pane-focus", details
         window_rect = self.window.rect()
         if not window_rect.contains(rect):
             details["window"] = _rect_key(window_rect)
@@ -366,8 +450,13 @@ class NavProbe:
         if fight:
             after = settled
         outcome, details = self.classify(after, scrolled=scrolled)
-        if after is before:
+        if after is before and outcome != "pane-focus":
             outcome = "handled-scroll" if scrolled else "no-move"
+        ring_reason = ring_missing_reason(after, key_name=key_name, key=key)
+        if ring_reason is not None:
+            details["ring_missing"] = ring_reason
+            if outcome not in ("pane-focus", "dead", "hidden", "disabled"):
+                outcome = "ring-missing"
         return {"key": key_name, "from": before, "to": after, "outcome": outcome, "scrolled": scrolled,
                 "details": details, "passes": passes, "fight": fight}
 
@@ -384,9 +473,9 @@ class NavProbe:
         inside = None
         for widget in deck.findChildren(QWidget):
             try:
-                from ..ui.managers.nav_rows import accepts_keyboard_focus
+                from ..ui.managers.nav_rows import accepts_navigation_focus
 
-                if accepts_keyboard_focus(widget) and widget.isVisible() and tile.isAncestorOf(widget):
+                if accepts_navigation_focus(widget) and widget.isVisible() and tile.isAncestorOf(widget):
                     inside = widget
                     break
             except RuntimeError:
@@ -413,12 +502,12 @@ class NavProbe:
         `visible` is decided by `classify`, not by `isVisible()`: a surface whose first focusable is off-screen must
         not nominate it (the old audit seeded exactly such a control and then measured a ring that did not exist).
         """
-        from ..ui.managers.nav_rows import accepts_keyboard_focus
+        from ..ui.managers.nav_rows import accepts_navigation_focus
         from PySide6.QtWidgets import QWidget
 
         for widget in surface.findChildren(QWidget):
             try:
-                if not accepts_keyboard_focus(widget):
+                if not accepts_navigation_focus(widget):
                     continue
                 widget.setFocus(self.Qt.FocusReason.OtherFocusReason)
             except RuntimeError:
@@ -427,10 +516,6 @@ class NavProbe:
             if self.window.focusWidget() is not widget:
                 continue
             outcome, _details = self.classify(widget)
-            if callable(getattr(widget, "verticalScrollBar", None)):
-                # A pane is a TERMINAL member (contract §2.3): its arrows scroll it, so starting the walk on it would
-                # measure a dead ring and call it a dead page. It is still required to be reachable, by Tab.
-                continue
             if outcome in ("moved-visible", "moved-scrolled"):
                 return widget
         return None
@@ -462,7 +547,8 @@ class NavProbe:
 
         def _tab_focusable(widget) -> bool:
             try:
-                return bool(widget.isVisible() and (widget.focusPolicy() & _Qt.FocusPolicy.TabFocus))
+                return bool(widget.isVisible() and (widget.focusPolicy() & _Qt.FocusPolicy.TabFocus)
+                            and not self.is_pane_focus(widget))
             except RuntimeError:
                 return False
 
@@ -488,7 +574,8 @@ class NavProbe:
             move["path"] = path
             report.edges.append(move)
             report.outcomes[move["outcome"]] = report.outcomes.get(move["outcome"], 0) + 1
-            if move["outcome"] in ("off-window", "clipped", "not-scrolled", "focus-fight", "occluded"):
+            if move["outcome"] in ("off-window", "clipped", "not-scrolled", "focus-fight", "occluded",
+                                   "pane-focus", "ring-missing"):
                 report.findings.append((move["outcome"], _label(move["to"]), _step(path, move["key"]),
                                         move["details"]))
 
@@ -516,7 +603,7 @@ class NavProbe:
                 if move["outcome"] == "no-move" and key_name in RING_KEYS:
                     report.stuck.append((_label(current), key_name, path))
                 landed = move["to"]
-                if landed is not None and id(landed) not in seen:
+                if landed is not None and id(landed) not in seen and not self.is_pane_focus(landed):
                     seen.add(id(landed))
                     stack.append((landed, _step(path, key_name)))
         # NO TRAP (contract §6): every island and every scroll pane the walk ENTERED must offer an executable way out.
@@ -555,6 +642,8 @@ class NavProbe:
         report.invariants["no-trap"] = not any(f[0] == "trap" for f in report.findings)
         report.invariants["visible-focus"] = not any(
             e["outcome"] in ("off-window", "clipped", "not-scrolled", "occluded") for e in report.edges)
+        report.invariants["no-pane-focus"] = not any(e["outcome"] == "pane-focus" for e in report.edges)
+        report.invariants["focus-ring"] = not any(e["outcome"] == "ring-missing" for e in report.edges)
         return report
 
 
@@ -578,7 +667,7 @@ class WalkReport:
 
     @property
     def ok(self) -> bool:
-        bad = ("entry-visible", "reachability", "visible-focus", "no-fight")
+        bad = ("entry-visible", "reachability", "visible-focus", "no-fight", "no-pane-focus", "focus-ring")
         return all(self.invariants.get(name, True) for name in bad) and not self.findings
 
     def summary(self) -> str:
