@@ -400,6 +400,169 @@ def test_scroll_offscreen_walk_down_reaches_reset_and_up_retraces(
     assert QApplication.focusWidget() is buttons[0]
 
 
+def test_region_edge_horizontal_crossing_lands_on_target_row_edge_cell(
+    qapp, qtbot
+):
+    host = QWidget()
+    host.resize(750, 260)
+    left_root = _Cell("left_row", host)
+    left_root.setGeometry(55, 101, 140, 34)
+    left_root.show()
+    left_minus = _Cell("btn_minus", left_root)
+    left_minus.setGeometry(86, 6, 22, 22)
+    left_minus.show()
+    left_plus = _Cell("btn_plus", left_root)
+    left_plus.setGeometry(114, 6, 22, 22)
+    left_plus.show()
+    right_root = _cell(host, "right_row", 455, 101, 140, 34)
+    _show(host, qtbot, qapp)
+    mgr = NavigationManager.get_instance()
+    mgr.declare_surface(
+        host,
+        [
+            NavigationRegion(
+                layout="rows",
+                id="unified-left",
+                rows=[
+                    [
+                        NavigationControl(left_root),
+                        NavigationControl(left_minus),
+                        NavigationControl(left_plus),
+                    ]
+                ],
+                edges={"left": "consume", "right": "unified-right"},
+            ),
+            NavigationRegion(
+                layout="rows",
+                id="unified-right",
+                rows=[[NavigationControl(right_root)]],
+                edges={"left": "unified-left", "right": "consume"},
+            ),
+        ],
+        kind="base",
+    )
+
+    _focus(qapp, left_root)
+    _key(qapp, left_root, Qt.Key.Key_Right)
+    assert QApplication.focusWidget() is left_minus
+    _key(qapp, left_minus, Qt.Key.Key_Right)
+    assert QApplication.focusWidget() is left_plus
+    _key(qapp, left_plus, Qt.Key.Key_Right)
+    assert QApplication.focusWidget() is right_root
+    _key(qapp, right_root, Qt.Key.Key_Right)
+    assert QApplication.focusWidget() is right_root, "Right at band end consumes"
+
+    _key(qapp, right_root, Qt.Key.Key_Left)
+    assert QApplication.focusWidget() is left_plus, (
+        "crossing from the right into a declared multi-cell row must land on "
+        "the row's rightmost cell, not its backdrop row root"
+    )
+    _key(qapp, left_plus, Qt.Key.Key_Left)
+    assert QApplication.focusWidget() is left_minus
+    _key(qapp, left_minus, Qt.Key.Key_Left)
+    assert QApplication.focusWidget() is left_root
+    _key(qapp, left_root, Qt.Key.Key_Left)
+    assert QApplication.focusWidget() is left_root, "Left at band start consumes"
+
+
+def test_scroll_scope_blocks_outside_hijack_and_keeps_edge_fallback(
+    qapp, qtbot
+):
+    host = QWidget()
+    host.resize(1300, 700)
+    sidebar = _cell(host, "sidebar", 16, 90, 180, 28)
+    footer = _cell(host, "footer_action", 992, 569, 150, 32)
+    pane = QScrollArea(host)
+    pane.setGeometry(222, 52, 978, 500)
+    pane.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+    inner = QWidget()
+    inner.resize(964, 2925)
+    pane.setWidget(inner)
+    filter_cell = _Cell("filter", inner)
+    filter_cell.setGeometry(0, 0, 952, 32)
+    filter_cell.show()
+    chord_captures: list[_Cell] = []
+    chord_resets: list[_Cell] = []
+    for index in range(20):
+        y = 52 + index * 40 if index < 12 else 700 + (index - 12) * 40
+        capture = _Cell(f"capture_{index}", inner)
+        capture.setGeometry(700, y, 150, 32)
+        capture.show()
+        reset_btn = _Cell(f"chord_reset_{index}", inner)
+        reset_btn.setGeometry(870, y, 70, 32)
+        reset_btn.show()
+        chord_captures.append(capture)
+        chord_resets.append(reset_btn)
+    reset_all = _Cell("reset_all", inner)
+    reset_all.setGeometry(0, 2893, 200, 32)
+    reset_all.show()
+    inner.show()
+    pane.show()
+    _show(host, qtbot, qapp)
+    assert pane.verticalScrollBar().maximum() > 0
+    rows: list[list[NavigationControl]] = [[NavigationControl(filter_cell)]]
+    for capture, reset_btn in zip(chord_captures, chord_resets):
+        rows.append([NavigationControl(capture), NavigationControl(reset_btn)])
+    rows.append([NavigationControl(reset_all)])
+    mgr = NavigationManager.get_instance()
+    mgr.declare_surface(
+        host,
+        [
+            NavigationRegion(
+                layout="rows",
+                id="settings",
+                rows=rows,
+                edges={"down": "actions"},
+            ),
+            NavigationRegion(
+                layout="rows",
+                id="actions",
+                rows=[[NavigationControl(footer)]],
+            ),
+            NavigationRegion(
+                layout="rows",
+                id="sidebar",
+                rows=[[NavigationControl(sidebar)]],
+            ),
+        ],
+        kind="base",
+    )
+
+    _focus(qapp, filter_cell)
+    scrollbar = pane.verticalScrollBar()
+    assert scrollbar.value() == 0
+    visited: list[QWidget] = []
+    for _ in range(len(chord_captures) + 1):
+        _key(qapp, QApplication.focusWidget() or host, Qt.Key.Key_Down)
+        focused = QApplication.focusWidget()
+        assert focused is not None
+        visited.append(focused)
+    assert visited == [*chord_captures, reset_all], (
+        "Down must walk the scroll-scoped settings rows only, without jumping "
+        "to the outside sidebar or overlapping footer"
+    )
+    assert sidebar not in visited and footer not in visited
+    assert scrollbar.value() > 0
+
+    reversed_visited: list[QWidget] = []
+    for _ in range(len(chord_captures) + 1):
+        _key(qapp, QApplication.focusWidget() or host, Qt.Key.Key_Up)
+        focused = QApplication.focusWidget()
+        assert focused is not None
+        reversed_visited.append(focused)
+    assert reversed_visited[:-1] == visited[:-1][::-1], (
+        "Up must retrace the exact reverse scroll-walk sequence"
+    )
+    assert reversed_visited[-1] is filter_cell
+
+    _focus(qapp, reset_all)
+    _key(qapp, reset_all, Qt.Key.Key_Down)
+    assert QApplication.focusWidget() is footer, (
+        "with no same-scope target in the direction, the edge query falls back "
+        "to the full window map and can leave the scroll page"
+    )
+
+
 def test_reciprocal_vertical_walk_down_up_retraces(qapp, qtbot):
     host = QWidget()
     host.resize(420, 360)
