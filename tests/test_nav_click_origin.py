@@ -541,7 +541,7 @@ def test_hidden_transient_without_pop_cancels_on_realign_validation(qapp, qtbot)
     assert QApplication.focusWidget() is focused_before
 
 
-def test_declare_surface_replacement_cancels_pending_click(qapp, qtbot):
+def test_declare_surface_replacement_preserves_pending_click(qapp, qtbot):
     host = QWidget()
     host.resize(300, 160)
     _show(host, qtbot, qapp)
@@ -549,7 +549,7 @@ def test_declare_surface_replacement_cancels_pending_click(qapp, qtbot):
     b = _cell(host, "b", 120, 10, 80, 28)
 
     mgr = NavigationManager.get_instance()
-    mgr.declare_surface(
+    old_node = mgr.declare_surface(
         host,
         [NavigationRegion(layout="rows", rows=[[NavigationControl(a), NavigationControl(b)]])],
         kind="base",
@@ -557,14 +557,19 @@ def test_declare_surface_replacement_cancels_pending_click(qapp, qtbot):
     _click(a, qapp)
     assert _origin(mgr) is not None
     assert mgr._realign.realign_pending is True
+    assert mgr._realign.last_click_layer is old_node
 
-    mgr.declare_surface(
+    new_node = mgr.declare_surface(
         host,
         [NavigationRegion(layout="rows", rows=[[NavigationControl(a), NavigationControl(b)]])],
         kind="base",
     )
-    assert mgr._realign.realign_pending is False
-    assert mgr.click_origin() is None
+    assert mgr._realign.realign_pending is True
+    assert mgr.click_origin() is not None
+    assert mgr._realign.last_click_layer is new_node
+
+    _key(qapp, a, Qt.Key.Key_Right)
+    assert QApplication.focusWidget() is b
 
 
 def test_idle_arrows_value_edit_and_caret_exceptions_unchanged(qapp, qtbot):
