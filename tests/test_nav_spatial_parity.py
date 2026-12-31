@@ -171,11 +171,18 @@ def test_nested_control_widget_walk_right_through_children_and_back(
 
     _focus(qapp, panel)
     _key(qapp, panel, Qt.Key.Key_Left)
-    assert QApplication.focusWidget() is plus
+    assert QApplication.focusWidget() is row, (
+        "Left from an external sibling uses strict-band select_target and "
+        "enters the containing row target, not declared col-1 adjacency"
+    )
+    _focus(qapp, plus)
     _key(qapp, plus, Qt.Key.Key_Left)
     assert QApplication.focusWidget() is minus
+    _focus(qapp, minus)
     _key(qapp, minus, Qt.Key.Key_Left)
-    assert QApplication.focusWidget() is row
+    assert QApplication.focusWidget() is row, (
+        "a contained child exits Left to its containing parent"
+    )
 
 
 def test_gap_primary_prefers_near_row_over_far_wide_overlap():
@@ -491,7 +498,7 @@ def test_scroll_scope_blocks_outside_hijack_and_keeps_edge_fallback(
         chord_captures.append(capture)
         chord_resets.append(reset_btn)
     reset_all = _Cell("reset_all", inner)
-    reset_all.setGeometry(0, 2893, 200, 32)
+    reset_all.setGeometry(700, 2893, 200, 32)
     reset_all.show()
     inner.show()
     pane.show()
@@ -662,9 +669,9 @@ def _scroll_overlap_fixture(qapp, qtbot):
     inner.show()
     pane.show()
 
-    top_tab = _cell(host, "TopTabBar", 40, 220, 200, 30)
-    export_row = _cell(host, "export_row", 373, 466, 397, 48)
-    toolbar_frame = _cell(host, "toolbar_frame", 18, 539, 36, 36)
+    top_tab = _cell(host, "TopTabBar", 400, 220, 200, 30)
+    export_row = _cell(host, "export_row", 395, 466, 397, 48)
+    toolbar_frame = _cell(host, "toolbar_frame", 400, 539, 36, 36)
     timeline_area = QScrollArea(host)
     timeline_area.setGeometry(8, 582, 784, 210)
     timeline_area.setFocusPolicy(Qt.FocusPolicy.StrongFocus)

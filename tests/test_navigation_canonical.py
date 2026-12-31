@@ -279,7 +279,11 @@ def test_grid_layout_skips_empty_rows_and_destroyed_controls(qapp, qtbot):
     assert not shiboken6.isValid(c)
     _focus(qapp, a)
     _press(qapp, Qt.Key.Key_Down)
-    assert QApplication.focusWidget() is d
+    assert QApplication.focusWidget() is a, (
+        "after c is destroyed only d remains in the next row; d is off-band "
+        "from a, so strict band consumes without a declared-row fallback"
+    )
+    _focus(qapp, d)
     _press(qapp, Qt.Key.Key_Up)
     assert QApplication.focusWidget() is b
 
@@ -861,4 +865,10 @@ def test_stale_pruning_idempotent_push_and_redeclare(qapp, qtbot):
     assert mgr.layers == (replaced,)
     _focus(qapp, b)
     _press(qapp, Qt.Key.Key_Down)
-    assert QApplication.focusWidget() is a
+    assert QApplication.focusWidget() is b, (
+        "redeclared rows are same-y: Down has no strict-band vertical target"
+    )
+    _press(qapp, Qt.Key.Key_Up)
+    assert QApplication.focusWidget() is a, (
+        "the replaced surface still navigates by strict-band geometry"
+    )

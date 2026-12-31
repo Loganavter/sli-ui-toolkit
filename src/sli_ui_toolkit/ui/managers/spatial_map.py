@@ -705,20 +705,25 @@ def select_target(
 
 def scope_entry(
     snapshot: NavSnapshot,
-    scope: int,
+    scope: int | str,
     direction: str,
 ) -> NavTarget | None:
-    """Declared entering-edge row/column target of a scroll scope.
+    """Declared entering-edge row/column target of a scope.
 
-    Entering a scroll scope from outside lands on the declared edge row
-    (last declared row when moving up, first row when moving down) or the
-    entering edge column for horizontal moves. Focusing the returned target
-    scrolls it into view via the runtime's ensure-visible step.
+    A scroll scope (its viewport id) or a declared region id enters on its
+    edge row (last declared row when moving up, first row when moving down)
+    or its entering edge column for horizontal moves. Focusing the returned
+    target scrolls it into view via the runtime's ensure-visible step.
     """
     normalized = _coerce_direction(direction)
     members: list[tuple[NavTarget, RectTuple]] = []
     for target in snapshot.targets:
-        if target.is_scope_boundary or target.scroll_scope != scope:
+        if target.is_scope_boundary:
+            continue
+        if isinstance(scope, str):
+            if target.region_id != scope:
+                continue
+        elif target.scroll_scope != scope:
             continue
         effective = target.layout_rect if target.layout_rect is not None else target.rect
         members.append((target, effective))
@@ -790,15 +795,9 @@ def scope_entry(
 
     _row_idx, chosen_row = min(row_items, key=horizontal_row_key)
     if normalized == "left":
-        chosen_target, _ = max(
-            chosen_row,
-            key=lambda item: (item[1][0] + item[1][2], -item[0].order),
-        )
+        chosen_target, _ = max(chosen_row, key=lambda item: item[0].order)
     else:
-        chosen_target, _ = min(
-            chosen_row,
-            key=lambda item: (item[1][0], item[0].order),
-        )
+        chosen_target, _ = min(chosen_row, key=lambda item: item[0].order)
     return chosen_target
 
 

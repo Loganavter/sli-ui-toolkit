@@ -13,9 +13,14 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QEvent, QPoint, Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QScrollArea, QWidget
+from PySide6.QtWidgets import (
+    QApplication,
+    QScrollArea,
+    QVBoxLayout,
+    QWidget,
+)
 
 from sli_ui_toolkit.managers import (
     NavigationControl,
@@ -384,3 +389,279 @@ def test_scroll_scope_entry_edge_row_and_same_scope_scroll_walk(qapp, qtbot):
         _key(qapp, QApplication.focusWidget() or host, Qt.Key.Key_Up)
         assert QApplication.focusWidget() is expected
     assert pane.verticalScrollBar().value() == 0
+
+
+def test_declared_row_off_band_arrow_is_no_move_and_matches_select_target(
+    qapp, qtbot
+):
+    host = QWidget()
+    host.resize(600, 320)
+    src = _cell(host, "src", 100, 100, 100, 40)
+    off = _cell(host, "off", 400, 150, 40, 30)
+    _show(host, qtbot, qapp)
+    mgr = NavigationManager.get_instance()
+    node = mgr.declare_surface(
+        host,
+        [
+            NavigationRegion(
+                layout="rows",
+                id="rows",
+                rows=[[NavigationControl(src)], [NavigationControl(off)]],
+            )
+        ],
+        kind="base",
+    )
+    snapshot = build_nav_snapshot(node, host)
+    src_target = snapshot.target_for(src)
+    assert src_target is not None
+    assert select_target(
+        snapshot, src_target, "down", exclude=(src_target,)
+    ) is None
+
+    src.setFocus(Qt.FocusReason.OtherFocusReason)
+    qapp.processEvents()
+    _key(qapp, src, Qt.Key.Key_Down)
+    assert QApplication.focusWidget() is src, (
+        "declared row order must not bypass the strict band gate: an off-band "
+        "next-row control is not a directional target"
+    )
+    _key(qapp, src, Qt.Key.Key_Right)
+    assert QApplication.focusWidget() is src
+
+
+def test_same_declared_row_off_band_left_right_does_not_jump(qapp, qtbot):
+    host = QWidget()
+    host.resize(600, 360)
+    left = _cell(host, "left", 100, 100, 80, 30)
+    far = _cell(host, "far", 400, 300, 80, 30)
+    _show(host, qtbot, qapp)
+    NavigationManager.get_instance().declare_surface(
+        host,
+        [
+            NavigationRegion(
+                layout="rows",
+                id="row",
+                rows=[[NavigationControl(left), NavigationControl(far)]],
+            )
+        ],
+        kind="base",
+    )
+    left.setFocus(Qt.FocusReason.OtherFocusReason)
+    qapp.processEvents()
+    _key(qapp, left, Qt.Key.Key_Right)
+    assert QApplication.focusWidget() is left, (
+        "same declared row must not jump to an off-band column; strict band "
+        "is the axis gate, not declared col±1 adjacency"
+    )
+
+
+def test_wrap_policy_ranks_wrapped_row_through_select_target(qapp, qtbot):
+    host = QWidget()
+    host.resize(500, 240)
+    left_off_band = _cell(host, "left_off_band", 20, 100, 50, 28)
+    near = _cell(host, "near", 200, 20, 50, 28)
+    source = _cell(host, "source", 300, 20, 50, 28)
+    _show(host, qtbot, qapp)
+    NavigationManager.get_instance().declare_surface(
+        host,
+        [
+            NavigationRegion(
+                layout="rows",
+                id="row",
+                rows=[
+                    [
+                        NavigationControl(left_off_band),
+                        NavigationControl(near),
+                        NavigationControl(source),
+                    ]
+                ],
+                edges={"right": "wrap"},
+            )
+        ],
+        kind="base",
+    )
+    source.setFocus(Qt.FocusReason.OtherFocusReason)
+    qapp.processEvents()
+    _key(qapp, source, Qt.Key.Key_Right)
+    assert QApplication.focusWidget() is near, (
+        "explicit wrap policy must rank wrapped cells through strict "
+        "select_target (near is on the y-band, left_off_band is off-band)"
+    )
+
+
+def test_region_edge_horizontal_entry_uses_declared_column_order(qapp, qtbot):
+    host = QWidget()
+    host.resize(700, 200)
+    source = _cell(host, "source", 520, 40, 80, 28)
+    col0_geom_right = _cell(host, "col0_geom_right", 300, 40, 80, 28)
+    col1_geom_left = _cell(host, "col1_geom_left", 100, 40, 80, 28)
+    _show(host, qtbot, qapp)
+    NavigationManager.get_instance().declare_surface(
+        host,
+        [
+            NavigationRegion(
+                layout="rows",
+                id="src",
+                rows=[[NavigationControl(source)]],
+                edges={"left": "dst"},
+            ),
+            NavigationRegion(
+                layout="rows",
+                id="dst",
+                rows=[
+                    [
+                        NavigationControl(col0_geom_right),
+                        NavigationControl(col1_geom_left),
+                    ]
+                ],
+            ),
+        ],
+        kind="base",
+    )
+    source.setFocus(Qt.FocusReason.OtherFocusReason)
+    qapp.processEvents()
+    _key(qapp, source, Qt.Key.Key_Left)
+    assert QApplication.focusWidget() is col1_geom_left, (
+        "horizontal region entry lands the declared entering-edge column "
+        "through scope_entry, never a center-x override of select_target"
+    )
+
+
+def test_region_edge_vertical_uses_strict_band_not_first_row(qapp, qtbot):
+    host = QWidget()
+    host.resize(600, 300)
+    source = _cell(host, "source", 100, 20, 80, 28)
+    row0_off_band = _cell(host, "row0_off_band", 400, 50, 80, 28)
+    row1_in_band = _cell(host, "row1_in_band", 100, 50, 80, 28)
+    _show(host, qtbot, qapp)
+    NavigationManager.get_instance().declare_surface(
+        host,
+        [
+            NavigationRegion(
+                layout="rows",
+                id="src",
+                rows=[[NavigationControl(source)]],
+                edges={"down": "dst"},
+            ),
+            NavigationRegion(
+                layout="rows",
+                id="dst",
+                rows=[
+                    [NavigationControl(row0_off_band)],
+                    [NavigationControl(row1_in_band)],
+                ],
+            ),
+        ],
+        kind="base",
+    )
+    source.setFocus(Qt.FocusReason.OtherFocusReason)
+    qapp.processEvents()
+    _key(qapp, source, Qt.Key.Key_Down)
+    assert QApplication.focusWidget() is row1_in_band, (
+        "vertical region-id entry must use strict-band select_target over the "
+        "target region, not the first declared row"
+    )
+
+
+def test_destroyed_control_in_next_row_is_strict_band_no_move(qapp, qtbot):
+    host = QWidget()
+    host.resize(500, 300)
+    a = _cell(host, "a", 10, 10, 80, 28)
+    b = _cell(host, "b", 110, 10, 80, 28)
+    c = _cell(host, "c", 10, 90, 80, 28)
+    d = _cell(host, "d", 110, 90, 80, 28)
+    _show(host, qtbot, qapp)
+    NavigationManager.get_instance().declare_surface(
+        host,
+        [
+            NavigationRegion(
+                layout="grid",
+                id="grid",
+                rows=[
+                    [NavigationControl(a), NavigationControl(b)],
+                    [NavigationControl(c), NavigationControl(d)],
+                ],
+            )
+        ],
+        kind="base",
+    )
+    c.deleteLater()
+    qapp.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    qapp.processEvents()
+    a.setFocus(Qt.FocusReason.OtherFocusReason)
+    qapp.processEvents()
+    _key(qapp, a, Qt.Key.Key_Down)
+    assert QApplication.focusWidget() is a, (
+        "after c is destroyed, d is the only next-row control and is off-band "
+        "from a: strict band consumes instead of a declared-row fallback"
+    )
+
+
+def test_same_y_declared_rows_down_strict_no_move(qapp, qtbot):
+    host = QWidget()
+    host.resize(400, 200)
+    right = _cell(host, "right", 110, 10, 80, 28)
+    left = _cell(host, "left", 10, 10, 80, 28)
+    _show(host, qtbot, qapp)
+    NavigationManager.get_instance().declare_surface(
+        host,
+        [
+            NavigationRegion(
+                layout="rows",
+                id="rows",
+                rows=[[NavigationControl(right)], [NavigationControl(left)]],
+            )
+        ],
+        kind="base",
+    )
+    right.setFocus(Qt.FocusReason.OtherFocusReason)
+    qapp.processEvents()
+    _key(qapp, right, Qt.Key.Key_Down)
+    assert QApplication.focusWidget() is right, (
+        "same-y declared rows have no vertical strict-band target"
+    )
+
+
+def test_cross_container_off_band_down_strict_no_move(qapp, qtbot):
+    host = QWidget()
+    host.resize(400, 400)
+    qtbot.addWidget(host)
+    outer = QVBoxLayout(host)
+    outer.setContentsMargins(0, 0, 0, 0)
+    pane = QScrollArea(host)
+    inner = QWidget()
+    pane.setWidget(inner)
+    pane.setWidgetResizable(True)
+    pane.show()
+    inner_layout = QVBoxLayout(inner)
+    pane_row = QWidget(inner)
+    pane_row.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+    inner_layout.addWidget(pane_row)
+    sibling = QWidget(host)
+    sibling.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+    outer.addWidget(sibling)
+    outer.addWidget(pane)
+    pane_row.show()
+    sibling.show()
+    _show(host, qtbot, qapp)
+    NavigationManager.get_instance().declare_surface(
+        host,
+        [
+            NavigationRegion(
+                layout="rows",
+                id="rows",
+                rows=[
+                    [NavigationControl(pane_row)],
+                    [NavigationControl(sibling)],
+                ],
+            )
+        ],
+        kind="base",
+    )
+    pane_row.setFocus(Qt.FocusReason.OtherFocusReason)
+    qapp.processEvents()
+    _key(qapp, pane_row, Qt.Key.Key_Down)
+    assert QApplication.focusWidget() is pane_row, (
+        "sibling lies behind/above pane_row: explicit rows must not bypass "
+        "the strict-band axis gate"
+    )
