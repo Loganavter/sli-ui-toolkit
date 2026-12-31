@@ -423,7 +423,7 @@ def test_popup_label_click_stays_in_top_transient_layer(qapp, qtbot):
     assert origin[1] is label
 
     _key(qapp, QApplication.focusWidget() or label, Qt.Key.Key_Left)
-    assert QApplication.focusWidget() is p1
+    assert QApplication.focusWidget() is p2
     assert mgr.top_layer is popup_node
 
 

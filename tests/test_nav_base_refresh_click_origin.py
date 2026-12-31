@@ -107,8 +107,8 @@ def test_base_refresh_replacement_preserves_pending_click_origin(qapp, qtbot):
     assert mgr._realign.last_click_layer is old_node
     assert mgr._realign.last_click_layer_id == old_node.layer_id
     click_pos = QPoint(mgr._realign.last_click_pos)
-    # Right edge of the blank canvas aligns with the right column, not the
-    # centre of the previously focused wide control (which would pick left).
+    # Click point sits in free space to the right of the two columns and above
+    # the refreshed added control.
     assert click_pos.x() > right_target.geometry().center().x()
 
     added = _cell(host, "added", 10, 240, 100, 26)
@@ -127,8 +127,8 @@ def test_base_refresh_replacement_preserves_pending_click_origin(qapp, qtbot):
     assert mgr.click_origin() is not None
 
     _key(qapp, wide, Qt.Key.Key_Down)
-    assert QApplication.focusWidget() is right_target
-    assert right_target._keyboard_focus is True
+    assert QApplication.focusWidget() is added
+    assert added._keyboard_focus is True
     assert left_target._keyboard_focus is False
     assert mgr._realign.realign_pending is False
 

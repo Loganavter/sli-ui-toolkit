@@ -27,6 +27,7 @@ from PySide6.QtWidgets import QApplication, QWidget
 
 from .nav_rows import accepts_keyboard_focus, accepts_navigation_focus
 from .navigation_debug import nav_debug, nav_debug_enabled, widget_label
+from .spatial_map import ControlEntry, SpatialNavMap
 
 if TYPE_CHECKING:
     from .navigation_manager import NavigationManager
@@ -65,20 +66,191 @@ def _rect_distance_sq(rect: QRect, pos: QPoint) -> float:
     return float(dx * dx + dy * dy)
 
 
-def _hit_center(rect: QRect) -> tuple[float, float]:
-    return (
-        rect.left() + (rect.width() - 1) / 2.0,
-        rect.top() + (rect.height() - 1) / 2.0,
-    )
-
-
-def _center_distance_sq(rect: QRect, pos: QPoint) -> float:
-    cx, cy = _hit_center(rect)
-    return float((cx - pos.x()) ** 2 + (cy - pos.y()) ** 2)
-
-
 def _visible_hits(manager: "NavigationManager", node: Any) -> tuple[Any, ...]:
     return tuple(manager.visible_control_hits(node))
+
+
+def _window_local_visible_rect(widget: QWidget, window: QWidget) -> QRect | None:
+    """Clipped widget rectangle in *window*-local logical pixels."""
+    if not _valid_widget(widget) or not _valid_widget(window):
+        return None
+    try:
+        if widget.width() <= 0 or widget.height() <= 0:
+            return None
+        origin = widget.mapTo(window, QPoint(0, 0))
+    except Exception:
+        return None
+    rect = QRect(origin, widget.size())
+    try:
+        rect = rect.intersected(QRect(0, 0, window.width(), window.height()))
+    except Exception:
+        return None
+    if rect.isEmpty():
+        return None
+    try:
+        region = widget.visibleRegion()
+        if not region.isEmpty():
+            bounds = region.boundingRect()
+            if bounds.isEmpty():
+                return None
+            visible = QRect(origin + bounds.topLeft(), bounds.size())
+            rect = rect.intersected(visible)
+            if rect.isEmpty():
+                return None
+    except Exception:
+        # Native visibleRegion can fail on a torn-down widget; ancestor clipping still applies.
+        pass
+    current = widget.parentWidget()
+    while current is not None and _valid_widget(current):
+        try:
+            parent_origin = current.mapTo(window, QPoint(0, 0))
+            parent_rect = QRect(parent_origin, current.size())
+        except Exception:
+            break
+        rect = rect.intersected(parent_rect)
+        if rect.isEmpty():
+            return None
+        if current is window:
+            break
+        try:
+            current = current.parentWidget()
+        except Exception:
+            break
+    return rect if not rect.isEmpty() else None
+
+
+def _entry_key(control: Any, widget: QWidget) -> str:
+    name = getattr(control, "name", None)
+    if isinstance(name, str) and name:
+        return name
+    try:
+        object_name = widget.objectName()
+    except Exception:
+        object_name = ""
+    if object_name:
+        return object_name
+    text = getattr(widget, "_text", None)
+    if isinstance(text, str) and text:
+        return text
+    return f"id={id(widget):#x}"
+
+
+def _entry_label(widget: QWidget) -> str:
+    try:
+        text = getattr(widget, "_text", None)
+    except Exception:
+        text = None
+    if isinstance(text, str) and text:
+        return text
+    try:
+        tooltip = widget.toolTip()
+    except Exception:
+        tooltip = ""
+    if tooltip:
+        return tooltip
+    try:
+        return widget.objectName()
+    except Exception:
+        return ""
+
+
+def _resolve_window(
+    node: Any,
+    clicked: QWidget | None,
+    window: QWidget | None,
+) -> QWidget | None:
+    candidates: list[object] = []
+    if window is not None:
+        candidates.append(window)
+    if clicked is not None:
+        try:
+            candidates.append(clicked.window())
+        except RuntimeError:
+            # Disposed clicked widget has no usable window to map into.
+            pass
+    owner = getattr(node, "owner", None)
+    if owner is not None:
+        try:
+            candidates.append(owner.window())
+        except RuntimeError:
+            # Disposed node owner has no usable window to map into.
+            pass
+    for candidate in candidates:
+        if isinstance(candidate, QWidget) and _valid_widget(candidate):
+            return candidate
+    return None
+
+
+def build_spatial_map_for_node(
+    manager: "NavigationManager",
+    node: Any,
+    window: QWidget | None = None,
+) -> SpatialNavMap:
+    """Build the window-local spatial map of *node*'s visible control hits."""
+    resolved_window = _resolve_window(node, None, window)
+    if resolved_window is None:
+        return SpatialNavMap((0.0, 0.0, 0.0, 0.0), ())
+    window_rect = (
+        0.0,
+        0.0,
+        float(resolved_window.width()),
+        float(resolved_window.height()),
+    )
+    entries: list[ControlEntry] = []
+    for hit in _visible_hits(manager, node):
+        control = getattr(hit, "control", None)
+        widget = getattr(control, "widget", None)
+        if widget is None or not _valid_widget(widget):
+            continue
+        try:
+            if widget.window() is not resolved_window:
+                continue
+        except RuntimeError:
+            continue
+        local = _window_local_visible_rect(widget, resolved_window)
+        if local is None:
+            continue
+        entries.append(
+            ControlEntry(
+                rect=(
+                    float(local.x()),
+                    float(local.y()),
+                    float(local.width()),
+                    float(local.height()),
+                ),
+                control=control,
+                key=_entry_key(control, widget),
+                region_id=getattr(hit, "region_id", None),
+                row_idx=int(getattr(hit, "row_idx", 0) or 0),
+                label=_entry_label(widget),
+            )
+        )
+    return SpatialNavMap.from_hits(entries, window_rect)
+
+
+def _entry_widget(entry: ControlEntry | None) -> QWidget | None:
+    if entry is None:
+        return None
+    control = entry.control
+    widget = getattr(control, "widget", None)
+    if isinstance(widget, QWidget) and _valid_widget(widget):
+        return widget
+    return None
+
+
+def _rect_tuple_distance_sq(rect: tuple[float, float, float, float], pos: QPoint) -> float:
+    x, y, width, height = rect
+    dx = 0.0
+    if pos.x() < x:
+        dx = x - pos.x()
+    elif pos.x() > x + width:
+        dx = pos.x() - (x + width)
+    dy = 0.0
+    if pos.y() < y:
+        dy = y - pos.y()
+    elif pos.y() > y + height:
+        dy = pos.y() - (y + height)
+    return float(dx * dx + dy * dy)
 
 
 def _node_claims_click(
@@ -192,90 +364,51 @@ def _select_layer(
     return best
 
 
-def _choose_hit(
-    hits: tuple[Any, ...], pos: QPoint, direction: str | None
-) -> Any:
-    containing = [hit for hit in hits if hit.rect.contains(pos)]
-    if containing:
-        anchor = min(
-            containing,
-            key=lambda hit: (
-                _rect_distance_sq(hit.rect, pos),
-                _center_distance_sq(hit.rect, pos),
-            ),
-        )
-    else:
-        anchor = min(
-            hits,
-            key=lambda hit: (
-                _rect_distance_sq(hit.rect, pos),
-                _center_distance_sq(hit.rect, pos),
-            ),
-        )
+_DIRECTION_KEYS = {
+    "up": Qt.Key.Key_Up,
+    "down": Qt.Key.Key_Down,
+    "left": Qt.Key.Key_Left,
+    "right": Qt.Key.Key_Right,
+}
 
-    def nearest(items: list[Any] | tuple[Any, ...]) -> Any:
-        return min(
-            items,
-            key=lambda hit: (
-                _rect_distance_sq(hit.rect, pos),
-                _center_distance_sq(hit.rect, pos),
-            ),
-        )
 
-    if direction is None:
-        return anchor
-    ox, oy = float(pos.x()), float(pos.y())
-    if direction in ("up", "down"):
-        sign = 1.0 if direction == "down" else -1.0
-        vertical = [
-            (hit, center)
-            for hit in hits
-            if (center := _hit_center(hit.rect)) and (center[1] - oy) * sign > 0
-        ]
-        if not vertical:
-            return nearest(hits)
-        return min(
-            vertical,
-            key=lambda item: (
-                abs(item[1][1] - oy),
-                abs(item[1][0] - ox),
-            ),
-        )[0]
-    if direction in ("left", "right"):
-        sign = -1.0 if direction == "left" else 1.0
-        band = [
-            hit
-            for hit in hits
-            if hit.region_id == anchor.region_id and hit.row_idx == anchor.row_idx
-        ]
-        preferred = [
-            (hit, center)
-            for hit in band
-            if (center := _hit_center(hit.rect)) and (center[0] - ox) * sign > 0
-        ]
-        if preferred:
-            return min(
-                preferred,
-                key=lambda item: (
-                    abs(item[1][1] - oy),
-                    abs(item[1][0] - ox),
-                ),
-            )[0]
-        directional = [
-            (hit, center)
-            for hit in hits
-            if (center := _hit_center(hit.rect)) and (center[0] - ox) * sign > 0
-        ]
-        if directional:
-            return min(
-                directional,
-                key=lambda item: (
-                    abs(item[1][1] - oy),
-                    abs(item[1][0] - ox),
-                ),
-            )[0]
-        return nearest(hits)
-    return nearest(hits)
+def _control_owns_arrow_key(
+    manager: "NavigationManager",
+    control: Any,
+    key: int | Qt.Key | None,
+) -> bool:
+    if control is None or key is None:
+        return False
+    try:
+        from .navigation_model import (
+            ControlCapability,
+            _EDIT_ARROW_DIRECTIONS,
+            _effective_capabilities,
+            _effective_idle_keys,
+            _is_editing,
+        )
+    except Exception:
+        return False
+    caps = _effective_capabilities(control)
+    if ControlCapability.IDLE_ARROWS in caps and int(key) in _effective_idle_keys(control):
+        return True
+    if (
+        ControlCapability.VALUE_EDIT in caps
+        and int(key) in _EDIT_ARROW_DIRECTIONS
+        and _is_editing(manager, control)
+    ):
+        return True
+    if ControlCapability.CARET in caps and int(key) in (
+        int(Qt.Key.Key_Up),
+        int(Qt.Key.Key_Down),
+        int(Qt.Key.Key_Left),
+        int(Qt.Key.Key_Right),
+    ):
+        return True
+    active = getattr(manager, "_active_sub_targets", None)
+    if isinstance(active, dict) and id(control.widget) in active:
+        return True
+    return False
 
 
 class ClickRealignCoordinator:
@@ -289,6 +422,7 @@ class ClickRealignCoordinator:
     last_click_transient: bool = False
     last_click_window: QWidget | None = None
     _click_state_pos: QPoint | None = None
+    last_realign_transitioned: bool = False
 
     def cancel(self) -> None:
         """Drop any pending click realign: clear ``realign_pending``, the
@@ -309,6 +443,7 @@ class ClickRealignCoordinator:
         self.last_click_transient = False
         self.last_click_window = None
         self._click_state_pos = None
+        self.last_realign_transitioned = False
 
     def record_click(
         self,
@@ -511,13 +646,27 @@ class ClickRealignCoordinator:
                     candidates.append(widget)
         if not candidates:
             return None
+        window = candidates[0].window()
+        if not _valid_widget(window):
+            return None
+        try:
+            local_pos = window.mapFromGlobal(pos)
+        except Exception:
+            return None
 
         def distance(widget: QWidget) -> float:
-            try:
-                center = widget.mapToGlobal(widget.rect().center())
-            except Exception:
+            local = _window_local_visible_rect(widget, window)
+            if local is None:
                 return float("inf")
-            return float((center.x() - pos.x()) ** 2 + (center.y() - pos.y()) ** 2)
+            return _rect_tuple_distance_sq(
+                (
+                    float(local.x()),
+                    float(local.y()),
+                    float(local.width()),
+                    float(local.height()),
+                ),
+                local_pos,
+            )
 
         return min(candidates, key=distance)
 
@@ -525,16 +674,23 @@ class ClickRealignCoordinator:
         self,
         manager: "NavigationManager",
         direction: str | None = None,
+        *,
+        key: int | Qt.Key | None = None,
     ) -> bool:
-        """Move focus to the canonical control nearest the last click point.
+        """Move focus from the validated last click using the spatial map.
 
-        Preference order: the clicked control itself (when declared and
-        keyboard-focusable), else the nearest visible keyboard-focusable
-        control in the same region/row band, optionally directional along
-        *direction*.  Click-time layer/widget state is validated first; a
-        dismissed transient layer cancels realign instead of re-anchoring on
-        the surface revealed underneath.  Returns ``True`` when focus moved.
+        A click inside a control anchors that control's rectangle; a click in
+        free space anchors a free point. With *direction*, the map neighbour is
+        the single transition target (``last_realign_transitioned`` tells the
+        manager to skip duplicate canonical dispatch). A control whose own
+        capability owns *key* (caret/value-edit/idle/painted sub-target) is
+        only anchored so canonical dispatch still runs it. No directional map
+        candidate falls back to the anchored control or the current focus for
+        the caller's existing edge/consume handling. Click-time layer/widget
+        state is validated first; a dismissed transient layer cancels. Returns
+        ``True`` when the click realign resolved (focus moved or anchor kept).
         """
+        self.last_realign_transitioned = False
         pos = self.last_click_pos
         if pos is None or not isinstance(pos, QPoint):
             return False
@@ -556,12 +712,13 @@ class ClickRealignCoordinator:
         if cancel_realign:
             self.cancel()
             return False
+        window = self.last_click_window if captured else None
         node = _select_layer(
             manager,
             pos,
             clicked,
             prefer_node=cached_layer,
-            window=self.last_click_window if captured else None,
+            window=window,
         )
         if node is None:
             if captured:
@@ -572,22 +729,102 @@ class ClickRealignCoordinator:
         hits = _visible_hits(manager, node)
         if not hits:
             return False
-        exact_hit = None
-        if clicked is not None and _valid_widget(clicked):
-            for hit in hits:
-                widget = hit.control.widget
-                try:
-                    if widget is clicked or widget.isAncestorOf(clicked):
-                        exact_hit = hit
-                        break
-                except RuntimeError:
-                    continue
-        if exact_hit is not None and accepts_keyboard_focus(exact_hit.control.widget):
-            chosen = exact_hit
-        else:
-            chosen = _choose_hit(hits, pos, direction)
-        target_widget = chosen.control.widget
-        previously_focused = QApplication.focusWidget()
+        resolved_window = _resolve_window(node, clicked, window)
+        if resolved_window is None:
+            return False
+        try:
+            local_pos = resolved_window.mapFromGlobal(pos)
+        except Exception:
+            return False
+        nav_map = build_spatial_map_for_node(manager, node, resolved_window)
+        if not nav_map.entries:
+            return False
+        point = (float(local_pos.x()), float(local_pos.y()))
+        containing = nav_map.hit_at(point)
+        key_code = key if key is not None else _DIRECTION_KEYS.get(str(direction))
+
+        if direction is None:
+            if containing is not None:
+                chosen_entry = containing
+            else:
+                chosen_entry = min(
+                    nav_map.entries,
+                    key=lambda entry: (
+                        _rect_tuple_distance_sq(entry.rect, local_pos),
+                        entry.order,
+                    ),
+                )
+            target_widget = _entry_widget(chosen_entry)
+            if target_widget is None:
+                return False
+            self._apply_realign_focus(
+                manager, target_widget, QApplication.focusWidget()
+            )
+            return True
+
+        if containing is not None and _control_owns_arrow_key(
+            manager, containing.control, key_code
+        ):
+            target_widget = _entry_widget(containing)
+            if target_widget is None:
+                return False
+            self._apply_realign_focus(
+                manager, target_widget, QApplication.focusWidget()
+            )
+            return True
+
+        neighbor = nav_map.neighbor_from_point(
+            point, direction, anchor_control=False
+        )
+        if (
+            neighbor is not None
+            and containing is not None
+            and neighbor.control is containing.control
+        ):
+            filtered = SpatialNavMap.from_hits(
+                [
+                    entry
+                    for entry in nav_map.entries
+                    if entry.order != containing.order
+                ],
+                nav_map.window_rect,
+                tolerance=nav_map.tolerance,
+            )
+            neighbor = filtered.neighbor_from_point(
+                point, direction, anchor_control=False
+            )
+        if neighbor is not None:
+            target_widget = _entry_widget(neighbor)
+            if target_widget is None:
+                return False
+            capability_owned = _control_owns_arrow_key(
+                manager, neighbor.control, key_code
+            )
+            self._apply_realign_focus(
+                manager, target_widget, QApplication.focusWidget()
+            )
+            self.last_realign_transitioned = not capability_owned
+            return True
+
+        if containing is not None:
+            target_widget = _entry_widget(containing)
+            if target_widget is None:
+                return False
+            self._apply_realign_focus(
+                manager, target_widget, QApplication.focusWidget()
+            )
+            return True
+        # Free point with no directional map target: leave focus for the
+        # caller's existing edge/consume/capability dispatch.
+        self.realign_pending = False
+        return True
+
+    def _apply_realign_focus(
+        self,
+        manager: "NavigationManager",
+        target_widget: QWidget,
+        previously_focused: QWidget | None,
+    ) -> None:
         try:
             manager._clear_active_sub_targets()
         except Exception:  # test stubs / partial manager objects may omit the hook
@@ -603,7 +840,6 @@ class ClickRealignCoordinator:
             )
         self.realign_pending = False
         self.force_ring_if_focus_unchanged(previously_focused)
-        return True
 
     @staticmethod
     def owns_idle_arrows(widget: QWidget) -> bool:

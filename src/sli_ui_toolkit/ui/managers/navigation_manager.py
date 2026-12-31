@@ -1195,8 +1195,16 @@ class NavigationManager(QObject):
             self._realign.realign_pending = False
             direction = _ARROW_DIRECTIONS.get(key)
             realigned = self._realign.realign_to_last_click(
-                self, direction=direction
+                self, direction=direction, key=key
             )
+            if realigned and self._realign.last_realign_transitioned:
+                if _debug:
+                    nav_debug(
+                        "[nav] %s realigned one map transition", _key_name(key)
+                    )
+                if modality_changed:
+                    self._sync_ring_on_modality_change(key)
+                return True
             if realigned:
                 click_pos = self._realign.last_click_pos
                 if isinstance(click_pos, QPoint):
