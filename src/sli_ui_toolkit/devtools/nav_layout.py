@@ -19,6 +19,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from ..ui.managers.nav_rows import accepts_navigation_focus, is_scroll_pane
 from .nav_probe import _label
 
 _DIRECTIONS = ("Up", "Down", "Left", "Right")
@@ -265,7 +266,7 @@ def _safe_text(widget) -> str:
 def _surface_label(fallback, widget) -> str:
     node = widget.parentWidget()
     while node is not None:
-        if callable(getattr(node, "verticalScrollBar", None)):
+        if is_scroll_pane(node):
             try:
                 return _label(node)
             except RuntimeError:
@@ -290,8 +291,7 @@ def _parent_label(root, widget) -> str:
         return "<dead>"
 
 
-def _is_scroll_pane(widget) -> bool:
-    return callable(getattr(widget, "verticalScrollBar", None))
+_is_scroll_pane = is_scroll_pane
 
 
 def _is_control(widget) -> bool:
@@ -495,14 +495,12 @@ class LayoutMap:
         return self
 
     def _build_control(self, widget, window_rect: tuple[int, int, int, int]) -> ControlBox | None:
-        from ..ui.managers.nav_rows import accepts_keyboard_focus
-
         try:
             origin = widget.mapTo(self.window, widget.rect().topLeft())
             rect = (int(origin.x()), int(origin.y()), int(widget.width()), int(widget.height()))
             visible = bool(widget.isVisible())
             enabled = bool(widget.isEnabled())
-            accepts_focus = bool(accepts_keyboard_focus(widget))
+            accepts_focus = bool(accepts_navigation_focus(widget))
             focusable = bool(visible and enabled and accepts_focus)
             class_name = type(widget).__name__
             object_name = widget.objectName()
