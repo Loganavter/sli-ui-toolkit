@@ -394,7 +394,7 @@ class ClickRealignCoordinator:
                 return clicked, False
             if self.last_click_transient:
                 return None, True
-        candidate = QApplication.widgetAt(pos)
+        candidate: QWidget | None = QApplication.widgetAt(pos)
         if candidate is not None and not _valid_widget(candidate):
             candidate = None
         window = self.last_click_window if captured else None
