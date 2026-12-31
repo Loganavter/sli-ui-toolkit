@@ -1015,8 +1015,11 @@ class NavigationManager(QObject):
                 # click that set realign_pending, if any, has already been
                 # superseded by legitimate focus movement, so the next
                 # arrow press should navigate from here, not jump back to
-                # the click point.
-                self._realign.realign_pending = False
+                # the click point. Non-gesture grants (window activation,
+                # popup focus) are not a focus gesture on the widget, so a
+                # click origin captured just before activation survives.
+                if reason not in _NON_GESTURE_FOCUS_REASONS:
+                    self._realign.realign_pending = False
             # Global evaporation guard: if keyboard navigation is active but
             # this FocusIn left no widget with ring, force ring on the new
             # focus (covers any future widget that might still steal with
