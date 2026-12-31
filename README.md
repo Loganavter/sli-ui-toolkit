@@ -116,12 +116,16 @@ QT_QPA_PLATFORM=offscreen python -m demo
 ## Run Tests
 
 ```bash
-pytest tests/
+pytest tests/                       # full suite (serial)
+tests/run_suite_shards.sh 4         # full suite in parallel file shards
+pytest tests/test_button_focus_layer.py -q  # focused slice while editing
 ```
 
 The suite uses `pytest-qt` and defaults to offscreen Qt through `tests/conftest.py`.
 The CI matrix runs Python 3.10–3.13 with `mypy src/sli_ui_toolkit`, the full test
-suite, `python -m build` and `twine check`.
+suite, `python -m build` and `twine check`. Run tests with
+`PYTHONDONTWRITEBYTECODE=1 -p no:cacheprovider` from agent cells to keep the
+tree clean.
 
 ## Basic Use
 
