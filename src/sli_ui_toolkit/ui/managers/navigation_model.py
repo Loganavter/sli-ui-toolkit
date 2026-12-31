@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import builtins
 import enum
+import inspect
 import logging
 import weakref
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -45,7 +46,9 @@ NODE_KINDS: tuple[str, ...] = ("base", "popup", "flyout", "menu", "combo", "moda
 BASE_LAYER_KIND = "base"
 MODAL_LAYER_KIND = "modal"
 TRANSIENT_NODE_KINDS: frozenset[str] = frozenset({"popup", "flyout", "menu", "combo"})
-REGION_LAYOUTS: tuple[str, ...] = ("rows", "grid", "side-column", "terminal")
+REGION_LAYOUTS: tuple[str, ...] = ("rows", "grid", "list", "side-column", "terminal")
+REGION_SCOPES: tuple[str, ...] = ("visible", "overlay", "overlay_scoop", "modal")
+TITLEBAR_ROLES: tuple[str, ...] = ("min", "max", "close")
 
 _ACTIVATION_KEYS = frozenset(
     {int(Qt.Key.Key_Space), int(Qt.Key.Key_Return), int(Qt.Key.Key_Enter)}
@@ -151,7 +154,15 @@ class NavigationControl:
 
 @dataclass(frozen=True)
 class NavigationRegion:
-    """Layout/data declaration for one region of a layer (no key handling)."""
+    """Layout/data declaration for one region of a layer (no key handling).
+
+    ``owner`` is the region bounds/claim root for canonical declarations
+    (``None`` keeps the legacy layer-owner default). ``scope`` is the
+    occlusion scope: ``"visible"`` participates normally, a non-empty
+    ``"overlay_scoop"``/``"modal"`` region suppresses the surface's visible
+    regions for arrows and click-origin. Region ``capabilities`` and callbacks
+    are defaults applied to controls that do not declare their own.
+    """
 
     layout: str = "rows"
     rows: (
@@ -161,6 +172,12 @@ class NavigationRegion:
     container: QWidget | None = None
     id: str | None = None
     edges: Mapping[str, str] = field(default_factory=dict)
+    owner: QWidget | None = None
+    scope: str = "visible"
+    capabilities: frozenset[ControlCapability] = field(default_factory=frozenset)
+    on_activate: Callable[..., object] | None = None
+    on_caret: Callable[..., object] | None = None
+    on_escape: Callable[..., object] | None = None
 
     def __post_init__(self) -> None:
         layout_norm = str(self.layout).strip().lower()
@@ -169,8 +186,20 @@ class NavigationRegion:
                 f"Unknown navigation region layout {self.layout!r}; "
                 f"expected one of {REGION_LAYOUTS!r}"
             )
+        scope_norm = str(self.scope).strip().lower()
+        if scope_norm not in REGION_SCOPES:
+            raise ValueError(
+                f"Unknown navigation region scope {self.scope!r}; "
+                f"expected one of {REGION_SCOPES!r}"
+            )
         object.__setattr__(self, "layout", layout_norm)
+        object.__setattr__(self, "scope", scope_norm)
         object.__setattr__(self, "edges", dict(self.edges))
+        object.__setattr__(
+            self,
+            "capabilities",
+            _normalize_capabilities(self.capabilities),
+        )
 
 
 _SubTargetFactory = Callable[[QWidget], Sequence[NavigationControl]]
@@ -297,6 +326,114 @@ def _usable_focus_target(widget: object) -> bool:
 is_usable_focus_target = _usable_focus_target
 
 
+def titlebar_role(widget: object) -> str | None:
+    """CSD window-control role of *widget* (``min``/``max``/``close``) or None."""
+    if not isinstance(widget, QWidget):
+        return None
+    raw: object = None
+    try:
+        raw = widget.property("titlebarRole")
+    except Exception:
+        raw = None
+    if not raw:
+        raw = getattr(widget, "titlebar_role", None)
+    if not raw:
+        raw = getattr(widget, "titlebarRole", None)
+    if callable(raw):
+        try:
+            raw = raw()
+        except Exception:
+            return None
+    if raw is None:
+        return None
+    role = str(raw).strip().lower()
+    return role if role in TITLEBAR_ROLES else None
+
+
+def ensure_titlebar_focusable(widget: object) -> bool:
+    """Make a CSD title-bar role control keyboard-capable by default.
+
+    Window min/max/close controls are navigation leaves even when a host
+    constructed them mouse-only (``NoFocus``); the toolkit promotes their
+    focus policy instead of asking every dialog to flip it. Returns True when
+    the policy changed.
+    """
+    if not isinstance(widget, QWidget):
+        return False
+    try:
+        if widget.focusPolicy() & Qt.FocusPolicy.TabFocus:
+            return False
+    except RuntimeError:
+        return False
+    if titlebar_role(widget) is None:
+        return False
+    try:
+        widget.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        return True
+    except RuntimeError:
+        return False
+
+
+def _region_owner_usable(region: NavigationRegion) -> bool:
+    owner = region.owner
+    if owner is None:
+        return True
+    if not _valid_widget(owner):
+        return False
+    try:
+        return not owner.isHidden()
+    except RuntimeError:
+        return False
+
+
+def _callable_accepts(callback: Callable[..., object], count: int) -> bool:
+    try:
+        signature = inspect.signature(callback)
+    except (TypeError, ValueError):
+        return count == 0
+    positional = 0
+    for parameter in signature.parameters.values():
+        if parameter.kind is inspect.Parameter.VAR_POSITIONAL:
+            return True
+        if parameter.kind in (
+            inspect.Parameter.POSITIONAL_ONLY,
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+        ):
+            positional += 1
+    return positional >= count
+
+
+def _invoke_region_activate(
+    callback: Callable[..., object], control: NavigationControl
+) -> None:
+    if _callable_accepts(callback, 1):
+        callback(control)
+    else:
+        callback()
+
+
+def _invoke_region_caret(
+    callback: Callable[..., object], key: int, control: NavigationControl
+) -> bool:
+    if _callable_accepts(callback, 2):
+        return bool(callback(key, control))
+    if _callable_accepts(callback, 1):
+        return bool(callback(key))
+    return bool(callback())
+
+
+def _invoke_region_escape(
+    callback: Callable[..., object], control: NavigationControl
+) -> object:
+    if _callable_accepts(callback, 1):
+        return callback(control)
+    return callback()
+
+
+def _invoke_surface_escape(callback: Callable[[], object]) -> object:
+    return callback()
+
+
 def _ensure_visible(widget: QWidget) -> None:
     try:
         from .nav_rows import ensure_visible_widget as _ensure
@@ -325,6 +462,7 @@ class NavigationNode:
         name: str | None = None,
         layer_id: str | None = None,
         id: str | None = None,
+        surface: object | None = None,
     ) -> None:
         if not isinstance(owner, QWidget):
             raise TypeError("NavigationNode owner must be a QWidget")
@@ -333,13 +471,21 @@ class NavigationNode:
             raise ValueError(
                 f"Unknown navigation layer kind {kind!r}; expected one of {NODE_KINDS!r}"
             )
-        regions_tuple = tuple(regions)
-        for region in regions_tuple:
-            if not isinstance(region, NavigationRegion):
-                raise TypeError("NavigationNode regions must be NavigationRegion entries")
+        converted: list[NavigationRegion] = []
+        canonical_regions = False
+        for region in regions:
+            if isinstance(region, NavigationRegion):
+                converted.append(region)
+                continue
+            convert = getattr(region, "to_navigation_region", None)
+            if callable(convert):
+                converted.append(convert())
+                canonical_regions = True
+                continue
+            raise TypeError("NavigationNode regions must be NavigationRegion entries")
         self._owner_ref = weakref.ref(owner)
         self.kind = kind_norm
-        self.regions = regions_tuple
+        self.regions = tuple(converted)
         self.opener = opener
         self.on_close = on_close
         self.alive_check = alive_check
@@ -351,6 +497,8 @@ class NavigationNode:
             or f"{kind_norm}:{type(owner).__name__}:{builtins.id(owner):x}"
         )
         self.active_focus: QWidget | None = None
+        self.surface = surface
+        self.canonical = surface is not None or canonical_regions
 
     @property
     def owner(self) -> QWidget:
@@ -432,6 +580,7 @@ def _usable_control(control: NavigationControl) -> bool:
     widget = control.widget
     if not _valid_widget(widget):
         return False
+    ensure_titlebar_focusable(widget)
     try:
         return bool(
             widget.isVisible()
@@ -612,13 +761,31 @@ def _window_layout_rect(widget: QWidget, window: QWidget) -> QRect | None:
         return None
 
 
-def _scroll_scope_viewport(widget: QWidget, window: QWidget) -> QWidget | None:
-    """Nearest enclosing scroll viewport widget, or None outside scroll areas."""
+def _scroll_scope_viewport(
+    widget: QWidget,
+    window: QWidget,
+    scroll_containers: Iterable[QWidget] = (),
+) -> QWidget | None:
+    """Nearest enclosing scroll viewport widget, or None outside scroll areas.
+
+    Explicitly declared ``scroll_containers`` are scopes too: their ``viewport()``
+    is used when available, otherwise the container itself is the scope.
+    """
     if not _valid_widget(widget):
         return None
+    declared = tuple(container for container in scroll_containers if _valid_widget(container))
     try:
         current = widget.parentWidget()
         while current is not None and _valid_widget(current):
+            if any(current is container for container in declared):
+                try:
+                    viewport_fn = getattr(current, "viewport", None)
+                    viewport = viewport_fn() if callable(viewport_fn) else None
+                except Exception:
+                    viewport = None
+                if viewport is not None and _valid_widget(viewport):
+                    return viewport
+                return current
             if isinstance(current, QAbstractScrollArea):
                 try:
                     viewport = current.viewport()
@@ -711,6 +878,7 @@ def build_nav_snapshot(
     scope_viewports: dict[int, QWidget] = {}
     scope_region: dict[int, str | None] = {}
     scope_order: dict[int, int] = {}
+    scroll_containers = _surface_scroll_containers(node)
     for resolved in _resolve_node_regions(node):
         region_id = resolved.region.id
         painted = resolved.painted_sub_ids
@@ -729,7 +897,9 @@ def build_nav_snapshot(
                 layout_rect = _qrect_tuple(layout_q)
                 visible_q = _window_visible_rect(widget, window)
                 visible_rect = None if visible_q is None else _qrect_tuple(visible_q)
-                viewport = _scroll_scope_viewport(widget, window)
+                viewport = _scroll_scope_viewport(
+                    widget, window, scroll_containers
+                )
                 scope = None if viewport is None else id(viewport)
                 if scope is None:
                     if visible_rect is None:
@@ -1108,8 +1278,66 @@ class _ResolvedRegion:
     painted_sub_ids: set[int] = field(default_factory=set)
 
 
+def _node_is_canonical(node: NavigationNode) -> bool:
+    return bool(getattr(node, "canonical", False)) or getattr(node, "surface", None) is not None
+
+
+def _surface_scroll_containers(node: NavigationNode) -> tuple[QWidget, ...]:
+    surface = getattr(node, "surface", None)
+    if surface is None:
+        return ()
+    raw = getattr(surface, "scroll_containers", ()) or ()
+    containers: list[QWidget] = []
+    for widget in raw:
+        if isinstance(widget, QWidget) and _valid_widget(widget):
+            containers.append(widget)
+    return tuple(containers)
+
+
+def _is_canonical_scroll_container(
+    widget: QWidget, scroll_containers: Iterable[QWidget]
+) -> bool:
+    return any(widget is container for container in scroll_containers)
+
+
+def _apply_region_defaults(
+    region: NavigationRegion, control: NavigationControl
+) -> NavigationControl:
+    """Apply region capabilities/callback defaults to *control*."""
+    caps = set(control.capabilities) | set(region.capabilities)
+    if region.on_caret is not None:
+        caps.add(ControlCapability.CARET)
+    if region.on_activate is not None:
+        caps.add(ControlCapability.ACTIVATION)
+    on_activate = control.on_activate
+    if on_activate is None and region.on_activate is not None:
+        region_activate = region.on_activate
+
+        def on_activate(ctrl: NavigationControl = control) -> None:
+            _invoke_region_activate(region_activate, ctrl)
+    on_caret = control.on_caret
+    if on_caret is None and region.on_caret is not None:
+        region_caret = region.on_caret
+
+        def on_caret(key: int, ctrl: NavigationControl = control) -> bool:
+            return _invoke_region_caret(region_caret, key, ctrl)
+    if (
+        frozenset(caps) == control.capabilities
+        and on_activate is control.on_activate
+        and on_caret is control.on_caret
+    ):
+        return control
+    return replace(
+        control,
+        capabilities=frozenset(caps),
+        on_activate=on_activate,
+        on_caret=on_caret,
+    )
+
+
 def _control_row_members(
     control: NavigationControl,
+    region: NavigationRegion | None = None,
 ) -> list[NavigationControl]:
     members = [control]
     for sub in control.sub_targets:
@@ -1118,24 +1346,51 @@ def _control_row_members(
             and _usable_control(sub)
             and sub.widget is not None
         ):
-            members.append(sub)
+            members.append(
+                _apply_region_defaults(region, sub) if region is not None else sub
+            )
     return members
 
 
-def _auto_rows_for_container(container: QWidget) -> list[list[NavigationControl]]:
+def _auto_rows_for_container(
+    container: QWidget,
+    *,
+    canonical: bool = False,
+    scroll_containers: Iterable[QWidget] = (),
+) -> list[list[NavigationControl]]:
     if not _valid_widget(container):
         return []
+    excluded = tuple(scroll_containers)
     try:
-        candidates = [
+        raw_candidates = [
             widget
             for widget in container.findChildren(QWidget)
             if widget is not container
-            and accepts_navigation_focus(widget)
+            and not _is_canonical_scroll_container(widget, excluded)
+        ]
+        for widget in raw_candidates:
+            ensure_titlebar_focusable(widget)
+        candidates = [
+            widget
+            for widget in raw_candidates
+            if accepts_navigation_focus(widget)
             and widget.isVisible()
             and widget.isEnabled()
         ]
+        if canonical:
+            candidates = [
+                widget
+                for widget in candidates
+                if not any(
+                    other is not widget and widget.isAncestorOf(other)
+                    for other in candidates
+                )
+            ]
+        if not candidates:
+            ensure_titlebar_focusable(container)
         if (
             not candidates
+            and not _is_canonical_scroll_container(container, excluded)
             and accepts_navigation_focus(container)
             and container.isVisible()
         ):
@@ -1161,6 +1416,8 @@ def _resolve_region_rows(
     dict[int, NavigationControl],
     set[int],
 ]:
+    canonical = _node_is_canonical(node)
+    scroll_containers = _surface_scroll_containers(node)
     source = region.rows
     raw: Sequence[Any]
     if callable(source):
@@ -1183,13 +1440,23 @@ def _resolve_region_rows(
             control = _coerce_control(entry)
             if control is None:
                 continue
+            if canonical and _is_canonical_scroll_container(
+                control.widget, scroll_containers
+            ):
+                continue
             control = _with_declared_sub_targets(control)
+            control = _apply_region_defaults(region, control)
             if not _usable_control(control):
                 continue
             controls.append(control)
             for sub in control.sub_targets:
                 if not isinstance(sub, NavigationControl):
                     continue
+                if canonical and _is_canonical_scroll_container(
+                    sub.widget, scroll_containers
+                ):
+                    continue
+                sub = _apply_region_defaults(region, sub)
                 if not _usable_control(sub):
                     continue
                 parents[id(sub)] = control
@@ -1203,7 +1470,16 @@ def _resolve_region_rows(
     container = region.container if region.container is not None else node.owner
     if container is None:
         return [], parents, painted
-    auto_rows = _auto_rows_for_container(container)
+    auto_rows = _auto_rows_for_container(
+        container,
+        canonical=canonical,
+        scroll_containers=scroll_containers,
+    )
+    if canonical:
+        auto_rows = [
+            [_apply_region_defaults(region, control) for control in row]
+            for row in auto_rows
+        ]
     for row in auto_rows:
         for control in row:
             # Recover parents/painted marks for declared sub-targets.
@@ -1218,9 +1494,13 @@ def _resolve_region_rows(
     return auto_rows, parents, painted
 
 
-def _resolve_node_regions(node: NavigationNode) -> list[_ResolvedRegion]:
+def _resolve_node_regions(
+    node: NavigationNode, *, include_occluded: bool = False
+) -> list[_ResolvedRegion]:
     resolved: list[_ResolvedRegion] = []
     for region in node.regions:
+        if not _region_owner_usable(region):
+            continue
         rows, parents, painted = _resolve_region_rows(node, region)
         resolved.append(
             _ResolvedRegion(
@@ -1230,6 +1510,15 @@ def _resolve_node_regions(node: NavigationNode) -> list[_ResolvedRegion]:
                 painted_sub_ids=painted,
             )
         )
+    canonical = _node_is_canonical(node)
+    if canonical and not include_occluded:
+        scoops = [
+            item
+            for item in resolved
+            if item.region.scope != "visible" and item.rows
+        ]
+        if scoops:
+            return scoops
     return resolved
 
 
@@ -1960,23 +2249,58 @@ def _navigate_controls(
     source_scope = source_target.scroll_scope if source_target is not None else None
     excluded = (source_target,) if source_target is not None else None
     target: NavTarget | None = None
-    if source_scope is not None and source_rect is not None:
-        target = select_target(
-            region_view,
-            source_rect,
-            direction,
-            exclude=excluded,
-            scope=source_scope,
-        )
-    if target is None:
-        source_for: object | None = source_target if source_target is not None else source_rect
-        if source_for is not None:
+    canonical = _node_is_canonical(node)
+    explicit_override = region.edges.get(direction)
+    if canonical:
+        if source_scope is not None and source_rect is not None:
+            target = select_target(
+                snapshot,
+                source_rect,
+                direction,
+                exclude=excluded,
+                scope=source_scope,
+            )
+        elif source_target is not None or source_rect is not None:
+            source_for = (
+                source_target if source_target is not None else source_rect
+            )
             target = select_target(
                 region_view,
                 source_for,
                 direction,
                 exclude=excluded,
             )
+        if target is None and explicit_override is None:
+            source_for = (
+                source_target if source_target is not None else source_rect
+            )
+            if source_for is not None:
+                target = select_target(
+                    snapshot,
+                    source_for,
+                    direction,
+                    exclude=excluded,
+                )
+    else:
+        if source_scope is not None and source_rect is not None:
+            target = select_target(
+                region_view,
+                source_rect,
+                direction,
+                exclude=excluded,
+                scope=source_scope,
+            )
+        if target is None:
+            source_for = (
+                source_target if source_target is not None else source_rect
+            )
+            if source_for is not None:
+                target = select_target(
+                    region_view,
+                    source_for,
+                    direction,
+                    exclude=excluded,
+                )
     if (
         target is not None
         and target.is_scope_boundary
@@ -2123,7 +2447,24 @@ def _dispatch_canonical_node(
         ):
             _revert_edit(manager, focused_control)
             return True
+        surface_escape = getattr(getattr(top, "surface", None), "on_escape", None)
         if top.kind in TRANSIENT_NODE_KINDS:
+            if surface_escape is not None:
+                try:
+                    result = _invoke_surface_escape(surface_escape)
+                except Exception:
+                    logger.exception("NavSurface.on_escape raised")
+                    result = False
+                if result is False:
+                    return False
+                if (
+                    manager._navigation_layers
+                    and manager._navigation_layers[-1] is top
+                ):
+                    manager.pop_layer(top)
+                else:
+                    prune_stale_layers(manager)
+                return True
             manager.pop_layer(top)
             return True
         if focused_control is not None and focused_control.on_escape is not None:
@@ -2132,6 +2473,25 @@ def _dispatch_canonical_node(
                     return True
             except Exception:
                 logger.exception("NavigationControl.on_escape raised")
+        if located is not None:
+            region_escape = index.regions[located[0]].region.on_escape
+            if region_escape is not None and focused_control is not None:
+                try:
+                    result = _invoke_region_escape(region_escape, focused_control)
+                    if result is not False:
+                        return True
+                except Exception:
+                    logger.exception("NavigationRegion.on_escape raised")
+        if surface_escape is not None:
+            try:
+                result = _invoke_surface_escape(surface_escape)
+            except Exception:
+                logger.exception("NavSurface.on_escape raised")
+                return False
+            if result is False:
+                return False
+            prune_stale_layers(manager)
+            return True
         return False
 
     if key in _ACTIVATION_KEYS:
