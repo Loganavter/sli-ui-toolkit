@@ -5,9 +5,10 @@ its rect and centre, visibility and focus flags, parent/container ids, the
 topmost occluder over its unoccluded samples and the visible sample points a
 geometry-aware monkey should click (occlusion and sample geometry are computed
 lazily on first access, so refreshing performs no hit-tests). Rows and columns are bands by centre with a
-tolerant half-size band width; ``nearest``/``neighbors`` answer directional
-geometry queries and ``overlaps`` reports significant non-parent overlaps between
-enabled focusable controls.
+tolerant half-size band width for reporting; ``nearest``/``neighbors`` delegate
+directional queries to the runtime ``SpatialNavMap`` built from these rects, and
+``overlaps`` reports significant non-parent overlaps between enabled focusable
+controls.
 
 Coordinates are read from the live widgets on ``refresh()`` (``mapTo(window, ...)``)
 and every public record is plain JSON-serialisable data (rects, centres, labels)
@@ -20,6 +21,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ..ui.managers.nav_rows import accepts_navigation_focus, is_scroll_pane
+from ..ui.managers.spatial_map import ControlEntry, SpatialNavMap
 from .nav_probe import _label
 
 _DIRECTIONS = ("Up", "Down", "Left", "Right")
@@ -238,10 +240,6 @@ def _intersect(a: tuple[int, int, int, int], b: tuple[int, int, int, int]) -> tu
     if x2 <= x1 or y2 <= y1:
         return None
     return (x1, y1, x2 - x1, y2 - y1)
-
-
-def _overlap_len(a0: int, a1: int, b0: int, b1: int) -> int:
-    return max(0, min(a1, b1) - max(a0, b0))
 
 
 def _contains(rect: tuple[int, int, int, int], point: tuple[int, int]) -> bool:
@@ -671,62 +669,39 @@ class LayoutMap:
     def columns(self) -> list[list[ControlBox]]:
         return self.columns_for(self.visible_controls)
 
+    def spatial_map(self, *, controls=None) -> SpatialNavMap:
+        """The runtime ``SpatialNavMap`` over this snapshot's control rectangles."""
+        window_size = (int(self.window.width()), int(self.window.height()))
+        pool = list(controls if controls is not None else self.visible_controls)
+        if not all(isinstance(box, ControlBox) for box in pool):
+            pool = [self.box(item) or item for item in pool]
+        entries = [
+            ControlEntry(
+                rect=box.rect,
+                control=box,
+                key=box.label,
+                label=box.label,
+                region_id=box.surface,
+                row_idx=index,
+            )
+            for index, box in enumerate(box for box in pool if isinstance(box, ControlBox))
+        ]
+        return SpatialNavMap((0, 0, *window_size), entries)
+
     def nearest(self, widget, direction: str, *, controls=None) -> ControlBox | None:
-        """Nearest control in ``direction`` by band alignment and centre distance."""
+        """Directional neighbor from the runtime ``SpatialNavMap`` over control rects."""
         key = direction.strip().title()
         if key not in _DIRECTIONS:
             raise ValueError(f"unknown direction: {direction!r}")
         source = self.box(widget)
         if source is None:
             return None
-        pool = [box for box in (controls if controls is not None else self.visible_controls)
-                if isinstance(box, ControlBox) and box is not source and box.widget is not source.widget]
-        best: tuple | None = None
-        best_box: ControlBox | None = None
-        row_ids = {id(box): index for index, row in enumerate(self.rows_for(pool + [source]))
-                   for box in row if box is not source}
-        col_ids = {id(box): index for index, column in enumerate(self.columns_for(pool + [source]))
-                   for box in column if box is not source}
-        source_row = None
-        for index, row in enumerate(self.rows_for(pool + [source])):
-            if any(box is source for box in row):
-                source_row = index
-                break
-        source_col = None
-        for index, column in enumerate(self.columns_for(pool + [source])):
-            if any(box is source for box in column):
-                source_col = index
-                break
-        for box in pool:
-            dx = box.cx - source.cx
-            dy = box.cy - source.cy
-            if key == "Right":
-                advance, cross = dx, dy
-            elif key == "Left":
-                advance, cross = -dx, dy
-            elif key == "Down":
-                advance, cross = dy, dx
-            else:
-                advance, cross = -dy, dx
-            if advance <= 0:
-                continue
-            if key in ("Left", "Right"):
-                overlap = _overlap_len(source.y, source.y + source.height,
-                                       box.y, box.y + box.height) > 0
-                same_band = source_row is not None and row_ids.get(id(box)) == source_row
-            else:
-                overlap = _overlap_len(source.x, source.x + source.width,
-                                       box.x, box.x + box.width) > 0
-                same_band = source_col is not None and col_ids.get(id(box)) == source_col
-            aligned = same_band or overlap
-            if aligned:
-                score = (0, 0, advance, abs(cross), box.rect, box.label)
-            else:
-                score = (1, abs(cross), advance, 0, box.rect, box.label)
-            if best is None or score < best:
-                best = score
-                best_box = box
-        return best_box
+        candidates = [box for box in (controls if controls is not None else self.visible_controls)
+                      if isinstance(box, ControlBox) and box is not source and box.widget is not source.widget]
+        nav = self.spatial_map(controls=[source] + candidates)
+        entry = nav.neighbor_from_control(source, key.lower())
+        result = entry.control if entry is not None else None
+        return result if isinstance(result, ControlBox) else None
 
     def neighbors(self, widget, *, controls=None) -> dict[str, ControlBox | None]:
         return {direction: self.nearest(widget, direction, controls=controls)

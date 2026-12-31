@@ -97,6 +97,7 @@ OUTCOMES = (
     "focus-fight",      # after quiescence the focus is not the widget the key landed on
     "pane-focus",       # a key landed on a scroll pane (contract §2.3: panes are Tab-only)
     "ring-missing",     # a keyboard landing on a ring-capable control with _keyboard_focus False
+    "wrong-neighbor",   # an arrow landed elsewhere while the spatial map gave a directional neighbor
     "dead",             # the widget was destroyed while measuring
 )
 
@@ -219,6 +220,101 @@ def _rect_in(window, widget):
 
     origin = widget.mapTo(window, QPoint(0, 0))
     return QRect(origin, widget.size())
+
+
+def _rect_tuple(rect) -> tuple[int, int, int, int]:
+    if hasattr(rect, "x"):
+        return (int(rect.x()), int(rect.y()), int(rect.width()), int(rect.height()))
+    return (int(rect[0]), int(rect[1]), int(rect[2]), int(rect[3]))
+
+
+def spatial_map_for(window, *, root=None, pool=None):
+    """Build the runtime ``SpatialNavMap`` for window-local visible control rects.
+
+    ``pool`` may hold ``LayoutMap`` control boxes or plain widgets; when absent,
+    focusable controls are discovered under ``root`` (default ``window``).
+    """
+    from PySide6.QtWidgets import QWidget
+
+    from ..ui.managers.nav_rows import accepts_navigation_focus
+    from ..ui.managers.spatial_map import ControlEntry, SpatialNavMap
+
+    raw = list(pool) if pool is not None else list((root or window).findChildren(QWidget))
+    entries = []
+    for item in raw:
+        box_widget = getattr(item, "widget", None)
+        if box_widget is not None and hasattr(item, "visible"):
+            widget = box_widget
+            if not (getattr(item, "visible", False) and getattr(item, "enabled", True)
+                    and getattr(item, "focusable", True)):
+                continue
+            rect = _rect_tuple(item.rect)
+        else:
+            widget = item
+            try:
+                if not (widget.isVisible() and widget.isEnabled()
+                        and accepts_navigation_focus(widget)):
+                    continue
+                rect = _rect_tuple(_rect_in(window, widget))
+            except RuntimeError:
+                continue
+        if rect[2] <= 0 or rect[3] <= 0:
+            continue
+        try:
+            key = widget.objectName() or _label(widget)
+        except RuntimeError:
+            continue
+        entries.append(ControlEntry(
+            rect=rect, control=widget, key=key, label=_label(widget),
+        ))
+    return SpatialNavMap((0, 0, int(window.width()), int(window.height())), entries)
+
+
+def expected_neighbor(nav, direction: str, *, source=None, point=None,
+                      anchor_control: bool = True):
+    """The ``ControlEntry`` the runtime map selects for one directional move."""
+    if point is not None:
+        return nav.neighbor_from_point(point, direction, anchor_control=anchor_control)
+    if source is not None:
+        return nav.neighbor_from_control(source, direction)
+    return None
+
+
+def neighbor_violation(nav, expected, actual, direction: str, *, before=None,
+                       window=None, policy: bool = False) -> dict | None:
+    """Describe a wrong-neighbor landing, or None when an edge policy applies.
+
+    No violation when the map has no directional candidate (edge/consume), the
+    landing is the expected control, the landing belongs to another surface
+    (opener/pop), or the move reverses the requested axis (wrap/yield/pop policy,
+    already judged by the ``spatial-jump`` check).
+    """
+    if expected is None or policy:
+        return None
+    target = expected.control
+    if actual is target:
+        return None
+    if before is not None and window is not None:
+        try:
+            before_rect = _rect_tuple(_rect_in(window, before))
+            actual_rect = _rect_tuple(_rect_in(window, actual))
+        except RuntimeError:
+            return None
+        dx = (actual_rect[0] + actual_rect[2] / 2.0) - (before_rect[0] + before_rect[2] / 2.0)
+        dy = (actual_rect[1] + actual_rect[3] / 2.0) - (before_rect[1] + before_rect[3] / 2.0)
+        key = direction.strip().title()
+        primary = {"Right": dx, "Left": -dx, "Down": dy, "Up": -dy}.get(key, 0.0)
+        reverse_tolerance = max(1.0, min(before_rect[2], before_rect[3]) / 2.0)
+        if primary < -reverse_tolerance:
+            return None
+    if not any(entry.control is actual for entry in nav.entries):
+        return None
+    return {
+        "direction": direction,
+        "expected": _label(target),
+        "expected_rect": list(expected.rect),
+        "actual": _label(actual),
+    }
 
 
 def _panes(widget):
@@ -412,7 +508,7 @@ class NavProbe:
 
     # -- one press -------------------------------------------------------------------------------------------------
 
-    def press(self, key_name: str, source=None) -> dict:
+    def press(self, key_name: str, source=None, *, surface=None, pool=None) -> dict:
         """Focus the current widget, press one ring key, wait for quiescence, and classify the landing.
 
         The source focus is NOT forced: the caller reaches a widget by pressing keys, so the walk measures the path.
@@ -457,8 +553,28 @@ class NavProbe:
             details["ring_missing"] = ring_reason
             if outcome not in ("pane-focus", "dead", "hidden", "disabled"):
                 outcome = "ring-missing"
+        expected_label = None
+        wrong_neighbor = False
+        if key_name in RING_KEYS and before is not None:
+            nav = spatial_map_for(self.window, root=surface, pool=pool)
+            expected = expected_neighbor(nav, key_name, source=before)
+            if expected is not None:
+                expected_label = _label(expected.control)
+            policy = outcome in ("pane-focus", "focus-fight", "dead", "hidden", "disabled",
+                                 "no-move", "handled-scroll")
+            violation = neighbor_violation(
+                nav, expected, after, key_name, before=before,
+                window=self.window, policy=policy,
+            )
+            if violation is not None:
+                wrong_neighbor = True
+                details["wrong_neighbor"] = violation
+                if outcome not in ("off-window", "clipped", "not-scrolled", "occluded",
+                                   "pane-focus", "ring-missing"):
+                    outcome = "wrong-neighbor"
         return {"key": key_name, "from": before, "to": after, "outcome": outcome, "scrolled": scrolled,
-                "details": details, "passes": passes, "fight": fight}
+                "details": details, "passes": passes, "fight": fight,
+                "expected": expected_label, "wrong_neighbor": wrong_neighbor}
 
     def restoration(self, deck, tile) -> tuple[bool, str]:
         """Close the open surface with Escape from INSIDE and require the focus back on the tile that opened it.
@@ -575,7 +691,7 @@ class NavProbe:
             report.edges.append(move)
             report.outcomes[move["outcome"]] = report.outcomes.get(move["outcome"], 0) + 1
             if move["outcome"] in ("off-window", "clipped", "not-scrolled", "focus-fight", "occluded",
-                                   "pane-focus", "ring-missing"):
+                                   "pane-focus", "ring-missing", "wrong-neighbor"):
                 report.findings.append((move["outcome"], _label(move["to"]), _step(path, move["key"]),
                                         move["details"]))
 
@@ -597,7 +713,7 @@ class NavProbe:
                 if steps >= budget:
                     break
                 steps += 1
-                move = self.press(key_name, source=current)
+                move = self.press(key_name, source=current, surface=surface)
                 local.append(move)
                 _record(move, path)
                 if move["outcome"] == "no-move" and key_name in RING_KEYS:
@@ -644,6 +760,7 @@ class NavProbe:
             e["outcome"] in ("off-window", "clipped", "not-scrolled", "occluded") for e in report.edges)
         report.invariants["no-pane-focus"] = not any(e["outcome"] == "pane-focus" for e in report.edges)
         report.invariants["focus-ring"] = not any(e["outcome"] == "ring-missing" for e in report.edges)
+        report.invariants["neighbor-correct"] = not any(f[0] == "wrong-neighbor" for f in report.findings)
         return report
 
 
@@ -667,7 +784,8 @@ class WalkReport:
 
     @property
     def ok(self) -> bool:
-        bad = ("entry-visible", "reachability", "visible-focus", "no-fight", "no-pane-focus", "focus-ring")
+        bad = ("entry-visible", "reachability", "visible-focus", "no-fight", "no-pane-focus",
+               "focus-ring", "neighbor-correct")
         return all(self.invariants.get(name, True) for name in bad) and not self.findings
 
     def summary(self) -> str:

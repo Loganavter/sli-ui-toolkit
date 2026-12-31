@@ -20,7 +20,7 @@ rules:
   ``click-missing``, ``click-disabled``, ``click-occluded``, ``dead``, the
   existing classification outcomes (``off-window``, ``clipped``,
   ``not-scrolled``, ``occluded``, ``disabled``, ``hidden``, ``pane-focus``,
-  ``ring-missing``), ``trap`` and ``check-failed``.
+  ``ring-missing``, ``wrong-neighbor``), ``trap`` and ``check-failed``.
 
 Usage:
 
@@ -50,7 +50,13 @@ import random
 from dataclasses import dataclass, field
 
 from .nav_layout import ControlBox, LayoutMap
-from .nav_probe import NavProbe, _label
+from .nav_probe import (
+    NavProbe,
+    _label,
+    expected_neighbor,
+    neighbor_violation,
+    spatial_map_for,
+)
 
 #: Keys the seeded monkey presses by default: the ring, Tab order and the action keys.
 MONKEY_KEYS = ("Up", "Down", "Left", "Right", "Tab", "Backtab", "Return", "Enter", "Space", "Escape")
@@ -78,6 +84,7 @@ VIOLATIONS = (
     "hidden",
     "pane-focus",
     "ring-missing",
+    "wrong-neighbor",
     "trap",
     "check-failed",
 )
@@ -314,6 +321,7 @@ class ScenarioReport:
     findings: list = field(default_factory=list)
     seed: int | None = None
     traps: dict = field(default_factory=dict)
+    invariants: dict = field(default_factory=dict)
 
     @property
     def ok(self) -> bool:
@@ -331,6 +339,7 @@ class ScenarioReport:
             "findings": self.findings,
             "trace": self.trace,
             "traps": self.traps,
+            "invariants": self.invariants,
         }
 
     def canonical(self) -> str:
@@ -378,6 +387,7 @@ class NavScenario:
         self.findings: list[dict] = []
         self._trap_entered: dict[str, int] = {}
         self._trap_exited: set[str] = set()
+        self._click_origin: tuple[int, int] | None = None
 
     # -- geometry -----------------------------------------------------------------------------------------------
 
@@ -456,9 +466,47 @@ class NavScenario:
                     return True
         return False
 
+    def _spatial_map(self):
+        return spatial_map_for(self.window, pool=self.layout.controls)
+
+    def _expected_neighbor(self, nav, direction: str, before):
+        point = self._click_origin
+        return expected_neighbor(nav, direction, source=before, point=point)
+
+    def _check_neighbor(self, nav, direction: str, before, settled, outcome: str, geometry: dict):
+        if direction not in _ARROW_KEYS:
+            return None
+        if before is None and self._click_origin is None:
+            return None
+        expected = self._expected_neighbor(nav, direction, before)
+        expected_widget = expected.control if expected is not None else None
+        geometry["expected"] = _safe_label(expected_widget)
+        geometry["expected_rect"] = list(expected.rect) if expected is not None else None
+        context = {
+            "kind": "spatial-jump",
+            "direction": direction,
+            "from": _safe_label(before),
+            "to": _safe_label(settled),
+        }
+        policy = (outcome in ("focus-lost", "focus-fight", "dead", "hidden", "disabled",
+                              "pane-focus", "no-move", "handled-scroll")
+                  or self._jump_permitted(context))
+        violation = neighbor_violation(
+            nav, expected, settled, direction,
+            before=None if self._click_origin is not None else before,
+            window=self.window, policy=policy,
+        )
+        geometry["neighbor_correct"] = violation is None
+        if violation is None:
+            return None
+        if outcome not in ("off-window", "clipped", "not-scrolled", "occluded", "pane-focus",
+                           "focus-lost", "focus-fight", "dead", "hidden", "disabled", "ring-missing"):
+            outcome = "wrong-neighbor"
+        return outcome, {"kind": "wrong-neighbor", "detail": violation}
+
     def _check_arrow(self, direction: str, before, settled, before_rect, before_center,
                      after_rect, after_center, outcome: str):
-        if direction not in _ARROW_KEYS or before is None or settled is None:
+        if direction not in _ARROW_KEYS or before is None or settled is None or before is self.window:
             return None, None
         if before is settled or outcome in ("focus-lost", "focus-fight", "dead", "hidden", "disabled"):
             return None, None
@@ -660,17 +708,26 @@ class NavScenario:
         arrow = None
         self._refresh_layout()
         after_rect, after_center = self._focus_rect(settled)
-        if self.geometry_checks and key_name in _ARROW_KEYS:
-            arrow, jump_violation = self._check_arrow(
-                key_name, before, settled, before_rect, before_center,
-                after_rect, after_center, outcome,
-            )
-            if jump_violation is not None:
-                violations.append(jump_violation)
         geometry = self._geometry(
             before_rect=before_rect, before_center=before_center,
             after=settled, arrow=arrow,
         )
+        if self.geometry_checks and key_name in _ARROW_KEYS:
+            nav = self._spatial_map()
+            neighbor_result = self._check_neighbor(
+                nav, key_name, before, settled, outcome, geometry,
+            )
+            if neighbor_result is not None:
+                outcome, wrong_neighbor = neighbor_result
+                violations.append(wrong_neighbor)
+            arrow, jump_violation = self._check_arrow(
+                key_name, before, settled, before_rect, before_center,
+                after_rect, after_center, outcome,
+            )
+            geometry["arrow"] = arrow
+            if jump_violation is not None:
+                violations.append(jump_violation)
+        self._click_origin = None
         return self._finish(
             action=action, before=before, after=settled, outcome=outcome, details=details,
             passes=passes, widget=None, point=None, scrolled=scrolled, violations=violations,
@@ -714,6 +771,7 @@ class NavScenario:
         )
         target_rect, target_center = self.layout.geometry_of(target_widget) if target_widget is not None else (None, None)
         point = (window_point.x(), window_point.y())
+        self._click_origin = point
         scrolls_before = self.probe.scroll_snapshot()
         primary = None
         if target_widget is not None:
@@ -841,6 +899,7 @@ class NavScenario:
         )
         target_rect, target_center = self.layout.geometry_of(target_widget) if target_widget is not None else (None, None)
         point = (window_point.x(), window_point.y())
+        self._click_origin = None
         hit, global_point = _hit_test(self.window, window_point)
         if hit is not None:
             self.QTest.mouseMove(hit, hit.mapFromGlobal(global_point))
@@ -916,6 +975,7 @@ class NavScenario:
         )
         target_rect, target_center = self.layout.geometry_of(target_widget) if target_widget is not None else (None, None)
         point = (window_point.x(), window_point.y())
+        self._click_origin = None
         hit, global_point = _hit_test(self.window, window_point)
         scrolls_before = self.probe.scroll_snapshot()
         node = hit
@@ -964,6 +1024,7 @@ class NavScenario:
     def quiesce(self, *, check=None, expect_focus=_UNSET, expect_state=None) -> dict:
         """Process events until geometry and scroll values settle, and record one trace step."""
         action = {"type": "quiesce"}
+        self._click_origin = None
         before = _safe_focus(self.window)
         self._refresh_layout()
         before_rect, before_center = self._focus_rect(before)
@@ -984,6 +1045,7 @@ class NavScenario:
     def wait(self, ms: int = 0, *, check=None, expect_focus=_UNSET, expect_state=None) -> dict:
         """Let timers run for ``ms`` milliseconds (if any), then wait for quiescence."""
         action = {"type": "wait", "ms": int(ms)}
+        self._click_origin = None
         before = _safe_focus(self.window)
         self._refresh_layout()
         before_rect, before_center = self._focus_rect(before)
@@ -1015,7 +1077,11 @@ class NavScenario:
             "entered": sorted(self._trap_entered),
             "exited": sorted(self._trap_exited),
         }
-        return ScenarioReport(trace=list(self.trace), findings=findings, seed=seed, traps=traps)
+        invariants = {
+            "neighbor-correct": not any(f.get("kind") == "wrong-neighbor" for f in findings),
+        }
+        return ScenarioReport(trace=list(self.trace), findings=findings, seed=seed,
+                              traps=traps, invariants=invariants)
 
     # -- internals --------------------------------------------------------------------------------------------
 
