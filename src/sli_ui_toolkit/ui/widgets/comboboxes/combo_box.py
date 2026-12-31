@@ -1356,11 +1356,11 @@ class ComboBox(Button):
 
         The wheel policy's promise is about focus the user asked for; the
         pointer press that opens the list is not that grant (see
-        ``WheelScrollPolicyMixin``). The question is answered by the unified
-        reason resolver, not ``_keyboard_focus``: that flag folds in the
-        app-wide input modality (``NavigationManager.resolve``) and reads
-        ``False`` for a Tab grant that follows mouse input, which would make a
-        Tab-focused list lose the field on close.
+        ``WheelScrollPolicyMixin``). Active keyboard device modality wins over
+        a focus-grant reason; otherwise the unified reason resolver answers, not
+        ``_keyboard_focus`` (that flag reads ``False`` for a Tab grant that
+        follows mouse input, which would make a Tab-focused list lose the field
+        on close).
         """
         if not self.hasFocus():
             return False
@@ -1368,9 +1368,15 @@ class ComboBox(Button):
         try:
             from sli_ui_toolkit.ui.managers.navigation_manager import (
                 resolve_gesture_focus,
+                resolve_keyboard_focus,
             )
         except Exception:  # degraded, manager module unavailable
             return False
+        effective_reason = (
+            reason if isinstance(reason, Qt.FocusReason) else Qt.FocusReason.OtherFocusReason
+        )
+        if resolve_keyboard_focus(effective_reason):
+            return True
         return resolve_gesture_focus(reason)
 
     # -------- press opens, release picks (see _begin_pointer_selection) --------
@@ -1633,9 +1639,25 @@ class ComboBox(Button):
         self._reset_typeahead()
         self.hideDropdown()
 
+    def _sync_popup_keyboard_focus(self) -> None:
+        if not self._expanded or self._pointer_select_armed:
+            return
+        try:
+            from sli_ui_toolkit.ui.managers.navigation_manager import (
+                resolve_keyboard_focus,
+            )
+
+            desired = bool(resolve_keyboard_focus(Qt.FocusReason.OtherFocusReason))
+        except Exception:
+            desired = True
+        if desired and not getattr(self, "_keyboard_focus", False):
+            self._keyboard_focus = True
+            self.update()
+
     def navigation_caret_command(self, key: int) -> bool:
         if not self._expanded:
             return False
+        self._sync_popup_keyboard_focus()
         key_int = int(key)
         if key_int == int(Qt.Key.Key_Down):
             self._list_driven_by_keyboard = True
@@ -1662,6 +1684,7 @@ class ComboBox(Button):
             # keyboard now, so the close must keep the field focused even when
             # the pointer opened it (see _DropdownOverlay._restore_focus_policies).
             self._list_driven_by_keyboard = True
+            self._sync_popup_keyboard_focus()
         if self._search_enabled and event.key() == Qt.Key.Key_Backspace:
             if self._typing_mode == "jump":
                 if self._handle_typeahead_backspace():

@@ -26,7 +26,7 @@ import shiboken6
 from PySide6.QtCore import QEvent, QPoint, QRect, Qt
 from PySide6.QtWidgets import QApplication, QWidget
 
-from .nav_rows import accepts_keyboard_focus, group_visual_rows
+from .nav_rows import accepts_keyboard_focus, group_visual_rows, is_scroll_pane
 from .navigation_debug import _key_name, nav_debug, nav_debug_enabled, widget_label
 
 if TYPE_CHECKING:
@@ -577,10 +577,16 @@ def _auto_rows_for_container(container: QWidget) -> list[list[NavigationControl]
             for widget in container.findChildren(QWidget)
             if widget is not container
             and accepts_keyboard_focus(widget)
+            and not is_scroll_pane(widget)
             and widget.isVisible()
             and widget.isEnabled()
         ]
-        if not candidates and accepts_keyboard_focus(container) and container.isVisible():
+        if (
+            not candidates
+            and accepts_keyboard_focus(container)
+            and not is_scroll_pane(container)
+            and container.isVisible()
+        ):
             candidates = [container]
     except RuntimeError:
         return []
@@ -843,8 +849,6 @@ def prune_stale_layers(
         manager._layer_reclaim_pending = False
         if restore_focus:
             restore_focus_after_node_removed(manager, old_top)
-    if not stack:
-        manager._uninstall_event_filter()
     return removed
 
 
