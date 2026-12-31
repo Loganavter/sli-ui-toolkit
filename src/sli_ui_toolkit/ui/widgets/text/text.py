@@ -507,6 +507,8 @@ class Text(QWidget, TokenOverrideMixin):
             self.setMouseTracking(True)
             self._hover_ibeam = None
             self._update_hover_cursor(QPointF(-1, -1))
+            if self.isVisible():
+                self._declare_navigation_surface()
         else:
             self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             self.setMouseTracking(False)
@@ -1074,9 +1076,12 @@ class Text(QWidget, TokenOverrideMixin):
         import functools
         import weakref
 
+        from sli_ui_toolkit.ui.managers.nav_rows import accepts_navigation_focus
         from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
         from sli_ui_toolkit.ui.managers.navigation_model import NavigationRegion
 
+        if not self._selectable and not accepts_navigation_focus(self):
+            return
         edges = {"up": "yield", "down": "yield", "left": "yield", "right": "yield"}
         NavigationManager.get_instance().declare_surface(
             self,
@@ -1494,8 +1499,11 @@ def _weak_text_navigation_rows(ref):
     widget = ref()
     if widget is None:
         return []
+    from sli_ui_toolkit.ui.managers.nav_rows import accepts_navigation_focus
     from sli_ui_toolkit.ui.managers.navigation_model import NavigationControl
 
+    if not getattr(widget, "_selectable", False) and not accepts_navigation_focus(widget):
+        return []
     return [[NavigationControl(widget)]]
 
 

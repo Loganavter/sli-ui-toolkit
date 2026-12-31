@@ -26,7 +26,7 @@ import shiboken6
 from PySide6.QtCore import QEvent, QPoint, QRect, Qt
 from PySide6.QtWidgets import QApplication, QWidget
 
-from .nav_rows import accepts_keyboard_focus, group_visual_rows, is_scroll_pane
+from .nav_rows import accepts_keyboard_focus, accepts_navigation_focus, group_visual_rows
 from .navigation_debug import _key_name, nav_debug, nav_debug_enabled, widget_label
 
 if TYPE_CHECKING:
@@ -576,15 +576,13 @@ def _auto_rows_for_container(container: QWidget) -> list[list[NavigationControl]
             widget
             for widget in container.findChildren(QWidget)
             if widget is not container
-            and accepts_keyboard_focus(widget)
-            and not is_scroll_pane(widget)
+            and accepts_navigation_focus(widget)
             and widget.isVisible()
             and widget.isEnabled()
         ]
         if (
             not candidates
-            and accepts_keyboard_focus(container)
-            and not is_scroll_pane(container)
+            and accepts_navigation_focus(container)
             and container.isVisible()
         ):
             candidates = [container]
@@ -1214,8 +1212,7 @@ def _cycle_node_tab(
                     current is not owner
                     and owner.isAncestorOf(current)
                     and current.isVisible()
-                    and current.isEnabled()
-                    and bool(current.focusPolicy() & Qt.FocusPolicy.TabFocus)
+                    and accepts_navigation_focus(current)
                 ):
                     ring.append(current)
                 current = current.nextInFocusChain()

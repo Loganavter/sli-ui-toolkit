@@ -53,6 +53,20 @@ def is_scroll_pane(widget: QWidget) -> bool:
     return callable(getattr(widget, "verticalScrollBar", None))
 
 
+def accepts_navigation_focus(widget: QWidget) -> bool:
+    """Normative auto-discovery / arrow-landing rule: a keyboard-focusable
+    control that is not a scroll pane.
+
+    Every automatic focus-target path (canonical row scans, auto rows, Tab
+    rings, flyout/overlay first/nearest focus, click realign) routes through
+    this predicate; ``accepts_keyboard_focus`` keeps the raw focus-policy
+    semantics for explicit ``NavigationControl`` opt-ins (a host declaring a
+    scroll pane caret control remains usable through the declared controls).
+    Import this from ``sli_ui_toolkit.ui.managers.nav_rows``.
+    """
+    return accepts_keyboard_focus(widget) and not is_scroll_pane(widget)
+
+
 def group_visual_rows(
     widgets: Iterable[QWidget],
     *,
@@ -151,6 +165,7 @@ def ensure_visible_widget(widget: QWidget) -> None:
 
 __all__ = [
     "accepts_keyboard_focus",
+    "accepts_navigation_focus",
     "ensure_visible_widget",
     "group_visual_rows",
     "is_scroll_pane",

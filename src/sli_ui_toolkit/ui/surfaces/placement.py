@@ -32,7 +32,7 @@ from sli_ui_toolkit.ui.in_window_surface import (
     surface_anchor_rect,
     surface_available_rect,
 )
-from sli_ui_toolkit.ui.managers.nav_rows import accepts_keyboard_focus
+from sli_ui_toolkit.ui.managers.nav_rows import accepts_navigation_focus
 
 from .fade import resolve_flyout_animation
 from ._debug import _flyout_debug, _flyout_debug_enabled
@@ -87,7 +87,7 @@ class _FlyoutPlacementApi:
         been hidden, so those children still count as navigable content —
         matching ``_first_focusable``'s own filter.
         """
-        return any(accepts_keyboard_focus(child) for child in root.findChildren(QWidget))
+        return any(accepts_navigation_focus(child) for child in root.findChildren(QWidget))
 
     def _ensure_overlay_parent(self, anchor_widget: QWidget):
         self.surface_manager.ensure_overlay_parent(self, anchor_widget)
