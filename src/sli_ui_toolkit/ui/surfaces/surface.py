@@ -353,6 +353,7 @@ class Surface(
         from sli_ui_toolkit.ui.managers.nav_rows import (
             accepts_keyboard_focus,
             group_visual_rows,
+            is_scroll_pane,
         )
         from sli_ui_toolkit.ui.managers.navigation_model import (
             NavigationControl,
@@ -364,7 +365,9 @@ class Surface(
                 children = [
                     child
                     for child in self.findChildren(QWidget)
-                    if accepts_keyboard_focus(child) and child.isVisible()
+                    if accepts_keyboard_focus(child)
+                    and not is_scroll_pane(child)
+                    and child.isVisible()
                 ]
             except RuntimeError:
                 return []

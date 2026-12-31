@@ -111,6 +111,7 @@ class SimpleOptionsFlyout(BaseFlyout):
         self.content_layout.setContentsMargins(2, 2, 2, 2)
 
         self._scroll_area = QScrollArea(self.container)
+        self._scroll_area.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._scroll_area.setWidgetResizable(True)
         self._scroll_area.setFrameShape(QFrame.Shape.NoFrame)
         self._scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)

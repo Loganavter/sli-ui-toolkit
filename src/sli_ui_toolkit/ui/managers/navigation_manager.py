@@ -26,6 +26,7 @@ from PySide6.QtCore import QEvent, QPoint, Qt, QObject, QTimer
 from PySide6.QtWidgets import QApplication, QWidget
 
 from .navigation_debug import _key_name, nav_debug, nav_debug_enabled, widget_label
+from .nav_rows import accepts_keyboard_focus, is_scroll_pane
 from .navigation_model import (
     NavigationNode,
     NavigationRegion,
@@ -90,6 +91,8 @@ class NavigationManager(QObject):
     def get_instance(cls) -> NavigationManager:
         if cls._instance is None:
             cls._instance = cls()
+        else:
+            cls._instance._install_event_filter()
         return cls._instance
 
     def __init__(self) -> None:
@@ -124,6 +127,7 @@ class NavigationManager(QObject):
         # (e.g. timeline Shift+Left/Right = 10 frames) read them through
         # ``current_key_modifiers()``.
         self._active_key_modifiers = Qt.KeyboardModifier.NoModifier
+        self._install_event_filter()
 
     # ------------------------------------------------------------------
     # Public API
@@ -443,8 +447,6 @@ class NavigationManager(QObject):
                     "Navigation layer close callback raised for %s", target.layer_id
                 )
         restore_focus_after_node_removed(self, target)
-        if not self._navigation_layers:
-            self._uninstall_event_filter()
         nav_debug(
             "[nav] pop %s kind=%s depth=%d",
             target.layer_id,
@@ -667,6 +669,92 @@ class NavigationManager(QObject):
             return
         self._track_keyboard_focus(widget)
 
+    @staticmethod
+    def _is_ring_capable(widget: QWidget) -> bool:
+        if not isinstance(widget, QWidget):
+            return False
+        try:
+            if not shiboken6.isValid(widget):  # type: ignore[attr-defined]
+                return False
+        except Exception:
+            return False
+        if is_scroll_pane(widget):
+            return False
+        return hasattr(widget, "_keyboard_focus") or accepts_keyboard_focus(widget)
+
+    @staticmethod
+    def _widget_owns_idle_key(widget: QWidget, key: int | None) -> bool:
+        if key is None:
+            return False
+        try:
+            from .navigation_model import (
+                ControlCapability,
+                _control_declaration_for,
+            )
+
+            declaration = _control_declaration_for(widget)
+            return (
+                ControlCapability.IDLE_ARROWS in declaration.capabilities
+                and int(key) in declaration.idle_keys
+            )
+        except Exception:
+            return False
+
+    def _sync_ring_on_modality_change(self, key: int | None = None) -> None:
+        """Re-evaluate the focused ring-capable control after a device switch.
+
+        FocusIn normally sets ``_keyboard_focus``, but changing the input device
+        without moving Qt focus fires no FocusIn. ``_last_focus_reason`` keeps
+        the raw focus-grant reason; only the ring gate follows device modality.
+        """
+        try:
+            app = QApplication.instance()
+            if app is None:
+                return
+            widget = QApplication.focusWidget()
+        except Exception:
+            return
+        if widget is None or not isinstance(widget, QWidget):
+            return
+        if not self._is_ring_capable(widget) or not hasattr(widget, "_keyboard_focus"):
+            return
+        if getattr(widget, "_pointer_select_armed", False):
+            return
+        # A widget-owned idle arrow (timeline scrub, page scroll) is its own
+        # command, not keyboard focus navigation; keep the pointer ring state
+        # (test_nav_click_origin pins the idle-arrow exception).
+        if self._widget_owns_idle_key(widget, key):
+            return
+        desired = NavigationManager.resolve(
+            getattr(widget, "_last_focus_reason", None)
+            or Qt.FocusReason.OtherFocusReason,
+            self._last_input_keyboard,
+        )
+        current = bool(getattr(widget, "_keyboard_focus", False))
+        if desired and not current:
+            widget._keyboard_focus = True  # type: ignore[attr-defined]
+            self._clear_stale_keyboard_focus(widget)
+            self._track_keyboard_focus(widget)
+            self._last_keyboard_focus = widget
+            try:
+                widget.update()
+            except Exception:
+                # A widget torn down between focusWidget() and repaint cannot
+                # repaint; its ring state is already cleared by destruction.
+                pass
+        elif desired:
+            self._clear_stale_keyboard_focus(widget)
+            self._track_keyboard_focus(widget)
+        elif current:
+            widget._keyboard_focus = False  # type: ignore[attr-defined]
+            self._keyboard_focus_registry.discard(widget)
+            try:
+                widget.update()
+            except Exception:
+                # A widget torn down between focusWidget() and repaint cannot
+                # repaint; its ring state is already cleared by destruction.
+                pass
+
     # ------------------------------------------------------------------
     # Event filter
     # ------------------------------------------------------------------
@@ -800,7 +888,8 @@ class NavigationManager(QObject):
                             widget_label(self._last_keyboard_focus),
                         )
             elif widget is not None:
-                self._last_keyboard_focus = widget
+                if self._is_ring_capable(widget):
+                    self._last_keyboard_focus = widget
                 # Invariant: никогда не может быть двух колец — чистим
                 # stale _keyboard_focus на всех остальных виджетах, иначе
                 # Button.focusOut может не успеть (асинхронный paint) и
@@ -946,23 +1035,13 @@ class NavigationManager(QObject):
                     except Exception:
                         pass
                     changed = True
-                # Always stamp _last_focus_reason on mouse press so flyouts
-                # reading it at open time see MouseFocusReason — even when
-                # the click re-focused a widget that still carried a stale
-                # keyboard reason from a previous Tab/arrow grant (focusIn
-                # doesn't re-fire on an already-focused widget).
-                old_reason = getattr(focused, "_last_focus_reason", None)
-                if hasattr(focused, "_last_focus_reason"):
-                    focused._last_focus_reason = Qt.FocusReason.MouseFocusReason
-                    changed = True
                 if changed:
                     focused.update()
                     if _debug:
                         nav_debug(
-                            "[nav] MouseButtonPress cleared ring on %s (was kb=%s reason=%s→Mouse)",
+                            "[nav] MouseButtonPress cleared ring on %s (was kb=%s)",
                             widget_label(focused),
                             getattr(focused, "_keyboard_focus", None),
-                            old_reason.name if old_reason is not None else "None",
                         )
             # Инвариант одного кольца: клик мышью должен погасить все
             # stale кольца, а не только на focused (фокус мог уйти в None).
@@ -979,7 +1058,10 @@ class NavigationManager(QObject):
             # 2026-10-22: mouse click → ctrl+F1 left the flag False and the
             # opened Help window came up without a ring, while the same window
             # opened from the menu carried one it should not have).
+            modality_changed = not self._last_input_keyboard
             self._last_input_keyboard = True
+            if modality_changed:
+                self._sync_ring_on_modality_change()
             return False
 
         if event.type() != QEvent.Type.KeyPress:
@@ -991,6 +1073,7 @@ class NavigationManager(QObject):
             # ``_MODIFIER_KEYS``) — leave the input modality unchanged so a
             # Ctrl-held window move / screenshot never lights the focus ring.
             return False
+        modality_changed = not self._last_input_keyboard
         self._last_input_keyboard = True
         _debug = nav_debug_enabled()
         receiver = obj if isinstance(obj, QWidget) else None
@@ -1017,12 +1100,20 @@ class NavigationManager(QObject):
             if layer_result is False and realigned:
                 focused = QApplication.focusWidget()
                 if focused is not None:
-                    return self._realign.yield_to_native(focused, event, True)
+                    result = self._realign.yield_to_native(focused, event, True)
+                    if modality_changed:
+                        self._sync_ring_on_modality_change(key)
+                    return result
+            if modality_changed:
+                self._sync_ring_on_modality_change(key)
             return layer_result
+        result = False
         focused = QApplication.focusWidget()
-        if focused is None:
-            return False
-        return self._realign.yield_to_native(focused, event, realigned)
+        if focused is not None:
+            result = self._realign.yield_to_native(focused, event, realigned)
+        if modality_changed:
+            self._sync_ring_on_modality_change(key)
+        return result
 
 
 # ------------------------------------------------------------------

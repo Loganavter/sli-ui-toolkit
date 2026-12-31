@@ -25,7 +25,7 @@ import shiboken6
 from PySide6.QtCore import QPoint, QRect, Qt
 from PySide6.QtWidgets import QApplication, QWidget
 
-from .nav_rows import accepts_keyboard_focus
+from .nav_rows import accepts_keyboard_focus, is_scroll_pane
 from .navigation_debug import nav_debug, nav_debug_enabled, widget_label
 
 if TYPE_CHECKING:
@@ -578,7 +578,9 @@ class ClickRealignCoordinator:
         local_pos = owner.mapFromGlobal(pos)
         local_y = local_pos.y()
         candidates = [
-            w for w in owner.findChildren(QWidget) if accepts_keyboard_focus(w)
+            w
+            for w in owner.findChildren(QWidget)
+            if accepts_keyboard_focus(w) and not is_scroll_pane(w)
         ]
         if not candidates:
             return None
