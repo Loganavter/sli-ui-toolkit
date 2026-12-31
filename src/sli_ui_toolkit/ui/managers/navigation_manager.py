@@ -27,6 +27,14 @@ from PySide6.QtWidgets import QApplication, QWidget
 
 from .navigation_debug import _key_name, nav_debug, nav_debug_enabled, widget_label
 from .nav_rows import accepts_keyboard_focus, accepts_navigation_focus, is_scroll_pane
+from .nav_surface import (
+    NavClaim,
+    NavSurface,
+    claim_widget as _claim_widget,
+    node_from_surface,
+    widget_owner_node as _widget_owner_node,
+    widget_region_id as _widget_region_id,
+)
 from .navigation_model import (
     NavigationNode,
     NavigationRegion,
@@ -308,28 +316,11 @@ class NavigationManager(QObject):
             if widget_id != keep:
                 self._deactivate_sub_target(widget_id)
 
-    def declare_surface(
-        self,
-        owner: QWidget,
-        regions: Iterable[NavigationRegion] = (),
-        *,
-        kind: str = "base",
-        opener: QWidget | None = None,
-        on_close: Callable[[], object] | None = None,
-        alive_check: Callable[..., bool] | None = None,
-    ) -> NavigationNode:
-        """Declare a base surface (or other node kind) of the canonical model."""
-        node = NavigationNode(
-            owner,
-            kind,
-            regions=tuple(regions),
-            opener=opener,
-            on_close=on_close,
-            alive_check=alive_check,
-        )
+    def _register_declared_node(self, node: NavigationNode) -> NavigationNode:
         prune_stale_layers(self)
         self._clear_active_sub_targets()
         stack = self._navigation_layers
+        owner = node.owner
         replaced = [
             existing
             for existing in stack
@@ -364,11 +355,73 @@ class NavigationManager(QObject):
             focus_node_first(node, reason=self.current_focus_reason())
         return node
 
+    def declare_surface(
+        self,
+        owner: QWidget | NavSurface,
+        regions: Iterable[NavigationRegion] | NavSurface = (),
+        *,
+        kind: str = "base",
+        opener: QWidget | None = None,
+        on_close: Callable[[], object] | None = None,
+        alive_check: Callable[..., bool] | None = None,
+    ) -> NavigationNode:
+        """Declare a base surface (or other node kind) of the canonical model.
+
+        Accepts either the legacy ``(owner, [NavigationRegion, ...])`` form or
+        a canonical :class:`NavSurface` (as ``owner`` or as ``regions``);
+        canonical surfaces derive geometry edges, occlusion, scroll scopes,
+        CSD title-bar focus and opener/Escape handling from their declaration.
+        """
+        surface: NavSurface | None = None
+        if isinstance(owner, NavSurface):
+            surface = owner
+        elif isinstance(regions, NavSurface):
+            surface = regions
+        if surface is not None:
+            node = node_from_surface(
+                surface,
+                on_close=on_close,
+                alive_check=alive_check,
+            )
+            if opener is not None and node.opener is None:
+                node.opener = opener
+            return self._register_declared_node(node)
+        assert isinstance(owner, QWidget)
+        node = NavigationNode(
+            owner,
+            kind,
+            regions=tuple(regions),  # type: ignore[arg-type]
+            opener=opener,
+            on_close=on_close,
+            alive_check=alive_check,
+        )
+        return self._register_declared_node(node)
+
+    def declare_nav_surface(self, surface: NavSurface) -> NavigationNode:
+        """Declare a canonical :class:`NavSurface` (documented entry point)."""
+        return self.declare_surface(surface)
+
+    def push_nav_surface(self, surface: NavSurface) -> NavigationNode:
+        """Push a canonical transient/modal :class:`NavSurface` layer."""
+        return self.push_layer(surface)
+
+    def claim_widget(self, widget: QWidget) -> NavClaim | None:
+        """Resolve *widget* to its owning layer/region/control claim."""
+        return _claim_widget(widget, self)
+
+    def widget_owner_node(self, widget: QWidget) -> NavigationNode | None:
+        """Return the navigation layer that owns *widget*, or ``None``."""
+        return _widget_owner_node(widget, self)
+
+    def widget_region_id(self, widget: QWidget) -> str | None:
+        """Return the declared region id that owns *widget*, or ``None``."""
+        return _widget_region_id(widget, self)
+
     def push_layer(
         self,
-        node_or_owner: NavigationNode | QWidget,
+        node_or_owner: NavigationNode | QWidget | NavSurface,
         *,
-        regions: Iterable[NavigationRegion] | None = None,
+        regions: Iterable[NavigationRegion] | NavSurface | None = None,
         kind: str = "popup",
         opener: QWidget | None = None,
         on_close: Callable[[], object] | None = None,
@@ -378,15 +431,31 @@ class NavigationManager(QObject):
 
         Pushing an owner already in the stack is idempotent and returns the
         existing node.  The current usable focus is saved as the opener unless
-        supplied and restored when the layer is popped.
+        supplied and restored when the layer is popped.  A canonical
+        :class:`NavSurface` may be passed as ``node_or_owner`` or ``regions``.
         """
         prune_stale_layers(self)
         self._clear_active_sub_targets()
-        if isinstance(node_or_owner, NavigationNode):
+        surface: NavSurface | None = None
+        if isinstance(node_or_owner, NavSurface):
+            surface = node_or_owner
+        elif isinstance(regions, NavSurface):
+            surface = regions
+        if isinstance(node_or_owner, NavigationNode) and surface is None:
             node = node_or_owner
+        elif surface is not None:
+            node = node_from_surface(
+                surface,
+                on_close=on_close,
+                alive_check=alive_check,
+            )
+            if opener is not None and node.opener is None:
+                node.opener = opener
         else:
+            assert not isinstance(node_or_owner, NavSurface)
+            assert isinstance(node_or_owner, QWidget)
             region_tuple = (
-                tuple(regions)
+                tuple(regions)  # type: ignore[arg-type]
                 if regions is not None
                 else (NavigationRegion(layout="rows", container=node_or_owner),)
             )
@@ -929,6 +998,42 @@ class NavigationManager(QObject):
         """Modifiers of the KeyPress currently being dispatched, if any."""
         return self._active_key_modifiers
 
+    def _restore_surface_opener_on_hide(self, obj) -> None:
+        """Return focus to a canonical surface's opener when its root hides."""
+        if not isinstance(obj, QWidget):
+            return
+        for node in list(self._navigation_layers):
+            surface = getattr(node, "surface", None)
+            if surface is None or node.owner is not obj:
+                continue
+            opener = getattr(surface, "opener", None) or node.opener
+            if not isinstance(opener, QWidget):
+                continue
+            try:
+                if not shiboken6.isValid(opener):  # type: ignore[attr-defined]
+                    continue
+                if not opener.isVisible() or not opener.isEnabled():
+                    continue
+                focused = QApplication.focusWidget()
+                if isinstance(focused, QWidget) and focused is not opener:
+                    try:
+                        if (
+                            shiboken6.isValid(focused)  # type: ignore[attr-defined]
+                            and focused.isVisible()
+                            and focused is not obj
+                            and not obj.isAncestorOf(focused)
+                        ):
+                            continue
+                    except RuntimeError:
+                        # Torn-down focus widget cannot be inspected; restore the opener.
+                        pass
+                opener.setFocus(self.current_focus_reason())
+                from .nav_rows import ensure_visible_widget as _ensure_visible
+
+                _ensure_visible(opener)
+            except RuntimeError:
+                continue
+
     def eventFilter(self, obj, event) -> bool:  # noqa: N802
         if event.type() == QEvent.Type.KeyPress:
             previous = self._active_key_modifiers
@@ -1174,6 +1279,10 @@ class NavigationManager(QObject):
             self._last_input_keyboard = True
             if modality_changed:
                 self._sync_ring_on_modality_change()
+            return False
+
+        if event.type() == QEvent.Type.Hide or event.type() == QEvent.Type.Close:
+            self._restore_surface_opener_on_hide(obj)
             return False
 
         if event.type() != QEvent.Type.KeyPress:
