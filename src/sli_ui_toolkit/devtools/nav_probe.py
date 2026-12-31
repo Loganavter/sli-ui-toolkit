@@ -228,6 +228,33 @@ def _rect_tuple(rect) -> tuple[int, int, int, int]:
     return (int(rect[0]), int(rect[1]), int(rect[2]), int(rect[3]))
 
 
+def _leaf_control_widgets(items):
+    """Pool widgets minus any that contain another pool control.
+
+    Runtime canonical maps declare leaf controls only; discovery also sees a
+    focusable Surface wrapping those leaves, whose nearer rect edge would
+    otherwise outrank the child as a directional neighbor.
+    """
+    resolved = [(item, getattr(item, "widget", None) or item) for item in items]
+    widgets = [widget for _, widget in resolved]
+    return [
+        widget for _, widget in resolved
+        if not any(
+            other is not widget and _is_ancestor(widget, other)
+            for other in widgets
+        )
+    ]
+
+
+def _is_ancestor(widget, other) -> bool:
+    if widget is None or other is None:
+        return False
+    try:
+        return bool(widget.isAncestorOf(other))
+    except RuntimeError:
+        return False
+
+
 def spatial_map_for(window, *, root=None, pool=None):
     """Build the runtime ``SpatialNavMap`` for window-local visible control rects.
 
@@ -264,10 +291,14 @@ def spatial_map_for(window, *, root=None, pool=None):
             key = widget.objectName() or _label(widget)
         except RuntimeError:
             continue
-        entries.append(ControlEntry(
+        entries.append((widget, ControlEntry(
             rect=rect, control=widget, key=key, label=_label(widget),
-        ))
-    return SpatialNavMap((0, 0, int(window.width()), int(window.height())), entries)
+        )))
+    allowed = set(_leaf_control_widgets([widget for widget, _ in entries]))
+    return SpatialNavMap(
+        (0, 0, int(window.width()), int(window.height())),
+        [entry for widget, entry in entries if widget in allowed],
+    )
 
 
 def expected_neighbor(nav, direction: str, *, source=None, point=None,
