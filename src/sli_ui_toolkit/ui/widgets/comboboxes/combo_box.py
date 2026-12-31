@@ -196,6 +196,9 @@ class ComboBox(Button):
         # A canonical combo layer owns the open list's arrow/Escape routing.
         self._combo_navigation_layer: Any = None
         self._combo_layer_closing = False
+        # The value the field showed when the current open dropdown cycle began; Escape restores it so a
+        # walked selection is cancelled rather than committed.
+        self._index_before_open = -1
         self.clicked.connect(self._on_field_clicked)
         connect_ui_metrics(
             self, self.on_scale_changed, axes=frozenset({AXIS_FONT, AXIS_SCALE})
@@ -1248,6 +1251,8 @@ class ComboBox(Button):
         self._ensure_overlay()
         if self._overlay is None:
             return
+        if not self._expanded:
+            self._index_before_open = self._current_index
         # A stale query (typed, then left alone past the timeout) does not
         # follow the user into a new open; a fresh one is resumed below, so a
         # transient close between keystrokes keeps the query growing.
@@ -1293,6 +1298,7 @@ class ComboBox(Button):
             self._overlay.hide()
         self._expanded = False
         self._pressed = False
+        self._index_before_open = -1
         # The query buffer survives the close (it expires on its own timeout);
         # only the highlight is visibility-bound. Explicit ends of the typing
         # session — Escape, Enter/click commit, mode or search changes — call
@@ -1583,11 +1589,18 @@ class ComboBox(Button):
             finally:
                 node.on_close = callback
 
+    def _cancel_dropdown(self) -> None:
+        """Escape: close the dropdown and restore the value shown when it opened."""
+        target = self._index_before_open
+        self._reset_typeahead()
+        self.hideDropdown()
+        if 0 <= target < self.count() and target != self._current_index:
+            self.setCurrentIndex(target)
+
     def _on_dropdown_layer_escape(self) -> None:
         self._combo_layer_closing = True
         try:
-            self._reset_typeahead()
-            self.hideDropdown()
+            self._cancel_dropdown()
         finally:
             self._combo_layer_closing = False
 
@@ -1694,8 +1707,7 @@ class ComboBox(Button):
             return
 
         if event.key() == Qt.Key.Key_Escape and self._expanded:
-            self._reset_typeahead()
-            self.hideDropdown()
+            self._cancel_dropdown()
             event.accept()
             return
 

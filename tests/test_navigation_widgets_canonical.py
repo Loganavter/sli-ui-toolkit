@@ -403,6 +403,59 @@ def test_combo_escape_pops_layer_and_restores_previous_focus(qapp, qtbot):
     assert QApplication.focusWidget() is other
 
 
+def test_combo_escape_restores_the_index_from_before_open(qapp, qtbot):
+    """Escape cancels the walk: the value shown before the dropdown opened comes back."""
+    host = _host(qtbot)
+    combo = ComboBox(parent=host)
+    combo.setGeometry(40, 40, 200, combo.BASE_HEIGHT)
+    combo.addItems(["Alpha", "Beta", "Gamma"])
+    combo.setCurrentIndex(0)
+    combo.show()
+    qapp.processEvents()
+    _focus(qapp, combo)
+    changes: list[int] = []
+    combo.currentIndexChanged.connect(changes.append)
+
+    QTest.keyClick(combo, Qt.Key.Key_Return)
+    qapp.processEvents()
+    assert combo._expanded
+    QTest.keyClick(combo, Qt.Key.Key_Down)
+    qapp.processEvents()
+    assert combo.currentIndex() == 1
+    QTest.keyClick(combo, Qt.Key.Key_Escape)
+    qapp.processEvents()
+    assert not combo._expanded
+    assert combo.currentIndex() == 0
+    assert changes == [1, 0]
+    assert QApplication.focusWidget() is combo
+
+
+def test_combo_enter_keeps_the_walked_index(qapp, qtbot):
+    """Enter still commits the walked selection, unlike Escape."""
+    host = _host(qtbot)
+    combo = ComboBox(parent=host)
+    combo.setGeometry(40, 40, 200, combo.BASE_HEIGHT)
+    combo.addItems(["Alpha", "Beta", "Gamma"])
+    combo.setCurrentIndex(0)
+    combo.show()
+    qapp.processEvents()
+    _focus(qapp, combo)
+    changes: list[int] = []
+    combo.currentIndexChanged.connect(changes.append)
+
+    QTest.keyClick(combo, Qt.Key.Key_Return)
+    qapp.processEvents()
+    QTest.keyClick(combo, Qt.Key.Key_Down)
+    qapp.processEvents()
+    assert combo.currentIndex() == 1
+    QTest.keyClick(combo, Qt.Key.Key_Return)
+    qapp.processEvents()
+    assert not combo._expanded
+    assert combo.currentIndex() == 1
+    assert changes == [1]
+    assert QApplication.focusWidget() is combo
+
+
 # ---------------------------------------------------------------------------
 # CalendarWidget
 # ---------------------------------------------------------------------------
