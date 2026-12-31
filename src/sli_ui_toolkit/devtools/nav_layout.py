@@ -22,7 +22,7 @@ from typing import Any
 
 from ..ui.managers.nav_rows import accepts_navigation_focus, is_scroll_pane
 from ..ui.managers.spatial_map import ControlEntry, SpatialNavMap
-from .nav_probe import _label
+from .nav_probe import _label, _leaf_control_widgets
 
 _DIRECTIONS = ("Up", "Down", "Left", "Right")
 
@@ -675,6 +675,8 @@ class LayoutMap:
         pool = list(controls if controls is not None else self.visible_controls)
         if not all(isinstance(box, ControlBox) for box in pool):
             pool = [self.box(item) or item for item in pool]
+        boxes = [box for box in pool if isinstance(box, ControlBox)]
+        allowed = set(_leaf_control_widgets(boxes))
         entries = [
             ControlEntry(
                 rect=box.rect,
@@ -684,7 +686,8 @@ class LayoutMap:
                 region_id=box.surface,
                 row_idx=index,
             )
-            for index, box in enumerate(box for box in pool if isinstance(box, ControlBox))
+            for index, box in enumerate(boxes)
+            if box.widget in allowed
         ]
         return SpatialNavMap((0, 0, *window_size), entries)
 
