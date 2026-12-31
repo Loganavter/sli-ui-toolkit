@@ -117,8 +117,8 @@ def test_vertical_and_horizontal_rows_across_gaps_follow_rect_edges(qapp, qtbot)
     host.resize(700, 420)
     top_a = _cell(host, "top_a", 30, 20)
     bottom_a = _cell(host, "bottom_a", 30, 260)
-    left_gap = _cell(host, "left_gap", 420, 80)
-    right_gap = _cell(host, "right_gap", 650, 80, 40, 28)
+    left_gap = _cell(host, "left_gap", 420, 320)
+    right_gap = _cell(host, "right_gap", 650, 320, 40, 28)
     _show(host, qtbot, qapp)
     NavigationManager.get_instance().declare_surface(
         host,
@@ -180,7 +180,7 @@ def test_wide_control_left_and_right_neighbors_use_rect_edges(qapp, qtbot):
     assert QApplication.focusWidget() is left
 
 
-def test_walk_prefers_rect_overlap_over_center_alignment(qapp, qtbot):
+def test_walk_gap_primary_prefers_near_row_over_far_wide_overlap(qapp, qtbot):
     host = QWidget()
     host.resize(700, 420)
     source = _cell(host, "source", 400, 100, 80, 28)
@@ -208,9 +208,9 @@ def test_walk_prefers_rect_overlap_over_center_alignment(qapp, qtbot):
 
     _focus(qapp, source)
     _key(qapp, Qt.Key.Key_Down)
-    assert QApplication.focusWidget() is wide_overlap, (
-        "Down must prefer the candidate whose rect overlaps the source interval; "
-        "the nearer centre of narrow_nearer_center must not win"
+    assert QApplication.focusWidget() is narrow_nearer_center, (
+        "Down must prefer the nearer directional gap over the far wide row "
+        "whose perpendicular interval overlaps"
     )
 
     wrapped_wide = NavigationControl(wide_overlap)
@@ -220,10 +220,10 @@ def test_walk_prefers_rect_overlap_over_center_alignment(qapp, qtbot):
         [wrapped_wide, wrapped_narrow],
         "down",
     )
-    assert selected is wrapped_wide
+    assert selected is wrapped_narrow
 
 
-def test_region_id_edge_jump_prefers_rect_overlap_over_center(qapp, qtbot):
+def test_region_id_edge_jump_uses_gap_primary_rect_query(qapp, qtbot):
     host = QWidget()
     host.resize(900, 420)
     source = _cell(host, "source", 420, 100, 80, 28)
@@ -253,9 +253,9 @@ def test_region_id_edge_jump_prefers_rect_overlap_over_center(qapp, qtbot):
 
     _focus(qapp, source)
     _key(qapp, Qt.Key.Key_Down)
-    assert QApplication.focusWidget() is wide_overlap, (
+    assert QApplication.focusWidget() is narrow_nearer_center, (
         "a region-id edge jump must query the target region map from the source "
-        "rect, not rank target centres by axis distance"
+        "rect with gap-primary ordering, not rank target centres by axis distance"
     )
 
 
@@ -349,7 +349,7 @@ def test_capabilities_stay_ahead_of_spatial_walk(qapp, qtbot):
     host.resize(700, 260)
     caret = _cell(host, "caret", 20, 40, cls=_CaretCell)
     right_neighbor = _cell(host, "right_neighbor", 160, 40)
-    value = _cell(host, "value", 20, 140, cls=_ValueCell)
+    value = _cell(host, "value", 20, 140, 240, cls=_ValueCell)
     idle = _cell(host, "idle", 320, 40)
     idle_below = _cell(host, "idle_below", 320, 140)
     idle_events: list[int] = []

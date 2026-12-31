@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, Any
 
 import shiboken6
 from PySide6.QtCore import QEvent, QPoint, QRect, Qt
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import QAbstractScrollArea, QApplication, QWidget
 
 from .nav_rows import accepts_keyboard_focus, accepts_navigation_focus, group_visual_rows
 from .navigation_debug import _key_name, nav_debug, nav_debug_enabled, widget_label
@@ -583,6 +583,44 @@ def _window_visible_rect(widget: QWidget, window: QWidget) -> QRect | None:
     return rect if not rect.isEmpty() else None
 
 
+def _window_layout_rect(widget: QWidget, window: QWidget) -> QRect | None:
+    """Unclipped layout rectangle of *widget* in *window*-local logical pixels."""
+    if not _valid_widget(widget) or not _valid_widget(window):
+        return None
+    try:
+        if widget.width() <= 0 or widget.height() <= 0:
+            return None
+        return QRect(widget.mapTo(window, QPoint(0, 0)), widget.size())
+    except Exception:
+        return None
+
+
+def _scroll_scope(widget: QWidget, window: QWidget) -> int | None:
+    """Nearest enclosing scroll viewport identity, or None outside scroll areas."""
+    if not _valid_widget(widget):
+        return None
+    try:
+        current = widget.parentWidget()
+        while current is not None and _valid_widget(current):
+            if isinstance(current, QAbstractScrollArea):
+                try:
+                    viewport = current.viewport()
+                except Exception:
+                    viewport = None
+                if viewport is not None and _valid_widget(viewport):
+                    try:
+                        if widget is viewport or viewport.isAncestorOf(widget):
+                            return id(viewport)
+                    except RuntimeError:
+                        return None
+            if current is window:
+                break
+            current = current.parentWidget()
+    except Exception:
+        return None
+    return None
+
+
 def _rect_edges(rect: QRect) -> _RectEdges:
     x = float(rect.x())
     y = float(rect.y())
@@ -646,41 +684,75 @@ class _WindowSpatialIndex:
         self.local_rects: dict[int, _RectEdges] = {}
         self.entry_by_widget: dict[int, ControlEntry] = {}
         self.control_by_widget: dict[int, NavigationControl] = {}
+        self.scope_by_widget: dict[int, int | None] = {}
+        self._scoped_maps: dict[int, SpatialNavMap] = {}
         self._full_map: SpatialNavMap | None = None
         if self.window is None:
             return
-        for order, hit in enumerate(self.hits):
-            control = hit.control
-            widget = control.widget
-            if _widget_center(widget) is None:
-                # Compatibility signal: frozen oracle patches _widget_center
-                # to None to model missing geometry; values are never scored.
-                continue
-            local_rect = _window_visible_rect(widget, self.window)
-            if local_rect is None:
-                continue
-            entry = _make_control_entry(
-                control,
-                local_rect,
-                region_id=hit.region_id,
-                row_idx=hit.row_idx,
-                order=order,
-            )
-            self.entries.append(entry)
-            widget_id = id(widget)
-            self.local_rects.setdefault(widget_id, _rect_edges(local_rect))
-            self.entry_by_widget.setdefault(widget_id, entry)
-            self.control_by_widget.setdefault(widget_id, control)
+        # The walk map uses layout rects unclipped by scroll viewports so
+        # controls scrolled off-screen remain reachable; focusing still goes
+        # through _set_node_focus -> _ensure_visible which scrolls them in.
+        # Click/hit_at keeps its own visible-clipped map in realign.
+        for resolved in _resolve_node_regions(node):
+            region_id = resolved.region.id
+            painted = resolved.painted_sub_ids
+            for row_idx, row in enumerate(resolved.rows):
+                for control in row:
+                    if id(control) in painted:
+                        continue
+                    widget = control.widget
+                    if not accepts_keyboard_focus(widget):
+                        continue
+                    if not _usable_focus_target(widget):
+                        continue
+                    if _widget_center(widget) is None:
+                        # Compatibility signal: frozen oracle patches _widget_center
+                        # to None to model missing geometry; values are never scored.
+                        continue
+                    local_rect = _window_layout_rect(widget, self.window)
+                    if local_rect is None:
+                        continue
+                    entry = _make_control_entry(
+                        control,
+                        local_rect,
+                        region_id=region_id,
+                        row_idx=row_idx,
+                        order=len(self.entries),
+                    )
+                    self.entries.append(entry)
+                    widget_id = id(widget)
+                    self.local_rects.setdefault(widget_id, _rect_edges(local_rect))
+                    self.entry_by_widget.setdefault(widget_id, entry)
+                    self.control_by_widget.setdefault(widget_id, control)
+                    self.scope_by_widget[widget_id] = _scroll_scope(
+                        widget, self.window
+                    )
+
+    def _map_bounds(self, entries: Sequence[ControlEntry]) -> tuple[
+        float, float, float, float
+    ]:
+        assert self.window is not None
+        left = 0.0
+        top = 0.0
+        right = float(self.window.width())
+        bottom = float(self.window.height())
+        for entry in entries:
+            x, y, width, height = entry.rect
+            left = min(left, x)
+            top = min(top, y)
+            right = max(right, x + width)
+            bottom = max(bottom, y + height)
+        return (left, top, max(0.0, right - left), max(0.0, bottom - top))
 
     def build_map(
         self,
         *,
         region_id: str | None = None,
         include_widget: QWidget | None = None,
+        scroll_scope: int | None = None,
     ) -> SpatialNavMap | None:
         if self.window is None:
             return None
-        window_rect = QRect(0, 0, self.window.width(), self.window.height())
         if region_id is None:
             selected = list(self.entries)
         else:
@@ -693,12 +765,33 @@ class _WindowSpatialIndex:
                     entry is not source for entry in selected
                 ):
                     selected.append(source)
-        return SpatialNavMap(window_rect, selected)
+        if scroll_scope is not None:
+            selected = [
+                entry
+                for entry in selected
+                if self.scope_by_widget.get(id(entry.control)) == scroll_scope
+            ]
+        return SpatialNavMap(self._map_bounds(selected), selected)
 
     def full_map(self) -> SpatialNavMap | None:
         if self._full_map is None:
             self._full_map = self.build_map()
         return self._full_map
+
+    def scoped_map(self, scroll_scope: int) -> SpatialNavMap | None:
+        if self.window is None:
+            return None
+        cached = self._scoped_maps.get(scroll_scope)
+        if cached is None:
+            cached = self.build_map(scroll_scope=scroll_scope)
+            if cached is not None:
+                self._scoped_maps[scroll_scope] = cached
+        return cached
+
+    def scroll_scope_for(self, widget: QWidget | None) -> int | None:
+        if widget is None:
+            return None
+        return self.scope_by_widget.get(id(widget))
 
     def local_rect_for(self, widget: QWidget | None) -> _RectEdges | None:
         if widget is None:
@@ -897,13 +990,13 @@ def _project_origin_point(
     return (left, origin_local[1])
 
 
-def _walk_neighbor(
+def _walk_map_neighbor(
     spatial: _WindowSpatialIndex,
+    nav_map: SpatialNavMap | None,
     control: NavigationControl,
     direction: str,
     origin_local: tuple[float, float] | None,
 ) -> NavigationControl | None:
-    nav_map = spatial.full_map()
     if nav_map is None:
         return None
     if origin_local is not None:
@@ -919,6 +1012,69 @@ def _walk_neighbor(
     else:
         entry = nav_map.neighbor_from_control(control.widget, direction)
     return spatial.control_for_entry(entry)
+
+
+def _walk_neighbor(
+    spatial: _WindowSpatialIndex,
+    control: NavigationControl,
+    direction: str,
+    origin_local: tuple[float, float] | None,
+) -> NavigationControl | None:
+    scope = spatial.scroll_scope_for(control.widget)
+    if scope is not None:
+        scoped = _walk_map_neighbor(
+            spatial,
+            spatial.scoped_map(scope),
+            control,
+            direction,
+            origin_local,
+        )
+        if scoped is not None:
+            return scoped
+    return _walk_map_neighbor(
+        spatial, spatial.full_map(), control, direction, origin_local
+    )
+
+
+def _row_edge_target(
+    spatial: _WindowSpatialIndex,
+    resolved: _ResolvedRegion,
+    target: NavigationControl,
+    direction: str,
+) -> NavigationControl:
+    """Resolve a horizontal entry into a declared row to its edge-most cell."""
+    if direction not in ("left", "right"):
+        return target
+    target_row: list[NavigationControl] | None = None
+    for row in resolved.rows:
+        if any(
+            candidate is target or candidate.widget is target.widget
+            for candidate in row
+        ):
+            target_row = row
+            break
+    if not target_row:
+        return target
+    target_rect = spatial.local_rect_for(target.widget)
+    if target_rect is None:
+        return target
+    band_top, band_bottom = target_rect[1], target_rect[3]
+    cells: list[tuple[float, int, NavigationControl]] = []
+    for index, candidate in enumerate(target_row):
+        if id(candidate) in resolved.painted_sub_ids:
+            continue
+        rect = spatial.local_rect_for(candidate.widget)
+        if rect is None:
+            continue
+        left, top, right, bottom = rect
+        if min(bottom, band_bottom) <= max(top, band_top):
+            continue
+        cells.append(((left + right) / 2.0, index, candidate))
+    if not cells:
+        return target
+    if direction == "left":
+        return max(cells, key=lambda item: (item[0], item[1]))[2]
+    return min(cells, key=lambda item: (item[0], item[1]))[2]
 
 
 def _coerce_control(item: object) -> NavigationControl | None:
@@ -1675,11 +1831,18 @@ def _handle_edge(
                     if local_origin is None and control is not None
                     else None
                 )
-                target_map = spatial.build_map(
-                    region_id=policy, include_widget=include_widget
+                source_scope = (
+                    spatial.scroll_scope_for(control.widget)
+                    if control is not None
+                    else None
                 )
-                entry: ControlEntry | None = None
-                if target_map is not None:
+
+                def query_target_map(
+                    target_map: SpatialNavMap | None,
+                ) -> NavigationControl | None:
+                    if target_map is None:
+                        return None
+                    entry: ControlEntry | None = None
                     if local_origin is not None:
                         entry = target_map.neighbor_from_point(
                             local_origin, direction, anchor_control=False
@@ -1688,12 +1851,30 @@ def _handle_edge(
                         entry = target_map.neighbor_from_control(
                             control.widget, direction
                         )
-                target = spatial.control_for_entry(entry)
+                    return spatial.control_for_entry(entry)
+
+                if source_scope is not None:
+                    target = query_target_map(
+                        spatial.build_map(
+                            region_id=policy,
+                            include_widget=include_widget,
+                            scroll_scope=source_scope,
+                        )
+                    )
+                if target is None:
+                    target = query_target_map(
+                        spatial.build_map(
+                            region_id=policy, include_widget=include_widget
+                        )
+                    )
                 if target is not None:
                     for candidate in candidates:
                         if candidate.widget is target.widget:
                             target = candidate
                             break
+                    target = _row_edge_target(
+                        spatial, resolved, target, direction
+                    )
             ordered = (
                 [target] if target is not None else []
             ) + [
@@ -1932,11 +2113,10 @@ def _navigate_controls(
                 return _focus_transition(
                     manager, node, index, control, row[target_col], reason
                 )
+        # Left/Right stay inside the declared row while an adjacent column
+        # exists; vertical moves and region edges still use the spatial map.
         adjacent_col = col_idx + step
-        if (
-            0 <= adjacent_col < len(row)
-            and id(row[adjacent_col]) in resolved.painted_sub_ids
-        ):
+        if 0 <= adjacent_col < len(row):
             return _focus_transition(
                 manager, node, index, control, row[adjacent_col], reason
             )

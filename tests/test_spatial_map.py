@@ -158,7 +158,7 @@ def test_left_right_multiple_columns_and_wide_control_neighbors():
     assert wide.neighbor_from_point((310, 220), "left").key == "wide_left_anchor"
 
 
-def test_perpendicular_overlap_preferred_over_smaller_gap():
+def test_control_gap_primary_prefers_smaller_gap_over_perpendicular_overlap():
     nav = SpatialNavMap.from_hits(
         [
             _entry("source", (100, 100, 100, 40)),
@@ -167,8 +167,10 @@ def test_perpendicular_overlap_preferred_over_smaller_gap():
         ],
         (0, 0, 600, 300),
     )
-    assert nav.neighbor_from_control("source", "down").key == "aligned_far_gap"
+    assert nav.neighbor_from_control("source", "down").key == "off_axis_small_gap"
 
+
+def test_point_source_keeps_perpendicular_overlap_preference_over_smaller_gap():
     point_nav = SpatialNavMap.from_hits(
         [
             _entry("aligned_far_gap", (100, 180, 100, 20)),
