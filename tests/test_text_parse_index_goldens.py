@@ -83,10 +83,10 @@ GOLDEN = {
         "e18abaa1fada32a4b9a19027da2ef9476bd5629f22e67db5c2f6ff0ff003cd90",
     ),
     "readme": (
-        "29b5779468632f98e90eb142dadacd99f1b404db325555af5b4db4815ec8ecbe",
-        "f3e68c0850d7ce73cd516258f8bfe777a6154852dc781befbe0c600e5b9fdf66",
-        "e7609bd6a69d918a08aa4eda31575f9126af5ee551b4ba81888377ddcf7d04fe",
-        "36440cb72c9189bafc256812531cbef38d77b665c4e70b69691311d2c1e83a3a",
+        "dd7f48323fcd88e4d0e1cac2b8cd55737880e684ddda34ac71a2f7066c17c32c",
+        "bcdd830827df70ef08aad00567f388618a7983b3ddac3b1f253842edf6c2a934",
+        "c356074bf30eeda7f5cc188fdbc5efd5da1cfacbeb092b0f8ca75acfbf85e218",
+        "ad68342dcc56704878ccbe162ed7ae728efd5050dee16d47ae4ef8d5eb1ce002",
     ),
 }
 

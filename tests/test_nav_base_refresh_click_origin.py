@@ -111,7 +111,7 @@ def test_base_refresh_replacement_preserves_pending_click_origin(qapp, qtbot):
     # the refreshed added control.
     assert click_pos.x() > right_target.geometry().center().x()
 
-    added = _cell(host, "added", 10, 240, 100, 26)
+    added = _cell(host, "added", 470, 240, 80, 26)
     new_node = mgr.declare_surface(
         host,
         _base_regions([wide, added], [left_target, right_target]),

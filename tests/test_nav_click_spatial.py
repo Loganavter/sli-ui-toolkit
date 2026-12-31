@@ -157,12 +157,27 @@ def test_canvas_top_center_down_reaches_save_result_and_up_toolbar(qapp, qtbot):
     ), f"Up from canvas must reach the toolbar, got {type(focused).__name__}"
 
     _click(canvas, qapp, click_local)
-    _key(qapp, QApplication.focusWidget() or canvas, Qt.Key.Key_Right)
-    assert QApplication.focusWidget() is built["toolbar_right"]
+    before = QApplication.focusWidget()
+    _key(qapp, before or canvas, Qt.Key.Key_Right)
+    assert QApplication.focusWidget() is before, (
+        "Right from a canvas click has no in-band target (the toolbar is far "
+        "above the click y-band) and must be consumed with no focus move"
+    )
+    assert QApplication.focusWidget() not in (
+        built["toolbar_left"],
+        built["toolbar_record"],
+        built["toolbar_right"],
+    )
 
     _click(canvas, qapp, click_local)
-    _key(qapp, QApplication.focusWidget() or canvas, Qt.Key.Key_Left)
-    assert QApplication.focusWidget() is built["toolbar_left"]
+    before = QApplication.focusWidget()
+    _key(qapp, before or canvas, Qt.Key.Key_Left)
+    assert QApplication.focusWidget() is before
+    assert QApplication.focusWidget() not in (
+        built["toolbar_left"],
+        built["toolbar_record"],
+        built["toolbar_right"],
+    )
 
 
 def test_clicking_text_label_above_cards_realigns_to_host_node_and_first_card(

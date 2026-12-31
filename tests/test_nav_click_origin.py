@@ -145,8 +145,8 @@ def test_click_wide_control_right_edge_left_uses_click_origin_and_restores_ring(
     host.resize(560, 360)
     _show(host, qtbot, qapp)
     wide = _cell(host, "W", 10, 90, 500, 30)
-    near_click = _cell(host, "C", 340, 10, 100, 28)
-    far_left = _cell(host, "A", 10, 290, 100, 28)
+    near_click = _cell(host, "C", 340, 92, 100, 28)
+    far_left = _cell(host, "A", 10, 92, 100, 28)
 
     mgr = NavigationManager.get_instance()
     node = mgr.declare_surface(
@@ -242,7 +242,7 @@ def test_anchor_owner_label_click_originates_at_nearest_visible_control(qapp, qt
     b3 = _cell(host, "b3", 20, 110, 80, 28)
     b4 = _cell(host, "b4", 180, 110, 80, 28)
     label = QLabel("scope", host)
-    label.setGeometry(40, 58, 220, 24)
+    label.setGeometry(40, 30, 220, 24)
     label.show()
 
     mgr = NavigationManager.get_instance()
@@ -360,14 +360,11 @@ def test_clickfocus_only_widget_is_never_a_realign_target(qapp, qtbot):
         kind="base",
     )
 
-    from sli_ui_toolkit.ui.managers.navigation_model import _ControlIndex
+    from sli_ui_toolkit.ui.managers.navigation_model import build_nav_snapshot
 
-    click_pos = click_only.mapToGlobal(click_only.rect().center())
-    assert (
-        mgr._realign._nearest_control_widget(_ControlIndex(node), click_pos)
-        is tab_cell
-    )
     assert [hit.control.widget for hit in mgr.visible_control_hits(node)] == [tab_cell]
+    snapshot = build_nav_snapshot(node, host)
+    assert [target.widget for target in snapshot.targets] == [tab_cell]
 
     _click(click_only, qapp)
     assert QApplication.focusWidget() is click_only
@@ -390,7 +387,7 @@ def test_popup_label_click_stays_in_top_transient_layer(qapp, qtbot):
     label.setGeometry(10, 10, 280, 24)
     label.show()
     p1 = _cell(popup, "p1", 10, 50, 80, 28)
-    p2 = _cell(popup, "p2", 170, 50, 80, 28)
+    p2 = _cell(popup, "p2", 170, 20, 80, 28)
     qapp.processEvents()
 
     mgr = NavigationManager.get_instance()

@@ -1,4 +1,4 @@
-"""Pure 2D spatial navigation map for window-local control rectangles.
+"""Pure 2D spatial navigation model for window-local control rectangles.
 
 Coordinates are window-local logical pixels (no DPR scaling, no global
 coordinates). Rectangles are normalized to ``(x, y, width, height)`` tuples
@@ -6,22 +6,24 @@ where containment is half-open: ``x <= px < x + width`` and
 ``y <= py < y + height``. Input ``QRect``/``QRectF``/``QPoint``/``QPointF``
 and plain tuples are accepted and converted to these tuples.
 
-Entries are ordered bottom-to-top: a later entry is topmost. The map partitions
-the window into coordinate-compressed cells from the window bounds and every
-clipped control edge; each cell belongs to the topmost control covering it,
-otherwise it is free. Directional queries use rectangle edges, never center
-half-planes: candidates must lie beyond the source edge in the requested
-direction (exact touching allowed; optional tolerance admits near-touching).
-Control-source queries first prefer controls strictly contained in the source
-whose center lies ahead in the requested direction (nested child controls such
-as row action buttons), nearest along that direction first. External control
-candidates are then ranked by directional gap, perpendicular interval distance
-(zero when the perpendicular intervals overlap), perpendicular center distance,
-then a stable rect/key/label tie-break. Point-source queries keep perpendicular
-alignment ahead of gap and, when the strict edge gate finds no candidate, fall
-back to candidates whose center lies strictly in the requested direction from
-the point with the same gap/perpendicular score. No candidate means no target;
-explicit edge policies such as wrap or consume stay caller-side.
+The module publishes one immutable :class:`NavSnapshot` per dispatch and one
+target-selection primitive, :func:`select_target`. Both cursor points (a
+zero-size rect source) and focused control rectangles use the same strict
+directional-band rule: a candidate must be strictly ahead along the requested
+axis AND intersect the source's perpendicular interval within tolerance (a
+point coordinate must lie inside the candidate's perpendicular span). Ranking
+is deterministic: ``(directional gap, perpendicular distance, rect, key,
+order)``. Contained children strictly inside a control source are considered
+first as a pre-pass. There is no center fallback and no off-axis gap winner;
+when no candidate is in band the result is ``None`` and the caller does not
+move focus.
+
+Scroll containers are coordinate scopes, not synthetic targets: targets carry
+``scroll_scope`` and use their layout rectangle within a scope query, while an
+explicit :func:`scope_entry` resolves the declared entering-edge row/column of
+a scope. A control outside any scope sees a scope only through its viewport
+boundary in :attr:`NavSnapshot.scopes`, never through offscreen content
+spilling over outer controls.
 """
 
 from __future__ import annotations
@@ -119,6 +121,91 @@ class SpatialCell:
         return {} if self.entry is None else self.entry.metadata
 
 
+@dataclass(frozen=True)
+class NavPoint:
+    """One window-local cursor point used as a zero-size navigation source."""
+
+    x: float
+    y: float
+
+    @property
+    def rect(self) -> RectTuple:
+        return (float(self.x), float(self.y), 0.0, 0.0)
+
+
+@dataclass(frozen=True)
+class NavTarget:
+    """One published navigation target in window-local logical pixels.
+
+    ``rect`` is the clipped visible rectangle for a normal control or the
+    layout rectangle inside a scroll scope; ``layout_rect`` and
+    ``visible_rect`` keep both projections when the publisher has them.
+    ``order`` is the snapshot publication order (later entries are topmost).
+    """
+
+    rect: RectTuple = (0.0, 0.0, 0.0, 0.0)
+    widget: object | None = None
+    key: str = ""
+    region_id: str | None = None
+    row_idx: int = 0
+    scroll_scope: int | None = None
+    capabilities: frozenset[object] = field(default_factory=frozenset)
+    sub_targets: tuple[object, ...] = ()
+    order: int = 0
+    label: str = ""
+    control: object | None = None
+    metadata: Mapping[str, object] = field(default_factory=dict)
+    layout_rect: RectTuple | None = None
+    visible_rect: RectTuple | None = None
+    is_scope_boundary: bool = False
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "rect", _coerce_rect(self.rect))
+        if self.layout_rect is not None:
+            object.__setattr__(self, "layout_rect", _coerce_rect(self.layout_rect))
+        if self.visible_rect is not None:
+            object.__setattr__(
+                self, "visible_rect", _coerce_rect(self.visible_rect)
+            )
+        if not isinstance(self.capabilities, frozenset):
+            object.__setattr__(
+                self, "capabilities", frozenset(self.capabilities)
+            )
+        object.__setattr__(self, "sub_targets", tuple(self.sub_targets))
+
+
+@dataclass(frozen=True)
+class NavScope:
+    """Visible viewport boundary of one scroll scope in window-local pixels."""
+
+    scope_id: int
+    rect: RectTuple
+    region_id: str | None = None
+    order: int = 0
+    viewport: object | None = None
+
+
+@dataclass(frozen=True)
+class NavSnapshot:
+    """Immutable window-local navigation publication for one dispatch."""
+
+    window: object | None = None
+    window_rect: RectTuple = (0.0, 0.0, 0.0, 0.0)
+    targets: tuple[NavTarget, ...] = ()
+    active_sub_target: object | None = None
+    edges: Mapping[str, str] = field(default_factory=dict)
+    source_rect: RectTuple | None = None
+    scopes: Mapping[int, NavScope] = field(default_factory=dict)
+
+    def target_for(self, widget: object | None) -> NavTarget | None:
+        if widget is None:
+            return None
+        for target in self.targets:
+            if target.widget is widget:
+                return target
+        return None
+
+
 def _number(value: object, name: str) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise TypeError(f"{name} must be a number, got {type(value).__name__}")
@@ -129,6 +216,8 @@ def _number(value: object, name: str) -> float:
 
 
 def _coerce_point(point: PointLike | object) -> PointTuple:
+    if isinstance(point, NavPoint):
+        return _number(point.x, "point.x"), _number(point.y, "point.y")
     if isinstance(point, (tuple, list)) or (
         isinstance(point, Sequence) and not isinstance(point, (str, bytes))
     ):
@@ -312,6 +401,407 @@ def _coerce_entry(item: object) -> ControlEntry:
     )
 
 
+def _source_rect(source: object) -> tuple[RectTuple, bool]:
+    """Return ``(window-local rect, is_point)`` for a selection source."""
+    if isinstance(source, NavTarget):
+        rect = _coerce_rect(source.rect)
+    elif isinstance(source, ControlEntry):
+        rect = _coerce_rect(source.rect)
+    elif isinstance(source, NavPoint):
+        return (float(source.x), float(source.y), 0.0, 0.0), True
+    elif isinstance(source, (tuple, list)) or (
+        isinstance(source, Sequence) and not isinstance(source, (str, bytes))
+    ):
+        values = list(source)
+        if len(values) == 2:
+            px, py = _coerce_point(values)
+            return (px, py, 0.0, 0.0), True
+        if len(values) == 4:
+            rect = _coerce_rect(values)
+        else:
+            raise ValueError("source sequence must be (x, y) or (x, y, w, h)")
+    else:
+        width_attr = getattr(source, "width", None)
+        height_attr = getattr(source, "height", None)
+        if callable(width_attr) and callable(height_attr):
+            rect = _coerce_rect(source)
+        elif callable(getattr(source, "x", None)) or hasattr(source, "x"):
+            px, py = _coerce_point(source)
+            return (px, py, 0.0, 0.0), True
+        else:
+            rect = _coerce_rect(source)
+    if rect[2] == 0.0 and rect[3] == 0.0:
+        return rect, True
+    return rect, False
+
+
+def _normalize_exclude(exclude: object) -> tuple[object, ...]:
+    if exclude is None:
+        return ()
+    if isinstance(exclude, (str, bytes, NavTarget, ControlEntry)):
+        return (exclude,)
+    if isinstance(exclude, Iterable) and not isinstance(exclude, Mapping):
+        return tuple(exclude)
+    return (exclude,)
+
+
+def _is_excluded(target: NavTarget, exclude: tuple[object, ...]) -> bool:
+    for item in exclude:
+        if item is target:
+            return True
+        if isinstance(item, NavTarget):
+            if item is target:
+                return True
+            if item.order == target.order and item.key == target.key:
+                return True
+            if item.widget is not None and item.widget is target.widget:
+                return True
+        elif isinstance(item, ControlEntry):
+            if item.order == target.order and item.key == target.key:
+                return True
+            if item.control is not None and item.control is target.control:
+                return True
+            if item.control is not None and item.control is target.widget:
+                return True
+        elif isinstance(item, str):
+            if target.key == item:
+                return True
+        elif item is not None and (
+            item is target.widget or item is target.control
+        ):
+            return True
+        else:
+            if getattr(item, "order", None) == target.order and target.key == getattr(item, "key", None):
+                return True
+    return False
+
+
+def _boundary_target(scope: NavScope) -> NavTarget:
+    return NavTarget(
+        rect=scope.rect,
+        widget=scope.viewport,
+        key=f"scope:{scope.scope_id}",
+        region_id=scope.region_id,
+        row_idx=-1,
+        scroll_scope=scope.scope_id,
+        order=scope.order,
+        label=f"scope:{scope.scope_id}",
+        metadata={"scope_boundary": True, "viewport": scope.viewport},
+        is_scope_boundary=True,
+    )
+
+
+def _eligible_targets(
+    snapshot: NavSnapshot,
+    *,
+    region_id: str | None,
+    scope: int | None,
+    exclude: tuple[object, ...],
+) -> list[tuple[NavTarget, RectTuple]]:
+    selected: list[tuple[NavTarget, RectTuple]] = []
+    if scope is not None:
+        for target in snapshot.targets:
+            if target.is_scope_boundary or target.scroll_scope != scope:
+                continue
+            if region_id is not None and target.region_id != region_id:
+                continue
+            if _is_excluded(target, exclude):
+                continue
+            effective = target.layout_rect if target.layout_rect is not None else target.rect
+            selected.append((target, effective))
+        return selected
+    for target in snapshot.targets:
+        if target.is_scope_boundary or target.scroll_scope is not None:
+            continue
+        if region_id is not None and target.region_id != region_id:
+            continue
+        if _is_excluded(target, exclude):
+            continue
+        effective = target.visible_rect if target.visible_rect is not None else target.rect
+        selected.append((target, effective))
+    for scope_id, scope_box in snapshot.scopes.items():
+        if region_id is not None and scope_box.region_id != region_id:
+            continue
+        boundary = _boundary_target(scope_box)
+        if _is_excluded(boundary, exclude):
+            continue
+        selected.append((boundary, scope_box.rect))
+    return selected
+
+
+def _score_band(
+    direction: str,
+    source_rect: RectTuple,
+    point_source: bool,
+    target_rect: RectTuple,
+    tolerance: float,
+) -> tuple[float, float] | None:
+    """Return ``(directional gap, perpendicular center distance)`` or None."""
+    sx, sy, sw, sh = source_rect
+    s_left, s_top, s_right, s_bottom = _edges(source_rect)
+    tx, ty, tw, th = target_rect
+    t_left, t_top, t_right, t_bottom = _edges(target_rect)
+    if direction == "down":
+        gap = t_top - s_bottom
+        if point_source:
+            perp_ok = t_left - tolerance <= sx <= t_right + tolerance
+        else:
+            perp_ok = (
+                _interval_distance(s_left, s_right, t_left, t_right) <= tolerance
+            )
+        perp_distance = abs((t_left + t_right) / 2.0 - (s_left + s_right) / 2.0)
+    elif direction == "up":
+        gap = s_top - t_bottom
+        if point_source:
+            perp_ok = t_left - tolerance <= sx <= t_right + tolerance
+        else:
+            perp_ok = (
+                _interval_distance(s_left, s_right, t_left, t_right) <= tolerance
+            )
+        perp_distance = abs((t_left + t_right) / 2.0 - (s_left + s_right) / 2.0)
+    elif direction == "right":
+        gap = t_left - s_right
+        if point_source:
+            perp_ok = t_top - tolerance <= sy <= t_bottom + tolerance
+        else:
+            perp_ok = (
+                _interval_distance(s_top, s_bottom, t_top, t_bottom) <= tolerance
+            )
+        perp_distance = abs((t_top + t_bottom) / 2.0 - (s_top + s_bottom) / 2.0)
+    else:
+        gap = s_left - t_right
+        if point_source:
+            perp_ok = t_top - tolerance <= sy <= t_bottom + tolerance
+        else:
+            perp_ok = (
+                _interval_distance(s_top, s_bottom, t_top, t_bottom) <= tolerance
+            )
+        perp_distance = abs((t_top + t_bottom) / 2.0 - (s_top + s_bottom) / 2.0)
+    if not perp_ok:
+        return None
+    if gap < -tolerance:
+        return None
+    return max(0.0, gap), perp_distance
+
+
+def select_target(
+    snapshot: NavSnapshot,
+    source: NavTarget | NavPoint | RectLike | PointLike | object,
+    direction: str,
+    *,
+    exclude: object = None,
+    band_tolerance: float = 0.0,
+    region_id: str | None = None,
+    scope: int | None = None,
+) -> NavTarget | None:
+    """Single strict directional-band rule for arrows AND click-origin.
+
+    Eligibility: strictly ahead along ``direction`` (touching allowed; for a
+    zero-size/point source the candidate near edge must be at or beyond the
+    point) AND the perpendicular intervals intersect within
+    ``band_tolerance`` (for a point source the candidate's perpendicular span
+    must contain the point coordinate within tolerance). Ranking is
+    ``(direction gap, perpendicular distance, rect, key, order)``.
+    Strictly-contained children of a control source are considered first
+    (pre-pass). No center fallback; no off-axis gap winner: an empty eligible
+    set returns ``None`` and the caller leaves focus unchanged.
+    """
+    normalized = _coerce_direction(direction)
+    tolerance = _normalize_tolerance(band_tolerance)
+    resolved_source: object = source
+    if isinstance(source, str):
+        matched = next(
+            (target for target in snapshot.targets if target.key == source),
+            None,
+        )
+        if matched is None:
+            return None
+        resolved_source = matched
+    elif not isinstance(source, (NavTarget, NavPoint, ControlEntry)):
+        for candidate in snapshot.targets:
+            if candidate.widget is source or candidate.control is source:
+                resolved_source = candidate
+                break
+    source_rect, point_source = _source_rect(resolved_source)
+    excluded = list(_normalize_exclude(exclude))
+    if isinstance(resolved_source, NavTarget) and not resolved_source.is_scope_boundary:
+        excluded.append(resolved_source)
+    exclude_tuple = tuple(excluded)
+    candidates = _eligible_targets(
+        snapshot,
+        region_id=region_id,
+        scope=scope,
+        exclude=exclude_tuple,
+    )
+    if not candidates:
+        return None
+    if not point_source:
+        sx, sy, sw, sh = source_rect
+        source_cx, source_cy = _center(source_rect)
+        best_contained_score: tuple[object, ...] | None = None
+        best_contained: NavTarget | None = None
+        for target, rect in candidates:
+            if target.is_scope_boundary:
+                continue
+            if not _strictly_contained(rect, source_rect, tolerance):
+                continue
+            left, top, right, bottom = _edges(rect)
+            center_x = (left + right) / 2.0
+            center_y = (top + bottom) / 2.0
+            if normalized == "down":
+                delta = center_y - source_cy
+                cross = abs(center_x - source_cx)
+            elif normalized == "up":
+                delta = source_cy - center_y
+                cross = abs(center_x - source_cx)
+            elif normalized == "right":
+                delta = center_x - source_cx
+                cross = abs(center_y - source_cy)
+            else:
+                delta = source_cx - center_x
+                cross = abs(center_y - source_cy)
+            if delta <= 0.0:
+                continue
+            contained_score: tuple[object, ...] = (
+                delta,
+                cross,
+                rect,
+                target.key,
+                target.order,
+            )
+            if (
+                best_contained_score is None
+                or contained_score < best_contained_score
+            ):
+                best_contained_score = contained_score
+                best_contained = target
+        if best_contained is not None:
+            return best_contained
+    best_score: tuple[object, ...] | None = None
+    best_target: NavTarget | None = None
+    for target, rect in candidates:
+        scored = _score_band(
+            normalized,
+            source_rect,
+            point_source,
+            rect,
+            tolerance,
+        )
+        if scored is None:
+            continue
+        gap, perp_distance = scored
+        score: tuple[object, ...] = (
+            gap,
+            perp_distance,
+            rect,
+            target.key,
+            target.order,
+        )
+        if best_score is None or score < best_score:
+            best_score = score
+            best_target = target
+    return best_target
+
+
+def scope_entry(
+    snapshot: NavSnapshot,
+    scope: int,
+    direction: str,
+) -> NavTarget | None:
+    """Declared entering-edge row/column target of a scroll scope.
+
+    Entering a scroll scope from outside lands on the declared edge row
+    (last declared row when moving up, first row when moving down) or the
+    entering edge column for horizontal moves. Focusing the returned target
+    scrolls it into view via the runtime's ensure-visible step.
+    """
+    normalized = _coerce_direction(direction)
+    members: list[tuple[NavTarget, RectTuple]] = []
+    for target in snapshot.targets:
+        if target.is_scope_boundary or target.scroll_scope != scope:
+            continue
+        effective = target.layout_rect if target.layout_rect is not None else target.rect
+        members.append((target, effective))
+    if not members:
+        return None
+    source = snapshot.source_rect
+
+    if normalized in ("up", "down"):
+        if normalized == "up":
+            edge_row = max(target.row_idx for target, _ in members)
+        else:
+            edge_row = min(target.row_idx for target, _ in members)
+        row_members = [
+            (target, rect)
+            for target, rect in members
+            if target.row_idx == edge_row
+        ]
+        if not row_members:
+            row_members = members
+
+        def vertical_key(item: tuple[NavTarget, RectTuple]) -> tuple[object, ...]:
+            target, rect = item
+            if source is not None:
+                sx, sy, sw, sh = source
+                s_left, s_right = sx, sx + sw
+                left, _top, right, _bottom = _edges(rect)
+                overlaps = min(s_right, right) > max(s_left, left)
+                gap = (
+                    0.0
+                    if overlaps
+                    else (s_left - right if right <= s_left else left - s_right)
+                )
+                center = abs((left + right) / 2.0 - (s_left + s_right) / 2.0)
+                return (0 if overlaps else 1, gap, center, target.order)
+            return (0, 0.0, 0.0, target.order)
+
+        chosen_target, _ = min(row_members, key=vertical_key)
+        return chosen_target
+
+    # Horizontal entry: choose the row aligned with the source y band, then
+    # the entering edge cell of that row.
+    rows: dict[int, list[tuple[NavTarget, RectTuple]]] = {}
+    for item in members:
+        rows.setdefault(item[0].row_idx, []).append(item)
+    row_items = sorted(rows.items(), key=lambda pair: pair[0])
+
+    def horizontal_row_key(
+        pair: tuple[int, list[tuple[NavTarget, RectTuple]]],
+    ) -> tuple[object, ...]:
+        row_idx, items = pair
+        if source is None:
+            return (0, 0.0, min(target.order for target, _ in items), row_idx)
+        sx, sy, sw, sh = source
+        s_top, s_bottom = sy, sy + sh
+        best_gap = float("inf")
+        best_order = min(target.order for target, _ in items)
+        for target, rect in items:
+            _left, top, _right, bottom = _edges(rect)
+            overlaps = min(s_bottom, bottom) > max(s_top, top)
+            gap = (
+                0.0
+                if overlaps
+                else (s_top - bottom if bottom <= s_top else top - s_bottom)
+            )
+            if gap < best_gap or (gap == best_gap and target.order < best_order):
+                best_gap = gap
+                best_order = target.order
+        return (0 if best_gap == 0.0 else 1, best_gap, best_order, row_idx)
+
+    _row_idx, chosen_row = min(row_items, key=horizontal_row_key)
+    if normalized == "left":
+        chosen_target, _ = max(
+            chosen_row,
+            key=lambda item: (item[1][0] + item[1][2], -item[0].order),
+        )
+    else:
+        chosen_target, _ = min(
+            chosen_row,
+            key=lambda item: (item[1][0], item[0].order),
+        )
+    return chosen_target
+
+
 class SpatialNavMap:
     """Immutable window-local spatial map of visible control rectangles."""
 
@@ -346,6 +836,30 @@ class SpatialNavMap:
                 )
             )
         self._entries = tuple(normalized)
+        self._snapshot = NavSnapshot(
+            window=None,
+            window_rect=window,
+            targets=tuple(
+                NavTarget(
+                    rect=entry.rect,
+                    widget=(
+                        getattr(entry.control, "widget", entry.control)
+                        if entry.control is not None
+                        else None
+                    ),
+                    key=entry.key or "",
+                    region_id=entry.region_id,
+                    row_idx=entry.row_idx,
+                    order=entry.order,
+                    label=entry.label,
+                    control=entry.control,
+                    metadata=entry.metadata,
+                    layout_rect=entry.rect,
+                    visible_rect=entry.rect,
+                )
+                for entry in self._entries
+            ),
+        )
         self._xs, self._ys, self._owners = self._build_partition()
 
     @classmethod
@@ -470,44 +984,49 @@ class SpatialNavMap:
         self,
         point: PointLike,
         direction: str,
-        *,
-        anchor_control: bool = True,
+        **_legacy_kwargs: object,
     ) -> ControlEntry | None:
-        """Directional neighbor from *point*; None when no candidate exists.
+        """Strict directional-band neighbor from the raw point source.
 
-        With ``anchor_control=True`` (default) a point inside a control uses
-        that control's rectangle as the source, matching the click-anchors-
-        control contract. With ``anchor_control=False`` the raw point is used
-        even inside a control. A free point uses the point's window-local
-        coordinates as a zero-size source.
+        Extra keyword arguments are absorbed only until the devtools probe
+        migrates to ``select_target``; the point is always a zero-size source
+        under the canonical rule.
         """
+        del _legacy_kwargs
         normalized = _coerce_direction(direction)
         px, py = _coerce_point(point)
-        if anchor_control:
-            hit = self.hit_at((px, py))
-            if hit is not None:
-                return self._pick_neighbor(
-                    normalized, source_rect=hit.rect, point=None, exclude=hit
-                )
-        return self._pick_neighbor(
-            normalized, source_rect=None, point=(px, py), exclude=None
+        target = select_target(
+            self._snapshot,
+            NavPoint(px, py),
+            normalized,
+            band_tolerance=self._tolerance,
         )
+        return self._entry_for_target(target)
 
     def neighbor_from_control(
         self, control_or_hit: object, direction: str
     ) -> ControlEntry | None:
-        """Directional neighbor from a control entry, widget/control, or key."""
+        """Strict directional-band neighbor from a control entry, widget/control, or key."""
         normalized = _coerce_direction(direction)
         source = self._resolve_entry(control_or_hit)
         if source is None:
             return None
-        return self._pick_neighbor(
+        target = self._snapshot.targets[source.order]
+        selected = select_target(
+            self._snapshot,
+            target,
             normalized,
-            source_rect=source.rect,
-            point=None,
-            exclude=source,
-            prefer_contained=True,
+            exclude=(target,),
+            band_tolerance=self._tolerance,
         )
+        return self._entry_for_target(selected)
+
+    def _entry_for_target(self, target: NavTarget | None) -> ControlEntry | None:
+        if target is None or target.is_scope_boundary:
+            return None
+        if 0 <= target.order < len(self._entries):
+            return self._entries[target.order]
+        return None
 
     def _resolve_entry(self, target: object) -> ControlEntry | None:
         if isinstance(target, ControlEntry):
@@ -551,203 +1070,19 @@ class SpatialNavMap:
                 continue
         return None
 
-    def _pick_neighbor(
-        self,
-        direction: str,
-        *,
-        source_rect: RectTuple | None,
-        point: PointTuple | None,
-        exclude: ControlEntry | None,
-        prefer_contained: bool = False,
-    ) -> ControlEntry | None:
-        if source_rect is not None:
-            source_left, source_top, source_right, source_bottom = _edges(
-                source_rect
-            )
-            source_cx, source_cy = _center(source_rect)
-        else:
-            assert point is not None
-            px, py = point
-        tolerance = self._tolerance
-        best_contained_score: tuple[object, ...] | None = None
-        best_contained: ControlEntry | None = None
-        best_score: tuple[object, ...] | None = None
-        best_entry: ControlEntry | None = None
-        for entry in self._entries:
-            if exclude is not None and entry.order == exclude.order:
-                continue
-            left, top, right, bottom = _edges(entry.rect)
-            if source_rect is not None:
-                if prefer_contained and _strictly_contained(
-                    entry.rect, source_rect, tolerance
-                ):
-                    center_x = (left + right) / 2.0
-                    center_y = (top + bottom) / 2.0
-                    if direction == "down":
-                        delta = center_y - source_cy
-                        cross = abs(center_x - source_cx)
-                    elif direction == "up":
-                        delta = source_cy - center_y
-                        cross = abs(center_x - source_cx)
-                    elif direction == "right":
-                        delta = center_x - source_cx
-                        cross = abs(center_y - source_cy)
-                    else:
-                        delta = source_cx - center_x
-                        cross = abs(center_y - source_cy)
-                    if delta > 0.0:
-                        contained_score: tuple[object, ...] = (
-                            delta,
-                            cross,
-                            entry.rect,
-                            entry.key or "",
-                            entry.label,
-                            entry.region_id or "",
-                            entry.row_idx,
-                            entry.order,
-                        )
-                        if (
-                            best_contained_score is None
-                            or contained_score < best_contained_score
-                        ):
-                            best_contained_score = contained_score
-                            best_contained = entry
-                if direction == "down":
-                    gap = top - source_bottom
-                    if gap < -tolerance:
-                        continue
-                    perp_interval = _interval_distance(
-                        source_left, source_right, left, right
-                    )
-                    perp_distance = abs((left + right) / 2.0 - source_cx)
-                elif direction == "up":
-                    gap = source_top - bottom
-                    if gap < -tolerance:
-                        continue
-                    perp_interval = _interval_distance(
-                        source_left, source_right, left, right
-                    )
-                    perp_distance = abs((left + right) / 2.0 - source_cx)
-                elif direction == "right":
-                    gap = left - source_right
-                    if gap < -tolerance:
-                        continue
-                    perp_interval = _interval_distance(
-                        source_top, source_bottom, top, bottom
-                    )
-                    perp_distance = abs((top + bottom) / 2.0 - source_cy)
-                else:
-                    gap = source_left - right
-                    if gap < -tolerance:
-                        continue
-                    perp_interval = _interval_distance(
-                        source_top, source_bottom, top, bottom
-                    )
-                    perp_distance = abs((top + bottom) / 2.0 - source_cy)
-                score = (
-                    max(0.0, gap),
-                    perp_interval,
-                    perp_distance,
-                    entry.rect,
-                    entry.key or "",
-                    entry.label,
-                    entry.region_id or "",
-                    entry.row_idx,
-                    entry.order,
-                )
-            else:
-                if direction == "down":
-                    gap = top - py
-                    overlaps = left <= px < right
-                    perp_distance = abs((left + right) / 2.0 - px)
-                elif direction == "up":
-                    gap = py - bottom
-                    overlaps = left <= px < right
-                    perp_distance = abs((left + right) / 2.0 - px)
-                elif direction == "right":
-                    gap = left - px
-                    overlaps = top <= py < bottom
-                    perp_distance = abs((top + bottom) / 2.0 - py)
-                else:
-                    gap = px - right
-                    overlaps = top <= py < bottom
-                    perp_distance = abs((top + bottom) / 2.0 - py)
-                if gap < -tolerance:
-                    continue
-                score = (
-                    0 if overlaps else 1,
-                    max(0.0, gap),
-                    perp_distance,
-                    entry.rect,
-                    entry.key or "",
-                    entry.label,
-                    entry.region_id or "",
-                    entry.row_idx,
-                    entry.order,
-                )
-            if best_score is None or score < best_score:
-                best_score = score
-                best_entry = entry
-        if best_contained is not None:
-            return best_contained
-        if best_entry is not None or source_rect is not None:
-            return best_entry
-        # Point source with no strict rect-edge candidate: allow candidates
-        # whose center lies strictly ahead in the requested direction.
-        assert point is not None
-        for entry in self._entries:
-            if exclude is not None and entry.order == exclude.order:
-                continue
-            left, top, right, bottom = _edges(entry.rect)
-            center_x = (left + right) / 2.0
-            center_y = (top + bottom) / 2.0
-            if direction == "down":
-                if not center_y > py:
-                    continue
-                gap = top - py
-                overlaps = left <= px < right
-                perp_distance = abs(center_x - px)
-            elif direction == "up":
-                if not center_y < py:
-                    continue
-                gap = py - bottom
-                overlaps = left <= px < right
-                perp_distance = abs(center_x - px)
-            elif direction == "right":
-                if not center_x > px:
-                    continue
-                gap = left - px
-                overlaps = top <= py < bottom
-                perp_distance = abs(center_y - py)
-            else:
-                if not center_x < px:
-                    continue
-                gap = px - right
-                overlaps = top <= py < bottom
-                perp_distance = abs(center_y - py)
-            score = (
-                0 if overlaps else 1,
-                max(0.0, gap),
-                perp_distance,
-                entry.rect,
-                entry.key or "",
-                entry.label,
-                entry.region_id or "",
-                entry.row_idx,
-                entry.order,
-            )
-            if best_score is None or score < best_score:
-                best_score = score
-                best_entry = entry
-        return best_entry
-
 
 __all__ = [
     "ControlEntry",
+    "NavPoint",
+    "NavScope",
+    "NavSnapshot",
+    "NavTarget",
     "PointLike",
     "PointTuple",
     "RectLike",
     "RectTuple",
     "SpatialCell",
     "SpatialNavMap",
+    "scope_entry",
+    "select_target",
 ]
