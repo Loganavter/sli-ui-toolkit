@@ -304,6 +304,31 @@ widget arrow-key handler.
 
 ### 21.2 Public API (frozen)
 
+Canonical host-facing surface API (data-only declarations; toolkit owns
+geometry edges, occlusion/active surface, refresh, opener/focus restore,
+claims and scroll containers), exported from
+`sli_ui_toolkit.ui.managers.nav_surface` / `sli_ui_toolkit.managers`:
+
+```python
+NavSurface(root, regions=(), kind="base", opener=None, on_escape=None,
+           scroll_containers=())
+NavRegion(id, owner, rows=(), layout="rows", scope="visible", edges={},
+          capabilities=(), on_activate=None, on_caret=None, on_escape=None)
+NavClaim(widget, node, region, region_id, control, exact)
+claim_widget(widget, manager=None) -> NavClaim | None
+widget_owner_node(widget, manager=None) -> NavigationNode | None
+widget_region_id(widget, manager=None) -> str | None
+controls_for_container(container, scroll_containers=()) -> list[NavigationControl]
+titlebar_role(widget) -> str | None
+focus_first_child(target, manager=None) -> bool
+```
+
+`NavRegion.scope` is `visible | overlay | overlay_scoop | modal`; non-visible
+scopes suppress the surface's visible regions for arrows and click-origin.
+`edges` holds only semantic overrides (`opener`, `yield`, `wrap`, `consume`,
+or another region id); geometry supplies the default graph. Scroll containers
+are excluded from focus/rows and handled as coordinate scopes.
+
 Exported from `NavigationManager` and `sli_ui_toolkit.managers` +
 `sli_ui_toolkit.widgets` (`NavigationNode`, `NavigationRegion`,
 `NavigationControl`, `ControlCapability`, `declare_control_capabilities`):
@@ -311,8 +336,11 @@ Exported from `NavigationManager` and `sli_ui_toolkit.managers` +
 ```python
 mgr.declare_surface(owner, regions, *, kind="base", opener=None, on_close=None,
                     alive_check=None) -> NavigationNode
+mgr.declare_nav_surface(surface: NavSurface) -> NavigationNode
 mgr.push_layer(node_or_owner, *, regions=None, kind="popup", opener=None,
                on_close=None, alive_check=None) -> NavigationNode
+mgr.push_nav_surface(surface: NavSurface) -> NavigationNode
+mgr.claim_widget(widget) -> NavClaim | None
 mgr.pop_layer(node_or_owner=None) -> bool
 mgr.layers -> tuple[NavigationNode, ...]   # bottom-to-top (base + transient)
 mgr.top_layer -> NavigationNode | None
@@ -342,22 +370,46 @@ Retained host helper bindings exported from `sli_ui_toolkit.managers`;
 | `popup`, `flyout`, `menu`, `combo` | walk top layer; edges consume, never leak down; region edges may wrap/yield/pop/target region | cycle visible enabled TabFocus controls inside owner, wrap | pops layer, runs `on_close`, restores opener | foreign FocusIn outside top layer in same window reclaimed |
 | `modal` | walk top layer; edges consume; lower layers blocked | same owner ring | not auto-popped (owner action) | same guard, blocks lower layers |
 
-### 21.4 Spatial cross-region edges and base Escape actions
+### 21.4 Directional band selection, cross-region edges and base Escape
 
-A region `edges` policy naming another region's `id` resolves by widget
-geometry on every keypress (callable `rows` providers re-run each time): for
-`left`/`right` prefer controls on that side minimizing `|Δy|` then `|Δx|`;
-for `up`/`down` prefer controls in that direction minimizing `|Δx|` then
-`|Δy|`; Euclidean fallback when none; declaration order breaks ties; destroyed/
-hidden controls skipped and first valid control fallback when geometry is
-unavailable.
+One rule serves arrows and click-origin: `select_target(snapshot, source,
+direction, *, exclude=None, band_tolerance=0, region_id=None, scope=None) ->
+NavTarget | None` over the single published `NavSnapshot` (window-local
+rects; `build_nav_snapshot` is the publisher). The source is the focused
+control rect, or a zero-size `NavPoint` for click-origin. Eligibility:
+
+- **strictly ahead** along the axis (rect near edge at/beyond the source edge;
+  a click point uses the point coordinate);
+- **perpendicular band intersection** — the candidate's perpendicular interval
+  intersects the source's (for a point: contains the point coordinate within
+  `band_tolerance`);
+- ranking is `(directional gap, perpendicular distance, rect, key, order)`,
+  deterministic;
+- strictly contained children of a control source are considered first
+  (pre-pass for nested controls).
+
+There is **no center-strict/Euclidean fallback and no off-axis gap winner**;
+an empty eligible set returns `None` and the caller does not move focus
+(click-origin consumes the key with no focus change and no stale dispatch).
+A region `edges` policy naming another region's `id` filters the same
+snapshot to that region and calls `select_target` — it is not a second
+scoring algorithm. Scroll scopes: `scope_entry(snapshot, scope, direction)`
+returns the declared entering-edge row/column; focusing scrolls it into view
+(`ensure_visible_widget`). Capabilities (`CARET`, `VALUE_EDIT`, `IDLE_ARROWS`,
+`PAGE_SCROLL`, `ACTIVATION`, painted sub-targets) are **pre-actions**; explicit
+edge/scope/wrap/opener/yield/consume policies are **post-actions**; one key
+produces at most one transition. A free click inside a declared scroll-scope
+viewport resolves the innermost containing scope before `select_target`
+(`realign._scope_for_point`). Spatial routing is covered by
+`tests/test_spatial_map.py`, `tests/test_nav_spatial_parity.py`,
+`tests/test_nav_spatial_walk.py`, `tests/test_nav_spatial_click.py`,
+`tests/test_nav_canonical_runtime.py`, `tests/test_nav_surface_api.py` and
+`tests/test_navigation_spatial_regions.py`.
 
 `NavigationControl.on_escape: Callable[[], object] | None` is a generic Escape
 action for a focused leaf (primarily base layers). Escape precedence:
 (1) `VALUE_EDIT` revert while editing, (2) transient-layer pop, (3) focused
 control's `on_escape` (truthy consumes, falsy yields), (4) base layer yields.
-Spatial routing and `on_escape` are covered by
-`tests/test_navigation_spatial_regions.py`.
 
 ## 22. L2b2a widget migrations to canonical layers
 
