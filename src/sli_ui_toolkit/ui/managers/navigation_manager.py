@@ -115,6 +115,7 @@ class NavigationManager(QObject):
         ] = {}
         self._layer_reclaim_pending = False
         self._scroll_focus_redirecting = False
+        self._focus_guard_return_target: QWidget | None = None
         # Side metadata for host flyout bindings (visited by SurfaceHost/Surface).
         self._extensions: dict[QWidget, dict[str, QWidget]] = {}  # anchor → {side: flyout}
         self._group_extensions: dict[QWidget, dict[str, QWidget]] = {}  # group → {side: flyout}
@@ -206,6 +207,33 @@ class NavigationManager(QObject):
         change in 4.0: focus_first/last now require this reason.
         """
         return Qt.FocusReason.OtherFocusReason if self._last_input_keyboard else Qt.FocusReason.MouseFocusReason
+
+    def set_navigation_focus(
+        self,
+        widget: QWidget | None,
+        *,
+        reason: Qt.FocusReason | None = None,
+    ) -> bool:
+        """Single programmatic focus-grant entry point for navigation.
+
+        Scrolls the target into view and keeps modality/ring bookkeeping in
+        sync; returns ``False`` when the target is missing/not focusable.
+        """
+        if not is_usable_focus_target(widget):
+            return False
+        assert isinstance(widget, QWidget)
+        grant_reason = reason if reason is not None else self.current_focus_reason()
+        try:
+            widget.setFocus(grant_reason)
+        except RuntimeError:
+            return False
+        try:
+            from .nav_rows import ensure_visible_widget as _ensure_visible
+
+            _ensure_visible(widget)
+        except Exception:
+            logger.debug("navigation focus ensure_visible skipped", exc_info=True)
+        return True
 
     @staticmethod
     def resolve(reason: Qt.FocusReason, last_input_keyboard: bool) -> bool:
@@ -351,7 +379,7 @@ class NavigationManager(QObject):
             len(node.regions),
             len(stack),
         )
-        if node.kind != "base":
+        if node.kind != "base" and node.attachment is None:
             focus_node_first(node, reason=self.current_focus_reason())
         return node
 
@@ -486,7 +514,8 @@ class NavigationManager(QObject):
             len(stack),
             widget_label(node.opener),
         )
-        focus_node_first(node, reason=self.current_focus_reason())
+        if node.attachment is None:
+            focus_node_first(node, reason=self.current_focus_reason())
         return node
 
     def pop_layer(
@@ -863,8 +892,12 @@ class NavigationManager(QObject):
             )
 
             declaration = _control_declaration_for(widget)
+            caps = declaration.capabilities
             return (
-                ControlCapability.IDLE_ARROWS in declaration.capabilities
+                (
+                    ControlCapability.DECLARED_KEYS in caps
+                    or ControlCapability.IDLE_ARROWS in caps
+                )
                 and int(key) in declaration.idle_keys
             )
         except Exception:
@@ -997,42 +1030,6 @@ class NavigationManager(QObject):
     def current_key_modifiers(self) -> Qt.KeyboardModifier:
         """Modifiers of the KeyPress currently being dispatched, if any."""
         return self._active_key_modifiers
-
-    def _restore_surface_opener_on_hide(self, obj) -> None:
-        """Return focus to a canonical surface's opener when its root hides."""
-        if not isinstance(obj, QWidget):
-            return
-        for node in list(self._navigation_layers):
-            surface = getattr(node, "surface", None)
-            if surface is None or node.owner is not obj:
-                continue
-            opener = getattr(surface, "opener", None) or node.opener
-            if not isinstance(opener, QWidget):
-                continue
-            try:
-                if not shiboken6.isValid(opener):  # type: ignore[attr-defined]
-                    continue
-                if not opener.isVisible() or not opener.isEnabled():
-                    continue
-                focused = QApplication.focusWidget()
-                if isinstance(focused, QWidget) and focused is not opener:
-                    try:
-                        if (
-                            shiboken6.isValid(focused)  # type: ignore[attr-defined]
-                            and focused.isVisible()
-                            and focused is not obj
-                            and not obj.isAncestorOf(focused)
-                        ):
-                            continue
-                    except RuntimeError:
-                        # Torn-down focus widget cannot be inspected; restore the opener.
-                        pass
-                opener.setFocus(self.current_focus_reason())
-                from .nav_rows import ensure_visible_widget as _ensure_visible
-
-                _ensure_visible(opener)
-            except RuntimeError:
-                continue
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802
         if event.type() == QEvent.Type.KeyPress:
@@ -1168,7 +1165,7 @@ class NavigationManager(QObject):
                         inside = widget_inside_node(layer, widget)
                         if inside:
                             layer.active_focus = widget
-                        else:
+                        elif getattr(self, "_focus_guard_return_target", None) is not widget:
                             active = layer.active_focus
                             owns_focus = active is not None and widget_inside_node(
                                 layer, active
@@ -1282,7 +1279,7 @@ class NavigationManager(QObject):
             return False
 
         if event.type() == QEvent.Type.Hide or event.type() == QEvent.Type.Close:
-            self._restore_surface_opener_on_hide(obj)
+            prune_stale_layers(self, restore_focus=True)
             return False
 
         if event.type() != QEvent.Type.KeyPress:

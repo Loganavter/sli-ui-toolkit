@@ -2,11 +2,12 @@
 
 A Surface is a plain child widget (``Qt.WindowType.Widget`` +
 ``WA_TranslucentBackground``) of the window's overlay host. All substrate
-concerns — attach/placement, stacking, outside/Escape dismiss, focus
-save/restore, shadow/rounded-clip/fade/DPR painting — live in the canonical
-core (:class:`SurfaceManager`, :class:`SurfaceHost`, the placement/style/
-lifecycle/contract mixins in this package). No surface subclass installs its
-own global event filter, raise/clamp/fade/focus implementation.
+concerns — attach/placement, stacking, pointer-layer dismissal, focus policy
+restoration, canonical navigation-layer bridging, shadow/rounded-clip/fade/DPR
+painting — live in the canonical core (:class:`SurfaceManager`,
+:class:`SurfaceHost`, the placement/style/lifecycle/contract mixins in this
+package). Keyboard/Escape and focus-return ownership belong to
+``NavigationManager``.
 
 ``BaseFlyout`` is a thin compatibility subclass adding the historical builder
 and keyboard-map API.
@@ -135,7 +136,6 @@ class Surface(
             self.flyout_manager.register_flyout(self)
             self.destroyed.connect(lambda: self.flyout_manager.unregister_flyout(self))
 
-        self._focus_guard_installed = False
         from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_SCALE, connect_ui_metrics
         from sli_ui_toolkit.ui.managers.ui_scale import scaled_px as _sp
 
@@ -476,12 +476,6 @@ class Surface(
 
     def paintEvent(self, event) -> None:  # noqa: N802
         self.surface_host.paint_surface(self, event)
-
-    def eventFilter(self, obj, event):  # noqa: N802 — Qt API
-        host = getattr(self, "surface_host", None)
-        if host is not None and host.focus_guard_filter(self, obj, event):
-            return True
-        return super().eventFilter(obj, event)
 
     def _fade_opacity_proxy(self) -> float:
         return self._fade.opacity

@@ -71,11 +71,14 @@ class InspectorController(QObject):
         window.widget_hover_cleared.connect(self._on_tree_hover_cleared)
         window.capture_requested.connect(self._capture_tokens)
         window.refresh_requested.connect(self._resnapshot)
+        self._escape_node: object | None = None
         self._app.installEventFilter(self)
+        self._ensure_escape_surface()
 
     def shutdown(self) -> None:
         self._hover_timer.stop()
         self._app.removeEventFilter(self)
+        self._escape_node = None
         self._overlay_suspended = False
         self._restore_modality()
         for window, overlay in self._overlays.items():
@@ -178,20 +181,30 @@ class InspectorController(QObject):
                 self._hide_overlays()
                 self._window.hide()
             return True
-        if key == Qt.Key.Key_Escape and self._enabled:
-            from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
-
-            top_layer = NavigationManager.get_instance().top_layer
-            if top_layer is not None and top_layer.kind != "base":
-                return False
-            logger.debug("Escape: clearing selection")
-            self._reset_selection()
-            return True
         if self._enabled and key == Qt.Key.Key_Shift and not self._shift_held:
             self._shift_held = True
             self._hover_timer.start()
             self._poll_hover()
         return False
+
+    def _ensure_escape_surface(self) -> None:
+        """Declare the inspector window's canonical base Escape action."""
+        from sli_ui_toolkit.ui.managers.nav_surface import NavSurface
+        from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
+
+        surface = NavSurface(
+            self._window,
+            kind="base",
+            on_escape=self._canonical_escape,
+        )
+        self._escape_node = NavigationManager.get_instance().declare_nav_surface(surface)
+
+    def _canonical_escape(self) -> bool:
+        if not self._enabled:
+            return False
+        logger.debug("Escape: clearing selection")
+        self._reset_selection()
+        return True
 
     def _handle_key_release(self, event) -> None:
         if event.key() != Qt.Key.Key_Shift:
@@ -407,6 +420,7 @@ class InspectorController(QObject):
         )
         self._window.show()
         self._window.raise_()
+        self._ensure_escape_surface()
         self._activate_inspector_window()
         logger.debug(
             "inspector window shown: isVisible=%s isActiveWindow=%s activeWindow=%s activeModalWidget=%s",

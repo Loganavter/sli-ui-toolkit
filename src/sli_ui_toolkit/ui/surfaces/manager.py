@@ -1,8 +1,9 @@
 """SurfaceManager — the canonical window-scoped surface manager.
 
 One instance owns the single app-wide surface event filter (outside press,
-wheel, deactivate, anchor move, Escape), the single registration/z-order list
-with layer policy, link families, show policy, and close/reposition actions.
+wheel, deactivate, anchor move), the single registration/z-order list with
+layer policy, link families, show policy, and close/reposition actions.
+Keyboard/Escape ownership belongs to :class:`NavigationManager`.
 ``FlyoutManager`` is a thin compatibility adapter over this class.
 """
 
@@ -667,10 +668,6 @@ class SurfaceManager(QObject):
 
     def eventFilter(self, obj, event):
         event_type = event.type()
-        if event_type == QEvent.Type.KeyPress:
-            if event.key() == Qt.Key.Key_Escape and self._handle_escape_event():
-                return True
-            return False
         if event_type in (
             QEvent.Type.ApplicationDeactivate,
             QEvent.Type.WindowDeactivate,
@@ -815,55 +812,6 @@ class SurfaceManager(QObject):
             if global_pos is not None and not self._contains_global(global_pos):
                 self._dismiss_passive(DismissTrigger.OUTSIDE_PRESS)
         return False
-
-    def _handle_escape_event(self) -> bool:
-        app = QApplication.instance()
-        if app is not None and isinstance(app, QApplication):
-            modal = app.activeModalWidget()
-            if modal is not None:
-                return False
-        candidates = []
-        for flyout in list(self._registered_flyouts):
-            try:
-                if not flyout.isVisible():
-                    continue
-            except RuntimeError:
-                self._registered_flyouts.discard(flyout)
-                continue
-            except Exception:
-                continue
-            if DismissTrigger.ESCAPE not in self.policy_of(flyout).dismiss_on:
-                continue
-            candidates.append(flyout)
-        if not candidates:
-            return False
-        candidates.sort(
-            key=lambda f: (
-                self._layer_index(f),
-                self._registration_order.get(f, 0),
-            )
-        )
-        top = candidates[-1]
-        focused = QApplication.focusWidget()
-        focus_inside = False
-        if isinstance(top, QWidget) and isinstance(focused, QWidget):
-            try:
-                focus_inside = focused is top or top.isAncestorOf(focused)
-            except RuntimeError:
-                focus_inside = False
-        if not focus_inside and self._active_flyout is not top:
-            return False
-        handler = getattr(top, "handle_escape", None)
-        if callable(handler):
-            try:
-                return bool(handler())
-            except Exception:
-                return False
-        try:
-            top.hide()
-            return True
-        except Exception:
-            return False
 
     def _schedule_anchor_snapshot(self, flyout: ManagedFlyout) -> None:
         self._snapshot_anchor_geometry(flyout)

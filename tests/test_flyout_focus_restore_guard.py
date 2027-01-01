@@ -135,10 +135,14 @@ def test_the_focus_guard_never_redirects_into_a_hidden_flyout(qapp):
     `SystemError: <ComboBox._on_app_focus_changed> returned a result with an exception set`. The guard must also not
     re-enter itself: the redirect moves focus, and that FocusIn lands right back in this filter.
     """
-    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtCore import QEvent
     from PySide6.QtWidgets import QWidget
 
+    from sli_ui_toolkit.ui.surfaces.host import SurfaceHost
     from sli_ui_toolkit.ui.widgets.composite.base_flyout import BaseFlyout
+
+    assert not hasattr(SurfaceHost, "install_focus_guard")
+    assert not hasattr(SurfaceHost, "focus_guard_filter")
 
     host = QWidget()
     host.resize(300, 200)
@@ -147,17 +151,13 @@ def test_the_focus_guard_never_redirects_into_a_hidden_flyout(qapp):
     outside.resize(80, 40)
     outside.show()
     flyout = BaseFlyout(host)
-    hidden_target = QWidget(flyout)          # inside the flyout, never shown
-    flyout._focus_guard_installed = True
+    hidden_target = QWidget(flyout)
     flyout._grab_focus_target = hidden_target
-    flyout._grab_focus_reason = Qt.FocusReason.OtherFocusReason
     qapp.processEvents()
 
-    # A FocusIn for a widget OUTSIDE the (hidden) flyout: the guard must stand down, not fight it.
+    assert not hasattr(flyout, "_focus_guard_installed")
     consumed = flyout.eventFilter(outside, QEvent(QEvent.Type.FocusIn))
-    assert consumed is False, "a guard with nothing to focus must not consume the FocusIn"
-    assert flyout._grab_focus_target is None, (
-        "and it forgets the dead target instead of redirecting into it forever")
+    assert consumed is False, "no focus guard may consume an outside FocusIn"
 
     flyout.deleteLater()
     outside.deleteLater()

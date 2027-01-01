@@ -43,7 +43,7 @@
       "src/sli_ui_toolkit/ui/inspector/rendering.py": 1,
       "src/sli_ui_toolkit/ui/inspector/spec.py": 1,
       "src/sli_ui_toolkit/ui/inspector/tree.py": 21,
-      "src/sli_ui_toolkit/ui/managers/auto_preview.py": 8,
+      "src/sli_ui_toolkit/ui/managers/auto_preview.py": 4,
       "src/sli_ui_toolkit/ui/managers/flyout_policy.py": 1,
       "src/sli_ui_toolkit/ui/managers/flyout_timer_service.py": 5,
       "src/sli_ui_toolkit/ui/managers/nav_graph.py": 1,

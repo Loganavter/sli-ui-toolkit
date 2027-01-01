@@ -457,7 +457,7 @@ def test_combo_enter_keeps_the_walked_index(qapp, qtbot):
 
 
 def test_combo_surface_manager_escape_restores_pre_open_index(qapp, qtbot):
-    """Escape intercepted by SurfaceManager's app filter cancels like direct key."""
+    """The single canonical Escape owner cancels the combo layer like a direct key."""
     from sli_ui_toolkit.ui.surfaces.manager import SurfaceManager
 
     host = _host(qtbot)
@@ -484,7 +484,8 @@ def test_combo_surface_manager_escape_restores_pre_open_index(qapp, qtbot):
     assert combo.currentIndex() == 1
     assert changes == [1]
 
-    assert surface_mgr._handle_escape_event() is True
+    assert not hasattr(surface_mgr, "_handle_escape_event")
+    QTest.keyClick(combo, Qt.Key.Key_Escape)
     qapp.processEvents()
     assert not combo._expanded
     assert combo.currentIndex() == 0
@@ -667,28 +668,44 @@ def test_text_input_dialog_escape_uses_popup_layer(qapp, qtbot):
 
 
 def test_inspector_escape_yields_to_canonical_top_layer(qapp, qtbot):
+    from sli_ui_toolkit.ui.inspector.controller import InspectorController as _Ctrl
+    from sli_ui_toolkit.ui.inspector.view import InspectorWindow as _Win
+
     tm = ThemeManager.get_instance()
     tm.register_palettes(
         {"accent": "#0078d4", "dialog.text": "#111111"},
         {"accent": "#0096ff", "dialog.text": "#dddddd"},
     )
     tm.set_theme("light", qapp)
-    win = InspectorWindow()
-    ctrl = InspectorController(qapp, win, tm)
     host = _host(qtbot)
+    trigger = Button(text="x")
+    trigger.setParent(host)
+    trigger.setGeometry(10, 10, 80, 28)
+    trigger.show()
+    win = _Win()
+    ctrl = _Ctrl(qapp, win, tm)
     popup = QWidget(host)
     popup.setGeometry(20, 20, 120, 80)
     popup.show()
     qapp.processEvents()
     mgr = NavigationManager.get_instance()
-    mgr.push_layer(popup, kind="popup")
-    esc = QKeyEvent(
-        QEvent.Type.KeyPress, Qt.Key.Key_Escape, Qt.KeyboardModifier.NoModifier
-    )
     try:
-        assert ctrl._handle_key_press(esc) is False
-        assert mgr.pop_layer(popup) is True
-        assert ctrl._handle_key_press(esc) is True
+        ctrl._select_widget(trigger, global_pos=QPoint(0, 0))
+        assert ctrl._committed_widget is trigger
+        win.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        win.setFocus()
+        qapp.processEvents()
+        mgr.push_layer(popup, kind="popup")
+        esc = QKeyEvent(
+            QEvent.Type.KeyPress, Qt.Key.Key_Escape, Qt.KeyboardModifier.NoModifier
+        )
+        # The popup layer owns Escape; the inspector base action does not run.
+        assert mgr.eventFilter(win, esc) is True
+        assert mgr.top_layer is None or mgr.top_layer.owner is not popup
+        assert ctrl._committed_widget is trigger
+        # With the popup gone, the inspector's declared base on_escape runs.
+        assert mgr.eventFilter(win, esc) is True
+        assert ctrl._committed_widget is None
     finally:
         ctrl.shutdown()
         win.deleteLater()

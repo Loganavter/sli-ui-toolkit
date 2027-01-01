@@ -2,9 +2,9 @@
 
 One host exists per top-level window (resolved by :class:`SurfaceManager`).
 It owns the single overlay-layer binding, the shared shadow/rounded-clip/fade/
-focus-ring painting path, the single focus save/restore + navigation-section
-bridge, the single focus-guard event filter, and the single deferred
-callback scheduler used for anchor snapshots/repositions.
+focus-ring painting path, focus-policy weakening/restoration plus the
+navigation-layer bridge (focus return belongs to ``NavigationManager``), and
+the single deferred callback scheduler used for anchor snapshots/repositions.
 """
 
 # token-family: flyout
@@ -12,11 +12,10 @@ callback scheduler used for anchor snapshots/repositions.
 from __future__ import annotations
 
 import logging
-import traceback
-from typing import Any, Callable, cast
+from typing import Any, Callable
 
 import shiboken6
-from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QRectF, QSize, Qt, QTimer
+from PySide6.QtCore import QObject, QPoint, QRect, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QBrush, QColor, QPainter, QPen
 from PySide6.QtWidgets import QApplication, QApplication as _QApp, QWidget
 
@@ -62,7 +61,7 @@ def _is_flyout_widget(widget: QWidget | None) -> bool:
             return True
     except Exception:
         pass
-    return hasattr(widget, "flyout_manager") and hasattr(widget, "_focus_guard_installed")
+    return hasattr(widget, "flyout_manager")
 
 
 def _is_toolkit_button(widget: QWidget | None) -> bool:
@@ -167,8 +166,6 @@ class SurfaceHost(QObject):
         self._overlay_layer = overlay_layer
         self._surfaces: list[object] = []
         self._z_order: list[object] = []
-        self._focus_guarded: set[object] = set()
-        self._focus_filter_installed = False
         self._pending_deferred: set[object] = set()
 
     # -- identity / overlay binding ---------------------------------------
@@ -198,7 +195,6 @@ class SurfaceHost(QObject):
             self._surfaces.remove(surface)
         if surface in self._z_order:
             self._z_order.remove(surface)
-        self.uninstall_focus_guard(surface)
 
     @property
     def surfaces(self) -> tuple[object, ...]:
@@ -476,84 +472,13 @@ class SurfaceHost(QObject):
 
         QTimer.singleShot(0, _run)
 
-    # -- focus guard filter ------------------------------------------------
-
-    def install_focus_guard(self, surface: Any) -> None:
-        self._focus_guarded.add(surface)
-        surface._focus_guard_installed = True
-        if not self._focus_filter_installed:
-            app = QApplication.instance()
-            if app is not None:
-                app.installEventFilter(self)
-            self._focus_filter_installed = True
-
-    def uninstall_focus_guard(self, surface: Any) -> None:
-        self._focus_guarded.discard(surface)
-        surface._focus_guard_installed = False
-        if not self._focus_guarded and self._focus_filter_installed:
-            self._focus_filter_installed = False
-            if not shiboken6.isValid(self):  # type: ignore[attr-defined]  # PySide6-stubs gap
-                return
-            app = QApplication.instance()
-            if app is not None:
-                app.removeEventFilter(self)
-
-    def eventFilter(self, obj, event):  # noqa: N802 — Qt API
-        if event.type() == QEvent.Type.FocusIn:
-            for surface in list(self._focus_guarded):
-                if self.focus_guard_filter(surface, obj, event):
-                    return True
-        return False
-
-    def focus_guard_filter(self, surface: Any, obj, event) -> bool:
-        if (
-            getattr(surface, "_focus_guard_installed", False)
-            and not getattr(getattr(surface, "_fade", None), "hide_fade_in_progress", False)
-            and event.type() == QEvent.Type.FocusIn
-            and obj is not surface
-            and isinstance(obj, QWidget)
-            and not surface.isAncestorOf(obj)
-            and hasattr(surface, "_grab_focus_target")
-            and surface._grab_focus_target is not None
-        ):
-            target = surface._grab_focus_target
-            if shiboken6.isValid(target):  # type: ignore[attr-defined]  # PySide6-stubs gap
-                if (
-                    getattr(surface, "_focus_redirecting", False)
-                    or not surface.isVisible()
-                    or not target.isVisible()
-                    or not target.isEnabled()
-                ):
-                    if not surface.isVisible():
-                        surface._grab_focus_target = None
-                    return False
-                surface._focus_redirecting = True
-                try:
-                    try:
-                        _caller = "".join(traceback.format_stack()[-5:-3])
-                    except Exception:
-                        _caller = ""
-                    _flyout_debug(
-                        "[flyout-nav] focus guard: redirecting FocusIn(%s id=%s objName=%s) back to %s id=%s (flyout id=%s hide_fade=%s) caller=%s",
-                        type(obj).__name__,
-                        id(obj),
-                        obj.objectName(),
-                        type(target).__name__,
-                        id(target),
-                        id(surface),
-                        getattr(getattr(surface, "_fade", None), "hide_fade_in_progress", False),
-                        _caller.strip(),
-                    )
-                    target.setFocus(surface._grab_focus_reason)
-                finally:
-                    surface._focus_redirecting = False
-                return True
-        return False
-
     # -- focus save / restore ---------------------------------------------
 
     def grab_focus(self, surface: Any) -> None:
         policy = getattr(surface, "policy", None)
+        from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
+
+        nav = NavigationManager.get_instance()
         if getattr(policy, "focus", None) is SurfaceFocus.GRAB_SELF:
             anchor_kbd = getattr(surface, "_anchor_keyboard_focus", False)
             reason = (
@@ -562,7 +487,7 @@ class SurfaceHost(QObject):
                 else Qt.FocusReason.MouseFocusReason
             )
             surface._weakened_focus_ancestors = []
-            surface.setFocus(reason)
+            nav.set_navigation_focus(surface, reason=reason)
             surface._grab_focus_target = None
             surface._grab_focus_reason = reason
             return
@@ -593,9 +518,9 @@ class SurfaceHost(QObject):
                 type(target).__name__,
                 type(target.parentWidget()).__name__ if target.parentWidget() else None,
             )
-            target.setFocus(reason)
+            nav.set_navigation_focus(target, reason=reason)
         else:
-            surface.setFocus(reason)
+            nav.set_navigation_focus(surface, reason=reason)
         surface._grab_focus_target = target
         surface._grab_focus_reason = reason
         _flyout_debug(
@@ -608,89 +533,19 @@ class SurfaceHost(QObject):
         )
 
     def restore_focus_policies(self, surface: Any) -> None:
-        policy = getattr(surface, "policy", None)
+        """Restore weakened ancestor focus policies only.
+
+        Focus return is owned solely by canonical layer pop
+        (``restore_focus_after_node_removed``); this method never calls
+        ``setFocus``.
+        """
         weakened = getattr(surface, "_weakened_focus_ancestors", None)
-        if getattr(policy, "focus", None) is SurfaceFocus.NONE:
-            if weakened:
-                for w, policy_value in weakened:
-                    w.setFocusPolicy(policy_value)
-                weakened.clear()
-            return
         if weakened is None:
             _flyout_debug("[flyout-nav] _restore_focus_policies: no weakened list (preview)")
-        else:
-            for w, policy in weakened:
-                w.setFocusPolicy(policy)
-            weakened.clear()
-        anchor = getattr(surface, "_anchor_widget", None)
-        prev = getattr(surface, "_previous_focus_widget", None)
-        target = anchor if _is_alive_and_enabled(anchor) else prev
-        actual_before = QApplication.focusWidget()
-        _flyout_debug(
-            "[flyout-nav] _restore_focus_policies: anchor=%s prev=%s target=%s actual_before=%s",
-            type(anchor).__name__ if anchor else None,
-            type(prev).__name__ if prev else None,
-            type(target).__name__ if target else None,
-            type(actual_before).__name__ if actual_before else None,
-        )
-        if (
-            actual_before is not None
-            and actual_before is not target
-            and not surface.isAncestorOf(actual_before)
-            and actual_before is not anchor
-            and _is_alive_and_enabled(actual_before)
-        ):
-            if _is_flyout_widget(actual_before):
-                _flyout_debug(
-                    "[flyout-nav] _restore_focus_policies: skip — focus already on flyout %s",
-                    type(actual_before).__name__,
-                )
-                return
-            if _is_declared_flyout_sibling(actual_before):
-                _flyout_debug(
-                    "[flyout-nav] _restore_focus_policies: skip — focus already on declared sibling %s",
-                    type(actual_before).__name__,
-                )
-                return
-            try:
-                from sli_ui_toolkit.managers import NavigationManager as _NMR
-                from sli_ui_toolkit.ui.managers.navigation_model import (
-                    widget_inside_node,
-                )
-
-                _nav = _NMR.get_instance()
-                if isinstance(actual_before, QWidget) and isinstance(anchor, QWidget):
-                    for _node in _nav.layers:
-                        if widget_inside_node(_node, anchor) and widget_inside_node(
-                            _node, actual_before
-                        ):
-                            _flyout_debug(
-                                "[flyout-nav] _restore_focus_policies: skip — focus already on sibling %s (same node)",
-                                type(actual_before).__name__,
-                            )
-                            return
-            except Exception:  # focus bookkeeping is best-effort during teardown
-                pass
-        if target is not None and _is_alive_and_enabled(target):
-            from .lifecycle import _restore_focus_reason
-
-            restore_reason, kbd_input = _restore_focus_reason()
-            target_reason = getattr(target, "_last_focus_reason", None)
-            target_kb = getattr(target, "_keyboard_focus", None)
-            _flyout_debug(
-                "[flyout-nav] _restore_focus_policies: restore_reason=%s "
-                "anchor_reason=%s anchor_kb=%s kbd_input=%s",
-                restore_reason.name,
-                target_reason.name if target_reason is not None else "None",
-                target_kb,
-                kbd_input,
-            )
-            target.setFocus(restore_reason)
-            actual_after = QApplication.focusWidget()
-            _flyout_debug(
-                "[flyout-nav] _restore_focus_policies: setFocus → actual_after=%s",
-                type(actual_after).__name__ if actual_after else None,
-            )
+            return
+        for w, policy in weakened:
+            w.setFocusPolicy(policy)
+        weakened.clear()
 
     def register_nav_section(self, surface: Any) -> None:
         """Push the surface's canonical navigation layer (no focus change).
@@ -757,26 +612,12 @@ class SurfaceHost(QObject):
             node = getattr(surface, "_navigation_layer", None)
             if node is not None:
                 manager = NavigationManager.get_instance()
-                focused = QApplication.focusWidget()
                 callback = node.on_close
                 node.on_close = None
                 try:
                     manager.pop_layer(node)
                 finally:
                     node.on_close = callback
-                if (
-                    isinstance(focused, QWidget)
-                    and shiboken6.isValid(focused)  # type: ignore[attr-defined]
-                    and focused is not surface
-                    and not surface.isAncestorOf(focused)
-                    and focused.isVisible()
-                ):
-                    try:
-                        focused.setFocus(manager.current_focus_reason())
-                    except RuntimeError:
-                        logger.debug(
-                            "navigation layer focus restore skipped", exc_info=True
-                        )
                 surface._navigation_layer = None
             surface._nav_section_registered = False
             _flyout_debug("[flyout-nav] unregistered %s", type(surface).__name__)
@@ -788,8 +629,11 @@ class SurfaceHost(QObject):
             target = first_focusable(surface)
         if target is None:
             return False
-        target.setFocus(Qt.FocusReason.OtherFocusReason)
-        return True
+        from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
+
+        return NavigationManager.get_instance().set_navigation_focus(
+            target, reason=Qt.FocusReason.OtherFocusReason
+        )
 
     def focus_last_child(self, surface: Any, ref_x: float | None = None) -> bool:
         if getattr(surface, "_nearest_focus", False):
@@ -798,8 +642,11 @@ class SurfaceHost(QObject):
             target = first_focusable(surface, reverse=True)
         if target is None:
             return False
-        target.setFocus(Qt.FocusReason.OtherFocusReason)
-        return True
+        from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
+
+        return NavigationManager.get_instance().set_navigation_focus(
+            target, reason=Qt.FocusReason.OtherFocusReason
+        )
 
 
 __all__ = [
