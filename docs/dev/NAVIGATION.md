@@ -572,3 +572,148 @@ dispatch, devtools and tests.
   filter allowlists are shrink-only. Devtools classification reads
   `DECLARED_KEYS` (no legacy alias branches). Docs and AST_GUARDS.md are
   regenerated with the change.
+
+## 27. Navigation diagnostics (2027-01-01)
+
+The canonical model records structured, JSON-serializable decision traces for
+keys, clicks and focus changes. Traces observe the executed decision (geometry
+explanations come from the same `select_target` / `scope_entry` call), never a
+second scorer.
+
+### 27.1 Env flags and log stream
+
+- `SLI_NAV_DEBUG=1` (legacy alias `UI_NAV_DEBUG=1`) enables the structured
+  `[nav-trace]` stream, checked at call time through `nav_debug_enabled()`.
+  Permissive truthy values apply (`1`, `yes`, …; `0`/`false`/`no`/`off` are
+  off). It is off by default even under host `--debug`; no module mutates
+  logger levels at import time.
+- Each completed trace emits exactly one compact single-line
+  `[nav-trace] key|click|focus ...` record via `navigation_debug.nav_trace`
+  (`navigation_debug.py`), formatted by `navigation_trace.format_trace`.
+- Toolkit standalone needs both gates: `SLI_NAV_DEBUG=1` for the call-site
+  check and `SLI_TOOLKIT_DEBUG=1` for the toolkit logger level. A host logger
+  sink can register `add_navigation_trace_listener` and emit the same
+  formatted line at its own level, bypassing the toolkit logger level.
+- The legacy per-event `[nav] FocusIn ...` and per-press
+  `[nav] MouseButtonPress ...` lines are gone; `[nav-trace]` is the replacement.
+  Low-volume `[nav] declare_surface` / `push` / `pop` / `realign` lines remain
+  unchanged.
+
+### 27.2 Trace helpers (`ui/managers/navigation_trace.py`)
+
+```python
+TRACE_PREFIX = "[nav-trace]"
+MAX_CANDIDATES = 12
+widget_ref(widget) -> dict | None
+claim_snapshot(widget, manager=None) -> dict | None
+focus_snapshot(widget, manager=None) -> dict | None
+new_trace(kind, seq, **fields) -> dict
+add_step(trace, stage, outcome, **detail) -> None
+format_trace(trace) -> str
+```
+
+- `widget_ref` yields `{"type", "object_name", "label", "window_rect":
+  [x, y, w, h] | None}`; `window_rect` is the widget rectangle in its window's
+  local coordinates. Plain JSON values only (no Qt objects).
+- `claim_snapshot` yields `{"layer_id", "layer_kind", "region_id",
+  "control_name", "owned"}` using `nav_surface.claim_widget`. `None` means no
+  canonical layer claims the widget at all; a layer that only contains the
+  widget by ancestor/region returns `owned=False` with `control_name=None`.
+- `focus_snapshot` yields `{"widget", "claim", "keyboard_ring",
+  "focus_policy"}` (`None` when there is no live widget).
+
+### 27.3 `NavigationManager` trace API
+
+```python
+mgr.last_navigation_trace() -> dict | None          # copy of newest
+mgr.navigation_traces(limit=20, *, since_seq=None) -> list[dict]
+mgr.last_trace_seq() -> int
+mgr.clear_navigation_traces() -> None               # seq keeps counting
+mgr.add_navigation_trace_listener(callback) -> None
+mgr.remove_navigation_trace_listener(callback) -> None
+```
+
+- Traces live in a bounded 100-entry ring, ordered oldest→newest by `seq`
+  (assigned monotonically across key/click/focus traces). Returned dicts and
+  listener arguments are deep copies. `since_seq` keeps only `seq > since_seq`;
+  `limit` keeps the newest entries.
+- Listener exceptions are logged (`logger.exception`) and never break
+  dispatch. `clear_navigation_traces` empties the ring but does not reset the
+  sequence counter.
+- All trace dicts survive `json.dumps`.
+
+Trace shapes (top-level keys are frozen):
+
+- **Key** (`kind="key"`): `v`, `seq`, `kind`, `timestamp`, `key={"name",
+  "code", "modifiers", "auto_repeat"}`, `focus_before`, `focus_after`, `layer`
+  (`{"layer_id", "kind", "index", "owner"}` or `None`), `steps`, `result`
+  (`consumed` | `yielded` | `unhandled`), `miss_reason`, `selection`.
+  Steps record `layer_select` (`top` / `base` / `none`), `locate` (`control` /
+  `painted_sub` / `not_owned` / `none` with `region_id` + `control_name`),
+  `capability` (capability/hook and `consumed`/`ignored`/`yield`), `policy`
+  when an edge policy resolved, `route` (e.g. `explicit-edge`, `region-spatial`,
+  `layer-spatial`, `scope`, `containment`, `wrap`, `opener`, `attached`,
+  `policy`, `focus-node`, with direction, explicit edge, target widget_ref and
+  the `selection` explain when geometry ran), and `focus` (outcome `moved` /
+  `redirected` / `rejected` / `unchanged` plus expected/actual widget_ref).
+  `miss_reason` explains consumed/yielded keys that moved nothing (for example
+  `capability consumed`, `edge=consume`, `yield`, `no target: 3 off_band ...`,
+  or `focused widget is not declared in the owning layer`).
+- **Click** (`kind="click"`): `v`, `seq`, `kind`, `timestamp`, `position=
+  {"global": [x, y], "window": [x, y] | None}`, `hit` (widget_ref or `None`),
+  `hit_claim` (claim_snapshot or `None`), `focus_before`, `focus_after`,
+  `focus_policy`, `focusable` (visible + enabled + click-focusable policy),
+  `why` (e.g. `unowned widget`, `hidden`, `disabled`, `NoFocus
+  (not click-focusable)`, `would focus via claim <region>/<control>`), and
+  `miss_reason`. A physical press produces one trace (propagated copies are
+  ignored); position is recorded even without any navigation layer. When the
+  click focus event precedes the press, the click trace carries the old
+  `focus_before` and the focus trace carries `click:<click seq>`.
+- **Focus** (`kind="focus"`): `v`, `seq`, `kind`, `timestamp`, `from`
+  (widget_ref | None), `to` (widget_ref | None), `reason` (Qt FocusReason
+  name), `cause`, `claim_from`, `claim_to`. One trace per real widget change:
+  style/non-widget FocusIn objects and duplicate FocusIn for the same widget
+  are ignored. `cause` is `navigation:<key seq>`, `click:<click seq>`,
+  `window-activation` (mouse/menu/window activation reasons),
+  `guard-redirect` (canonical layer focus reclaim), `scroll-pane-redirect`, or
+  `programmatic` (host `setFocus` and other direct grants).
+
+### 27.4 Reading a trace
+
+`format_trace` renders one compact line, for example:
+
+```text
+[nav-trace] key seq=4 Key_Down consumed focus=Cell(top)->Cell(mid) layer=base:QWidget:... (base) locate=upper/top route=explicit-edge:down edge=lower target=Cell(mid) policy=lower cands=winner:1,off_band:1,out_of_scope:1
+[nav-trace] click seq=1 g=(51,75) win=(49,73) hit=Cell(b) claim=base:.../rows/b focus=Cell(a)->Cell(b) focusable=True policy=StrongFocus why=would focus via claim rows/b
+[nav-trace] focus seq=2 Cell(a)->Cell(b) reason=MouseFocusReason cause=click:1 claim_from=.../rows/a claim_to=.../rows/b
+```
+
+- Key lines show the key, result, focus before→after, selected layer, located
+  region/control, route (+ explicit edge/target/policy), `miss=` reason and a
+  candidate verdict summary (`winner`, `behind`, `off_band`, `excluded`,
+  `out_of_scope`), plus `sel=` when geometry rejected everything.
+- Click lines show global/window position, hit widget, claim (or unowned),
+  focus before→after, focusability and the human `why`.
+- Focus lines show from→to, Qt reason and cause; use the cause seq to join a
+  focus movement to its key or click trace.
+
+### 27.5 Spatial explain (`spatial_map.py`)
+
+`select_target(..., explain: dict | None = None)` and
+`scope_entry(..., explain: dict | None = None)` fill the passed dict in place
+from the same executed selection. With `explain=None` selection behavior and
+signature results are identical. Keys: `direction`, `source_rect`,
+`point_source`, `region_filter`, `scope`, `tolerance`, `total_candidates`,
+`eligible_count`, `reason` (None or why nothing was selected), `candidates`
+(list capped at `MAX_CANDIDATES` of `{"widget", "region_id", "key", "rect",
+"verdict", "gap", "perp", "why"}`; `total_candidates` counts all).
+
+Verdicts are limited to `winner`, `behind`, `off_band`, `excluded`,
+`out_of_scope`. Filtered candidates report `excluded` (source/self or explicit
+exclude) or `out_of_scope` (scope/region filter); ahead-axis negative beyond
+tolerance is `behind`; perpendicular band failure is `off_band`; eligible
+candidates that ran the same ranking and lost are `behind` with
+`why="lost rank: gap=..., perp=..."`; the chosen target is `winner`.
+`reason` is `no eligible targets (region_filter=..., scope=...)` when none
+passed the filters, or the counted rejection summary (e.g. `2 off_band, 1
+behind (tolerance=0)`) when every eligible candidate was rejected.

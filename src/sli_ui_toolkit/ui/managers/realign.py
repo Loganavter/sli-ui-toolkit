@@ -586,19 +586,28 @@ class ClickRealignCoordinator:
             click_scope = containing.scroll_scope
         else:
             click_scope = _scope_for_point(snapshot, point)
+        explain: dict[str, Any] = {}
         target = select_target(
             snapshot,
             NavPoint(point[0], point[1]),
             direction_norm,
             exclude=(containing,) if containing is not None else None,
             scope=click_scope,
+            explain=explain,
         )
+        selection_fn = getattr(manager, "_trace_key_selection", None)
+        if callable(selection_fn):
+            selection_fn(explain)
         if target is not None and target.is_scope_boundary:
+            scope_explain: dict[str, Any] = {}
             target = scope_entry(
                 snapshot,
                 click_scope if click_scope is not None else (target.scroll_scope or 0),
                 direction_norm,
+                explain=scope_explain,
             )
+            if callable(selection_fn):
+                selection_fn(scope_explain)
         if target is None:
             if containing is not None:
                 target_widget = containing.widget
@@ -641,6 +650,9 @@ class ClickRealignCoordinator:
             manager._clear_active_sub_targets()
         except Exception:  # test stubs / partial manager objects may omit the hook
             pass
+        expect = getattr(manager, "_trace_key_expect_focus", None)
+        if callable(expect):
+            expect(target_widget)
         grant = getattr(manager, "set_navigation_focus", None)
         if callable(grant):
             grant(target_widget, reason=manager.current_focus_reason())

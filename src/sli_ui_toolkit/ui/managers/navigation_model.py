@@ -36,6 +36,7 @@ from .spatial_map import (
     scope_entry,
     select_target,
 )
+from .navigation_trace import widget_ref
 
 if TYPE_CHECKING:
     from .navigation_manager import NavigationManager
@@ -99,6 +100,76 @@ _ARROW_DIRECTIONS = {
 }
 _DIRECTION_KEYS = {direction: key for key, direction in _ARROW_DIRECTIONS.items()}
 _VERTICAL_KEYS = frozenset({int(Qt.Key.Key_Up), int(Qt.Key.Key_Down)})
+
+
+def _trace_step(manager: object, stage: str, outcome: str, **detail: Any) -> None:
+    fn = getattr(manager, "_trace_key_step", None)
+    if callable(fn):
+        fn(stage, outcome, **detail)
+
+
+def _trace_layer(manager: object, node: object) -> None:
+    fn = getattr(manager, "_trace_key_layer", None)
+    if callable(fn):
+        fn(node)
+
+
+def _trace_selection(manager: object, explain: dict[str, Any] | None) -> None:
+    fn = getattr(manager, "_trace_key_selection", None)
+    if callable(fn):
+        fn(explain)
+
+
+def _trace_expect_focus(manager: object, widget: object) -> None:
+    fn = getattr(manager, "_trace_key_expect_focus", None)
+    if callable(fn):
+        fn(widget)
+
+
+def _trace_miss(manager: object, reason: str) -> None:
+    fn = getattr(manager, "_trace_key_miss", None)
+    if callable(fn):
+        fn(reason)
+
+
+def _selection_miss_text(reason_text: object) -> str:
+    text = str(reason_text)
+    if text.startswith("no target"):
+        return text
+    return f"no target: {text}"
+
+
+def _active_key_selection(manager: object) -> dict[str, Any] | None:
+    trace = getattr(manager, "_active_key_trace", None)
+    if isinstance(trace, dict):
+        selection = trace.get("selection")
+        if isinstance(selection, dict):
+            return selection
+    return None
+
+
+def _trace_capability(
+    manager: object,
+    capability: str,
+    hook: str,
+    outcome: str = "consumed",
+    *,
+    miss: str | None = None,
+    route_policy: str | None = None,
+    **detail: Any,
+) -> None:
+    _trace_step(
+        manager,
+        "capability",
+        outcome,
+        capability=capability,
+        hook=hook,
+        **detail,
+    )
+    if route_policy is not None:
+        _trace_step(manager, "route", "policy", policy=route_policy)
+    if miss is not None:
+        _trace_miss(manager, miss)
 
 
 class ControlCapability(str, enum.Enum):
@@ -1306,6 +1377,8 @@ def _endpoint_target(
     key: int,
     source_rect: tuple[float, float, float, float] | None,
     source_target: NavTarget | None,
+    *,
+    explain: dict[str, Any] | None = None,
 ) -> NavTarget | None:
     """Home/End endpoint policy routed through the one strict-band primitive."""
     rows = resolved.rows
@@ -1325,6 +1398,7 @@ def _endpoint_target(
         source_rect,
         direction,
         exclude=(source_target,) if source_target is not None else None,
+        explain=explain,
     )
 
 
@@ -1335,6 +1409,8 @@ def _wrap_policy_target(
     control: NavigationControl,
     direction: str,
     source_rect: tuple[float, float, float, float] | None,
+    *,
+    explain: dict[str, Any] | None = None,
 ) -> NavTarget | None:
     """Explicit wrap policy: cyclic declared row/column, ranked by select_target."""
     if located is None or source_rect is None:
@@ -1364,7 +1440,9 @@ def _wrap_policy_target(
             synthetic = (sx, top - sh - 1.0, sw, sh)
         else:
             synthetic = (sx, bottom + 1.0, sw, sh)
-        selected = select_target(row_snapshot, synthetic, direction)
+        selected = select_target(
+            row_snapshot, synthetic, direction, explain=explain
+        )
         if selected is None:
             tolerance = max(
                 1.0,
@@ -1381,6 +1459,7 @@ def _wrap_policy_target(
                 synthetic,
                 direction,
                 band_tolerance=tolerance,
+                explain=explain,
             )
         return selected
     if row_idx < 0 or row_idx >= len(rows):
@@ -1401,7 +1480,9 @@ def _wrap_policy_target(
         synthetic = (left - sw - 1.0, sy, sw, sh)
     else:
         synthetic = (right + 1.0, sy, sw, sh)
-    selected = select_target(row_snapshot, synthetic, direction)
+    selected = select_target(
+        row_snapshot, synthetic, direction, explain=explain
+    )
     if selected is None:
         tolerance = max(
             1.0,
@@ -1418,6 +1499,7 @@ def _wrap_policy_target(
             synthetic,
             direction,
             band_tolerance=tolerance,
+            explain=explain,
         )
     return selected
 
@@ -1835,11 +1917,17 @@ class _ControlIndex:
 
 
 def _set_node_focus(
-    node: NavigationNode, widget: QWidget | None, reason: Qt.FocusReason
+    node: NavigationNode,
+    widget: QWidget | None,
+    reason: Qt.FocusReason,
+    *,
+    manager: object | None = None,
 ) -> bool:
     if widget is None or not _usable_focus_target(widget):
         return False
     try:
+        if manager is not None:
+            _trace_expect_focus(manager, widget)
         widget.setFocus(reason)
         _ensure_visible(widget)
     except RuntimeError:
@@ -1853,7 +1941,10 @@ def _set_node_focus(
 
 
 def focus_node_first(
-    node: NavigationNode, *, reason: Qt.FocusReason
+    node: NavigationNode,
+    *,
+    reason: Qt.FocusReason,
+    manager: object | None = None,
 ) -> bool:
     """Move focus to the node's first visible enabled control."""
     if not node.is_alive():
@@ -1863,13 +1954,16 @@ def focus_node_first(
             for control in row:
                 if id(control) in resolved.painted_sub_ids:
                     continue
-                if _set_node_focus(node, control.widget, reason):
+                if _set_node_focus(node, control.widget, reason, manager=manager):
                     return True
     return False
 
 
 def _focus_node_last(
-    node: NavigationNode, *, reason: Qt.FocusReason
+    node: NavigationNode,
+    *,
+    reason: Qt.FocusReason,
+    manager: object | None = None,
 ) -> bool:
     if not node.is_alive():
         return False
@@ -1878,14 +1972,19 @@ def _focus_node_last(
             for control in reversed(row):
                 if id(control) in resolved.painted_sub_ids:
                     continue
-                if _set_node_focus(node, control.widget, reason):
+                if _set_node_focus(node, control.widget, reason, manager=manager):
                     return True
     return False
 
 
-def focus_node_last(node: NavigationNode, *, reason: Qt.FocusReason) -> bool:
+def focus_node_last(
+    node: NavigationNode,
+    *,
+    reason: Qt.FocusReason,
+    manager: object | None = None,
+) -> bool:
     """Move focus to the node's last visible enabled control."""
-    return _focus_node_last(node, reason=reason)
+    return _focus_node_last(node, reason=reason, manager=manager)
 
 
 def restore_focus_after_node_removed(
@@ -1911,7 +2010,7 @@ def restore_focus_after_node_removed(
         ):
             if manager.set_navigation_focus(active, reason=reason):
                 return True
-        if focus_node_first(previous, reason=reason):
+        if focus_node_first(previous, reason=reason, manager=manager):
             return True
     return False
 
@@ -1976,15 +2075,28 @@ def schedule_node_focus_reclaim(
                 return
         reason = manager.current_focus_reason()
         active = layer.active_focus
-        if (
-            _usable_focus_target(active)
-            and isinstance(active, QWidget)
-            and widget_inside_node(layer, active)
-        ):
-            if manager.set_navigation_focus(active, reason=reason):
-                return
-        if not focus_node_first(layer, reason=reason):
-            _focus_node_last(layer, reason=reason)
+        previous_cause = getattr(manager, "_active_focus_cause_override", None)
+        setter = getattr(manager, "_trace_push_focus_cause", None)
+        if callable(setter):
+            setter("guard-redirect")
+        else:
+            manager._active_focus_cause_override = "guard-redirect"  # type: ignore[attr-defined]
+        try:
+            if (
+                _usable_focus_target(active)
+                and isinstance(active, QWidget)
+                and widget_inside_node(layer, active)
+            ):
+                if manager.set_navigation_focus(active, reason=reason):
+                    return
+            if not focus_node_first(layer, reason=reason, manager=manager):
+                _focus_node_last(layer, reason=reason, manager=manager)
+        finally:
+            popper = getattr(manager, "_trace_pop_focus_cause", None)
+            if callable(popper):
+                popper(previous_cause)
+            else:
+                manager._active_focus_cause_override = previous_cause  # type: ignore[attr-defined]
 
     try:
         QTimer_single_shot_zero(_reclaim)
@@ -2290,33 +2402,101 @@ def _apply_region_policy(
 ) -> bool:
     policy = _edge_policy(node, region, direction)
     real_node = _real_node_for(node, control)
+    _trace_step(manager, "policy", policy, direction=direction)
     if policy == "yield":
+        _trace_step(
+            manager, "route", "policy", policy="yield", direction=direction
+        )
+        _trace_miss(manager, "yield")
         return False
     if policy == "restore_opener":
         manager._clear_active_sub_targets()
-        return _restore_opener_without_pop(manager, real_node, reason)
+        restored = _restore_opener_without_pop(manager, real_node, reason)
+        _trace_step(
+            manager,
+            "route",
+            "opener",
+            policy="restore_opener",
+            direction=direction,
+            target=widget_ref(QApplication.focusWidget()) if restored else None,
+        )
+        return restored
     if policy == "enter":
         anchor_widget = control.widget if control is not None else real_node.owner
         attached = _attached_layer_for(
             manager, anchor_widget=anchor_widget, direction=direction
         )
         if attached is None:
+            _trace_step(
+                manager,
+                "route",
+                "attached",
+                policy="enter",
+                direction=direction,
+                target=None,
+            )
+            _trace_miss(manager, "no attached layer to enter")
             return True
-        return _enter_attached_layer(
+        entered = _enter_attached_layer(
             manager,
             attached,
             anchor_widget=anchor_widget,
             direction=direction,
             reason=reason,
         )
+        _trace_step(
+            manager,
+            "route",
+            "attached",
+            policy="enter",
+            direction=direction,
+            target=widget_ref(QApplication.focusWidget()) if entered else None,
+        )
+        if not entered:
+            _trace_miss(manager, "attached layer entry refused")
+        return entered
     if policy in ("opener", "pop"):
         manager._clear_active_sub_targets()
-        return bool(manager.pop_layer(real_node))
+        popped = bool(manager.pop_layer(real_node))
+        _trace_step(
+            manager,
+            "route",
+            "opener",
+            policy=policy,
+            direction=direction,
+            target=widget_ref(QApplication.focusWidget()) if popped else None,
+        )
+        if not popped:
+            _trace_miss(manager, f"policy={policy} did not pop")
+        return popped
     if policy == "consume":
+        _trace_step(
+            manager, "route", "policy", policy="consume", direction=direction
+        )
+        selection = _active_key_selection(manager)
+        explicit_consume = (
+            region is not None and region.edges.get(direction) == "consume"
+        )
+        if (
+            not explicit_consume
+            and isinstance(selection, dict)
+            and selection.get("reason")
+        ):
+            _trace_miss(
+                manager, _selection_miss_text(selection.get("reason"))
+            )
+        else:
+            _trace_miss(manager, "edge=consume")
         return True
     if policy == "wrap":
         if control is None:
+            _trace_step(
+                manager, "route", "wrap", policy="wrap", direction=direction,
+                target=None,
+            )
+            _trace_miss(manager, "wrap without control")
             return True
+        wrap_explain: dict[str, Any] = {}
         target = _wrap_policy_target(
             snapshot,
             resolved,
@@ -2324,20 +2504,49 @@ def _apply_region_policy(
             control,
             direction,
             source_rect,
+            explain=wrap_explain,
         )
+        _trace_selection(manager, wrap_explain)
         if target is None:
+            _trace_step(
+                manager, "route", "wrap", policy="wrap", direction=direction,
+                target=None, selection=wrap_explain,
+            )
+            reason_text = str(wrap_explain.get("reason") or "no wrap target")
+            _trace_miss(manager, _selection_miss_text(reason_text))
             return True
         target_control = _control_for_widget(resolved, target.widget)
         if target_control is None:
+            _trace_step(
+                manager, "route", "wrap", policy="wrap", direction=direction,
+                target=widget_ref(target.widget), selection=wrap_explain,
+            )
+            _trace_miss(manager, "wrap target is not a control")
             return True
         target_control = _normalize_index_control(index, target_control)
         if target_control is None:
+            _trace_step(
+                manager, "route", "wrap", policy="wrap", direction=direction,
+                target=widget_ref(target.widget), selection=wrap_explain,
+            )
+            _trace_miss(manager, "wrap target is not in the control index")
             return True
+        _trace_step(
+            manager,
+            "route",
+            "wrap",
+            policy="wrap",
+            direction=direction,
+            target=widget_ref(target_control.widget),
+            selection=wrap_explain,
+        )
         if control is not None:
             return _focus_transition(
                 manager, node, index, control, target_control, reason
             )
-        return _set_node_focus(node, target_control.widget, reason)
+        return _set_node_focus(
+            node, target_control.widget, reason, manager=manager
+        )
     target_resolved = next(
         (
             candidate
@@ -2347,10 +2556,21 @@ def _apply_region_policy(
         None,
     )
     if target_resolved is None:
+        _trace_step(
+            manager,
+            "route",
+            "policy",
+            policy=policy,
+            direction=direction,
+            target=None,
+        )
+        _trace_miss(manager, f"target region {policy!r} not declared")
         return True
     selected: NavTarget | None = None
+    region_explain: dict[str, Any] = {}
     if direction in ("left", "right"):
-        selected = scope_entry(snapshot, policy, direction)
+        selected = scope_entry(snapshot, policy, direction, explain=region_explain)
+        _trace_selection(manager, region_explain)
     else:
         source_for: object | None = source_target if source_target is not None else source_rect
         if source_for is not None:
@@ -2360,12 +2580,35 @@ def _apply_region_policy(
                 direction,
                 exclude=(source_target,) if source_target is not None else None,
                 region_id=policy,
+                explain=region_explain,
             )
+            _trace_selection(manager, region_explain)
         if selected is None:
-            selected = scope_entry(snapshot, policy, direction)
+            region_explain = {}
+            selected = scope_entry(snapshot, policy, direction, explain=region_explain)
+            _trace_selection(manager, region_explain)
     if selected is not None and selected.is_scope_boundary:
-        selected = scope_entry(snapshot, selected.scroll_scope or 0, direction)
+        region_explain = {}
+        selected = scope_entry(
+            snapshot,
+            selected.scroll_scope or 0,
+            direction,
+            explain=region_explain,
+        )
+        _trace_selection(manager, region_explain)
     if selected is None:
+        _trace_step(
+            manager,
+            "route",
+            "explicit-edge",
+            policy=policy,
+            direction=direction,
+            explicit_edge=policy,
+            target=None,
+            selection=region_explain,
+        )
+        reason_text = str(region_explain.get("reason") or "no region target")
+        _trace_miss(manager, _selection_miss_text(reason_text))
         return True
     target_control = _control_for_widget(target_resolved, selected.widget)
     if target_control is None and isinstance(
@@ -2373,19 +2616,57 @@ def _apply_region_policy(
     ):
         target_control = selected.control
     if target_control is None:
+        _trace_step(
+            manager,
+            "route",
+            "explicit-edge",
+            policy=policy,
+            direction=direction,
+            explicit_edge=policy,
+            target=widget_ref(selected.widget),
+            selection=region_explain,
+        )
+        _trace_miss(manager, "region target has no matching control")
         return True
     target_control = _normalize_index_control(index, target_control)
     if target_control is None:
+        _trace_step(
+            manager,
+            "route",
+            "explicit-edge",
+            policy=policy,
+            direction=direction,
+            explicit_edge=policy,
+            target=widget_ref(selected.widget),
+            selection=region_explain,
+        )
+        _trace_miss(manager, "region target control is not in the control index")
         return True
+    _trace_step(
+        manager,
+        "route",
+        "explicit-edge",
+        policy=policy,
+        direction=direction,
+        explicit_edge=policy,
+        target=widget_ref(target_control.widget),
+        selection=region_explain,
+    )
     if control is not None:
         return _focus_transition(
             manager, node, index, control, target_control, reason
         )
-    return _set_node_focus(node, target_control.widget, reason)
+    return _set_node_focus(
+        node, target_control.widget, reason, manager=manager
+    )
 
 
 def _cycle_node_tab(
-    node: NavigationNode, *, backward: bool, reason: Qt.FocusReason
+    node: NavigationNode,
+    *,
+    backward: bool,
+    reason: Qt.FocusReason,
+    manager: object | None = None,
 ) -> bool:
     owner = node.owner
     ring: list[QWidget] = []
@@ -2409,17 +2690,17 @@ def _cycle_node_tab(
                 break
     if not ring:
         if backward:
-            return _focus_node_last(node, reason=reason) or focus_node_first(
-                node, reason=reason
-            )
-        return focus_node_first(node, reason=reason)
+            return _focus_node_last(
+                node, reason=reason, manager=manager
+            ) or focus_node_first(node, reason=reason, manager=manager)
+        return focus_node_first(node, reason=reason, manager=manager)
     focused = QApplication.focusWidget()
     if focused in ring:
         step = -1 if backward else 1
         target = ring[(ring.index(focused) + step) % len(ring)]
     else:
         target = ring[-1] if backward else ring[0]
-    return _set_node_focus(node, target, reason)
+    return _set_node_focus(node, target, reason, manager=manager)
 
 
 def _deactivate_painted_sub(
@@ -2438,7 +2719,7 @@ def _activate_painted_sub(
     control: NavigationControl,
     reason: Qt.FocusReason,
 ) -> bool:
-    _set_node_focus(node, control.widget, reason)
+    _set_node_focus(node, control.widget, reason, manager=manager)
     name = control.name or "sub-target"
     setter = getattr(manager, "_activate_sub_target", None)
     if callable(setter):
@@ -2461,12 +2742,13 @@ def _focus_transition(
 ) -> bool:
     if current is not target and index.is_painted_sub(current):
         _deactivate_painted_sub(manager, current)
+    _trace_expect_focus(manager, target.widget)
     if index.is_painted_sub(target):
         return _activate_painted_sub(manager, node, target, reason)
     setter = getattr(manager, "_deactivate_sub_target", None)
     if callable(setter):
         setter(id(target.widget))
-    return _set_node_focus(node, target.widget, reason)
+    return _set_node_focus(node, target.widget, reason, manager=manager)
 
 
 def _real_node_for(
@@ -2496,6 +2778,7 @@ def _restore_opener_without_pop(
     previous = getattr(manager, "_focus_guard_return_target", None)
     manager._focus_guard_return_target = opener
     try:
+        _trace_expect_focus(manager, opener)
         return manager.set_navigation_focus(opener, reason=reason)
     finally:
         manager._focus_guard_return_target = previous
@@ -2562,13 +2845,17 @@ def _enter_attached_layer(
                 and isinstance(target.widget, QWidget)
                 and _usable_focus_target(target.widget)
             ):
-                return _set_node_focus(attached, target.widget, reason)
+                return _set_node_focus(
+                    attached, target.widget, reason, manager=manager
+                )
     for resolved in _resolve_node_regions(attached):
         for row in resolved.rows:
             for control in row:
                 if id(control) in resolved.painted_sub_ids:
                     continue
-                if _set_node_focus(attached, control.widget, reason):
+                if _set_node_focus(
+                    attached, control.widget, reason, manager=manager
+                ):
                     return True
     return False
 
@@ -2645,6 +2932,8 @@ def _navigate_controls(
     region = resolved.region
     rows = resolved.rows
     if not rows:
+        _trace_step(manager, "route", "policy", policy="empty-region")
+        _trace_miss(manager, "region has no rows")
         return True
     row = rows[row_idx]
     target_window = window or _window_for_navigation(
@@ -2715,9 +3004,26 @@ def _navigate_controls(
         if direction == "left":
             parent = index.parent_of(control)
             if parent is not None:
+                _trace_step(
+                    manager,
+                    "route",
+                    "policy",
+                    policy="painted-sub-return",
+                    direction=direction,
+                    target=widget_ref(parent.widget),
+                )
                 return _focus_transition(
                     manager, node, index, control, parent, reason
                 )
+        _trace_step(
+            manager,
+            "route",
+            "policy",
+            policy="painted-sub-edge",
+            direction=direction,
+            target=None,
+        )
+        _trace_miss(manager, "painted sub-target consumed at edge")
         return True
 
     if direction == "right" and not index.is_painted_sub(control):
@@ -2732,6 +3038,14 @@ def _navigate_controls(
             None,
         )
         if painted_sub is not None:
+            _trace_step(
+                manager,
+                "route",
+                "policy",
+                policy="painted-sub-enter",
+                direction=direction,
+                target=widget_ref(painted_sub.widget),
+            )
             return _focus_transition(
                 manager, node, index, control, painted_sub, reason
             )
@@ -2752,13 +3066,16 @@ def _navigate_controls(
                 attached_target if attached_target is not None else attached_rect
             )
             attached_found = None
+            attached_explain: dict[str, Any] = {}
             if attached_source is not None:
                 attached_found = select_target(
                     attached_snapshot,
                     attached_source,
                     direction,
                     exclude=(attached_target,) if attached_target is not None else None,
+                    explain=attached_explain,
                 )
+                _trace_selection(manager, attached_explain)
             if attached_found is not None and attached_found.widget is not control.widget:
                 found_widget = (
                     attached_found.widget
@@ -2767,10 +3084,30 @@ def _navigate_controls(
                 )
                 inner_control = _find_index_control_by_widget(index, found_widget)
                 if inner_control is not None and inner_control is not control:
+                    _trace_step(
+                        manager,
+                        "route",
+                        "attached",
+                        policy="exit_to_anchor",
+                        direction=direction,
+                        target=widget_ref(inner_control.widget),
+                        selection=attached_explain,
+                    )
                     return _focus_transition(
                         manager, node, index, control, inner_control, reason
                     )
-            _restore_opener_without_pop(manager, attached_node, reason)
+            restored = _restore_opener_without_pop(manager, attached_node, reason)
+            _trace_step(
+                manager,
+                "route",
+                "attached",
+                policy="exit_to_anchor",
+                direction=direction,
+                target=widget_ref(QApplication.focusWidget()) if restored else None,
+                selection=attached_explain,
+            )
+            if not restored:
+                _trace_miss(manager, "attached exit did not restore focus")
             return True
         if (
             not focused_attached
@@ -2793,6 +3130,14 @@ def _navigate_controls(
                     reason=reason,
                 )
             ):
+                _trace_step(
+                    manager,
+                    "route",
+                    "attached",
+                    policy="enter_from",
+                    direction=direction,
+                    target=widget_ref(QApplication.focusWidget()),
+                )
                 return True
             base_index = _ControlIndex(base_node)
             base_located = base_index.locate(control.widget)
@@ -2807,9 +3152,19 @@ def _navigate_controls(
                     origin,
                     window=target_window,
                 )
+            _trace_step(
+                manager,
+                "route",
+                "attached",
+                policy="enter_refused",
+                direction=direction,
+                target=None,
+            )
+            _trace_miss(manager, "attached entry refused and no base control")
             return False
 
     if key in _HOME_END_KEYS:
+        endpoint_explain: dict[str, Any] = {}
         endpoint = _endpoint_target(
             snapshot,
             resolved,
@@ -2817,22 +3172,67 @@ def _navigate_controls(
             key,
             source_rect,
             source_target,
+            explain=endpoint_explain,
         )
+        _trace_selection(manager, endpoint_explain)
+        endpoint_direction = "home" if key == int(Qt.Key.Key_Home) else "end"
         if endpoint is None:
+            _trace_step(
+                manager,
+                "route",
+                "policy",
+                policy="endpoint",
+                direction=endpoint_direction,
+                target=None,
+                selection=endpoint_explain,
+            )
+            reason_text = str(endpoint_explain.get("reason") or "no endpoint target")
+            _trace_miss(manager, _selection_miss_text(reason_text))
             return True
         target_control = _control_for_widget(resolved, endpoint.widget)
         if target_control is None and isinstance(endpoint.control, NavigationControl):
             target_control = endpoint.control
         if target_control is None:
+            _trace_step(
+                manager,
+                "route",
+                "policy",
+                policy="endpoint",
+                direction=endpoint_direction,
+                target=widget_ref(endpoint.widget),
+                selection=endpoint_explain,
+            )
+            _trace_miss(manager, "endpoint target has no control")
             return True
         target_control = _normalize_index_control(index, target_control)
         if target_control is None:
+            _trace_step(
+                manager,
+                "route",
+                "policy",
+                policy="endpoint",
+                direction=endpoint_direction,
+                target=widget_ref(endpoint.widget),
+                selection=endpoint_explain,
+            )
+            _trace_miss(manager, "endpoint target not in control index")
             return True
+        _trace_step(
+            manager,
+            "route",
+            "policy",
+            policy="endpoint",
+            direction=endpoint_direction,
+            target=widget_ref(target_control.widget),
+            selection=endpoint_explain,
+        )
         return _focus_transition(
             manager, node, index, control, target_control, reason
         )
 
     if direction is None:
+        _trace_step(manager, "route", "policy", policy="non-directional")
+        _trace_miss(manager, "key has no direction")
         return True
 
     region_view = _region_view(snapshot, resolved)
@@ -2841,6 +3241,8 @@ def _navigate_controls(
     target: NavTarget | None = None
     canonical = _node_is_canonical(node)
     explicit_override = region.edges.get(direction)
+    route_kind = "region-spatial"
+    selection_explain: dict[str, Any] = {}
     if canonical:
         if source_scope is not None and source_rect is not None:
             target = select_target(
@@ -2849,7 +3251,10 @@ def _navigate_controls(
                 direction,
                 exclude=excluded,
                 scope=source_scope,
+                explain=selection_explain,
             )
+            _trace_selection(manager, selection_explain)
+            route_kind = "scope"
         elif source_target is not None or source_rect is not None:
             source_for = (
                 source_target if source_target is not None else source_rect
@@ -2859,18 +3264,26 @@ def _navigate_controls(
                 source_for,
                 direction,
                 exclude=excluded,
+                explain=selection_explain,
             )
+            _trace_selection(manager, selection_explain)
+            route_kind = "region-spatial"
         if target is None and explicit_override is None:
             source_for = (
                 source_target if source_target is not None else source_rect
             )
             if source_for is not None:
+                fallback_explain: dict[str, Any] = {}
                 target = select_target(
                     snapshot,
                     source_for,
                     direction,
                     exclude=excluded,
+                    explain=fallback_explain,
                 )
+                _trace_selection(manager, fallback_explain)
+                selection_explain = fallback_explain
+                route_kind = "layer-spatial"
     else:
         if source_scope is not None and source_rect is not None:
             target = select_target(
@@ -2879,18 +3292,26 @@ def _navigate_controls(
                 direction,
                 exclude=excluded,
                 scope=source_scope,
+                explain=selection_explain,
             )
+            _trace_selection(manager, selection_explain)
+            route_kind = "scope"
         if target is None:
             source_for = (
                 source_target if source_target is not None else source_rect
             )
             if source_for is not None:
+                layer_explain: dict[str, Any] = {}
                 target = select_target(
                     region_view,
                     source_for,
                     direction,
                     exclude=excluded,
+                    explain=layer_explain,
                 )
+                _trace_selection(manager, layer_explain)
+                selection_explain = layer_explain
+                route_kind = "region-spatial"
     if (
         target is not None
         and target.is_scope_boundary
@@ -2898,8 +3319,28 @@ def _navigate_controls(
     ):
         target = None
     if target is not None and target.is_scope_boundary:
-        target = scope_entry(snapshot, target.scroll_scope or 0, direction)
+        scope_explain: dict[str, Any] = {}
+        target = scope_entry(
+            snapshot,
+            target.scroll_scope or 0,
+            direction,
+            explain=scope_explain,
+        )
+        _trace_selection(manager, scope_explain)
+        selection_explain = scope_explain
+        route_kind = "scope"
         if target is None:
+            _trace_step(
+                manager,
+                "route",
+                route_kind,
+                direction=direction,
+                explicit_edge=explicit_override,
+                target=None,
+                selection=selection_explain,
+            )
+            reason_text = str(scope_explain.get("reason") or "no scope entry")
+            _trace_miss(manager, _selection_miss_text(reason_text))
             return True
     if target is not None:
         target_control = _control_for_widget(resolved, target.widget)
@@ -2908,6 +3349,15 @@ def _navigate_controls(
         if target_control is not None:
             target_control = _normalize_index_control(index, target_control)
             if target_control is not None:
+                _trace_step(
+                    manager,
+                    "route",
+                    route_kind,
+                    direction=direction,
+                    explicit_edge=explicit_override,
+                    target=widget_ref(target_control.widget),
+                    selection=selection_explain,
+                )
                 return _focus_transition(
                     manager, node, index, control, target_control, reason
                 )
@@ -2934,6 +3384,14 @@ def _navigate_controls(
     if containment is not None:
         containment = _normalize_index_control(index, containment)
         if containment is not None:
+            _trace_step(
+                manager,
+                "route",
+                "containment",
+                direction=direction,
+                target=widget_ref(containment.widget),
+                selection=selection_explain,
+            )
             return _focus_transition(
                 manager, node, index, control, containment, reason
             )
@@ -2996,8 +3454,37 @@ def _dispatch_canonical_node(
         focused = focus_widget
     focused_control = located[3] if located is not None else None
     inside = isinstance(focused, QWidget) and widget_inside_node(top, focused)
+    if located is not None:
+        region_idx, row_idx, col_idx, control = located
+        region_id = index.regions[region_idx].region.id
+        locate_outcome = (
+            "painted_sub"
+            if active_painted is not None or index.is_painted_sub(control)
+            else "control"
+        )
+        _trace_step(
+            manager,
+            "locate",
+            locate_outcome,
+            region_id=region_id,
+            control_name=_control_label(control),
+            row=row_idx,
+            col=col_idx,
+        )
+    else:
+        _trace_step(
+            manager,
+            "locate",
+            "not_owned" if inside else "none",
+            region_id=None,
+            control_name=None,
+        )
 
     if top.kind == BASE_LAYER_KIND and not inside and focused_control is None:
+        _trace_step(
+            manager, "route", "policy", policy="unhandled", target=None
+        )
+        _trace_miss(manager, "focused widget is not declared in the owning layer")
         return None
 
     reason = manager.current_focus_reason()
@@ -3006,9 +3493,25 @@ def _dispatch_canonical_node(
         parent_control = index.parent_of(active_painted) or active_painted
         if key == int(Qt.Key.Key_Up):
             _adjust_control(active_painted, "up")
+            _trace_capability(
+                manager,
+                "painted_sub",
+                "adjust",
+                route_policy="capability:painted_sub",
+                miss="painted sub-target consumed",
+                sub_target=active_painted.name,
+            )
             return True
         if key == int(Qt.Key.Key_Down):
             _adjust_control(active_painted, "down")
+            _trace_capability(
+                manager,
+                "painted_sub",
+                "adjust",
+                route_policy="capability:painted_sub",
+                miss="painted sub-target consumed",
+                sub_target=active_painted.name,
+            )
             return True
         if key in (int(Qt.Key.Key_Left), int(Qt.Key.Key_Right)):
             focused_control = active_painted
@@ -3017,21 +3520,73 @@ def _dispatch_canonical_node(
 
     if key in _TAB_KEYS:
         backward = key == int(Qt.Key.Key_Backtab)
+        tab_direction = "backtab" if backward else "tab"
         if located is not None:
             region = index.regions[located[0]].region
             policy = region.edges.get("backtab" if backward else "tab")
             if policy == "yield":
+                _trace_step(
+                    manager, "policy", "yield", direction=tab_direction
+                )
+                _trace_step(
+                    manager,
+                    "route",
+                    "policy",
+                    policy="yield",
+                    direction=tab_direction,
+                    target=None,
+                )
+                _trace_miss(manager, "yield")
                 return False
             if policy == "consume":
+                _trace_step(
+                    manager, "policy", "consume", direction=tab_direction
+                )
+                _trace_step(
+                    manager,
+                    "route",
+                    "policy",
+                    policy="consume",
+                    direction=tab_direction,
+                    target=None,
+                )
+                _trace_miss(manager, "edge=consume")
                 return True
         if top.kind in TRANSIENT_NODE_KINDS or top.kind == MODAL_LAYER_KIND:
-            _cycle_node_tab(top, backward=backward, reason=reason)
+            moved = _cycle_node_tab(
+                top, backward=backward, reason=reason, manager=manager
+            )
+            _trace_step(
+                manager,
+                "route",
+                "focus-node",
+                direction=tab_direction,
+                target=widget_ref(QApplication.focusWidget()) if moved else None,
+            )
+            if not moved:
+                _trace_miss(manager, "no control to focus")
             return True
+        _trace_step(
+            manager,
+            "route",
+            "policy",
+            policy="native-tab",
+            direction=tab_direction,
+            target=None,
+        )
         return False
 
     if key == int(Qt.Key.Key_Escape):
         if active_painted is not None:
             _deactivate_painted_sub(manager, active_painted)
+            _trace_capability(
+                manager,
+                "painted_sub",
+                "cancel",
+                route_policy="capability:painted_sub",
+                miss="painted sub-target cancel consumed",
+                sub_target=active_painted.name,
+            )
             return True
         if (
             focused_control is not None
@@ -3039,6 +3594,13 @@ def _dispatch_canonical_node(
             and _is_editing(manager, focused_control)
         ):
             _revert_edit(manager, focused_control)
+            _trace_capability(
+                manager,
+                "VALUE_EDIT",
+                "revertEdit",
+                route_policy="capability:VALUE_EDIT",
+                miss="capability VALUE_EDIT consumed",
+            )
             return True
         if focused_control is not None and (
             ControlCapability.SELECTION_CURSOR in _effective_capabilities(focused_control)
@@ -3049,8 +3611,22 @@ def _dispatch_canonical_node(
                 and selection_policy.has_active_selection()
                 and selection_policy.clear()
             ):
+                _trace_capability(
+                    manager,
+                    "SELECTION_CURSOR",
+                    "clear",
+                    route_policy="capability:SELECTION_CURSOR",
+                    miss="capability SELECTION_CURSOR consumed",
+                )
                 return True
         if focused_control is not None and _local_escape_command(focused_control):
+            _trace_capability(
+                manager,
+                "local_escape",
+                "navigation_escape",
+                route_policy="capability:local_escape",
+                miss="local escape consumed",
+            )
             return True
         surface_escape = getattr(getattr(top, "surface", None), "on_escape", None)
         if top.kind in TRANSIENT_NODE_KINDS:
@@ -3061,6 +3637,11 @@ def _dispatch_canonical_node(
                     logger.exception("NavSurface.on_escape raised")
                     result = False
                 if result is False:
+                    _trace_step(
+                        manager, "route", "policy", policy="escape-yield",
+                        target=None,
+                    )
+                    _trace_miss(manager, "yield")
                     return False
                 if (
                     manager._navigation_layers
@@ -3069,12 +3650,33 @@ def _dispatch_canonical_node(
                     manager.pop_layer(top)
                 else:
                     prune_stale_layers(manager)
+                _trace_step(
+                    manager,
+                    "route",
+                    "opener",
+                    policy="escape-pop",
+                    target=widget_ref(QApplication.focusWidget()),
+                )
                 return True
             manager.pop_layer(top)
+            _trace_step(
+                manager,
+                "route",
+                "opener",
+                policy="escape-pop",
+                target=widget_ref(QApplication.focusWidget()),
+            )
             return True
         if focused_control is not None and focused_control.on_escape is not None:
             try:
                 if bool(focused_control.on_escape()):
+                    _trace_capability(
+                        manager,
+                        "on_escape",
+                        "NavigationControl.on_escape",
+                        route_policy="capability:on_escape",
+                        miss="control on_escape consumed",
+                    )
                     return True
             except Exception:
                 logger.exception("NavigationControl.on_escape raised")
@@ -3084,6 +3686,13 @@ def _dispatch_canonical_node(
                 try:
                     result = _invoke_region_escape(region_escape, focused_control)
                     if result is not False:
+                        _trace_capability(
+                            manager,
+                            "on_escape",
+                            "NavigationRegion.on_escape",
+                            route_policy="capability:region_on_escape",
+                            miss="region on_escape consumed",
+                        )
                         return True
                 except Exception:
                     logger.exception("NavigationRegion.on_escape raised")
@@ -3094,9 +3703,29 @@ def _dispatch_canonical_node(
                 logger.exception("NavSurface.on_escape raised")
                 return False
             if result is False:
+                _trace_step(
+                    manager, "route", "policy", policy="escape-yield",
+                    target=None,
+                )
+                _trace_miss(manager, "yield")
                 return False
             prune_stale_layers(manager)
+            _trace_capability(
+                manager,
+                "on_escape",
+                "NavSurface.on_escape",
+                route_policy="capability:surface_on_escape",
+                miss="surface on_escape consumed",
+            )
             return True
+        _trace_step(
+            manager,
+            "route",
+            "policy",
+            policy="escape-yield",
+            target=None,
+        )
+        _trace_miss(manager, "yield")
         return False
 
     if key in _ACTIVATION_KEYS:
@@ -3112,8 +3741,17 @@ def _dispatch_canonical_node(
         ):
             if _is_editing(manager, focused_control):
                 _commit_edit(manager, focused_control)
+                hook = "commitEdit"
             else:
                 _begin_edit(manager, focused_control)
+                hook = "beginEdit"
+            _trace_capability(
+                manager,
+                "VALUE_EDIT",
+                hook,
+                route_policy="capability:VALUE_EDIT",
+                miss="capability VALUE_EDIT consumed",
+            )
             return True
         if (
             key == int(Qt.Key.Key_Space)
@@ -3122,15 +3760,42 @@ def _dispatch_canonical_node(
             in _control_declaration_for(focused_control.widget).capabilities
         ):
             # Widget-declared TEXT_CARET needs Space for native text input; Enter still activates.
+            _trace_capability(
+                manager,
+                "TEXT_CARET",
+                "native text input",
+                "yield",
+                miss="yield",
+            )
             return False
         if (
             focused_control is not None
             and ControlCapability.ACTIVATION in activation_caps
         ):
             if _is_auto_repeat(event):
+                _trace_capability(
+                    manager,
+                    "ACTIVATION",
+                    "activate",
+                    "ignored",
+                    route_policy="capability:ACTIVATION",
+                    miss="capability ACTIVATION auto-repeat suppressed",
+                    auto_repeat=True,
+                )
                 return True
             _activate_control(focused_control)
+            _trace_capability(
+                manager,
+                "ACTIVATION",
+                "activate",
+                route_policy="capability:ACTIVATION",
+                miss="capability ACTIVATION consumed",
+            )
             return True
+        _trace_step(
+            manager, "route", "policy", policy="activation-yield", target=None
+        )
+        _trace_miss(manager, "yield")
         return False
 
     if focused_control is not None:
@@ -3144,6 +3809,13 @@ def _dispatch_canonical_node(
         and key in _effective_idle_keys(focused_control)
     ):
         _idle_key(focused_control, key)
+        _trace_capability(
+            manager,
+            "DECLARED_KEYS",
+            "handle_idle_key",
+            route_policy="capability:DECLARED_KEYS",
+            miss="capability DECLARED_KEYS consumed",
+        )
         return True
 
     if (
@@ -3153,6 +3825,14 @@ def _dispatch_canonical_node(
         and key in _EDIT_ARROW_DIRECTIONS
     ):
         _adjust_control(focused_control, _EDIT_ARROW_DIRECTIONS[key])
+        _trace_capability(
+            manager,
+            "VALUE_EDIT",
+            "adjust",
+            route_policy="capability:VALUE_EDIT",
+            miss="capability VALUE_EDIT consumed",
+            direction=_EDIT_ARROW_DIRECTIONS[key],
+        )
         return True
 
     if focused_control is not None and key in (_ARROW_KEYS | _HOME_END_KEYS):
@@ -3161,6 +3841,13 @@ def _dispatch_canonical_node(
             and key in (_ARROW_KEYS | _HOME_END_KEYS)
             and _caret_command(focused_control, key)
         ):
+            _trace_capability(
+                manager,
+                "TEXT_CARET",
+                "navigation_caret_command",
+                route_policy="capability:TEXT_CARET",
+                miss="capability TEXT_CARET consumed",
+            )
             return True
         if ControlCapability.SELECTION_CURSOR in caps:
             selection_policy = _selection_policy_for(focused_control)
@@ -3175,16 +3862,46 @@ def _dispatch_canonical_node(
                             manager.set_navigation_focus(
                                 focused_control.widget, reason=reason
                             )
+                        _trace_capability(
+                            manager,
+                            "SELECTION_CURSOR",
+                            "move_for_key",
+                            route_policy="capability:SELECTION_CURSOR",
+                            miss="capability SELECTION_CURSOR consumed",
+                            moves_focus=bool(selection_policy.moves_focus),
+                        )
                         return True
                     if selection_policy.at_edge == "consume":
+                        _trace_capability(
+                            manager,
+                            "SELECTION_CURSOR",
+                            "move_for_key",
+                            route_policy="capability:SELECTION_CURSOR",
+                            miss="capability SELECTION_CURSOR at_edge=consume",
+                            at_edge=True,
+                        )
                         return True
             elif _caret_command(focused_control, key):
+                _trace_capability(
+                    manager,
+                    "SELECTION_CURSOR",
+                    "caret_command",
+                    route_policy="capability:SELECTION_CURSOR",
+                    miss="capability SELECTION_CURSOR consumed",
+                )
                 return True
         if (
             ControlCapability.DRILL_IN in caps
             and key in _ARROW_KEYS
             and _drill_in_command(manager, focused_control, key)
         ):
+            _trace_capability(
+                manager,
+                "DRILL_IN",
+                "on_drill_in",
+                route_policy="capability:DRILL_IN",
+                miss="capability DRILL_IN consumed",
+            )
             return True
 
     if (
@@ -3195,6 +3912,14 @@ def _dispatch_canonical_node(
         command = _PAGE_DIRECTIONS.get(key)
         if command is not None:
             _page_scroll(focused_control, command)
+            _trace_capability(
+                manager,
+                "PAGE_SCROLL",
+                "navigation_page_scroll",
+                route_policy="capability:PAGE_SCROLL",
+                miss="capability PAGE_SCROLL consumed",
+                command=command,
+            )
             return True
 
     if key in (_ARROW_KEYS | _HOME_END_KEYS):
@@ -3214,22 +3939,56 @@ def _dispatch_canonical_node(
                 origin=origin,
                 window=navigation_window,
             )
+        arrow_direction = {
+            int(Qt.Key.Key_Up): "up",
+            int(Qt.Key.Key_Down): "down",
+            int(Qt.Key.Key_Left): "left",
+            int(Qt.Key.Key_Right): "right",
+        }.get(key)
         if top.kind != BASE_LAYER_KIND:
-            direction = {
-                int(Qt.Key.Key_Up): "up",
-                int(Qt.Key.Key_Down): "down",
-                int(Qt.Key.Key_Left): "left",
-                int(Qt.Key.Key_Right): "right",
-            }.get(key)
-            if direction is not None and index.regions:
-                if _edge_policy(top, index.regions[0].region, direction) == "yield":
+            if arrow_direction is not None and index.regions:
+                if _edge_policy(top, index.regions[0].region, arrow_direction) == "yield":
+                    _trace_step(
+                        manager,
+                        "policy",
+                        "yield",
+                        direction=arrow_direction,
+                    )
+                    _trace_step(
+                        manager,
+                        "route",
+                        "policy",
+                        policy="yield",
+                        direction=arrow_direction,
+                        target=None,
+                    )
+                    _trace_miss(manager, "yield")
                     return False
-        if focus_node_first(top, reason=reason):
+        if focus_node_first(top, reason=reason, manager=manager):
+            _trace_step(
+                manager,
+                "route",
+                "focus-node",
+                direction=arrow_direction,
+                target=widget_ref(QApplication.focusWidget()),
+            )
             return True
+        _trace_step(
+            manager,
+            "route",
+            "focus-node",
+            direction=arrow_direction,
+            target=None,
+        )
+        _trace_miss(manager, "no control to focus")
         if top.kind == BASE_LAYER_KIND:
             return False
         return True
 
+    _trace_step(
+        manager, "route", "policy", policy="unhandled-key", target=None
+    )
+    _trace_miss(manager, "key is not a navigation key in this layer")
     return False
 
 
@@ -3274,6 +4033,11 @@ def dispatch_canonical_key(
     prune_stale_layers(manager)
     stack = manager._navigation_layers
     if not stack:
+        _trace_step(manager, "layer_select", "none", reason="no navigation layer")
+        _trace_step(
+            manager, "route", "policy", policy="unhandled", target=None
+        )
+        _trace_miss(manager, "no navigation layer")
         return None
     top = stack[-1]
     attachment = getattr(top, "attachment", None)
@@ -3294,9 +4058,27 @@ def dispatch_canonical_key(
                 real = composite.real_node_for_widget(
                     focused if isinstance(focused, QWidget) else None
                 )
+                _trace_layer(manager, real)
+                _trace_step(
+                    manager,
+                    "layer_select",
+                    "base" if real.kind == BASE_LAYER_KIND else "top",
+                    mode="shared-composite-real",
+                    layer_id=getattr(real, "layer_id", None),
+                    kind=getattr(real, "kind", None),
+                )
                 return _dispatch_canonical_node(
                     manager, real, event, key, receiver, origin=origin
                 )
+            _trace_layer(manager, composite)
+            _trace_step(
+                manager,
+                "layer_select",
+                "top",
+                mode="shared-composite",
+                layer_id=getattr(composite, "layer_id", None),
+                kind=getattr(composite, "kind", None),
+            )
             return _dispatch_canonical_node(
                 manager,
                 cast(NavigationNode, composite),
@@ -3328,7 +4110,30 @@ def dispatch_canonical_key(
             elif fallback is not None:
                 top = fallback
             elif not widget_inside_node(top, focused):
+                _trace_layer(manager, top)
+                _trace_step(
+                    manager,
+                    "layer_select",
+                    "none",
+                    mode="base-not-owner",
+                    layer_id=getattr(top, "layer_id", None),
+                    kind=getattr(top, "kind", None),
+                )
+                _trace_step(
+                    manager, "route", "policy", policy="unhandled", target=None
+                )
+                _trace_miss(
+                    manager, "focused widget is not owned by any base layer"
+                )
                 return None
+    _trace_layer(manager, top)
+    _trace_step(
+        manager,
+        "layer_select",
+        "base" if top.kind == BASE_LAYER_KIND else "top",
+        layer_id=getattr(top, "layer_id", None),
+        kind=getattr(top, "kind", None),
+    )
     return _dispatch_canonical_node(manager, top, event, key, receiver, origin=origin)
 
 
