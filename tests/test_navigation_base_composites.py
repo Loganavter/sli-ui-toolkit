@@ -371,6 +371,149 @@ def test_adaptive_tab_strip_add_button_handoff_is_a_region_edge(qapp, qtbot):
     assert out == [1]
 
 
+def _csd_strip_surface(qapp, qtbot, *, explicit_edges: bool):
+    host = _host(qtbot)
+    title = QWidget(host)
+    title.setObjectName("title-bar")
+    title.setGeometry(0, 0, 640, 36)
+    title_buttons = []
+    for i, label in enumerate(("title-left", "title-right")):
+        button = _FocusCell(label, title)
+        button.setObjectName(label)
+        button.setGeometry(8 if i == 0 else 160, 4, 52, 28)
+        title_buttons.append(button)
+
+    strip = AdaptiveTabStrip(
+        add_icon="add",
+        close_icon="remove",
+        close_policy=CloseButtonPolicy.NONE,
+    )
+    strip.addTab("A")
+    strip.addTab("B")
+    strip.setCurrentIndex(0)
+    workspace = QWidget(host)
+    workspace.setObjectName("workspace")
+    workspace.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+    workspace.setGeometry(0, 40, 640, 40)
+    workspace.show()
+    strip.setParent(workspace)
+    strip.setGeometry(0, 0, 640, 40)
+    strip.show()
+    title.show()
+    qapp.processEvents()
+    bar = strip.tab_bar
+    bar._focused_index = 0
+
+    from sli_ui_toolkit.managers import NavRegion, NavSurface
+
+    tabs_edges = {"up": "title-bar", "down": "title-bar"} if explicit_edges else {}
+    add_edges = {"up": "title-bar", "down": "yield"} if explicit_edges else {}
+    mgr = NavigationManager.get_instance()
+    node = mgr.declare_nav_surface(
+        NavSurface(
+            host,
+            [
+                NavRegion(
+                    id="title-bar",
+                    owner=title,
+                    rows=lambda: [[button for button in title_buttons]],
+                    edges={"down": "tabs"} if explicit_edges else {},
+                ),
+                NavRegion(
+                    id="tabs",
+                    owner=workspace,
+                    rows=lambda: [[strip._navigation_tab_control()]],
+                    edges=tabs_edges,
+                ),
+                NavRegion(
+                    id="add",
+                    owner=workspace,
+                    rows=lambda: [[strip._navigation_add_control()]],
+                    edges=add_edges,
+                ),
+            ],
+        )
+    )
+    assert node is not None
+    qapp.processEvents()
+    return host, title_buttons, strip, bar
+
+
+@pytest.mark.parametrize("explicit_edges", [True, False])
+def test_adaptive_tab_strip_up_reaches_title_bar(qapp, qtbot, explicit_edges):
+    from sli_ui_toolkit.ui.managers.nav_surface import widget_region_id
+
+    host, title_buttons, strip, bar = _csd_strip_surface(
+        qapp, qtbot, explicit_edges=explicit_edges
+    )
+    assert host.isVisible()
+    mgr = NavigationManager.get_instance()
+
+    _focus(qapp, bar)
+    assert widget_region_id(bar, mgr) == "tabs"
+    assert bar.navigation_caret_command(int(Qt.Key.Key_Up)) is False
+    assert QApplication.focusWidget() is bar
+    assert strip._add_button_drill("up") is False
+    assert QApplication.focusWidget() is bar
+    _press(qapp, bar, Qt.Key.Key_Up)
+    if explicit_edges:
+        assert QApplication.focusWidget() in title_buttons
+        assert widget_region_id(QApplication.focusWidget(), mgr) == "title-bar"
+        assert QApplication.focusWidget() is not strip
+    else:
+        assert QApplication.focusWidget() is bar
+        assert widget_region_id(QApplication.focusWidget(), mgr) == "tabs"
+
+    _focus(qapp, strip.add_button)
+    assert widget_region_id(strip.add_button, mgr) == "add"
+    assert strip._add_button_drill("up") is False
+    assert QApplication.focusWidget() is strip.add_button
+    _press(qapp, strip.add_button, Qt.Key.Key_Up)
+    assert QApplication.focusWidget() in title_buttons
+    assert widget_region_id(QApplication.focusWidget(), mgr) == "title-bar"
+    assert QApplication.focusWidget() is not bar
+
+
+def test_adaptive_tab_strip_vertical_arrows_preserve_local_commands(qapp, qtbot):
+    from sli_ui_toolkit.ui.managers.nav_surface import widget_region_id
+
+    host, title_buttons, strip, bar = _csd_strip_surface(
+        qapp, qtbot, explicit_edges=True
+    )
+    assert host.isVisible()
+    mgr = NavigationManager.get_instance()
+
+    _focus(qapp, bar)
+    assert bar.navigation_caret_command(int(Qt.Key.Key_Down)) is False
+    assert QApplication.focusWidget() is bar
+    _press(qapp, bar, Qt.Key.Key_Down)
+    assert QApplication.focusWidget() in title_buttons
+    assert widget_region_id(QApplication.focusWidget(), mgr) == "title-bar"
+
+    _focus(qapp, bar)
+    _press(qapp, bar, Qt.Key.Key_Right)
+    assert bar._focused_index == 1
+    assert QApplication.focusWidget() is bar
+    _press(qapp, bar, Qt.Key.Key_End)
+    assert bar._focused_index == 1
+    assert QApplication.focusWidget() is bar
+    _press(qapp, bar, Qt.Key.Key_Home)
+    assert bar._focused_index == 0
+    assert QApplication.focusWidget() is bar
+    _press(qapp, bar, Qt.Key.Key_Left)
+    assert bar._focused_index == 0
+    assert QApplication.focusWidget() is bar
+
+    _focus(qapp, strip.add_button)
+    _press(qapp, strip.add_button, Qt.Key.Key_Left)
+    assert QApplication.focusWidget() is bar
+    out: list[int] = []
+    strip.navigateOutRequested.connect(out.append)
+    _focus(qapp, strip.add_button)
+    _press(qapp, strip.add_button, Qt.Key.Key_Down)
+    assert out == [1]
+
+
 def test_custom_title_bar_rows_region_moves_button_focus(qapp, qtbot):
     bar = CustomTitleBar(title="Canonical")
     bar.resize(520, 36)

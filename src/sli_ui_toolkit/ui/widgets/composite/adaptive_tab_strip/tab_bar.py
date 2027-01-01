@@ -1043,10 +1043,6 @@ class _AdaptiveTabBar(QWidget, TokenOverrideMixin):
                 self._position_tab_buttons()
                 self.update()
             return True
-        if key_int == int(Qt.Key.Key_Down):
-            return True if self.focusNextChild() else False
-        if key_int == int(Qt.Key.Key_Up):
-            return True if self.focusPreviousChild() else False
         return False
 
     def keyPressEvent(self, event) -> None:  # noqa: N802
