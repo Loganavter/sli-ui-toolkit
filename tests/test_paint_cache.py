@@ -184,28 +184,43 @@ def test_per_tick_cost_collapse(qapp) -> None:
         region = QRegion(dirty)
         offset = region.boundingRect().topLeft()
 
-        def time_full(n: int = 60) -> float:
-            samples = []
+        size = btn.size()
+
+        def _images(n: int) -> list[QImage]:
+            images = []
             for _ in range(n):
-                image = QImage(btn.size(), QImage.Format.Format_ARGB32)
+                image = QImage(size, QImage.Format.Format_ARGB32)
                 image.fill(0)
+                images.append(image)
+            return images
+
+        def time_full(images: list[QImage]) -> float:
+            samples = []
+            for image in images:
                 start = time.perf_counter()
                 btn.render(image, QPoint(0, 0))
                 samples.append(time.perf_counter() - start)
             return statistics.median(samples)
 
-        def time_fast(n: int = 60) -> float:
+        def time_fast(images: list[QImage]) -> float:
             samples = []
-            for _ in range(n):
-                image = QImage(btn.size(), QImage.Format.Format_ARGB32)
-                image.fill(0)
+            for image in images:
                 start = time.perf_counter()
                 btn.render(image, offset, region)
                 samples.append(time.perf_counter() - start)
             return statistics.median(samples)
 
-        full_median = time_full()
-        fast_median = time_fast()
+        # Pre-allocate outside the timed region and interleave rounds so a
+        # scheduler/allocator pause cannot bias one path's median; each round
+        # compares the two paths under the same host conditions.
+        n = 80
+        full_samples: list[float] = []
+        fast_samples: list[float] = []
+        for _ in range(3):
+            full_samples.append(time_full(_images(n)))
+            fast_samples.append(time_fast(_images(n)))
+        full_median = statistics.median(full_samples)
+        fast_median = statistics.median(fast_samples)
         ratio = full_median / fast_median if fast_median > 0 else float("inf")
         print(f"\npaint-cache tick: full={full_median*1e3:.3f}ms "
               f"fast={fast_median*1e3:.3f}ms ratio={ratio:.1f}x")
