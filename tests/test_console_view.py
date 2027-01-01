@@ -720,11 +720,15 @@ def test_the_console_plate_is_the_token_the_host_named(qtbot):
     `surface.background` at the console's own radius beside the queue's `dialog.background`. Two tokens on
     one page read as two surfaces.
     """
+    from sli_ui_toolkit.palettes import FLUENT_DARK, FLUENT_LIGHT
     from sli_ui_toolkit.ui.managers.theme_manager import ThemeManager
 
+    theme = ThemeManager.get_instance()
+    # Resolve the token against a real palette rather than depending on an
+    # earlier test having registered one (the autouse fixture restores it).
+    theme.register_palettes(FLUENT_LIGHT, FLUENT_DARK)
     view = ConsoleView(surface_token="dialog.background")
     qtbot.addWidget(view)
-    theme = ThemeManager.get_instance()
     assert view._surface_token == "dialog.background"           # noqa: SLF001 - the token is the assertion
     assert view._bg_color.name() == theme.get_color("dialog.background").name()   # noqa: SLF001
 
