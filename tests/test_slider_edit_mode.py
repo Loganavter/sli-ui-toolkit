@@ -105,6 +105,14 @@ def _press(widget: QWidget, key) -> None:
     QApplication.processEvents()
 
 
+def _declare_single(host: QWidget, widget: QWidget) -> None:
+    NavigationManager.get_instance().declare_surface(
+        host,
+        [NavigationRegion(layout="rows", rows=[[NavigationControl(widget)]])],
+        kind="base",
+    )
+
+
 def _render(widget: QWidget) -> QImage:
     image = QImage(widget.size(), QImage.Format.Format_ARGB32)
     image.fill(0)
@@ -160,6 +168,7 @@ def test_enter_edits_arrows_and_wasd_adjust_and_enter_commits(qapp, qtbot):
     slider.setValue(50)
     slider.show()
     qtbot.addWidget(slider)
+    _declare_single(slider, slider)
     _focus(slider)
 
     assert slider.is_editing() is False
@@ -207,6 +216,7 @@ def test_escape_reverts_to_the_entry_value(qapp, qtbot):
     slider.setValue(50)
     slider.show()
     qtbot.addWidget(slider)
+    _declare_single(slider, slider)
     _focus(slider)
 
     entry = slider.value()
@@ -231,6 +241,7 @@ def test_editing_paints_a_distinct_affordance(qapp, qtbot):
     slider.setValue(50)
     slider.show()
     qtbot.addWidget(slider)
+    _declare_single(slider, slider)
     _focus(slider)
     slider._keyboard_focus = False
     QApplication.processEvents()
@@ -284,7 +295,7 @@ def test_widget_without_declared_capability_never_captures_arrows(qapp, qtbot):
 def test_widget_declaring_idle_arrows_receives_them_through_capability(qapp, qtbot):
     """A focused timeline owns Left/Right while idle (RVE scrubber).
 
-    ``IDLE_ARROWS`` is declared on the widget class with the exact keys;
+    ``DECLARED_KEYS`` is declared on the widget class with the exact keys;
     Up/Down stay normal row navigation.
     """
     class _IdleLeaf(QWidget):
@@ -304,7 +315,7 @@ def test_widget_declaring_idle_arrows_receives_them_through_capability(qapp, qtb
 
     declare_control_capabilities(
         _IdleLeaf,
-        capabilities={ControlCapability.IDLE_ARROWS},
+        capabilities={ControlCapability.DECLARED_KEYS},
         idle_keys={Qt.Key.Key_Left, Qt.Key.Key_Right},
     )
     host = QWidget()
@@ -367,6 +378,37 @@ def _flyout_with_slider(qtbot):
     flyout.show_aligned(anchor, "top-left", "top-left", grab_focus=False)
     QApplication.processEvents()
     return host, flyout, slider
+
+
+def test_focus_out_cancels_value_edit_through_canonical_state(qapp, qtbot):
+    slider = Slider(Qt.Orientation.Horizontal)
+    slider.setRange(0, 100)
+    slider.setValue(50)
+    host = QWidget()
+    host.resize(300, 120)
+    qtbot.addWidget(host)
+    slider.setParent(host)
+    slider.setGeometry(10, 10, 160, 30)
+    other = _Focusable("other", host)
+    other.setGeometry(10, 70, 120, 30)
+    host.show()
+    qtbot.waitExposed(host)
+    _declare_single(
+        host, slider
+    )
+    _focus(slider)
+
+    entry = slider.value()
+    _press(slider, Qt.Key.Key_Return)
+    _press(slider, Qt.Key.Key_Right)
+    assert slider.is_editing() is True
+    assert slider.value() != entry
+
+    _focus(other)
+    assert slider.is_editing() is False
+    assert slider.value() == entry, "focus loss must not commit or discard the entry value"
+    mgr = NavigationManager.get_instance()
+    assert mgr._control_edit_states.get(id(slider), False) is False
 
 
 def test_flyout_gates_value_arrows_on_edit_mode(qapp, qtbot):

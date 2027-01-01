@@ -1005,27 +1005,6 @@ class CalendarWidget(QWidget, TokenOverrideMixin):
             [control for _ in range(col_count)] for _ in range(row_count)
         ]
 
-    def _declare_navigation_surface(self) -> None:
-        from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
-        from sli_ui_toolkit.ui.managers.navigation_model import NavigationRegion
-
-        manager = NavigationManager.get_instance()
-        manager.declare_surface(
-            self,
-            [
-                NavigationRegion(
-                    layout="grid",
-                    id="calendar-grid",
-                    rows=self._navigation_grid_rows,
-                )
-            ],
-            kind="base",
-        )
-
-    def showEvent(self, event) -> None:  # noqa: N802 - Qt API
-        super().showEvent(event)
-        self._declare_navigation_surface()
-
     # -- public API ---------------------------------------------------------
 
     def update_view(self, vm: CalendarViewModel) -> None:
@@ -1118,7 +1097,7 @@ _declare_control_capabilities(
     CalendarWidget,
     capabilities={
         _ControlCapability.ACTIVATION,
-        _ControlCapability.CARET,
+        _ControlCapability.SELECTION_CURSOR,
         _ControlCapability.PAGE_SCROLL,
     },
 )

@@ -258,3 +258,26 @@ class TopTabButton(Button):
         width = max(TAB_MIN_WIDTH, text_w + 2 * TAB_H_PAD + 2)
         height = self.minimumHeight() or 32
         return QSize(width + self._close_zone, height)
+
+    def navigation_caret_command(self, key: int) -> bool:
+        parent = self.parentWidget()
+        while parent is not None:
+            handler = getattr(parent, "_tab_button_caret", None)
+            if callable(handler):
+                return bool(handler(self, key))
+            parent = parent.parentWidget()
+        return False
+
+
+from sli_ui_toolkit.ui.managers.navigation_model import (  # noqa: E402
+    ControlCapability as _ControlCapability,
+    declare_control_capabilities as _declare_control_capabilities,
+)
+
+_declare_control_capabilities(
+    TopTabButton,
+    capabilities={
+        _ControlCapability.SELECTION_CURSOR,
+        _ControlCapability.ACTIVATION,
+    },
+)

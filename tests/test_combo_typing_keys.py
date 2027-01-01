@@ -14,7 +14,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QKeyEvent
-from PySide6.QtWidgets import QWidget
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QWidget
 
 from sli_ui_toolkit.ui.widgets.comboboxes import combo_box as combo_box_module
 from sli_ui_toolkit.widgets import ComboBox
@@ -50,6 +51,11 @@ def _key(combo, letter: str, key=None):
 def _type(combo, text):
     for char in text:
         _key(combo, char)
+
+
+def _canonical_key(combo, key):
+    QTest.keyClick(combo, key)
+    QApplication.processEvents()
 
 
 def test_default_typing_mode_is_jump(qtbot):
@@ -89,7 +95,7 @@ def test_enter_commits_the_highlighted_row_and_closes(qtbot):
     combo.currentIndexChanged.connect(emitted.append)
 
     _type(combo, "deepseek")
-    _key(combo, "\r", key=Qt.Key.Key_Return)
+    _canonical_key(combo, Qt.Key.Key_Return)
 
     assert combo.currentIndex() == 3
     assert combo.currentText() == "deepseek-r1"
@@ -207,7 +213,7 @@ def test_pause_then_another_query_starts_fresh(qtbot, monkeypatch):
 def test_escape_ends_the_typing_session(qtbot):
     combo = _make_combo(qtbot)
     _type(combo, "d")
-    _key(combo, "\x1b", key=Qt.Key.Key_Escape)
+    _canonical_key(combo, Qt.Key.Key_Escape)
     assert combo._typeahead_text == ""
     assert combo._expanded is False
 
@@ -218,7 +224,7 @@ def test_escape_ends_the_typing_session(qtbot):
 def test_enter_commit_ends_the_typing_session(qtbot):
     combo = _make_combo(qtbot)
     _type(combo, "d")
-    _key(combo, "\r", key=Qt.Key.Key_Return)
+    _canonical_key(combo, Qt.Key.Key_Return)
     assert combo._typeahead_text == ""
 
     _type(combo, "e")

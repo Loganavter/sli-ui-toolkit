@@ -162,12 +162,32 @@ def test_clear_button_clears_text(qtbot, qapp):
     edit.deleteLater()
 
 
+def _declare_base(host, *widgets):
+    from sli_ui_toolkit.managers import (
+        NavigationControl,
+        NavigationManager,
+        NavigationRegion,
+    )
+
+    NavigationManager.get_instance().declare_surface(
+        host,
+        [
+            NavigationRegion(
+                layout="rows",
+                rows=[[NavigationControl(widget)] for widget in widgets],
+            )
+        ],
+        kind="base",
+    )
+
+
 def test_return_pressed_signal(qtbot, qapp):
     _register_palettes(qapp)
     edit = CustomLineEdit()
     qtbot.addWidget(edit)
     edit.show()
     qtbot.waitExposed(edit)
+    _declare_base(edit, edit)
     edit.setFocus()
     fired = []
     edit.returnPressed.connect(lambda: fired.append(True))
@@ -338,6 +358,7 @@ def test_submit_preset_enter_submits_typed_text(qtbot, qapp):
     edit.setFocus()
     edit.setPlaceholderText("Say something…")
     edit.setText("  hello  ")
+    _declare_base(edit, edit)
 
     got: list[str] = []
     edit.submitted.connect(got.append)
@@ -355,6 +376,7 @@ def test_submit_preset_enter_falls_back_to_placeholder(qtbot, qapp):
     qtbot.waitExposed(edit)
     edit.setFocus()
     edit.setPlaceholderText("Say something…")
+    _declare_base(edit, edit)
 
     got: list[str] = []
     edit.submitted.connect(got.append)
@@ -371,6 +393,7 @@ def test_submit_preset_enter_rewinds_view_to_start(qtbot, qapp):
     """
     edit = _overflowed_edit(qtbot, qapp)
     edit.setSubmitPreset(True)
+    _declare_base(edit, edit)
 
     got: list[str] = []
     edit.submitted.connect(got.append)
@@ -391,6 +414,7 @@ def test_preset_off_keeps_plain_behavior(qtbot, qapp):
     qtbot.waitExposed(edit)
     edit.setFocus()
     edit.setPlaceholderText("Say something…")
+    _declare_base(edit, edit)
 
     got: list[str] = []
     edit.submitted.connect(got.append)

@@ -25,6 +25,17 @@ from .close_button import CloseButtonPolicy, _PaintedCloseSlot
 from .tab_bar import ButtonPosition, _AdaptiveTabBar
 
 
+class _AddTabButton(Button):
+    """Strip add button with the explicit directional handoff commands."""
+
+    def navigation_drill_in(self, direction: str) -> bool:
+        strip = self.parentWidget()
+        handler = getattr(strip, "_add_button_drill", None)
+        if callable(handler):
+            return bool(handler(direction))
+        return False
+
+
 class AdaptiveTabStrip(QWidget, TokenOverrideMixin):
     # Inspector metadata assigned at module bottom.
     inspect_spec: ClassVar[InspectSpec]
@@ -69,7 +80,7 @@ class AdaptiveTabStrip(QWidget, TokenOverrideMixin):
             close_icon_size=self._close_icon_size,
             parent=self,
         )
-        self.add_button = Button(add_icon, parent=self)
+        self.add_button = _AddTabButton(add_icon, parent=self)
         self._sync_visual_tab_height()
 
         layout = QHBoxLayout(self)
@@ -194,19 +205,27 @@ class AdaptiveTabStrip(QWidget, TokenOverrideMixin):
     def _tab_bar_caret(self, key: int) -> bool:
         return self.tab_bar.navigation_caret_command(key)
 
-    def _add_button_caret(self, key: int) -> bool:
-        key_int = int(key)
-        if key_int in (int(Qt.Key.Key_Left), int(Qt.Key.Key_Up)):
+    def _add_button_drill(self, direction: str) -> bool:
+        if str(direction) in ("left", "up"):
             bar = self.tab_bar
             if bar.count() > 0:
                 target = bar.currentIndex()
                 if target < 0:
                     target = bar.count() - 1
                 bar.setCurrentIndex(target)
-                bar.setFocus(Qt.FocusReason.OtherFocusReason)
+                try:
+                    from sli_ui_toolkit.ui.managers.navigation_manager import (
+                        NavigationManager,
+                    )
+
+                    NavigationManager.get_instance().set_navigation_focus(
+                        bar, reason=Qt.FocusReason.OtherFocusReason
+                    )
+                except Exception:
+                    bar.setFocus(Qt.FocusReason.OtherFocusReason)
                 return True
             return False
-        if key_int in (int(Qt.Key.Key_Down), int(Qt.Key.Key_Right)):
+        if str(direction) in ("down", "right"):
             self.navigateOutRequested.emit(1)
             return True
         return False
@@ -221,7 +240,7 @@ class AdaptiveTabStrip(QWidget, TokenOverrideMixin):
             self.tab_bar,
             capabilities={
                 ControlCapability.ACTIVATION,
-                ControlCapability.CARET,
+                ControlCapability.SELECTION_CURSOR,
             },
             on_activate=self.tab_bar._activate_focused,
             on_caret=self._tab_bar_caret,
@@ -235,46 +254,12 @@ class AdaptiveTabStrip(QWidget, TokenOverrideMixin):
 
         return NavigationControl(
             self.add_button,
-            capabilities={ControlCapability.CARET},
-            on_caret=self._add_button_caret,
+            capabilities={
+                ControlCapability.ACTIVATION,
+                ControlCapability.DRILL_IN,
+            },
+            on_drill_in=self._add_button_drill,
         )
-
-    def _declare_navigation_surface(self) -> None:
-        from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
-        from sli_ui_toolkit.ui.managers.navigation_model import NavigationRegion
-
-        NavigationManager.get_instance().declare_surface(
-            self,
-            [
-                NavigationRegion(
-                    layout="rows",
-                    id="tabs",
-                    rows=lambda: [[self._navigation_tab_control()]],
-                    edges={
-                        "left": "add",
-                        "right": "add",
-                        "up": "yield",
-                        "down": "yield",
-                    },
-                ),
-                NavigationRegion(
-                    layout="rows",
-                    id="add",
-                    rows=lambda: [[self._navigation_add_control()]],
-                    edges={
-                        "left": "tabs",
-                        "right": "yield",
-                        "up": "yield",
-                        "down": "yield",
-                    },
-                ),
-            ],
-            kind="base",
-        )
-
-    def showEvent(self, event) -> None:  # noqa: N802 - Qt API
-        super().showEvent(event)
-        self._declare_navigation_surface()
 
     def _on_current_changed(self, index: int) -> None:
         self.refresh_close_buttons()
@@ -543,4 +528,17 @@ AdaptiveTabStrip.widget_descriptor = WidgetDescriptor(
         apply_config_refresh=AdaptiveTabStrip.inspect_spec.apply_config_refresh,
         docs=AdaptiveTabStrip.inspect_spec.docs,
     ),
+)
+
+from sli_ui_toolkit.ui.managers.navigation_model import (  # noqa: E402
+    ControlCapability as _ControlCapability,
+    declare_control_capabilities as _declare_control_capabilities,
+)
+
+_declare_control_capabilities(
+    _AddTabButton,
+    capabilities={
+        _ControlCapability.ACTIVATION,
+        _ControlCapability.DRILL_IN,
+    },
 )

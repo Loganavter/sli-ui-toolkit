@@ -77,7 +77,7 @@ class TimeLineEdit(StepButtonsMixin, WheelScrollPolicyMixin, CustomLineEdit):
             painter.end()
 
     def handle_idle_key(self, key: int) -> None:
-        """Canonical IDLE_ARROWS hook: PageUp/PageDown step one minute."""
+        """Canonical DECLARED_KEYS hook: PageUp/PageDown step one minute."""
         key_int = int(key)
         if key_int == int(Qt.Key.Key_PageUp):
             self._step_minutes(1)
@@ -85,14 +85,6 @@ class TimeLineEdit(StepButtonsMixin, WheelScrollPolicyMixin, CustomLineEdit):
             self._step_minutes(-1)
 
     def keyPressEvent(self, event: QKeyEvent):
-        if event.key() == Qt.Key.Key_PageUp:
-            self._step_minutes(1)
-            event.accept()
-            return
-        if event.key() == Qt.Key.Key_PageDown:
-            self._step_minutes(-1)
-            event.accept()
-            return
         text = event.text()
         if text and text.isdigit():
             self._insert_digit(text)
@@ -127,7 +119,11 @@ class TimeLineEdit(StepButtonsMixin, WheelScrollPolicyMixin, CustomLineEdit):
 
     def _start_step_hold(self, delta: int) -> None:
         """The gauge focuses the field on press; the shared mixin does not."""
-        self.setFocus(Qt.FocusReason.MouseFocusReason)
+        from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
+
+        NavigationManager.get_instance().set_navigation_focus(
+            self, reason=Qt.FocusReason.MouseFocusReason
+        )
         super()._start_step_hold(delta)
 
     def _sync_text_margins(self) -> None:
@@ -227,6 +223,6 @@ from sli_ui_toolkit.ui.managers.navigation_model import (  # noqa: E402
 
 _declare_control_capabilities(
     TimeLineEdit,
-    capabilities={_ControlCapability.IDLE_ARROWS},
+    capabilities={_ControlCapability.DECLARED_KEYS},
     idle_keys={Qt.Key.Key_PageUp, Qt.Key.Key_PageDown},
 )

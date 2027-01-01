@@ -207,12 +207,36 @@ def test_signals_come_from_the_hit_cell(qtbot):
     assert titles == [1]
 
 
+def _declare_calendar_host(cal):
+    host = QWidget()
+    host.resize(460, 380)
+    cal.setParent(host)
+    cal.resize(460, 380)
+    host.show()
+    from sli_ui_toolkit.managers import (
+        NavigationManager,
+        NavigationRegion,
+    )
+
+    NavigationManager.get_instance().declare_surface(
+        host,
+        [
+            NavigationRegion(
+                layout="grid",
+                id="calendar-grid",
+                rows=cal._navigation_grid_rows,
+            )
+        ],
+        kind="base",
+    )
+    return host
+
+
 def test_keyboard_roving_focus_on_the_painted_surface(qtbot):
     cal = CalendarWidget()
-    cal.resize(460, 380)
-    qtbot.addWidget(cal)
-    cal.show()
-    qtbot.waitExposed(cal)
+    host = _declare_calendar_host(cal)
+    qtbot.addWidget(host)
+    qtbot.waitExposed(host)
     cal.update_view(build_default_view_model(2026, 1, 15))
     cal.setFocus(Qt.FocusReason.TabFocusReason)
     qtbot.wait(20)
@@ -292,13 +316,13 @@ def test_sparse_month_view_places_each_month_in_its_own_slot(qapp):
 
 def test_month_keyboard_focus_survives_a_data_refresh(qapp, qtbot):
     cal = CalendarWidget()
+    host = _declare_calendar_host(cal)
     cal.resize(420, 320)
     vm = build_default_view_model(2026, 1, 15)
     vm.view_mode = "months"
     vm.months = [CalendarMonthInfo(2026, m, f"M{m}", is_available=True) for m in range(1, 13)]
-    qtbot.addWidget(cal)
-    cal.show()
-    qtbot.waitExposed(cal)
+    qtbot.addWidget(host)
+    qtbot.waitExposed(host)
     cal.update_view(vm)
     cal.setFocus(Qt.FocusReason.TabFocusReason)
     qtbot.keyClick(cal, Qt.Key.Key_End)

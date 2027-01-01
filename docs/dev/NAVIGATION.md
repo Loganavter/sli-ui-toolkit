@@ -6,11 +6,18 @@ this before adding a widget, page, toolbar, popup or flyout.
 
 ## 1. One owner, one declaration surface
 
-`NavigationManager` installs an event filter on `QApplication` and owns all
-navigation-key routing. No widget `keyPressEvent`, `eventFilter` or
-`shortcutOverride` may consume arrow or Home/End keys. The AST guard
+`NavigationManager` installs the single app-wide event filter on `QApplication`
+and owns all navigation-key and Escape routing plus programmatic focus grants
+(`set_navigation_focus`) and pointer focus clearing
+(`clear_navigation_focus`). No widget `keyPressEvent`, `eventFilter` or
+`shortcutOverride` may consume arrow, Home/End or Escape keys. The AST guard
 `tests/test_nav_arrow_owner_guard.py` has an empty allowlist: any accepting
-handler fails the scan, and `tests/test_nav_legacy_seams_guard.py` rejects
+handler fails the scan; `tests/test_nav_key_authority_guard.py` enforces one
+key/Escape/focus authority (Escape only in `navigation_model.py`, no app-wide
+`KeyPress`/`FocusIn` filter outside `navigation_manager.py`, passive app
+filters allowlisted shrink-only), rejects widget self-declared base surfaces
+and legacy alias names, and pins explicit Up/Down `DECLARED_KEYS` changes to
+the documented allowlist; `tests/test_nav_legacy_seams_guard.py` rejects
 reintroduced legacy seams (`NavigationSection`, `extra_keys`, custom
 `navigate`, `nav_rows`/`nav_sub_targets`, L1 layer aliases).
 
@@ -19,7 +26,10 @@ Navigation is declared through one model:
 - **Layers** (`NavigationNode`, kinds `base`, `popup`, `flyout`, `menu`,
   `combo`, `modal`) own keys for their subtree/geometry. Only the top live
   layer receives navigation keys; transient layers pop on Escape and restore
-  their opener.
+  their opener. Attached continuations may declare `AttachmentPolicy` to share
+  the anchor's band and restore focus without closing on the exit edge. One
+  base surface is declared per host window/root; widgets never declare their
+  own base surface.
 - **Regions** (`NavigationRegion`, layouts `rows`, `grid`, `side-column`,
   `terminal`) declare layout data only — no key handling. `rows` may be a
   sequence or callable; region `edges` maps directions to `"consume"`,
@@ -37,11 +47,23 @@ the manager routes keys:
 | Capability | Behaviour |
 |---|---|
 | `ACTIVATION` | Space/Return/Enter activate; auto-repeat suppressed |
-| `VALUE_EDIT` | Enter begins/commits edit mode, Escape reverts, arrows adjust only while editing |
-| `CARET` | Left/Right/Home/End delegate to the widget's caret/selection handler; returning False yields at the boundary to the region walk |
-| `IDLE_ARROWS` | Exact declared non-Up/Down keys (e.g. Timeline Left/Right/Home/End, typed fields PageUp/PageDown) route to `handle_idle_key` |
+| `VALUE_EDIT` | Enter begins/commits edit mode, Escape reverts local mode without popping, arrows adjust only while editing |
+| `TEXT_CARET` | Arrow/Home/End delegate to the widget's text caret hook (`navigation_caret_command`); returning False yields to geometry (single-line left/right boundaries yield, multiline editors may move vertically while editing) |
+| `SELECTION_CURSOR` | Declared `SelectionPolicy` (`current`/`anchor`/`selected`, `at_edge` yield/consume, `moves_focus=False`) or the selection hook moves a local selection/roving cursor without moving Qt focus; Escape clears an active local selection before any layer pop |
+| `DRILL_IN` | Declared directional hook enters an attached/linked target (e.g. menu opening, directional handoff) before spatial walk |
+| `DECLARED_KEYS` | Exact explicit key set (`idle_keys`) routed to `handle_idle_key`; Up/Down are allowed only with `allow_up_down=True` and a guard allowlist reason |
 | `PAGE_SCROLL` | PageUp/PageDown/Home/End page commands for read-only/terminal surfaces |
-| `NO_ARROW_CAPTURE` | Default leaf: arrows belong to the region walk |
+
+Local-mode Escape precedence is: active painted sub-target cancel ->
+`VALUE_EDIT` revert -> `SELECTION_CURSOR` selection clear -> widget local
+`navigation_escape()` hook -> transient layer pop/`on_close` -> control/region/
+surface `on_escape` -> yield. Local modes consume Escape without closing the
+enclosing layer. `SelectionPolicy` is used for linear/roving selection
+(`navigation_selection_policy()` supplies it for class-only widgets);
+grid/disabled-skipping cursors use a `SELECTION_CURSOR` hook.
+
+The legacy overloaded capability aliases and the dead no-capture marker were
+deleted in TK2; every widget class declares the split capabilities explicitly.
 
 `tests/_nav_contract.py` provides `assert_yields_arrows_when_idle(make_widget)`
 so every widget `keyPressEvent` override that mentions arrows proves it leaves
@@ -50,6 +72,12 @@ two value-control shapes (edit mode vs typed field with PageUp/PageDown) and
 their behavioural tests in `tests/test_value_control_edit_contract.py`.
 
 ## 2. Declaring a page, toolbar or overlay
+
+One window/root declares one base surface. Widget classes declare capabilities
+and hooks only and are discovered inside that host base region (auto rows or
+explicit `rows`); they never call `declare_surface` from `showEvent`. A
+standalone widget in a host page is therefore a normal focusable leaf of the
+host's base layer.
 
 ```python
 from sli_ui_toolkit.managers import (
@@ -110,16 +138,22 @@ bind_auto_preview(anchor, flyout, side="above") # hover/click/focus preview only
 `NavigationManager.link`/`flyout_side` store the side; canonical surfaces map
 the bound side to an `opener` edge (above→Up, below→Down, left/right→Left/Right)
 and `_AutoPreviewController` owns no keys. `_nearest_focus` on a flyout is still
-read by the surface host for initial focus landing.
+read by the surface host for initial focus landing. Hover preview is a passive
+pointer hint: it shows with `grab_focus=False`, never steals focus and never
+installs a key handler; a preview with navigable content may register a
+canonical layer (without focus grab) so arrows can enter it, while pointer leave
+only schedules auto-hide and no FocusOut handler cancels it.
 
 ## 3. Value controls and the step gutter
 
 - `Slider` declares `VALUE_EDIT` and implements `beginEdit`/`commitEdit`/
   `revertEdit`/`adjust(direction)`. Enter enters edit mode, arrows/WASD adjust
   only while editing, Enter commits, Escape reverts; idle arrows move the ring.
-- `SpinBox`/`DoubleSpinBox`/`Stepper`/`TimeLineEdit` inherit `CARET` from
-  `CustomLineEdit` and declare `IDLE_ARROWS` for exact PageUp/PageDown keys.
-  Left/Right stay caret movement and Up/Down navigate rows.
+- `SpinBox`/`DoubleSpinBox`/`Stepper`/`TimeLineEdit` inherit `TEXT_CARET` and
+  `ACTIVATION` from `CustomLineEdit` and declare `DECLARED_KEYS` for exact
+  PageUp/PageDown keys. Left/Right stay caret movement and Up/Down navigate
+  rows. Focus leaving a value edit routes through
+  `NavigationManager.cancel_value_edit` (revert, never an implicit commit).
 - The ▲/▼ gutter is one declared painted `NavigationControl` sub-target
   (`name="step-gutter"`, same owner widget) contributed by `StepButtonsMixin`:
   Right at the caret edge enters it, Up/Down step the value, Left returns to
@@ -157,24 +191,34 @@ fresh.
 
 **Adding/declaring a new page or toolbar:**
 
-- [ ] Declare one base surface with `NavigationManager.declare_surface(owner,
+- [ ] Declare one base surface per window/root with `NavigationManager.declare_surface(owner,
       regions, kind="base")`; use `NavigationRegion(layout="rows",
       container=...)` for auto-row containers or explicit `rows` for curated
-      order. Never call a removed `register`/`declare_graph` API.
+      order. Never call a removed `register`/`declare_graph` API. Widgets must
+      not declare their own base surface.
 - [ ] Attach state/action callbacks on `NavigationControl` (`on_activate`,
-      `on_adjust`, `on_idle_key`, `on_caret`, `on_page_scroll`, `on_escape`) or
-      implement the named widget hooks; never add a key map to `keyPressEvent`.
-- [ ] Use `on_escape` for a base-layer Escape action; transient layers pop and
-      restore their opener.
+      `on_adjust`, `on_idle_key`, `on_caret`, `on_page_scroll`, `on_escape`,
+      `on_drill_in`, `selection`) or implement the named widget hooks; never add
+      a key map to `keyPressEvent`.
+- [ ] Use `on_escape` (or a widget local `navigation_escape()` hook for a local
+      mode) for a base-layer Escape action; transient layers pop and restore
+      their opener. Escape is handled only by the navigation model.
 
 **Adding a widget with key behaviour:**
 
-- [ ] Prefer declaring a canonical `ControlCapability` on the widget class
+- [ ] Declare a canonical split `ControlCapability` on the widget class
       (`declare_control_capabilities`) plus region/control data on the hosting
-      surface. Do not capture arrow keys in `keyPressEvent`/`eventFilter`.
+      surface. Do not capture arrow, Home/End, Enter/Space activation or Escape
+      keys in `keyPressEvent`/`eventFilter`; keep genuine text/typing/IME/
+      selection paths only.
 - [ ] Value-edit controls implement `beginEdit`/`commitEdit`/`revertEdit`/
       `adjust(direction)` and declare `VALUE_EDIT`; typed fields keep Left/Right
-      caret (`CARET`) and declare exact `IDLE_ARROWS` (never Up/Down).
+      caret (`TEXT_CARET`) and declare exact `DECLARED_KEYS` PageUp/PageDown
+      (never Up/Down without `allow_up_down=True` and the guard allowlist).
+- [ ] Roving/selection cursors use `SELECTION_CURSOR` with `SelectionPolicy`
+      (linear) or a selection hook (grid/disabled-skipping); explicit Up/Down
+      widget commands use `DECLARED_KEYS` + `allow_up_down=True` with a reason
+      in `tests/test_nav_key_authority_guard.py`'s allowlist.
 - [ ] Add a case to `tests/test_nav_arrow_key_contract.py` using
       `assert_yields_arrows_when_idle`; register value controls in
       `tests/value_controls_allowlist.py` (drives the AST/value-contract gate).
@@ -183,6 +227,9 @@ fresh.
 - [ ] Painted in-control regions (like the step gutter) are declared as
       painted sub-targets on `NavigationControl`, not focusable child widgets
       and not duck-typed `nav_sub_targets()` hooks.
+- [ ] No legacy capability alias names or widget-declared base surfaces may
+      reappear; `tests/test_nav_key_authority_guard.py` and the docs gates pin
+      the split capability set.
 
 **Adding a transient surface/flyout/overlay:**
 
@@ -200,24 +247,29 @@ and arrival is never activation. The ring is the shared `FocusLayer` /
 | Widget | Declaration |
 |---|---|
 | `Button` + subclasses (`CheckBox`, `RadioButton`, tab buttons, menu rows) | `ACTIVATION`; Space/Return/Enter activate, auto-repeat suppressed |
-| `InstancesCounterButton` | `ACTIVATION` + `CARET`: Up adds, Down removes when allowed; Plus/Minus stay non-arrow keys |
-| `TextListWidget` | rows control with `ACTIVATION` + `PAGE_SCROLL` + `CARET`: Up/Down/Shift selection, Home/End, PageUp/PageDown; Ctrl+A/Escape stay text paths |
-| `ContextMenu` | `kind="menu"` layer rows; Up/Down wrap, Home/End, PageUp/PageDown `IDLE_ARROWS`, `ACTIVATION` Enter, Escape pops; type-ahead text path stays |
-| `MenuStrip` | base `rows` surface; `ACTIVATION` + `IDLE_ARROWS` Left/Right cursor + `CARET` Down opens menu layer |
-| `ComboBox` | `ACTIVATION` + `CARET`; closed yields arrows, open pushes `kind="combo"` layer over field/items regions |
-| `CalendarWidget` | base `grid` region; `ACTIVATION` + `CARET` arrows/Home/End + `PAGE_SCROLL` PageUp/PageDown month step |
-| `ListPanel` | panel + rows regions; `ACTIVATION`/`CARET`/`PAGE_SCROLL` |
-| `TimelineWidget` | `IDLE_ARROWS` exact Left/Right/Home/End; Shift = 10 frames; Space/Delete/Backspace/Plus/Minus non-arrow keys with `ShortcutOverride` claim |
-| `Slider` | `VALUE_EDIT` |
-| `SpinBox` / `Stepper` / `TimeLineEdit` | `CARET` + `IDLE_ARROWS` PageUp/PageDown; painted `step-gutter` sub-target |
-| `Text` / `CustomLineEdit` / `TextCanvasCore` | `CARET`; read-only `HelpDocumentBodyCore` = `terminal` + `PAGE_SCROLL` |
+| `Button` + subclasses | `ACTIVATION`; native keyPressEvent remains for standalone widgets, canonical activation owns hosted buttons |
+| `InstancesCounterButton` | `ACTIVATION` + `DECLARED_KEYS` (explicit Up adds / Down removes, `allow_up_down=True`); Plus/Minus stay non-arrow keys |
+| `TextListWidget` | `ACTIVATION` + `PAGE_SCROLL` + `SELECTION_CURSOR` (`SelectionPolicy` rows); Up/Down/Shift selection, Home/End, PageUp/PageDown; Ctrl+A text path; local selection Escape clears without popping |
+| `ContextMenu` | `kind="menu"` layer rows; Up/Down wrap, Home/End, PageUp/PageDown `DECLARED_KEYS`, `ACTIVATION` Enter, Escape pops; type-ahead text path stays |
+| `MenuStrip` | host base rows region; `ACTIVATION` + `SELECTION_CURSOR` Left/Right cursor + `DRILL_IN` Down opens menu layer |
+| `ComboBox` | `ACTIVATION` + `SELECTION_CURSOR`; closed yields arrows, open pushes `kind="combo"` layer over field/items regions |
+| `CalendarWidget` | host base `grid` region; `ACTIVATION` + `SELECTION_CURSOR` arrows/Home/End + `PAGE_SCROLL` PageUp/PageDown month step |
+| `ListPanel` | host base panel + rows regions; `ACTIVATION` / `SELECTION_CURSOR` / `PAGE_SCROLL` |
+| `TimelineWidget` | `DECLARED_KEYS` exact Left/Right/Home/End; Shift = 10 frames; Space/Delete/Backspace/Plus/Minus non-arrow keys with `ShortcutOverride` claim |
+| `Slider` | `VALUE_EDIT` (local Escape/Enter only via canonical mode; focus-out cancels through `cancel_value_edit`) |
+| `SpinBox` / `Stepper` / `TimeLineEdit` | `TEXT_CARET` + `ACTIVATION` from `CustomLineEdit` + `DECLARED_KEYS` PageUp/PageDown; painted `step-gutter` sub-target |
+| `Text` / `CustomLineEdit` / `TextCanvasCore` | `TEXT_CARET`; `CustomLineEdit` also `ACTIVATION`; read-only `HelpDocumentBodyCore` = `terminal` + `PAGE_SCROLL` |
 | `DropZoneLabel` | `ACTIVATION` Enter/Space emits `activated` |
+| `TopTabBar` / `_AdaptiveTabBar` / `TopTabButton` / `_AddTabButton` | `ACTIVATION` + `SELECTION_CURSOR` (roving tab cursor; hook for wrap/Home/End); adaptive add button `DRILL_IN` for directional handoff |
+| `MessageDialog` / `TextInputDialog` | canonical popup layer: Escape pops (`on_close=reject`), Enter activation on default button/field; no widget keyPressEvent/eventFilter key map |
 
 **AST arrow-owner guard.** `tests/test_nav_arrow_owner_guard.py` scans
 `src/sli_ui_toolkit/**/*.py` with `ast` for key-event handlers and helpers that
 accept `Key_Left`/`Key_Right`/`Key_Up`/`Key_Down`/`Key_Home`/`Key_End`.
 `ARROW_OWNERS_ALLOWLIST` is empty since L2c; `event.ignore()`-only and non-arrow
-handlers are not flagged, dead entries fail. See `docs/dev/AST_GUARDS.md`.
+handlers are not flagged, dead entries fail. `tests/test_nav_key_authority_guard.py`
+guards Escape/app-filter/base-surface/capability-alias invariants. See
+`docs/dev/AST_GUARDS.md`.
 
 **Legacy seam guard.** `tests/test_nav_legacy_seams_guard.py` fails if a legacy
 module (`navigation_sections.py`, `navigation_layers.py`,
@@ -237,8 +289,8 @@ and `resolve_keyboard_focus`.
 **Cancelling a pending click realign.** `ClickRealignCoordinator.cancel()` clears
 `realign_pending` and `last_click_pos`; `NavigationManager.cancel_click_realign()`
 is the public wrapper. Realign resolves the canonical base node/control nearest
-the click before dispatching the next arrow; controls declaring `IDLE_ARROWS`
-are left to consume the key without forcing the keyboard ring.
+the click before dispatching the next arrow; controls declaring
+`DECLARED_KEYS` are left to consume the key without forcing the keyboard ring.
 
 ## 19. Navigation probe, scenarios and monkey
 
@@ -289,18 +341,22 @@ widget arrow-key handler.
 - `NavigationControl(widget, *, capabilities=frozenset(), idle_keys=frozenset(),
   on_activate=None, on_adjust=None, on_idle_key=None, on_caret=None,
   on_page_scroll=None, on_escape=None, on_enter=None, on_leave=None,
-  sub_targets=(), name=None)` — one focusable leaf. `sub_targets` declare
+  selection=None, on_drill_in=None, sub_targets=(), name=None,
+  allow_up_down=False)` — one focusable leaf. `sub_targets` declare
   in-region sub-targets owned by this control: a sub-target with its own widget
   is a normal focusable member appended to the control's row; a painted
   sub-target (same owner widget, e.g. `name="step-gutter"`) is entered by the
   row walk while Qt focus stays on the owner (`on_enter`/`on_leave` fire,
   Up/Down route to `on_adjust`). `ControlCapability` values: `ACTIVATION`,
-  `VALUE_EDIT`, `CARET`, `IDLE_ARROWS` (exact non-Up/Down keys), `PAGE_SCROLL`,
-  `NO_ARROW_CAPTURE`.
-- `declare_control_capabilities(widget_class, *, capabilities=(), idle_keys=())`
-  registers toolkit-owned leaf capabilities per class (merged along MRO).
-  Painted sub-target declarations are registered internally by the owning
-  widget module (e.g. `StepButtonsMixin`).
+  `VALUE_EDIT`, `TEXT_CARET`, `SELECTION_CURSOR`, `DRILL_IN`, `DECLARED_KEYS`,
+  `PAGE_SCROLL`. `selection` accepts a `SelectionPolicy`; a widget class may
+  also expose `navigation_selection_policy()` and `navigation_escape()` hooks
+  for auto-discovered controls. `DECLARED_KEYS` Up/Down requires
+  `allow_up_down=True` at declaration time.
+- `declare_control_capabilities(widget_class, *, capabilities=(), idle_keys=(),
+  allow_up_down=False)` registers toolkit-owned leaf capabilities per class
+  (merged along MRO). Painted sub-target declarations are registered internally
+  by the owning widget module (e.g. `StepButtonsMixin`).
 
 ### 21.2 Public API (frozen)
 
@@ -395,8 +451,9 @@ A region `edges` policy naming another region's `id` filters the same
 snapshot to that region and calls `select_target` — it is not a second
 scoring algorithm. Scroll scopes: `scope_entry(snapshot, scope, direction)`
 returns the declared entering-edge row/column; focusing scrolls it into view
-(`ensure_visible_widget`). Capabilities (`CARET`, `VALUE_EDIT`, `IDLE_ARROWS`,
-`PAGE_SCROLL`, `ACTIVATION`, painted sub-targets) are **pre-actions**; explicit
+(`ensure_visible_widget`). Capabilities (`TEXT_CARET`, `SELECTION_CURSOR`,
+`DRILL_IN`, `DECLARED_KEYS`, `VALUE_EDIT`, `PAGE_SCROLL`, `ACTIVATION`,
+`SelectionPolicy`, painted sub-targets) are **pre-actions**; explicit
 edge/scope/wrap/opener/yield/consume policies are **post-actions**; one key
 produces at most one transition. A free click inside a declared scroll-scope
 viewport resolves the innermost containing scope before `select_target`
@@ -408,8 +465,12 @@ viewport resolves the innermost containing scope before `select_target`
 
 `NavigationControl.on_escape: Callable[[], object] | None` is a generic Escape
 action for a focused leaf (primarily base layers). Escape precedence:
-(1) `VALUE_EDIT` revert while editing, (2) transient-layer pop, (3) focused
-control's `on_escape` (truthy consumes, falsy yields), (4) base layer yields.
+(1) active painted sub-target cancel, (2) `VALUE_EDIT` revert while editing,
+(3) `SELECTION_CURSOR` local selection clear, (4) widget local
+`navigation_escape()` hook, (5) transient-layer pop, (6) focused control's
+`on_escape` (truthy consumes, falsy yields), (7) region/surface `on_escape`,
+(8) base layer yields. Local modes (1–4) consume Escape without popping the
+enclosing layer.
 
 ## 22. L2b2a widget migrations to canonical layers
 
@@ -419,28 +480,28 @@ route through the canonical layer/region/control model; their arrow-key
 
 | Surface / widget | Canonical declaration | Behaviour preserved / tests |
 |---|---|---|
-| `Surface` / `BaseFlyout` family (`BaseFlyout`, `SimpleOptionsFlyout`, `IconActionFlyout`, `IndexedToggleFlyout`) | `SurfaceHost` pushes a canonical layer on show (no focus change) with kind mapped from `SurfacePolicy` (`flyout`/`menu`/`combo`/`popup`/`modal`); visible-focusable children grouped into visual `rows`; bound side maps to an `opener` edge, other edges `wrap`; `on_close` = `handle_escape`; unregister pops silently without stealing focus. `_FlyoutNavigationSection`/`BaseFlyout.keyPressEvent`/2D walk removed; `_AutoPreviewController` owns hover/click/focus only. | Preview (`grab_focus=False`) with content pushes layer without stealing focus and enters on first arrow; content-free previews push none; Escape pops/hides and restores opener. `tests/test_navigation_widgets_canonical.py`, `test_flyout_switch_navigation.py`, `test_flyout_row_order.py`, `test_nav_flyout_sides.py`, `test_slider_edit_mode.py`. |
-| `ContextMenu` + submenu chain | `kind="menu"` layer; row region lists visible enabled rows with `ACTIVATION` (`_on_row_clicked`) and `IDLE_ARROWS` PageUp/PageDown; edges wrap when rows exist, yield when none; submenu pushes nested `menu` layer with opener = owner row; Escape pops and restores focus. Type-ahead stays non-arrow text path. | Wrapping, disabled skipping, Home/End, PageUp/Down, Enter activation, type-ahead, empty-menu yield, submenu open/hover/Escape/restore. `test_context_menu_keyboard.py`, `test_context_menu_submenu.py`, canonical test. |
-| `MenuStrip` | Declares canonical `base` surface on show with `rows` region over strip; class capabilities `ACTIVATION` + `IDLE_ARROWS` Left/Right + `CARET` Down opens menu layer; `keyPressEvent` arrow map and `navigation_section()` removed. | Left/Right cursor skipping disabled triggers, Down/Return/Space open/toggle, Escape closes menu layer and returns to strip. `test_menustrip.py`, canonical test. |
-| `ComboBox` / `_DropdownOverlay` | Class capabilities `ACTIVATION` + `CARET`; closed yields arrows and activation opens. Open dropdown pushes `kind="combo"` layer owned by overlay with field region (`on_activate` commits) and `combo-items` rows region over visible slots; `CARET` Up/Down walks selection while focus stays field; Escape pops, restores the index shown when the dropdown opened and restores opener; Enter/activation commits and pops via `hideDropdown`. `is_editing()` removed. | Type-ahead/Backspace/Return/Space/Escape, focus-across-cycle, wheel policy, scrollbar pass-through, geometry. `test_combo_typing_keys.py`, `test_combo_popup_wheel_policy.py`, `test_combo_standard_selection.py`, canonical test. |
-| `CalendarWidget` | Base surface declared on show with `grid` regions (`day` 6×7, `months`/`years` 4×3) and class capabilities `ACTIVATION` + `CARET` + `PAGE_SCROLL`; `keyPressEvent`/day/index handlers removed. | Arrows, week edges, PageUp/PageDown view switch, Enter/Space selection, disabled gate, no child widgets, accessible parity. `test_keyboard_containers.py`, `test_calendar_day_button.py`, `test_calendar_widget.py`, canonical test. |
+| `Surface` / `BaseFlyout` family (`BaseFlyout`, `SimpleOptionsFlyout`, `IconActionFlyout`, `IndexedToggleFlyout`) | `SurfaceHost` pushes a canonical layer on show (no focus change) with kind mapped from `SurfacePolicy` (`flyout`/`menu`/`combo`/`popup`/`modal`); visible-focusable children grouped into visual `rows`; bound side maps to an `opener` edge, other edges `wrap`; `on_close` = `handle_escape`; unregister pops silently without stealing focus. `_FlyoutNavigationSection`/`BaseFlyout.keyPressEvent`/2D walk removed; `_AutoPreviewController` is a passive pointer hover hint only (no key/focus authority). | Preview (`grab_focus=False`) with content pushes layer without stealing focus and enters on first arrow; content-free previews push none; Escape pops/hides and restores opener. `tests/test_navigation_widgets_canonical.py`, `test_flyout_switch_navigation.py`, `test_flyout_row_order.py`, `test_nav_flyout_sides.py`, `test_slider_edit_mode.py`. |
+| `ContextMenu` + submenu chain | `kind="menu"` layer; row region lists visible enabled rows with `ACTIVATION` (`_on_row_clicked`) and `DECLARED_KEYS` PageUp/PageDown; edges wrap when rows exist, yield when none; submenu pushes nested `menu` layer with opener = owner row; Escape pops and restores focus. Type-ahead stays non-arrow text path. | Wrapping, disabled skipping, Home/End, PageUp/Down, Enter activation, type-ahead, empty-menu yield, submenu open/hover/Escape/restore. `test_context_menu_keyboard.py`, `test_context_menu_submenu.py`, canonical test. |
+| `MenuStrip` | Host base rows region over the strip; class capabilities `ACTIVATION` + `SELECTION_CURSOR` Left/Right + `DRILL_IN` Down opens menu layer; no self-declared base surface, no widget keyPressEvent map. | Left/Right cursor skipping disabled triggers, Down/Return/Space open/toggle, Escape closes menu layer and returns to strip. `test_menustrip.py`, canonical test. |
+| `ComboBox` / `_DropdownOverlay` | Class capabilities `ACTIVATION` + `SELECTION_CURSOR`; closed yields arrows and activation opens. Open dropdown pushes `kind="combo"` layer owned by overlay with field region (`on_activate` commits) and `combo-items` rows region over visible slots; `SELECTION_CURSOR` hook Up/Down walks selection while focus stays field; Escape pops, restores the index shown when the dropdown opened and restores opener; Enter/activation commits and pops via `hideDropdown`. `is_editing()` removed. | Type-ahead/Backspace/Return/Space/Escape, focus-across-cycle, wheel policy, scrollbar pass-through, geometry. `test_combo_typing_keys.py`, `test_combo_popup_wheel_policy.py`, `test_combo_standard_selection.py`, canonical test. |
+| `CalendarWidget` | Host base `grid` region (`day` 6×7, `months`/`years` 4×3) with class capabilities `ACTIVATION` + `SELECTION_CURSOR` + `PAGE_SCROLL`; no self-declared base surface, no widget arrow handlers. | Arrows, week edges, PageUp/PageDown view switch, Enter/Space selection, disabled gate, no child widgets, accessible parity. `test_keyboard_containers.py`, `test_calendar_day_button.py`, `test_calendar_widget.py`, canonical test. |
 | `TopLevelInWindowOverlay` / `ChoiceOverlay` / `DragDropOverlay`, `TextInputDialog`, `InspectorController` | Overlay pushes `popup` (Escape close) or `modal` on show; dialog pushes `popup` layer with `on_close=reject`; inspector Escape yields when canonical top layer is non-base. | Escape closes overlay/dialog via layer pop; `close_on_escape=False` stays open; inspector clears selection when no layer owns Escape. `test_in_window_overlay.py`, `test_text_input_dialog.py`, `test_inspector_controller.py`, canonical tests. |
 
 ## 23. L2b3 base-layer composites, value controls and text
 
 | Surface / widget | Canonical declaration | Behaviour preserved / tests |
 |---|---|---|
-| `TextListWidget` | Base `rows` region over one control with `ACTIVATION` + `PAGE_SCROLL` + `CARET`; Up/Down/Shift selection, Home/End, PageUp/Down, Return/Space activate; Up/Down yield at ends; Ctrl+A/Escape stay text paths. | `test_text_list_widget.py`, `test_text_list_widget_selection.py`, canonical test. |
-| `ListPanel` | Base surface `panel` + `rows` regions with `ACTIVATION`/`CARET`/`PAGE_SCROLL`; `_handle_row_key`/keyPress walking removed; focus tracking/marquee stay. | `test_keyboard_containers.py`, `test_list_panel*.py`, canonical test. |
-| `TopTabBar` | Base surface `tab-bar` + `tabs` regions with `ACTIVATION` + `CARET`; Left/Right/Home/End move cursor, Return/Space activate, Delete/Backspace close stay non-arrow. | `test_keyboard_containers.py`, `test_top_tab*.py`, canonical test. |
-| `AdaptiveTabStrip` / `_AdaptiveTabBar` | Strip base surface `tabs` + `add` regions with `ACTIVATION` + `CARET`; tabs wrap, `edges={"left": "add", "right": "add"}`, add-button handoff is explicit region edge. | `test_adaptive_tab*.py`, canonical test. |
-| `CustomTitleBar` | Base `rows` region over visible enabled focusable title-bar buttons (`ACTIVATION`); horizontal edges yield; app/window `eventFilter` arrow branch removed while drag/resize/window-state branches stay. | `test_custom_title_bar*.py`, `test_title_bar*.py`, canonical test. |
-| `Slider` | `VALUE_EDIT`; base `rows` region with all edges yield; manager-owned Enter/Escape/arrow state calls `beginEdit`/`commitEdit`/`revertEdit`/`adjust(direction)`; `keyPressEvent` keeps non-arrow Enter/Escape/WASD. | Value-edit contract, flyout edit path, render affordance. `test_slider_edit_mode.py`, `test_value_control_edit_contract.py`, canonical test. |
-| `SpinBox` / `DoubleSpinBox` / `Stepper` / `TimeLineEdit` | `CARET` from `CustomLineEdit` + `IDLE_ARROWS` PageUp/PageDown; painted `step-gutter` canonical sub-target declared by `StepButtonsMixin`; base surface declared on show. | Caret boundary yield, PageUp/Down, step-gutter enter/step/return, direct keyPress parity. `test_value_control_edit_contract.py`, `test_step_gutter*.py`, `test_stepper.py`, `test_time_line_edit.py`, canonical test. |
-| `InstancesCounterButton` | `ACTIVATION` + `CARET`; Space/Return activate, Up adds, Down removes when allowed; Plus/Minus non-arrow. | `test_keyboard.py`, canonical test. |
-| `CustomLineEdit` / `Text` / `TextCanvasCore` | `CARET` capability, `navigation_caret_command`; ShortCutOverride claims caret keys via class key set. | `test_custom_line_edit.py`, `test_text*.py`, canonical test. |
-| `HelpDocumentBodyCore` | Base `terminal` region + `PAGE_SCROLL` control; Up/Down stay layer walk; Ctrl+A/Copy non-arrow. | `test_help_document_view.py`, `test_text_cursor_policy.py`, canonical test. |
-| `TimelineWidget` | `IDLE_ARROWS` exact Left/Right/Home/End (Shift = 10 frames); base `rows` region edges yield; Space/Delete/Backspace/Plus/Minus non-arrow with ShortcutOverride. | `test_keyboard.py`, `test_timeline*.py`, canonical test. |
+| `TextListWidget` | Host base rows region over one control with `ACTIVATION` + `PAGE_SCROLL` + `SELECTION_CURSOR` (`SelectionPolicy` rows); Up/Down/Shift selection, Home/End, PageUp/Down, Return/Space activate; Up/Down yield at ends; local Escape clears selection; Ctrl+A stays text path. | `test_text_list_widget.py`, `test_text_list_widget_selection.py`, canonical test. |
+| `ListPanel` | Host base surface `panel` + `rows` regions with `ACTIVATION`/`SELECTION_CURSOR`/`PAGE_SCROLL`; `_handle_row_key`/keyPress walking removed; focus tracking/marquee stay. | `test_keyboard_containers.py`, `test_list_panel*.py`, canonical test. |
+| `TopTabBar` | Host base `tab-bar` + `tabs` regions with `ACTIVATION` + `SELECTION_CURSOR`; Left/Right/Home/End move cursor, Return/Space activate, Delete/Backspace close stay non-arrow. | `test_keyboard_containers.py`, `test_top_tab*.py`, canonical test. |
+| `AdaptiveTabStrip` / `_AdaptiveTabBar` | Host base `tabs` + `add` regions with `ACTIVATION` + `SELECTION_CURSOR`; tabs wrap, `edges={"left": "add", "right": "add"}`, add-button directional handoff explicit `DRILL_IN`; local drag-cancel Escape via `navigation_escape()`. | `test_adaptive_tab*.py`, canonical test. |
+| `CustomTitleBar` | Host base `rows` region over visible enabled focusable title-bar buttons (`ACTIVATION`); horizontal edges yield; app/window `eventFilter` arrow branch removed while drag/resize/window-state branches stay; programmatic child focus uses `set_navigation_focus`. | `test_custom_title_bar*.py`, `test_title_bar*.py`, canonical test. |
+| `Slider` | `VALUE_EDIT`; host base region edges yield; manager-owned Enter/Escape/arrow state calls `beginEdit`/`commitEdit`/`revertEdit`/`adjust(direction)`; widget `keyPressEvent` keeps only WASD while editing; focus-out cancels through `NavigationManager.cancel_value_edit`. | Value-edit contract, flyout edit path, render affordance. `test_slider_edit_mode.py`, `test_value_control_edit_contract.py`, canonical test. |
+| `SpinBox` / `DoubleSpinBox` / `Stepper` / `TimeLineEdit` | `TEXT_CARET` + `ACTIVATION` from `CustomLineEdit` + `DECLARED_KEYS` PageUp/PageDown; painted `step-gutter` canonical sub-target declared by `StepButtonsMixin`; no self-declared base surface. | Caret boundary yield, PageUp/Down, step-gutter enter/step/return, direct keyPress parity. `test_value_control_edit_contract.py`, `test_step_gutter*.py`, `test_stepper.py`, `test_time_line_edit.py`, canonical test. |
+| `InstancesCounterButton` | `ACTIVATION` + `DECLARED_KEYS` (Up adds, Down removes when allowed, `allow_up_down=True`); Plus/Minus non-arrow. | `test_keyboard.py`, canonical test. |
+| `CustomLineEdit` / `Text` / `TextCanvasCore` | `TEXT_CARET` (plus `ACTIVATION` on `CustomLineEdit`), `navigation_caret_command`; ShortCutOverride claims caret/typing keys via class key set. | `test_custom_line_edit.py`, `test_text*.py`, canonical test. |
+| `HelpDocumentBodyCore` | Host base `terminal` region + `PAGE_SCROLL` control; Up/Down stay layer walk; Ctrl+A/Copy non-arrow. | `test_help_document_view.py`, `test_text_cursor_policy.py`, canonical test. |
+| `TimelineWidget` | `DECLARED_KEYS` exact Left/Right/Home/End (Shift = 10 frames); host base region edges yield; Space/Delete/Backspace/Plus/Minus non-arrow with ShortcutOverride. | `test_keyboard.py`, `test_timeline*.py`, canonical test. |
 
 ## 24. L2b4 spatial edge routing and declared Escape actions
 
@@ -474,3 +535,40 @@ Deleted the legacy navigation seam layer:
   host helper bindings.
 - `ClickRealignCoordinator` resolves canonical controls/surfaces; `_ensure_visible`
   moved into `nav_rows`; `focus_reason` stays in `nav_graph`.
+
+## 26. TK2 widget authority cleanup (2027-01-01)
+
+Every widget class now declares explicit split capabilities (`TEXT_CARET`,
+`SELECTION_CURSOR`, `DRILL_IN`, `DECLARED_KEYS`, `VALUE_EDIT`, `ACTIVATION`,
+`PAGE_SCROLL`); the legacy overloaded aliases are deleted from the enum,
+dispatch, devtools and tests.
+
+- **No widget-owned base surfaces.** Widget `showEvent` base-surface
+  declarations and `_declare_navigation_surface` helpers are removed. A host
+  declares one base surface per window/root; widget classes are discovered as
+  normal controls in its regions. Composite widgets whose rows/regions need
+  explicit structure keep host-facing row/control builders, never a surface
+  declaration. Inspector base surface stays a host-root declaration.
+- **No widget key/focus duplicates.** `Slider` keeps local `VALUE_EDIT` hooks
+  only (Enter/Escape/arrows are canonical; focus-out cancels the edit through
+  `NavigationManager.cancel_value_edit`); `CustomLineEdit` moves Return through
+  the canonical `ACTIVATION` hook (`activate()` emits `returnPressed` etc.) and
+  drops deferred focus-clearing; `ComboBox` activation/cancel route through its
+  combo layer; `TextListWidget` uses `SelectionPolicy`; `SpinBox`/`Stepper`/
+  `TimeLineEdit` declare exact PageUp/PageDown keys and drop widget key press
+  maps; tab bars activate through canonical controls and route local drag cancel
+  through `navigation_escape()`; context menu type-ahead stays text-only while
+  row page commands use canonical declared keys; `MessageDialog`/
+  `TextInputDialog` use canonical popup layers with `on_close=reject`.
+- **Pointer-driven focus and dismissal.** Outside-click editable dismissal uses
+  `NavigationManager.clear_navigation_focus`; the inspector's non-navigation
+  tooling keys are delivered by the single app-wide filter through
+  `NavigationManager.add_key_observer` (no second app-wide `KeyPress` filter).
+- **Guards.** `tests/test_nav_key_authority_guard.py` rejects Escape outside
+  `navigation_model.py`, app-wide `KeyPress`/`FocusIn` filter branches outside
+  `navigation_manager.py`, widget base-surface declarations, legacy capability
+  names and unallowlisted Up/Down `DECLARED_KEYS`; the new
+  `nav-key-authority` gate rule enforces the same in host trees; passive app
+  filter allowlists are shrink-only. Devtools classification reads
+  `DECLARED_KEYS` (no legacy alias branches). Docs and AST_GUARDS.md are
+  regenerated with the change.

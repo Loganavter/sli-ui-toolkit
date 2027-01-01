@@ -4,8 +4,8 @@ Owner rule (2026-10-19 wave, both repos): while merely navigating, arrows never
 change a value; **Enter** enters edit mode on a value control; arrows/WASD
 adjust only in edit mode; Enter commits the adjusted value; Esc reverts to the
 value captured on entry. Canonical ``ControlCapability.VALUE_EDIT`` and the
-typed-field ``IDLE_ARROWS``/``CARET`` declarations enforce it in the canonical
-navigation model; no widget ``keyPressEvent`` captures arrows.
+typed-field ``DECLARED_KEYS``/``TEXT_CARET`` declarations enforce it in the
+canonical navigation model; no widget ``keyPressEvent`` captures arrows.
 
 ``tests/test_slider_edit_mode.py`` and ``tests/test_nav_arrow_key_contract.py``
 cover today's widgets behaviourally — they cannot notice a **new** value
@@ -215,23 +215,17 @@ def parse_declarations(source: str, module: str) -> list[Declaration]:
             and item.name == "is_editing"
             for item in node.body
         )
-        key_handler = next(
-            (
-                item
-                for item in node.body
-                if isinstance(item, ast.FunctionDef)
-                and item.name == "keyPressEvent"
-            ),
-            None,
-        )
-        keyboard_calls = (
-            frozenset(
-                name
-                for name in _self_called(key_handler)
-                if name == "setValue" or name.startswith("_step")
-            )
-            if key_handler is not None
-            else frozenset()
+        key_handlers = [
+            item
+            for item in node.body
+            if isinstance(item, ast.FunctionDef)
+            and item.name in ("keyPressEvent", "handle_idle_key")
+        ]
+        keyboard_calls = frozenset(
+            name
+            for handler in key_handlers
+            for name in _self_called(handler)
+            if name == "setValue" or name.startswith("_step")
         )
         declarations.append(
             Declaration(
@@ -240,8 +234,8 @@ def parse_declarations(source: str, module: str) -> list[Declaration]:
                 bases,
                 defines_is_editing,
                 keyboard_calls=keyboard_calls,
-                mentions_step_key=(
-                    key_handler is not None and _mentions_step_key(key_handler)
+                mentions_step_key=any(
+                    _mentions_step_key(handler) for handler in key_handlers
                 ),
                 value_writing_step_methods=_value_writing_steps(node),
             )
@@ -298,6 +292,21 @@ def find_uncovered(
             and declaration.keyboard_calls & value_writers
         )
 
+    stepping_names = {
+        declaration.name
+        for declaration in declarations
+        if steps_value_from_keyboard(declaration)
+    }
+    changed = True
+    while changed:
+        changed = False
+        for declaration in declarations:
+            if declaration.name in stepping_names:
+                continue
+            if any(base in stepping_names for base in declaration.bases):
+                stepping_names.add(declaration.name)
+                changed = True
+
     return sorted(
         declaration.key
         for declaration in declarations
@@ -305,7 +314,7 @@ def find_uncovered(
         and (
             declaration.defines_is_editing
             or declaration.name in slider_names
-            or steps_value_from_keyboard(declaration)
+            or declaration.name in stepping_names
         )
     )
 

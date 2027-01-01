@@ -708,24 +708,41 @@ class TextListWidget(SurfacePanel):
         if 0 <= self._current < len(self._items):
             self.currentRowChanged.emit(self._current)
 
-    def navigation_caret_command(self, key: int) -> bool:
-        """Canonical CARET hook: Up/Down move the current row; edges yield."""
-        key_int = int(key)
-        is_down = key_int == int(Qt.Key.Key_Down)
-        is_up = key_int == int(Qt.Key.Key_Up)
-        if not (is_down or is_up):
-            return False
-        if not self._items:
-            return False
-        last = len(self._items) - 1
-        if self._current < 0:
-            self.setCurrentRow(0)
-            return True
-        target = self._current + (1 if is_down else -1)
-        if not 0 <= target <= last:
-            return False
-        self._move_current(target, self._selection_extend())
-        return True
+    def navigation_selection_policy(self):
+        from sli_ui_toolkit.ui.managers.navigation_model import SelectionPolicy
+
+        policy = getattr(self, "_nav_selection_policy", None)
+        if policy is None:
+            policy = SelectionPolicy(
+                count=lambda: len(self._items),
+                keys=frozenset({int(Qt.Key.Key_Up), int(Qt.Key.Key_Down)}),
+                at_edge="yield",
+                moves_focus=False,
+                on_selection_changed=self._apply_navigation_selection,
+            )
+            self._nav_selection_policy = policy
+            self._nav_selection_anchor = 0
+        policy.current = self._current
+        anchor = self._anchor
+        if anchor is None:
+            anchor = max(0, self._current)
+        policy.anchor = max(0, int(anchor))
+        policy.selected = set(self._selected)
+        return policy
+
+    def _apply_navigation_selection(self, policy) -> None:
+        previous_current = self._current
+        target = max(0, min(len(self._items) - 1, int(policy.current))) if self._items else -1
+        self._current = target
+        self._anchor = int(policy.anchor) if self._items else None
+        selected = {int(row) for row in policy.selected if 0 <= int(row) < len(self._items)}
+        if selected != self._selected:
+            self.setSelectedRows(selected)
+        self._rows.update()
+        if 0 <= self._current < len(self._items):
+            self._scroll_row_into_view(self._current)
+        if self._current != previous_current:
+            self.currentRowChanged.emit(self._current)
 
     def navigation_page_scroll(self, command: str) -> None:
         """Canonical PAGE_SCROLL hook: PageUp/PageDown/Home/End move rows."""
@@ -743,42 +760,6 @@ class TextListWidget(SurfacePanel):
             step = page if command == "page-down" else -page
             self._move_current(max(0, min(last, base + step)), extend)
 
-    def showEvent(self, event) -> None:  # noqa: N802 - Qt API
-        super().showEvent(event)
-        self._declare_navigation_surface()
-
-    def _declare_navigation_surface(self) -> None:
-        from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
-        from sli_ui_toolkit.ui.managers.navigation_model import (
-            ControlCapability,
-            NavigationControl,
-            NavigationRegion,
-        )
-
-        edges = {"up": "yield", "down": "yield", "left": "yield", "right": "yield"}
-        control = NavigationControl(
-            self,
-            capabilities=frozenset(
-                {
-                    ControlCapability.ACTIVATION,
-                    ControlCapability.PAGE_SCROLL,
-                    ControlCapability.CARET,
-                }
-            ),
-        )
-        NavigationManager.get_instance().declare_surface(
-            self,
-            [
-                NavigationRegion(
-                    layout="rows",
-                    id="text-list",
-                    rows=[[control]],
-                    edges=edges,
-                )
-            ],
-            kind="base",
-        )
-
     def keyPressEvent(self, event) -> None:  # noqa: N802 - Qt API
         key = event.key()
         modifiers = event.modifiers()
@@ -787,11 +768,6 @@ class TextListWidget(SurfacePanel):
                 self.selectAll()
                 event.accept()
                 return
-        if key == Qt.Key.Key_Escape:
-            self.clearSelection()
-            self._rows.update()
-            event.accept()
-            return
         super().keyPressEvent(event)
 
 
@@ -805,6 +781,6 @@ _declare_control_capabilities(
     capabilities={
         _ControlCapability.ACTIVATION,
         _ControlCapability.PAGE_SCROLL,
-        _ControlCapability.CARET,
+        _ControlCapability.SELECTION_CURSOR,
     },
 )

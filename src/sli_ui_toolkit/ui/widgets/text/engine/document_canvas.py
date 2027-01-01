@@ -373,33 +373,6 @@ class HelpDocumentBodyCore(QWidget, TokenOverrideMixin):
                 before,
             )
 
-    def showEvent(self, event) -> None:  # noqa: N802
-        super().showEvent(event)
-        self._declare_navigation_surface()
-
-    def _declare_navigation_surface(self) -> None:
-        from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
-        from sli_ui_toolkit.ui.managers.navigation_model import (
-            ControlCapability,
-            NavigationControl,
-            NavigationRegion,
-        )
-
-        control = NavigationControl(
-            self, capabilities=frozenset({ControlCapability.PAGE_SCROLL})
-        )
-        NavigationManager.get_instance().declare_surface(
-            self,
-            [
-                NavigationRegion(
-                    layout="terminal",
-                    id="help-document",
-                    rows=[[control]],
-                )
-            ],
-            kind="base",
-        )
-
     def keyPressEvent(self, event) -> None:  # noqa: N802
         if event.matches(QKeySequence.StandardKey.SelectAll):
             self.select_all_text()

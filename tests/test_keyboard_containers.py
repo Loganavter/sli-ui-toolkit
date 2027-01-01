@@ -17,6 +17,11 @@ from PySide6.QtCore import QDate, QEvent, Qt, Signal
 from PySide6.QtGui import QImage, QKeyEvent
 from PySide6.QtWidgets import QApplication, QLabel, QVBoxLayout, QWidget
 
+from sli_ui_toolkit.managers import (
+    NavigationControl,
+    NavigationManager,
+    NavigationRegion,
+)
 from sli_ui_toolkit.ui.widgets.atomic.drop_zone_label import DropZoneLabel
 from sli_ui_toolkit.ui.widgets.composite.adaptive_tab_strip.close_button import (
     CloseButtonPolicy,
@@ -33,6 +38,69 @@ from sli_ui_toolkit.ui.windows.custom_title_bar.window_controls import (
 )
 
 
+def _declare_host_navigation(host: QWidget, widget) -> None:
+    mgr = NavigationManager.get_instance()
+    if isinstance(widget, TopTabBar):
+        mgr.declare_surface(
+            host,
+            [
+                NavigationRegion(
+                    layout="rows",
+                    id="tab-bar",
+                    rows=lambda: [[widget._navigation_bar_control()]],
+                    edges={
+                        "up": "yield",
+                        "down": "yield",
+                        "left": "yield",
+                        "right": "yield",
+                    },
+                ),
+                NavigationRegion(
+                    layout="rows",
+                    id="tabs",
+                    rows=widget._navigation_tab_rows,
+                    edges={"up": "yield", "down": "yield"},
+                ),
+            ],
+            kind="base",
+        )
+    elif isinstance(widget, CalendarWidget):
+        mgr.declare_surface(
+            host,
+            [
+                NavigationRegion(
+                    layout="grid",
+                    id="calendar-grid",
+                    rows=widget._navigation_grid_rows,
+                )
+            ],
+            kind="base",
+        )
+    elif isinstance(widget, ListPanel):
+        mgr.declare_surface(
+            host,
+            [
+                NavigationRegion(
+                    layout="rows",
+                    id="panel",
+                    rows=lambda: [[widget._navigation_panel_control()]],
+                    edges={
+                        "up": "yield",
+                        "down": "yield",
+                        "left": "yield",
+                        "right": "yield",
+                    },
+                ),
+                NavigationRegion(
+                    layout="rows",
+                    id="rows",
+                    rows=widget._navigation_rows,
+                ),
+            ],
+            kind="base",
+        )
+
+
 def _show(qtbot, widget, size=(420, 320)) -> QWidget:
     host = QWidget()
     layout = QVBoxLayout(host)
@@ -42,6 +110,7 @@ def _show(qtbot, widget, size=(420, 320)) -> QWidget:
     host.show()
     qtbot.waitExposed(host)
     QApplication.setActiveWindow(host)
+    _declare_host_navigation(host, widget)
     # Keep the host alive for the whole test: a parent destroyed by Python
     # GC takes the widget under test down with it.
     widget._test_host = host

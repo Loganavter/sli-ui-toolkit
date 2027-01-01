@@ -87,6 +87,17 @@ def paint(tm):
 def paint(tm, variant):
     return tm.get_color(f"{variant.token_prefix}.border")
 """,
+    "nav-key-authority": """
+from PySide6.QtCore import QEvent, Qt
+from PySide6.QtWidgets import QApplication
+class Stray:
+    def __init__(self):
+        QApplication.instance().installEventFilter(self)
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.Type.KeyPress and event.key() == Qt.Key.Key_Escape:
+            return True
+        return False
+""",
 }
 
 CLEAN = {
@@ -137,6 +148,15 @@ def paint(tm):
     "token-ownership-unresolved": """
 def paint(tm):
     return tm.get_color("button.default.background")
+""",
+    "nav-key-authority": """
+from PySide6.QtCore import QEvent
+from PySide6.QtWidgets import QApplication
+class Passive:
+    def __init__(self):
+        QApplication.instance().installEventFilter(self)
+    def eventFilter(self, obj, event):
+        return event.type() == QEvent.Type.MouseButtonPress
 """,
 }
 
@@ -286,6 +306,7 @@ def test_rule_registry_is_the_documented_set() -> None:
         "token-ownership-dynamic",
         "token-ownership-unresolved",
         "painter-token-resolve",
+        "nav-key-authority",
     ]
 
 
@@ -616,9 +637,9 @@ module = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = module
 spec.loader.exec_module(module)
 assert sorted(module.RULES) == [
-    "double-scaled-px", "empty-stylesheet", "painter-token-resolve",
-    "qcolor-at-import", "raw-chrome-px", "silent-swallow",
-    "token-ownership", "token-ownership-dynamic",
+    "double-scaled-px", "empty-stylesheet", "nav-key-authority",
+    "painter-token-resolve", "qcolor-at-import", "raw-chrome-px",
+    "silent-swallow", "token-ownership", "token-ownership-dynamic",
     "token-ownership-unresolved", "toolkit-qss",
 ]
 assert not [name for name in sys.modules if name.startswith("PySide6")]

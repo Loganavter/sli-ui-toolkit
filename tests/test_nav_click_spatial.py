@@ -230,9 +230,31 @@ def test_non_selectable_text_does_not_declare_empty_base_surface_and_selectable_
     _show(host, qtbot, qapp)
 
     mgr = NavigationManager.get_instance()
-    owners = [node.owner for node in mgr.layers]
+    node = mgr.declare_surface(
+        host,
+        [
+            NavigationRegion(
+                layout="rows",
+                rows=[[NavigationControl(selectable)]],
+                edges={
+                    "up": "yield",
+                    "down": "yield",
+                    "left": "yield",
+                    "right": "yield",
+                },
+            )
+        ],
+        kind="base",
+    )
+    owners = [layer.owner for layer in mgr.layers]
     assert label not in owners, "a NoFocus non-selectable Text must not publish a base surface"
-    assert selectable in owners
+    assert selectable not in owners, "widgets no longer declare their own base surfaces"
+    rows = (
+        node.regions[0].rows()
+        if callable(node.regions[0].rows)
+        else node.regions[0].rows
+    )
+    assert rows == [[NavigationControl(selectable)]]
 
     selectable.setFocus(Qt.FocusReason.OtherFocusReason)
     for _ in range(4):

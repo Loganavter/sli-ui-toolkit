@@ -363,12 +363,12 @@ def test_capabilities_stay_ahead_of_spatial_walk(qapp, qtbot):
                 rows=[
                     [
                         NavigationControl(
-                            caret, capabilities={ControlCapability.CARET}
+                            caret, capabilities={ControlCapability.TEXT_CARET}
                         ),
                         NavigationControl(right_neighbor),
                         NavigationControl(
                             idle,
-                            capabilities={ControlCapability.IDLE_ARROWS},
+                            capabilities={ControlCapability.DECLARED_KEYS},
                             idle_keys={Qt.Key.Key_Left},
                             on_idle_key=lambda key: idle_events.append(int(key)),
                         ),

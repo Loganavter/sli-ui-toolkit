@@ -1536,3 +1536,13 @@ Button.widget_descriptor = WidgetDescriptor(
         docs=Button.inspect_spec.docs,
     ),
 )
+
+from sli_ui_toolkit.ui.managers.navigation_model import (  # noqa: E402
+    ControlCapability as _ControlCapability,
+    declare_control_capabilities as _declare_control_capabilities,
+)
+
+_declare_control_capabilities(
+    Button,
+    capabilities={_ControlCapability.ACTIVATION},
+)

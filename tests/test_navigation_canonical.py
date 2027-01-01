@@ -132,8 +132,6 @@ def test_public_canonical_api(qapp, qtbot):
         "drill-in",
         "declared-keys",
         "page-scroll",
-        "caret",
-        "idle-arrows",
     }
     for method in ("declare_surface", "push_layer", "pop_layer"):
         assert callable(getattr(NavigationManager, method))
@@ -150,13 +148,33 @@ def test_public_canonical_api(qapp, qtbot):
         NavigationControl("not-a-widget")  # type: ignore[arg-type]
     with pytest.raises(ValueError):
         NavigationControl(cell, idle_keys={int(Qt.Key.Key_Up)})
+    with pytest.raises(ValueError):
+        NavigationControl(
+            cell,
+            capabilities={ControlCapability.DECLARED_KEYS},
+            idle_keys={int(Qt.Key.Key_Up)},
+        )
+    assert NavigationControl(
+        cell,
+        capabilities={ControlCapability.DECLARED_KEYS},
+        idle_keys={int(Qt.Key.Key_Up)},
+        allow_up_down=True,
+    ).idle_keys == frozenset({int(Qt.Key.Key_Up)})
     class _Stub:
         pass
 
     with pytest.raises(ValueError):
         declare_control_capabilities(
-            _Stub, capabilities={ControlCapability.IDLE_ARROWS}, idle_keys={Qt.Key.Key_Down}
+            _Stub,
+            capabilities={ControlCapability.DECLARED_KEYS},
+            idle_keys={Qt.Key.Key_Down},
         )
+    declare_control_capabilities(
+        _Stub,
+        capabilities={ControlCapability.DECLARED_KEYS},
+        idle_keys={Qt.Key.Key_Down},
+        allow_up_down=True,
+    )
     with pytest.raises(TypeError):
         declare_control_capabilities(host)  # type: ignore[arg-type]
 
@@ -208,7 +226,12 @@ def test_canonical_api_signatures_do_not_expose_legacy_seams():
     assert pop_params == {"self", "node_or_owner"}
     assert not (declare_params | push_params | pop_params) & forbidden
     cap_params = set(inspect.signature(declare_control_capabilities).parameters)
-    assert cap_params == {"widget_class", "capabilities", "idle_keys"}
+    assert cap_params == {
+        "widget_class",
+        "capabilities",
+        "idle_keys",
+        "allow_up_down",
+    }
 
 
 def test_rows_region_navigation_needs_no_widget_keypress(qapp, qtbot):
@@ -469,7 +492,7 @@ def test_caret_capability_delegates_and_yields_at_boundary(qapp, qtbot):
     caret_calls: list[int] = []
     caret_control = NavigationControl(
         editor,
-        capabilities={ControlCapability.CARET},
+        capabilities={ControlCapability.TEXT_CARET},
         on_caret=lambda key: (caret_calls.append(int(key)), key == int(Qt.Key.Key_Left))[1],
     )
     NavigationManager.get_instance().declare_surface(
@@ -496,7 +519,7 @@ def test_caret_capability_delegates_and_yields_at_boundary(qapp, qtbot):
     method_cell.show()
     NavigationManager.get_instance().declare_surface(
         host2,
-        [_rows((NavigationControl(method_cell, capabilities={ControlCapability.CARET}),))],
+        [_rows((NavigationControl(method_cell, capabilities={ControlCapability.TEXT_CARET}),))],
     )
     _focus(qapp, method_cell)
     _press(qapp, Qt.Key.Key_Left)
@@ -510,7 +533,7 @@ def test_idle_arrows_capability_and_class_registry(qapp, qtbot):
     idle_events: list[int] = []
     control = NavigationControl(
         idle,
-        capabilities={ControlCapability.IDLE_ARROWS},
+        capabilities={ControlCapability.DECLARED_KEYS},
         idle_keys={Qt.Key.Key_Left, Qt.Key.Key_Right},
         on_idle_key=lambda key: idle_events.append(int(key)),
     )
@@ -536,7 +559,7 @@ def test_idle_arrows_capability_and_class_registry(qapp, qtbot):
 
     declare_control_capabilities(
         _TimelineStub,
-        capabilities={ControlCapability.IDLE_ARROWS},
+        capabilities={ControlCapability.DECLARED_KEYS},
         idle_keys={Qt.Key.Key_Left, Qt.Key.Key_Right},
     )
     host2 = _show_host(qapp, qtbot)

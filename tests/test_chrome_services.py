@@ -278,6 +278,28 @@ def test_cluster_arrow_fallthrough_at_ends(qapp, qtbot):
         assert all(btn in bar._focusable_buttons() for btn in controls)
         assert len(bar._focusable_buttons()) == 2 + len(controls)
         from PySide6.QtTest import QTest
+        from sli_ui_toolkit.managers import (
+            NavigationManager,
+            NavigationRegion,
+        )
+
+        NavigationManager.get_instance().declare_surface(
+            bar,
+            [
+                NavigationRegion(
+                    layout="rows",
+                    id="title-controls",
+                    rows=bar._navigation_controls,
+                    edges={
+                        "up": "yield",
+                        "down": "yield",
+                        "left": "yield",
+                        "right": "yield",
+                    },
+                )
+            ],
+            kind="base",
+        )
 
         # Mid-cluster: Right moves focus through the canonical title-bar rows
         # region; the cluster ends yield to native/legacy handoff.

@@ -283,28 +283,6 @@ class TimelineWidget(QWidget, TokenOverrideMixin):
     def showEvent(self, event):
         super().showEvent(event)
         timeline_interaction.show_event(self)
-        self._declare_navigation_surface()
-
-    def _declare_navigation_surface(self) -> None:
-        from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
-        from sli_ui_toolkit.ui.managers.navigation_model import (
-            NavigationControl,
-            NavigationRegion,
-        )
-
-        edges = {"up": "yield", "down": "yield", "left": "yield", "right": "yield"}
-        NavigationManager.get_instance().declare_surface(
-            self,
-            [
-                NavigationRegion(
-                    layout="rows",
-                    id="timeline",
-                    rows=[[NavigationControl(self)]],
-                    edges=edges,
-                )
-            ],
-            kind="base",
-        )
 
     def hideEvent(self, event: QHideEvent) -> None:
         super().hideEvent(event)
@@ -828,7 +806,7 @@ class TimelineWidget(QWidget, TokenOverrideMixin):
         return self._IDLE_KEY_ACTIONS
 
     def handle_idle_key(self, key: int) -> bool:
-        """Canonical IDLE_ARROWS hook: Left/Right seek, Home/End jump."""
+        """Canonical DECLARED_KEYS hook: Left/Right seek, Home/End jump."""
         key_int = int(key)
         action = self._IDLE_KEY_ACTIONS.get(key_int)
         if action is None:
@@ -1017,7 +995,7 @@ from sli_ui_toolkit.ui.managers.navigation_model import (  # noqa: E402
 
 _declare_control_capabilities(
     TimelineWidget,
-    capabilities={_ControlCapability.IDLE_ARROWS},
+    capabilities={_ControlCapability.DECLARED_KEYS},
     idle_keys={
         Qt.Key.Key_Left,
         Qt.Key.Key_Right,

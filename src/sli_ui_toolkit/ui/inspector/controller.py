@@ -72,12 +72,27 @@ class InspectorController(QObject):
         window.capture_requested.connect(self._capture_tokens)
         window.refresh_requested.connect(self._resnapshot)
         self._escape_node: object | None = None
+        self._key_observer = self._observe_global_key
+        from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
+
+        NavigationManager.get_instance().add_key_observer(self._key_observer)
         self._app.installEventFilter(self)
         self._ensure_escape_surface()
+
+    def _observe_global_key(self, event) -> bool:
+        event_type = event.type()
+        if event_type == QEvent.Type.KeyPress:
+            return bool(self._handle_key_press(event))
+        if event_type == QEvent.Type.KeyRelease:
+            self._handle_key_release(event)
+        return False
 
     def shutdown(self) -> None:
         self._hover_timer.stop()
         self._app.removeEventFilter(self)
+        from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
+
+        NavigationManager.get_instance().remove_key_observer(self._key_observer)
         self._escape_node = None
         self._overlay_suspended = False
         self._restore_modality()
@@ -98,10 +113,6 @@ class InspectorController(QObject):
 
     def eventFilter(self, obj, event) -> bool:
         event_type = event.type()
-        if event_type == QEvent.Type.KeyPress and self._handle_key_press(event):
-            return True
-        if event_type == QEvent.Type.KeyRelease:
-            self._handle_key_release(event)
         if event_type in {QEvent.Type.Close, QEvent.Type.DeferredDelete} and isinstance(
             obj, QWidget
         ):

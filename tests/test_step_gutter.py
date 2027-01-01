@@ -368,6 +368,24 @@ def test_the_stepper_keeps_its_keyboard_and_arrow_extras(qapp):
     stepper.resize(160, FIELD_H)
     stepper.show()
     QApplication.processEvents()
+    NavigationManager.get_instance().declare_surface(
+        stepper,
+        [
+            NavigationRegion(
+                layout="rows",
+                rows=[[NavigationControl(stepper)]],
+                edges={
+                    "up": "yield",
+                    "down": "yield",
+                    "left": "yield",
+                    "right": "yield",
+                },
+            )
+        ],
+        kind="base",
+    )
+    stepper.setFocus()
+    QApplication.processEvents()
 
     QTest.keyClick(stepper, Qt.Key.Key_PageUp)
     assert stepper.value() == 5, "PageUp must still step by the stepper's own step"

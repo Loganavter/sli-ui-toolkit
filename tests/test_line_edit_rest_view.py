@@ -6,7 +6,7 @@ offset derived from that caret used to survive the layout. Measured 2026-12-09 w
 668 px path first painted in a 495 px field: the visible slice started at 173 px, i.e.
 the file name, never the directory.
 
-The rule these tests pin: the view rests at the start until the CARET MOVES. Focus
+The rule these tests pin: the view rests at the start until the caret moves. Focus
 alone does not scroll (Qt gives a freshly shown page's first field focus, so "focus
 scrolls" would put the tail back), while a click, a key or `setCursorPosition` still
 brings the caret into view exactly as before.

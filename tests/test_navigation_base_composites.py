@@ -2,8 +2,9 @@
 
 Each test drives real toolkit widgets through ``NavigationManager``'s canonical
 layer/region/control model and real ``QTest`` keys: the declared regions and
-capabilities (ACTIVATION, VALUE_EDIT, CARET, IDLE_ARROWS, PAGE_SCROLL) own the
-behaviour instead of widget ``keyPressEvent`` arrow maps.
+capabilities (ACTIVATION, VALUE_EDIT, TEXT_CARET, SELECTION_CURSOR,
+DECLARED_KEYS, PAGE_SCROLL) own the behaviour instead of widget
+``keyPressEvent`` arrow maps.
 """
 
 from __future__ import annotations
@@ -19,7 +20,12 @@ from PySide6.QtWidgets import QApplication, QLabel, QScrollArea, QWidget
 
 import pytest
 
-from sli_ui_toolkit.managers import ControlCapability, NavigationManager
+from sli_ui_toolkit.managers import (
+    ControlCapability,
+    NavigationControl,
+    NavigationManager,
+    NavigationRegion,
+)
 from sli_ui_toolkit.ui.managers.navigation_model import _effective_capabilities
 from sli_ui_toolkit.ui.widgets.atomic.custom_line_edit import CustomLineEdit
 from sli_ui_toolkit.ui.widgets.composite.adaptive_tab_strip.close_button import (
@@ -116,7 +122,23 @@ def test_text_list_declares_rows_region_and_drives_selection_activation_edges(qa
     widget.setSelectionMode("extended")
 
     mgr = NavigationManager.get_instance()
-    node = _base_node_for(mgr, widget)
+    node = mgr.declare_surface(
+        sink,
+        [
+            NavigationRegion(
+                layout="rows",
+                id="text-list",
+                rows=[[NavigationControl(widget)]],
+                edges={
+                    "up": "yield",
+                    "down": "yield",
+                    "left": "yield",
+                    "right": "yield",
+                },
+            )
+        ],
+        kind="base",
+    )
     assert node is not None and node.kind == "base"
     assert node.regions and node.regions[0].layout == "rows"
     controls = (
@@ -128,7 +150,7 @@ def test_text_list_declares_rows_region_and_drives_selection_activation_edges(qa
     assert {
         ControlCapability.ACTIVATION,
         ControlCapability.PAGE_SCROLL,
-        ControlCapability.CARET,
+        ControlCapability.SELECTION_CURSOR,
     } <= caps
 
     _focus(qapp, widget)
@@ -200,7 +222,28 @@ def test_list_panel_declares_panel_and_row_regions_with_activation(qapp, qtbot):
     qapp.processEvents()
 
     mgr = NavigationManager.get_instance()
-    node = _base_node_for(mgr, panel)
+    node = mgr.declare_surface(
+        host,
+        [
+            NavigationRegion(
+                layout="rows",
+                id="panel",
+                rows=lambda: [[panel._navigation_panel_control()]],
+                edges={
+                    "up": "yield",
+                    "down": "yield",
+                    "left": "yield",
+                    "right": "yield",
+                },
+            ),
+            NavigationRegion(
+                layout="rows",
+                id="rows",
+                rows=panel._navigation_rows,
+            ),
+        ],
+        kind="base",
+    )
     assert node is not None
     region_ids = [region.id for region in node.regions]
     assert region_ids == ["panel", "rows"]
@@ -228,7 +271,29 @@ def test_top_tab_bar_region_drives_cursor_without_activation(qapp, qtbot):
     qapp.processEvents()
 
     mgr = NavigationManager.get_instance()
-    node = _base_node_for(mgr, bar)
+    node = mgr.declare_surface(
+        host,
+        [
+            NavigationRegion(
+                layout="rows",
+                id="tab-bar",
+                rows=lambda: [[bar._navigation_bar_control()]],
+                edges={
+                    "up": "yield",
+                    "down": "yield",
+                    "left": "yield",
+                    "right": "yield",
+                },
+            ),
+            NavigationRegion(
+                layout="rows",
+                id="tabs",
+                rows=bar._navigation_tab_rows,
+                edges={"up": "yield", "down": "yield"},
+            ),
+        ],
+        kind="base",
+    )
     assert node is not None
     assert [region.id for region in node.regions] == ["tab-bar", "tabs"]
 
@@ -260,7 +325,34 @@ def test_adaptive_tab_strip_add_button_handoff_is_a_region_edge(qapp, qtbot):
     bar._focused_index = 0
 
     mgr = NavigationManager.get_instance()
-    node = _base_node_for(mgr, strip)
+    node = mgr.declare_surface(
+        host,
+        [
+            NavigationRegion(
+                layout="rows",
+                id="tabs",
+                rows=lambda: [[strip._navigation_tab_control()]],
+                edges={
+                    "left": "add",
+                    "right": "add",
+                    "up": "yield",
+                    "down": "yield",
+                },
+            ),
+            NavigationRegion(
+                layout="rows",
+                id="add",
+                rows=lambda: [[strip._navigation_add_control()]],
+                edges={
+                    "left": "tabs",
+                    "right": "yield",
+                    "up": "yield",
+                    "down": "yield",
+                },
+            ),
+        ],
+        kind="base",
+    )
     assert node is not None
     assert [region.id for region in node.regions] == ["tabs", "add"]
 
@@ -290,7 +382,23 @@ def test_custom_title_bar_rows_region_moves_button_focus(qapp, qtbot):
     assert buttons
 
     mgr = NavigationManager.get_instance()
-    node = _base_node_for(mgr, bar)
+    node = mgr.declare_surface(
+        host,
+        [
+            NavigationRegion(
+                layout="rows",
+                id="title-controls",
+                rows=bar._navigation_controls,
+                edges={
+                    "up": "yield",
+                    "down": "yield",
+                    "left": "yield",
+                    "right": "yield",
+                },
+            )
+        ],
+        kind="base",
+    )
     assert node is not None
     assert node.regions and node.regions[0].layout == "rows"
 
@@ -311,6 +419,24 @@ def test_slider_value_edit_capability_and_idle_arrows_yield(qapp, qtbot):
     slider.setParent(host)
     slider.show()
     qapp.processEvents()
+    mgr = NavigationManager.get_instance()
+    mgr.declare_surface(
+        host,
+        [
+            NavigationRegion(
+                layout="rows",
+                id="slider",
+                rows=[[NavigationControl(slider)]],
+                edges={
+                    "up": "yield",
+                    "down": "yield",
+                    "left": "yield",
+                    "right": "yield",
+                },
+            )
+        ],
+        kind="base",
+    )
     _focus(qapp, slider)
     base = slider.value()
     _press(qapp, slider, Qt.Key.Key_Right)
@@ -324,7 +450,7 @@ def test_slider_value_edit_capability_and_idle_arrows_yield(qapp, qtbot):
     _press(qapp, slider, Qt.Key.Key_Return)
     assert slider.is_editing() is False
     assert slider.value() == committed
-    node = _base_node_for(NavigationManager.get_instance(), slider)
+    node = _base_node_for(mgr, host)
     assert node is not None and node.kind == "base"
 
 
@@ -361,7 +487,10 @@ def test_value_fields_idle_arrows_and_caret_boundary(qapp, qtbot):
         kind="base",
     )
     caps = _effective_capabilities(NavigationControl(field))
-    assert {ControlCapability.CARET, ControlCapability.IDLE_ARROWS} <= caps
+    assert {
+        ControlCapability.TEXT_CARET,
+        ControlCapability.DECLARED_KEYS,
+    } <= caps
 
     _focus(qapp, field)
     field.setCursorPosition(0)
@@ -384,6 +513,16 @@ def test_value_fields_idle_arrows_and_caret_boundary(qapp, qtbot):
         widget.setParent(host2)
         widget.show()
         qapp.processEvents()
+        mgr.declare_surface(
+            host2,
+            [
+                NavigationRegion(
+                    layout="rows",
+                    rows=[[NavigationControl(widget)]],
+                )
+            ],
+            kind="base",
+        )
         _focus(qapp, widget)
         if isinstance(widget, TimeLineEdit):
             widget.setText("10:20")
@@ -407,6 +546,22 @@ def test_instances_counter_activation_and_caret(qapp, qtbot):
     counter.setParent(host)
     counter.show()
     qapp.processEvents()
+    NavigationManager.get_instance().declare_surface(
+        host,
+        [
+            NavigationRegion(
+                layout="rows",
+                rows=[[NavigationControl(counter)]],
+                edges={
+                    "up": "yield",
+                    "down": "yield",
+                    "left": "yield",
+                    "right": "yield",
+                },
+            )
+        ],
+        kind="base",
+    )
     _focus(qapp, counter)
     adds: list[int] = []
     removes: list[int] = []
@@ -446,7 +601,7 @@ def test_timeline_idle_arrows_capability_declared_and_seeks(qapp, qtbot):
     from sli_ui_toolkit.ui.managers.navigation_model import _control_declaration_for
 
     declaration = _control_declaration_for(tl)
-    assert ControlCapability.IDLE_ARROWS in declaration.capabilities
+    assert ControlCapability.DECLARED_KEYS in declaration.capabilities
     assert declaration.idle_keys == frozenset(
         {
             int(Qt.Key.Key_Left),
@@ -454,6 +609,22 @@ def test_timeline_idle_arrows_capability_declared_and_seeks(qapp, qtbot):
             int(Qt.Key.Key_Home),
             int(Qt.Key.Key_End),
         }
+    )
+    NavigationManager.get_instance().declare_surface(
+        host,
+        [
+            NavigationRegion(
+                layout="rows",
+                rows=[[NavigationControl(tl)]],
+                edges={
+                    "up": "yield",
+                    "down": "yield",
+                    "left": "yield",
+                    "right": "yield",
+                },
+            )
+        ],
+        kind="base",
     )
     _focus(qapp, tl)
     _press(qapp, tl, Qt.Key.Key_Right)
@@ -475,6 +646,22 @@ def test_text_and_custom_line_edit_caret_capabilities(qapp, qtbot):
     text.resize(260, 30)
     text.show()
     qapp.processEvents()
+    NavigationManager.get_instance().declare_surface(
+        host,
+        [
+            NavigationRegion(
+                layout="rows",
+                rows=[[NavigationControl(text)]],
+                edges={
+                    "up": "yield",
+                    "down": "yield",
+                    "left": "yield",
+                    "right": "yield",
+                },
+            )
+        ],
+        kind="base",
+    )
     _focus(qapp, text)
     _press(qapp, text, Qt.Key.Key_Right)
     _press(qapp, text, Qt.Key.Key_Right)
@@ -494,7 +681,6 @@ def test_text_and_custom_line_edit_caret_capabilities(qapp, qtbot):
     edit.show()
     neighbor.show()
     qapp.processEvents()
-    from sli_ui_toolkit.managers import NavigationControl, NavigationRegion
 
     NavigationManager.get_instance().declare_surface(
         host,
@@ -527,11 +713,27 @@ def test_editable_code_canvas_page_down_scrolls_host_not_swallowed(qapp, qtbot):
     from sli_ui_toolkit.ui.managers.navigation_model import _control_declaration_for
 
     declaration = _control_declaration_for(canvas)
-    assert ControlCapability.CARET in declaration.capabilities
+    assert ControlCapability.TEXT_CARET in declaration.capabilities
     assert ControlCapability.PAGE_SCROLL not in declaration.capabilities
     bar = scroll.verticalScrollBar()
     assert bar.maximum() > 0
     bar.setValue(0)
+    NavigationManager.get_instance().declare_surface(
+        host,
+        [
+            NavigationRegion(
+                layout="rows",
+                rows=[[NavigationControl(canvas)]],
+                edges={
+                    "up": "yield",
+                    "down": "yield",
+                    "left": "yield",
+                    "right": "yield",
+                },
+            )
+        ],
+        kind="base",
+    )
     _focus(qapp, canvas)
     _press(qapp, canvas, Qt.Key.Key_PageDown)
     assert bar.value() > 0, "PageDown was swallowed instead of scrolling the host"
@@ -547,6 +749,22 @@ def test_text_engine_caret_only_while_editing_and_document_page_scroll(qapp, qtb
     qapp.processEvents()
     canvas = scroll.enter_edit_mode()
     qapp.processEvents()
+    NavigationManager.get_instance().declare_surface(
+        host,
+        [
+            NavigationRegion(
+                layout="rows",
+                rows=[[NavigationControl(canvas)]],
+                edges={
+                    "up": "yield",
+                    "down": "yield",
+                    "left": "yield",
+                    "right": "yield",
+                },
+            )
+        ],
+        kind="base",
+    )
     _focus(qapp, canvas)
     _press(qapp, canvas, Qt.Key.Key_Right)
     assert canvas._cursor == (0, 1)
@@ -576,10 +794,20 @@ def test_text_engine_caret_only_while_editing_and_document_page_scroll(qapp, qtb
     )
     qapp.processEvents()
     mgr = NavigationManager.get_instance()
-    node = _base_node_for(mgr, doc)
+    control = NavigationControl(doc, capabilities={ControlCapability.PAGE_SCROLL})
+    node = mgr.declare_surface(
+        doc_host,
+        [
+            NavigationRegion(
+                layout="terminal",
+                id="help-document",
+                rows=[[control]],
+            )
+        ],
+        kind="base",
+    )
     assert node is not None
     assert node.regions and node.regions[0].layout == "terminal"
-    control = node.regions[0].rows[0][0]
     assert ControlCapability.PAGE_SCROLL in _effective_capabilities(control)
     bar = area.verticalScrollBar()
     bar.setValue(0)

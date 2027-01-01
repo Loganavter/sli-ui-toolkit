@@ -53,10 +53,12 @@ def _active_input_dialog() -> TextInputDialog:
 def test_enter_accepts_the_edited_text(qapp, qtbot):
     dialog = _dialog()
     qtbot.addWidget(dialog)
+    dialog.show()
+    qtbot.waitExposed(dialog)
     dialog.field.setText("edited")
 
     QTest.keyClick(dialog.field, Qt.Key.Key_Return)
-    qapp.processEvents()  # CustomLineEdit's deferred clearFocus
+    qapp.processEvents()
 
     assert dialog.result() == QDialog.DialogCode.Accepted
     assert dialog.field.text() == "edited"
@@ -83,10 +85,12 @@ def test_escape_cancels_from_the_dialog(qtbot):
 def test_invalid_value_keeps_the_dialog_open(qapp, qtbot):
     dialog = _dialog(validator=QIntValidator(0, 10))
     qtbot.addWidget(dialog)
+    dialog.show()
+    qtbot.waitExposed(dialog)
     dialog.field.setText("99")
 
     QTest.keyClick(dialog.field, Qt.Key.Key_Return)
-    qapp.processEvents()  # CustomLineEdit's deferred clearFocus
+    qapp.processEvents()
 
     assert dialog.result() != QDialog.DialogCode.Accepted
 

@@ -28,10 +28,30 @@ import pytest
 from PySide6.QtCore import QEvent, QPoint, QPointF, QTime, Qt
 from PySide6.QtGui import QFocusEvent, QKeyEvent, QWheelEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QPushButton, QVBoxLayout, QWidget
 
+from sli_ui_toolkit.managers import (
+    NavigationControl,
+    NavigationManager,
+    NavigationRegion,
+)
 from sli_ui_toolkit.ui.widgets.atomic._step_buttons import StepButton
 from sli_ui_toolkit.widgets import TimeLineEdit
+
+
+def _base_region(widget):
+    return [
+        NavigationRegion(
+            layout="rows",
+            rows=[[NavigationControl(widget)]],
+            edges={
+                "up": "yield",
+                "down": "yield",
+                "left": "yield",
+                "right": "yield",
+            },
+        )
+    ]
 
 
 @pytest.fixture
@@ -39,6 +59,9 @@ def field(qapp):
     edit = TimeLineEdit()
     edit.resize(160, 32)
     edit.show()
+    NavigationManager.get_instance().declare_surface(
+        edit, _base_region(edit), kind="base"
+    )
     yield edit
     edit.close()
 
@@ -231,9 +254,12 @@ def test_focus_out_stops_the_repeat(field):
 def test_page_up_and_page_down_step_one_minute(field):
     # SpinBox shape (NAVIGATION.md §1.1): PageUp/PageDown step, Up/Down route.
     field.setText("10:20")
-    field.keyPressEvent(_key_event(Qt.Key.Key_PageUp))
+    field.setFocus()
+    QTest.keyClick(field, Qt.Key.Key_PageUp)
+    QApplication.processEvents()
     assert field.text() == "10:21"
-    field.keyPressEvent(_key_event(Qt.Key.Key_PageDown))
+    QTest.keyClick(field, Qt.Key.Key_PageDown)
+    QApplication.processEvents()
     assert field.text() == "10:20"
 
 

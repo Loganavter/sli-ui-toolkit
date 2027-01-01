@@ -1319,6 +1319,12 @@ class ComboBox(Button):
         if window is not None:
             window.removeEventFilter(self)
 
+    def activate(self) -> None:
+        if self._expanded:
+            self._commit_from_keyboard()
+        else:
+            self.showDropdown()
+
     def _on_field_clicked(self):
         if self._press_toggled:
             # The press that produced this click already opened/closed the
@@ -1655,6 +1661,7 @@ class ComboBox(Button):
             self.update()
 
     def navigation_caret_command(self, key: int) -> bool:
+        """Canonical SELECTION_CURSOR hook for the open list walk."""
         if not self._expanded:
             return False
         self._sync_popup_keyboard_focus()
@@ -1717,30 +1724,6 @@ class ComboBox(Button):
                 self._handle_typeahead_text(event_text)
             else:
                 self._set_search_text(self._search_text + event_text)
-            event.accept()
-            return
-
-        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-            if self._expanded:
-                # Typeahead is highlight-only: Enter is what turns the walked
-                # highlight into the value (a plain arrow-navigated selection
-                # already committed through setCurrentIndex).
-                self._commit_from_keyboard()
-            else:
-                self.showDropdown()
-            event.accept()
-            return
-
-        if event.key() == Qt.Key.Key_Space:
-            if self._expanded:
-                self.hideDropdown()
-            else:
-                self.showDropdown()
-            event.accept()
-            return
-
-        if event.key() == Qt.Key.Key_Escape and self._expanded:
-            self._cancel_dropdown()
             event.accept()
             return
 
@@ -1876,6 +1859,6 @@ _declare_control_capabilities(
     ComboBox,
     capabilities={
         _ControlCapability.ACTIVATION,
-        _ControlCapability.CARET,
+        _ControlCapability.SELECTION_CURSOR,
     },
 )

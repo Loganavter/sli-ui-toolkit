@@ -32,6 +32,7 @@ RULE_PAINTER_TOKEN_RESOLVE = "painter-token-resolve"
 RULE_SURFACE_POPUP_SUBSTRATE = "surface-popup-substrate"
 RULE_SURFACE_TRANSLUCENT_SUBSTRATE = "surface-translucent-substrate"
 RULE_SURFACE_APP_FILTER = "surface-app-filter"
+RULE_NAV_KEY_AUTHORITY = "nav-key-authority"
 
 #: Path fragment -> widget family that owns the palette keys the file paints
 #: with. First match wins, so the order is the precedence: a rule that reads a
@@ -1370,6 +1371,140 @@ def check_surface_app_filter(
     return sorted(findings, key=lambda f: (f.line, f.message))
 
 
+def _is_navigation_model_path(path: str) -> bool:
+    return path.replace("\\", "/").endswith("ui/managers/navigation_model.py")
+
+
+def _is_navigation_manager_path(path: str) -> bool:
+    return path.replace("\\", "/").endswith("ui/managers/navigation_manager.py")
+
+
+def check_nav_key_authority(
+    tree: ast.Module, source: str, path: str = "<memory>"
+) -> list[Finding]:
+    """``nav-key-authority``: Escape and app-wide key/focus authority stay single-owner.
+
+    ``Key_Escape`` handling lives only in ``ui/managers/navigation_model.py``;
+    an app/window-wide ``installEventFilter`` whose filter class branches on
+    ``KeyPress``/``FocusIn`` lives only in ``ui/managers/navigation_manager.py``.
+    Widget-scoped filters and passive pointer/tooltip/geometry app filters stay
+    legal.
+    """
+    del source
+    findings: list[Finding] = []
+    if not _is_navigation_model_path(path):
+        parents: dict[int, ast.AST] = {}
+        for parent in ast.walk(tree):
+            for child in ast.iter_child_nodes(parent):
+                parents[id(child)] = parent
+
+        def enclosing_function(node: ast.AST) -> ast.FunctionDef | ast.AsyncFunctionDef | None:
+            current = parents.get(id(node))
+            while current is not None:
+                if isinstance(current, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    return current
+                current = parents.get(id(current))
+            return None
+
+        def function_accepts_key(
+            func: ast.FunctionDef | ast.AsyncFunctionDef,
+        ) -> bool:
+            if func.name in {"keyPressEvent", "event", "eventFilter", "shortcutOverride"}:
+                return True
+            for sub in ast.walk(func):
+                if isinstance(sub, ast.Call) and isinstance(sub.func, ast.Attribute):
+                    if sub.func.attr in {"accept", "setAccepted"}:
+                        return True
+                if isinstance(sub, ast.Return) and isinstance(sub.value, ast.Constant):
+                    if sub.value.value is True:
+                        return True
+            return False
+
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and node.attr == "Key_Escape":
+                line = node.lineno
+            elif isinstance(node, ast.Name) and node.id == "Key_Escape":
+                line = node.lineno
+            else:
+                continue
+            handler = enclosing_function(node)
+            if handler is None or not function_accepts_key(handler):
+                continue
+            findings.append(
+                Finding(
+                    RULE_NAV_KEY_AUTHORITY,
+                    path,
+                    line,
+                    "Key_Escape handling belongs to the canonical navigation "
+                    "model (ui/managers/navigation_model.py), not a widget or "
+                    "a second handler",
+                )
+            )
+    if not _is_navigation_manager_path(path):
+        names = _app_names(tree)
+        classes = {
+            node.name: node
+            for node in ast.walk(tree)
+            if isinstance(node, ast.ClassDef)
+        }
+        flagged: set[str] = set()
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            if _dotted_attr(node.func).split(".")[-1] != "installEventFilter":
+                continue
+            if not isinstance(node.func, ast.Attribute):
+                continue
+            if not _is_app_or_window_receiver(node.func.value, names):
+                continue
+            receivers: list[str] = []
+            for arg in node.args[:1]:
+                if isinstance(arg, ast.Name) and arg.id == "self":
+                    for owner_cls in classes.values():
+                        if any(sub is node for sub in ast.walk(owner_cls)):
+                            receivers.append(owner_cls.name)
+                elif isinstance(arg, ast.Call):
+                    func = arg.func
+                    name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+                    if name:
+                        receivers.append(name)
+                elif isinstance(arg, ast.Name):
+                    receivers.append(arg.id)
+            if not receivers:
+                continue
+            for cls_name in receivers:
+                if cls_name in flagged:
+                    continue
+                target_cls = classes.get(cls_name)
+                if target_cls is None:
+                    continue
+                for item in target_cls.body:
+                    if not isinstance(item, ast.FunctionDef) or item.name != "eventFilter":
+                        continue
+                    branch = next(
+                        (
+                            sub
+                            for sub in ast.walk(item)
+                            if isinstance(sub, ast.Attribute)
+                            and sub.attr in {"KeyPress", "FocusIn"}
+                        ),
+                        None,
+                    )
+                    if branch is not None:
+                        flagged.add(cls_name)
+                        findings.append(
+                            Finding(
+                                RULE_NAV_KEY_AUTHORITY,
+                                path,
+                                branch.lineno,
+                                "an app/window-wide eventFilter with a KeyPress/"
+                                "FocusIn branch belongs to NavigationManager in "
+                                "ui/managers/navigation_manager.py",
+                            )
+                        )
+    return sorted(findings, key=lambda f: (f.line, f.message))
+
+
 #: Rule registry, in the CLI/`--rule` order.
 RULES: dict[str, Rule] = {
     RULE_TOOLKIT_QSS: check_toolkit_qss,
@@ -1382,6 +1517,7 @@ RULES: dict[str, Rule] = {
     RULE_TOKEN_OWNERSHIP_DYNAMIC: check_token_ownership_dynamic,
     RULE_TOKEN_OWNERSHIP_UNRESOLVED: check_token_ownership_unresolved,
     RULE_PAINTER_TOKEN_RESOLVE: check_painter_token_resolve,
+    RULE_NAV_KEY_AUTHORITY: check_nav_key_authority,
 }
 
 __all__ = [
@@ -1397,6 +1533,7 @@ __all__ = [
     "RULE_TOKEN_OWNERSHIP_DYNAMIC",
     "RULE_TOKEN_OWNERSHIP_UNRESOLVED",
     "RULE_PAINTER_TOKEN_RESOLVE",
+    "RULE_NAV_KEY_AUTHORITY",
     "RULE_SURFACE_APP_FILTER",
     "RULE_SURFACE_POPUP_SUBSTRATE",
     "RULE_SURFACE_TRANSLUCENT_SUBSTRATE",
@@ -1410,6 +1547,7 @@ __all__ = [
     "PAINTER_TOKEN_PATHS",
     "check_double_scaled_px",
     "check_empty_stylesheet",
+    "check_nav_key_authority",
     "check_painter_token_resolve",
     "check_qcolor_at_import",
     "check_surface_app_filter",

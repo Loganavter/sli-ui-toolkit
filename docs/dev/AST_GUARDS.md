@@ -19,7 +19,7 @@ This page is generated from the repository's own guard modules under `tests/`. I
 - Name the module `test_<area>_contract.py` or `test_<area>_guard.py`, or place the static AST/source scan in any `test_*.py`; the generator discovers it by name or by its use of `ast` / file scanning.
 - Regenerate with `python3 scripts/gen_ast_guards_docs.py --write` and keep `--check` green in CI/tests.
 
-_Discovered guard modules: 49._
+_Discovered guard modules: 50._
 
 ## Quick reference
 
@@ -47,7 +47,8 @@ _Discovered guard modules: 49._
 | [tests/test_inspector_qss_scan.py](#tests-test-inspector-qss-scan-py) | QSS scanning: candidate rules + dead-selector analysis. | 6 | 0 |
 | [tests/test_message_dialog.py](#tests-test-message-dialog-py) | MessageDialog / DialogActionBar — result plumbing, keyboard paths, surface. | 16 | 0 |
 | [tests/test_nav_arrow_key_contract.py](#tests-test-nav-arrow-key-contract-py) | Widget-level trial-dispatch contract: Up/Down must stay unaccepted while | 4 | 5 |
-| [tests/test_nav_arrow_owner_guard.py](#tests-test-nav-arrow-owner-guard-py) | Guard: every widget arrow-key owner must be declared in a contract registry. | 9 | 0 |
+| [tests/test_nav_arrow_owner_guard.py](#tests-test-nav-arrow-owner-guard-py) | Guard: every widget arrow-key owner must be declared in a contract registry. | 10 | 0 |
+| [tests/test_nav_key_authority_guard.py](#tests-test-nav-key-authority-guard-py) | Guard: single key/Escape/focus authority and no widget base surfaces or legacy aliases. | 12 | 11 |
 | [tests/test_nav_legacy_seams_guard.py](#tests-test-nav-legacy-seams-guard-py) | Guard: legacy navigation seams stay deleted; one canonical surface only. | 3 | 0 |
 | [tests/test_nav_scroll_contract.py](#tests-test-nav-scroll-contract-py) | Systemic scroll-pane focus contract: one predicate for auto-discovery and | 11 | 0 |
 | [tests/test_no_font_bypass.py](#tests-test-no-font-bypass-py) | Guard: toolkit code must not call QApplication.font() or bare QFont(). | 5 | 0 |
@@ -59,7 +60,7 @@ _Discovered guard modules: 49._
 | [tests/test_rounded_path_crisp_helpers.py](#tests-test-rounded-path-crisp-helpers-py) | F3/F4 rounded-path, clip and crisp-stroke helper contract. | 13 | 8 |
 | [tests/test_settle_gate.py](#tests-test-settle-gate-py) | (no module docstring) | 3 | 0 |
 | [tests/test_surface_canonical.py](#tests-test-surface-canonical-py) | Canonical surface core (Surface/SurfaceManager/SurfaceHost) contract. | 14 | 0 |
-| [tests/test_surface_substrates_guard.py](#tests-test-surface-substrates-guard-py) | Guard: no new parallel transient-surface substrates outside ui/surfaces/. | 5 | 12 |
+| [tests/test_surface_substrates_guard.py](#tests-test-surface-substrates-guard-py) | Guard: no new parallel transient-surface substrates outside ui/surfaces/. | 6 | 12 |
 | [tests/test_tab_hover_clean.py](#tests-test-tab-hover-clean-py) | Hover-ownership regression gates for the tab widgets. | 8 | 0 |
 | [tests/test_text_cost_contract.py](#tests-test-text-cost-contract-py) | Deterministic structural cost contract for markdown display and copy paths. | 4 | 0 |
 | [tests/test_text_cursor_guard.py](#tests-test-text-cursor-guard-py) | Guard: one shared cursor policy for the painted text engine. | 4 | 0 |
@@ -1115,7 +1116,7 @@ pure ``ast`` over source strings (no Qt import, comments and docstrings ignored,
 import aliases resolved) and is falsified by synthetic red/green selftests
 including ignore-only and non-arrow handlers.
 
-#### Tests (9)
+#### Tests (10)
 
 - `test_alias_resolved_and_indirect_key_helper_is_caught`
 - `test_allowlist_entries_name_real_handlers`
@@ -1124,6 +1125,7 @@ including ignore-only and non-arrow handlers.
 - `test_ignore_only_and_non_arrow_handlers_are_not_flagged`
 - `test_ignore_only_detection_is_fail_closed`
 - `test_import_alias_forms_resolve`
+- `test_source_uses_only_split_capability_names` — The overloaded legacy arrow capability aliases stay deleted.
 - `test_undeclared_accepting_handler_fails_and_declared_one_passes`
 - `test_unknown_scan_path_and_empty_allowlist_fail_closed`
 
@@ -1137,6 +1139,63 @@ _No entries (empty)._
 
 ```bash
 QT_QPA_PLATFORM=offscreen PYTHONPATH="$PWD/src" python3 -m pytest tests/test_nav_arrow_owner_guard.py -q -o addopts="" -p no:cacheprovider
+```
+
+<a id="tests-test-nav-key-authority-guard-py"></a>
+### `tests/test_nav_key_authority_guard.py`
+
+> Guard: single key/Escape/focus authority and no widget base surfaces or legacy aliases.
+
+#### Contract
+
+Guard: single key/Escape/focus authority and no widget base surfaces or legacy aliases.
+
+``NavigationManager`` owns the one app-wide key/focus filter and
+``ui/managers/navigation_model.py`` owns Escape; widgets declare explicit
+split capabilities (``TEXT_CARET``, ``SELECTION_CURSOR``, ``DRILL_IN``,
+``DECLARED_KEYS``, ``VALUE_EDIT``, ``ACTIVATION``, ``PAGE_SCROLL``) and never
+call ``declare_surface(kind="base")`` from a widget. The two legacy overloaded
+capability alias names are deleted, and explicit Up/Down ``DECLARED_KEYS``
+widgets must opt in with ``allow_up_down=True`` and a documented allowlist
+entry. The allowlists below are shrink-only.
+
+#### Tests (12)
+
+- `test_auto_preview_hover_is_passive_and_never_steals_focus` — Hover preview stays a passive pointer hint: no focus steal, no keys owned.
+- `test_declared_keys_up_down_is_explicit_and_allowlisted`
+- `test_key_authority_rule_is_clean_on_toolkit_source`
+- `test_legacy_capability_selftest_red_green`
+- `test_no_key_escape_acceptance_outside_navigation_model`
+- `test_no_legacy_overloaded_capability_names`
+- `test_no_widget_declares_base_surface`
+- `test_passive_app_filter_allowlist_is_shrink_only_and_non_key`
+- `test_rule_allows_canonical_owner_and_widget_scoped_filter`
+- `test_rule_fires_on_stray_escape_and_app_key_filter`
+- `test_up_down_allowlist_selftest_red_green`
+- `test_widget_base_surface_selftest_red_green`
+
+#### Allowlists and exemptions
+
+**`PASSIVE_APP_FILTER_ALLOWLIST`** — 11 entries
+
+| Key | Reason |
+| --- | --- |
+| `ui/inspector/controller.py` | inspector pointer/resize/window-activation bookkeeping |
+| `ui/managers/ui_font.py` | application font-change propagation |
+| `ui/services/dragdrop_service.py` | drag/drop pointer coordination |
+| `ui/surfaces/manager.py` | surface dismissal/deactivate/anchor geometry (passive, non-key) |
+| `ui/widgets/atomic/tooltips.py` | application ToolTip event interceptor (tooltip visibility only) |
+| `ui/widgets/comboboxes/combo_box.py` | dropdown geometry/hide bookkeeping (no key consumption) |
+| `ui/widgets/helpers/editable_text.py` | shared outside-click pointer coordinator |
+| `ui/widgets/helpers/hover_coordinator.py` | hover ownership pointer state |
+| `ui/widgets/overlays/marquee_state.py` | marquee drag pointer state (mouse move/release only) |
+| `ui/windows/custom_title_bar/widget.py` | title-bar CSD window-state geometry |
+| `ui/windows/frameless/lifecycle.py` | frameless-window lifecycle geometry |
+
+#### Run
+
+```bash
+QT_QPA_PLATFORM=offscreen PYTHONPATH="$PWD/src" python3 -m pytest tests/test_nav_key_authority_guard.py -q -o addopts="" -p no:cacheprovider
 ```
 
 <a id="tests-test-nav-legacy-seams-guard-py"></a>
@@ -1614,8 +1673,9 @@ and app/window-wide event filters for transient surfaces belong to
 ``SurfaceManager`` / ``SurfaceHost``. The allowlists below are shrink-only:
 each entry names an existing legacy path and why it is tolerated.
 
-#### Tests (5)
+#### Tests (6)
 
+- `test_app_filter_allowlist_reasons_are_passive_and_non_empty`
 - `test_app_filter_fires_in_separate_transient_surface_module`
 - `test_popup_substrate_fires_outside_popup_module`
 - `test_popup_substrate_is_quiet_inside_popup_surface_module`
@@ -1634,16 +1694,16 @@ each entry names an existing legacy path and why it is tolerated.
 
 | Key | Reason |
 | --- | --- |
-| `ui/inspector/controller.py` | existing inspector ESC filtering app filter (not a transient surface) |
+| `ui/inspector/controller.py` | inspector pointer/resize/window-activation bookkeeping; no key branch |
 | `ui/managers/navigation_manager.py` | existing canonical navigation input/lifecycle app filter |
 | `ui/managers/ui_font.py` | existing application font-change propagation filter |
 | `ui/services/dragdrop_service.py` | existing toolkit drag/drop coordination app filter |
 | `ui/widgets/atomic/tooltips.py` | approved application ToolTip event interceptor (install_application_tooltips) |
-| `ui/widgets/comboboxes/combo_box.py` | existing dropdown key/wheel routing; combo popup migration is outside S3 scope |
-| `ui/widgets/helpers/editable_text.py` | existing editable-text key filter, not a transient surface |
+| `ui/widgets/comboboxes/combo_box.py` | dropdown geometry/hide bookkeeping; no key consumption in this filter |
+| `ui/widgets/helpers/editable_text.py` | shared outside-click pointer coordinator (per-widget key filter stays widget-scoped) |
 | `ui/widgets/helpers/hover_coordinator.py` | existing hover ownership app filter, not a transient surface |
 | `ui/widgets/overlays/marquee_state.py` | marquee drag gesture state, not a transient surface substrate |
-| `ui/windows/custom_title_bar/widget.py` | existing title-bar app filter for CSD chrome |
+| `ui/windows/custom_title_bar/widget.py` | title-bar CSD window-state geometry bookkeeping (no key branch) |
 | `ui/windows/frameless/lifecycle.py` | existing frameless-window lifecycle app/window filter |
 
 #### Run
@@ -2265,8 +2325,8 @@ Owner rule (2026-10-19 wave, both repos): while merely navigating, arrows never
 change a value; **Enter** enters edit mode on a value control; arrows/WASD
 adjust only in edit mode; Enter commits the adjusted value; Esc reverts to the
 value captured on entry. Canonical ``ControlCapability.VALUE_EDIT`` and the
-typed-field ``IDLE_ARROWS``/``CARET`` declarations enforce it in the canonical
-navigation model; no widget ``keyPressEvent`` captures arrows.
+typed-field ``DECLARED_KEYS``/``TEXT_CARET`` declarations enforce it in the
+canonical navigation model; no widget ``keyPressEvent`` captures arrows.
 
 ``tests/test_slider_edit_mode.py`` and ``tests/test_nav_arrow_key_contract.py``
 cover today's widgets behaviourally — they cannot notice a **new** value
