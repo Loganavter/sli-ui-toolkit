@@ -206,7 +206,7 @@ class AdaptiveTabStrip(QWidget, TokenOverrideMixin):
         return self.tab_bar.navigation_caret_command(key)
 
     def _add_button_drill(self, direction: str) -> bool:
-        if str(direction) in ("left", "up"):
+        if str(direction) == "left":
             bar = self.tab_bar
             if bar.count() > 0:
                 target = bar.currentIndex()
