@@ -3100,10 +3100,15 @@ def _dispatch_canonical_node(
         return False
 
     if key in _ACTIVATION_KEYS:
+        activation_caps = (
+            _effective_capabilities(focused_control)
+            if focused_control is not None
+            else frozenset()
+        )
         if (
             key in _ENTER_KEYS
             and focused_control is not None
-            and ControlCapability.VALUE_EDIT in _effective_capabilities(focused_control)
+            and ControlCapability.VALUE_EDIT in activation_caps
         ):
             if _is_editing(manager, focused_control):
                 _commit_edit(manager, focused_control)
@@ -3111,8 +3116,16 @@ def _dispatch_canonical_node(
                 _begin_edit(manager, focused_control)
             return True
         if (
+            key == int(Qt.Key.Key_Space)
+            and focused_control is not None
+            and ControlCapability.TEXT_CARET
+            in _control_declaration_for(focused_control.widget).capabilities
+        ):
+            # Widget-declared TEXT_CARET needs Space for native text input; Enter still activates.
+            return False
+        if (
             focused_control is not None
-            and ControlCapability.ACTIVATION in _effective_capabilities(focused_control)
+            and ControlCapability.ACTIVATION in activation_caps
         ):
             if _is_auto_repeat(event):
                 return True

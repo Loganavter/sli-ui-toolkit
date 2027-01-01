@@ -25,6 +25,7 @@ from sli_ui_toolkit.managers import (
     NavigationRegion,
     declare_control_capabilities,
 )
+from sli_ui_toolkit.widgets import ComboBox, CustomLineEdit, SpinBox, TimeLineEdit
 
 
 class _Cell(QWidget):
@@ -411,6 +412,84 @@ def test_activation_capability_and_auto_repeat_suppression(qapp, qtbot):
     assert mgr.eventFilter(cell, event) is True
     assert len(triggered) == 3
     assert cell.key_presses == []
+
+
+def test_space_types_in_text_caret_control_not_activation(qapp, qtbot):
+    host = _show_host(qapp, qtbot)
+    edit = CustomLineEdit()
+    edit.setGeometry(10, 10, 240, 32)
+    edit.setParent(host)
+    edit.show()
+    button = _cell(host, "act", 10, 60)
+    activated: list[str] = []
+    qapp.processEvents()
+
+    NavigationManager.get_instance().declare_surface(
+        host,
+        [
+            _rows(
+                (
+                    NavigationControl(edit),
+                    NavigationControl(
+                        button,
+                        capabilities={ControlCapability.ACTIVATION},
+                        on_activate=lambda: activated.append("fired"),
+                    ),
+                )
+            )
+        ],
+        kind="base",
+    )
+    _focus(qapp, edit)
+    QTest.keyClicks(edit, "h a")
+    qapp.processEvents()
+    assert edit.text() == "h a"
+    returned: list[bool] = []
+    edit.returnPressed.connect(lambda: returned.append(True))
+    _press(qapp, Qt.Key.Key_Return)
+    assert returned == [True]
+
+    _focus(qapp, button)
+    _press(qapp, Qt.Key.Key_Space)
+    assert activated == ["fired"]
+
+    spin = SpinBox(host)
+    spin.setGeometry(10, 100, 120, 32)
+    spin.show()
+    time_edit = TimeLineEdit("00:05", host)
+    time_edit.setGeometry(150, 100, 120, 32)
+    time_edit.show()
+    combo = ComboBox(host)
+    combo.setGeometry(10, 150, 180, 32)
+    combo.addItems(["one", "two"])
+    combo.show()
+    qapp.processEvents()
+    NavigationManager.get_instance().declare_surface(
+        host,
+        [
+            _rows(
+                (
+                    NavigationControl(spin),
+                    NavigationControl(time_edit),
+                    NavigationControl(combo),
+                )
+            )
+        ],
+        kind="base",
+    )
+    mgr = NavigationManager.get_instance()
+    for field in (spin, time_edit):
+        _focus(qapp, field)
+        event = QKeyEvent(
+            QEvent.Type.KeyPress,
+            int(Qt.Key.Key_Space),
+            Qt.KeyboardModifier.NoModifier,
+            " ",
+        )
+        assert mgr.eventFilter(field, event) is False
+    _focus(qapp, combo)
+    _press(qapp, Qt.Key.Key_Space)
+    assert combo._expanded is True
 
 
 def test_value_edit_capability_state_machine(qapp, qtbot):
