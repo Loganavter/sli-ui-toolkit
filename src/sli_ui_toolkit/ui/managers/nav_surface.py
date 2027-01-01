@@ -41,6 +41,7 @@ from .navigation_model import (
     REGION_LAYOUTS,
     REGION_SCOPES,
     TITLEBAR_ROLES,
+    AttachmentPolicy,
     ControlCapability,
     NavigationControl,
     NavigationNode,
@@ -142,6 +143,7 @@ class NavSurface:
     opener: QWidget | None = None
     on_escape: Callable[[], object] | None = None
     scroll_containers: Iterable[QWidget] = field(default_factory=tuple)
+    attachment: AttachmentPolicy | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.root, QWidget):
@@ -156,6 +158,10 @@ class NavSurface:
             raise TypeError("NavSurface.opener must be a QWidget or None")
         if self.on_escape is not None and not callable(self.on_escape):
             raise TypeError("NavSurface.on_escape must be callable or None")
+        if self.attachment is not None and not isinstance(
+            self.attachment, AttachmentPolicy
+        ):
+            raise TypeError("NavSurface.attachment must be an AttachmentPolicy or None")
         regions: list[NavRegion | NavigationRegion] = []
         seen_ids: set[str] = set()
         for region in self.regions:
@@ -263,6 +269,7 @@ def node_from_surface(
         on_close=on_close,
         alive_check=alive_check,
         surface=surface,
+        attachment=surface.attachment,
     )
     return node
 

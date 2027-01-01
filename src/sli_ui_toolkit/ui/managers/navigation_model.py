@@ -21,7 +21,7 @@ import logging
 import weakref
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import shiboken6
 from PySide6.QtCore import QEvent, QPoint, QRect, Qt
@@ -80,15 +80,46 @@ _PAGE_DIRECTIONS = {
 }
 
 
+_OPPOSITE_DIRECTION = {
+    "up": "down",
+    "down": "up",
+    "left": "right",
+    "right": "left",
+}
+_SIDE_DIRECTIONS = {
+    "above": ("up", "down"),
+    "below": ("down", "up"),
+    "left": ("left", "right"),
+    "right": ("right", "left"),
+}
+_ARROW_DIRECTIONS = {
+    int(Qt.Key.Key_Up): "up",
+    int(Qt.Key.Key_Down): "down",
+    int(Qt.Key.Key_Left): "left",
+    int(Qt.Key.Key_Right): "right",
+}
+_DIRECTION_KEYS = {direction: key for key, direction in _ARROW_DIRECTIONS.items()}
+_VERTICAL_KEYS = frozenset({int(Qt.Key.Key_Up), int(Qt.Key.Key_Down)})
+_HORIZONTAL_OR_ENDPOINT_KEYS = _HORIZONTAL_KEYS | _HOME_END_KEYS
+
+
 class ControlCapability(str, enum.Enum):
-    """Declared leaf capabilities (registered per widget class by the toolkit)."""
+    """Declared leaf capabilities (registered per widget class by the toolkit).
+
+    ``CARET`` and ``IDLE_ARROWS`` are bounded compatibility aliases for widget
+    classes that still declare them; TK2 migrates every declaration to the
+    split capabilities and deletes the aliases.
+    """
 
     ACTIVATION = "activation"
     VALUE_EDIT = "value-edit"
+    TEXT_CARET = "text-caret"
+    SELECTION_CURSOR = "selection-cursor"
+    DRILL_IN = "drill-in"
+    DECLARED_KEYS = "declared-keys"
+    PAGE_SCROLL = "page-scroll"
     CARET = "caret"
     IDLE_ARROWS = "idle-arrows"
-    NO_ARROW_CAPTURE = "no-arrow-capture"
-    PAGE_SCROLL = "page-scroll"
 
 
 def _normalize_capabilities(
@@ -101,6 +132,168 @@ def _normalize_capabilities(
         else:
             out.add(ControlCapability(str(item)))
     return frozenset(out)
+
+
+@dataclass
+class SelectionPolicy:
+    """Declared selection cursor state for a ``SELECTION_CURSOR`` control.
+
+    Moving the selection updates ``current``/``anchor``/``selected`` without
+    moving Qt focus unless ``moves_focus`` is explicitly set. At a selection
+    edge ``at_edge`` chooses between yielding to the region walk (``"yield"``)
+    and consuming the key in place (``"consume"``).
+    """
+
+    count: int | Callable[[], int] = 0
+    current: int = 0
+    anchor: int = 0
+    selected: set[int] = field(default_factory=set)
+    at_edge: str = "yield"
+    moves_focus: bool = False
+    keys: frozenset[int] = field(
+        default_factory=lambda: frozenset({int(Qt.Key.Key_Up), int(Qt.Key.Key_Down)})
+    )
+    on_selection_changed: Callable[["SelectionPolicy"], object] | None = None
+
+    def __post_init__(self) -> None:
+        edge = str(self.at_edge).strip().lower()
+        if edge not in ("yield", "consume"):
+            raise ValueError(
+                f"Unknown SelectionPolicy.at_edge {self.at_edge!r}; expected yield or consume"
+            )
+        object.__setattr__(self, "at_edge", edge)
+        object.__setattr__(self, "selected", set(self.selected))
+        object.__setattr__(
+            self, "keys", frozenset(int(key) for key in self.keys)
+        )
+
+    def row_count(self) -> int:
+        raw = self.count() if callable(self.count) else self.count
+        try:
+            return max(0, int(raw))
+        except (TypeError, ValueError):
+            return 0
+
+    def has_active_selection(self) -> bool:
+        """True while this policy holds a local selection Escape can clear."""
+        return bool(self.selected)
+
+    def _changed(self) -> None:
+        if callable(self.on_selection_changed):
+            try:
+                self.on_selection_changed(self)
+            except Exception:
+                logger.exception("SelectionPolicy.on_selection_changed raised")
+
+    def move_for_key(self, key: int, *, extend: bool = False) -> bool:
+        """Apply a selection-cursor key; False means the edge was reached."""
+        key_int = int(key)
+        if key_int not in self.keys:
+            return False
+        count = self.row_count()
+        if count <= 0:
+            return False
+        if key_int == int(Qt.Key.Key_Home):
+            target = 0
+        elif key_int == int(Qt.Key.Key_End):
+            target = count - 1
+        elif key_int in (
+            int(Qt.Key.Key_Up),
+            int(Qt.Key.Key_Left),
+            int(Qt.Key.Key_PageUp),
+        ):
+            target = max(0, min(count - 1, self.current)) - 1
+            if target < 0 and self.current <= 0:
+                return False
+        else:
+            target = max(0, min(count - 1, self.current)) + 1
+            if target > count - 1 and self.current >= count - 1:
+                return False
+        target = max(0, min(count - 1, target))
+        if target == self.current:
+            return False
+        if extend:
+            selected = set(range(min(self.anchor, target), max(self.anchor, target) + 1))
+        else:
+            self.anchor = target
+            selected = {target}
+        self.current = target
+        self.selected = selected
+        self._changed()
+        return True
+
+    def clear(self) -> bool:
+        """Clear the local selection; True when there was selection to clear."""
+        if not self.selected:
+            return False
+        self.selected = set()
+        self.anchor = self.current
+        self._changed()
+        return True
+
+
+@dataclass(frozen=True)
+class AttachmentPolicy:
+    """Declarative attached continuation policy for a navigation layer.
+
+    ``key_authority="shared"`` joins the anchor's base directional band (focus
+    is never stolen on push); ``"own"`` keeps the layer as its own key owner.
+    ``enter_from``/``exit_to_anchor`` are directions; unset values derive from
+    the visual ``side``. ``enter_policy`` is ``optional`` (``on_enter`` gates
+    entry), ``auto`` (geometry/shared band enters) or ``none`` (no key entry).
+    """
+
+    anchor: QWidget | None = None
+    side: str = "right"
+    enter_from: str | None = None
+    exit_to_anchor: str | None = None
+    key_authority: str = "own"
+    enter_policy: str = "optional"
+    on_enter: Callable[[], object] | None = None
+
+    def __post_init__(self) -> None:
+        side_norm = str(self.side).strip().lower()
+        if side_norm not in _SIDE_DIRECTIONS:
+            raise ValueError(
+                f"Unknown AttachmentPolicy.side {self.side!r}; "
+                "expected above, below, left or right"
+            )
+        enter = self.enter_from
+        exit_ = self.exit_to_anchor
+        default_enter, default_exit = _SIDE_DIRECTIONS[side_norm]
+        enter_norm = str(enter or default_enter).strip().lower()
+        exit_norm = str(exit_ or default_exit).strip().lower()
+        for name, value in (("enter_from", enter_norm), ("exit_to_anchor", exit_norm)):
+            if value not in _OPPOSITE_DIRECTION:
+                raise ValueError(
+                    f"Unknown AttachmentPolicy.{name} {value!r}; "
+                    "expected up, down, left or right"
+                )
+        if enter is not None and exit_ is None:
+            exit_norm = _OPPOSITE_DIRECTION[enter_norm]
+        authority = str(self.key_authority).strip().lower()
+        if authority == "shared_with_base":
+            authority = "shared"
+        if authority not in ("shared", "own", "owned"):
+            raise ValueError(
+                f"Unknown AttachmentPolicy.key_authority {self.key_authority!r}; "
+                "expected shared or own"
+            )
+        if authority == "owned":
+            authority = "own"
+        policy = str(self.enter_policy).strip().lower()
+        if policy not in ("optional", "auto", "none"):
+            raise ValueError(
+                f"Unknown AttachmentPolicy.enter_policy {self.enter_policy!r}; "
+                "expected optional, auto or none"
+            )
+        if self.on_enter is not None and not callable(self.on_enter):
+            raise TypeError("AttachmentPolicy.on_enter must be callable or None")
+        object.__setattr__(self, "side", side_norm)
+        object.__setattr__(self, "enter_from", enter_norm)
+        object.__setattr__(self, "exit_to_anchor", exit_norm)
+        object.__setattr__(self, "key_authority", authority)
+        object.__setattr__(self, "enter_policy", policy)
 
 
 def _normalize_idle_keys(idle_keys: Iterable[int]) -> frozenset[int]:
@@ -139,16 +332,25 @@ class NavigationControl:
     on_escape: Callable[[], object] | None = None
     on_enter: Callable[[], object] | None = None
     on_leave: Callable[[], object] | None = None
+    selection: SelectionPolicy | None = None
+    on_drill_in: Callable[[str], object] | None = None
     sub_targets: tuple[NavigationControl, ...] = ()
     name: str | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.widget, QWidget):
             raise TypeError("NavigationControl.widget must be a QWidget")
-        object.__setattr__(
-            self, "capabilities", _normalize_capabilities(self.capabilities)
-        )
-        object.__setattr__(self, "idle_keys", _normalize_idle_keys(self.idle_keys))
+        if self.selection is not None and not isinstance(self.selection, SelectionPolicy):
+            raise TypeError("NavigationControl.selection must be a SelectionPolicy or None")
+        if self.on_drill_in is not None and not callable(self.on_drill_in):
+            raise TypeError("NavigationControl.on_drill_in must be callable or None")
+        capabilities = _normalize_capabilities(self.capabilities)
+        object.__setattr__(self, "capabilities", capabilities)
+        if ControlCapability.DECLARED_KEYS in capabilities:
+            keys = frozenset(int(key) for key in self.idle_keys)
+        else:
+            keys = _normalize_idle_keys(self.idle_keys)
+        object.__setattr__(self, "idle_keys", keys)
         object.__setattr__(self, "sub_targets", tuple(self.sub_targets))
 
 
@@ -230,9 +432,14 @@ def declare_control_capabilities(
     if not isinstance(widget_class, type):
         raise TypeError("declare_control_capabilities expects a class")
     existing = _CONTROL_DECLARATIONS.get(widget_class)
+    caps = _normalize_capabilities(capabilities)
+    if ControlCapability.DECLARED_KEYS in caps:
+        keys = frozenset(int(key) for key in idle_keys)
+    else:
+        keys = _normalize_idle_keys(idle_keys)
     _CONTROL_DECLARATIONS[widget_class] = _ControlDeclaration(
-        capabilities=_normalize_capabilities(capabilities),
-        idle_keys=_normalize_idle_keys(idle_keys),
+        capabilities=caps,
+        idle_keys=keys,
         sub_target_factories=(
             existing.sub_target_factories if existing is not None else ()
         ),
@@ -463,9 +670,12 @@ class NavigationNode:
         layer_id: str | None = None,
         id: str | None = None,
         surface: object | None = None,
+        attachment: AttachmentPolicy | None = None,
     ) -> None:
         if not isinstance(owner, QWidget):
             raise TypeError("NavigationNode owner must be a QWidget")
+        if attachment is not None and not isinstance(attachment, AttachmentPolicy):
+            raise TypeError("NavigationNode.attachment must be an AttachmentPolicy or None")
         kind_norm = str(kind).strip().lower()
         if kind_norm not in NODE_KINDS:
             raise ValueError(
@@ -498,6 +708,7 @@ class NavigationNode:
         )
         self.active_focus: QWidget | None = None
         self.surface = surface
+        self.attachment = attachment
         self.canonical = surface is not None or canonical_regions
 
     @property
@@ -574,6 +785,10 @@ def widget_inside_node(node: NavigationNode, widget: QWidget | None) -> bool:
 def _record_active_focus(node: NavigationNode, focused: QWidget | None) -> None:
     if focused is not None and widget_inside_node(node, focused):
         node.active_focus = focused
+        if hasattr(node, "real_node_for_widget"):
+            real = node.real_node_for_widget(focused)  # type: ignore[attr-defined]
+            if isinstance(real, NavigationNode):
+                real.active_focus = focused
 
 
 def _usable_control(control: NavigationControl) -> bool:
@@ -1596,6 +1811,10 @@ def _set_node_focus(
     except RuntimeError:
         return False
     node.active_focus = widget
+    if hasattr(node, "real_node_for_widget"):
+        real = node.real_node_for_widget(widget)  # type: ignore[attr-defined]
+        if isinstance(real, NavigationNode) and real is not node:
+            real.active_focus = widget
     return True
 
 
@@ -1640,14 +1859,13 @@ def restore_focus_after_node_removed(
 ) -> bool:
     reason = manager.current_focus_reason()
     opener = removed.opener
+    if removed.attachment is not None and removed.attachment.anchor is not None:
+        if _usable_focus_target(removed.attachment.anchor):
+            opener = removed.attachment.anchor
     if _usable_focus_target(opener):
         assert isinstance(opener, QWidget)
-        try:
-            opener.setFocus(reason)
-            _ensure_visible(opener)
+        if manager.set_navigation_focus(opener, reason=reason):
             return True
-        except RuntimeError:
-            logger.debug("navigation layer opener restore skipped", exc_info=True)
     stack = manager._navigation_layers
     if stack:
         previous = stack[-1]
@@ -1657,12 +1875,8 @@ def restore_focus_after_node_removed(
             and isinstance(active, QWidget)
             and widget_inside_node(previous, active)
         ):
-            try:
-                active.setFocus(reason)
-                _ensure_visible(active)
+            if manager.set_navigation_focus(active, reason=reason):
                 return True
-            except RuntimeError:
-                logger.debug("navigation layer previous-focus restore skipped", exc_info=True)
         if focus_node_first(previous, reason=reason):
             return True
     return False
@@ -1733,12 +1947,8 @@ def schedule_node_focus_reclaim(
             and isinstance(active, QWidget)
             and widget_inside_node(layer, active)
         ):
-            try:
-                active.setFocus(reason)
-                _ensure_visible(active)
+            if manager.set_navigation_focus(active, reason=reason):
                 return
-            except RuntimeError:
-                logger.debug("navigation layer reclaim focus skipped", exc_info=True)
         if not focus_node_first(layer, reason=reason):
             _focus_node_last(layer, reason=reason)
 
@@ -1763,20 +1973,36 @@ def top_focus_guard_node(manager: NavigationManager) -> NavigationNode | None:
     top = stack[-1]
     if top.kind == BASE_LAYER_KIND:
         return None
+    if top.attachment is not None:
+        return None
     return top
+
+
+def _expanded_capabilities(caps: Iterable[ControlCapability]) -> set[ControlCapability]:
+    expanded = set(caps)
+    if ControlCapability.CARET in expanded:
+        expanded.update(
+            {ControlCapability.TEXT_CARET, ControlCapability.SELECTION_CURSOR}
+        )
+    if ControlCapability.IDLE_ARROWS in expanded:
+        expanded.add(ControlCapability.DECLARED_KEYS)
+    return expanded
 
 
 def _effective_capabilities(control: NavigationControl) -> frozenset[ControlCapability]:
     declaration = _control_declaration_for(control.widget)
-    caps = set(control.capabilities) | set(declaration.capabilities)
-    if not caps:
-        caps.add(ControlCapability.NO_ARROW_CAPTURE)
-    return frozenset(caps)
+    raw = set(control.capabilities) | set(declaration.capabilities)
+    return frozenset(_expanded_capabilities(raw))
 
 
 def _effective_idle_keys(control: NavigationControl) -> frozenset[int]:
     declaration = _control_declaration_for(control.widget)
     return frozenset(control.idle_keys) | frozenset(declaration.idle_keys)
+
+
+def _raw_capabilities(control: NavigationControl) -> frozenset[ControlCapability]:
+    declaration = _control_declaration_for(control.widget)
+    return frozenset(control.capabilities) | frozenset(declaration.capabilities)
 
 
 def _is_editing(manager: NavigationManager, control: NavigationControl) -> bool:
@@ -1885,6 +2111,41 @@ def _caret_command(control: NavigationControl, key: int) -> bool:
     return False
 
 
+def _drill_in_command(
+    manager: NavigationManager, control: NavigationControl, key: int
+) -> bool:
+    direction = _ARROW_DIRECTIONS.get(int(key))
+    if direction is None:
+        return False
+    if control.on_drill_in is not None:
+        try:
+            return bool(control.on_drill_in(direction))
+        except Exception:
+            logger.exception("NavigationControl.on_drill_in raised")
+            return False
+    widget = control.widget
+    for name in ("navigation_drill_in", "handle_drill_in"):
+        method = getattr(widget, name, None)
+        if callable(method):
+            try:
+                return bool(method(direction))
+            except Exception:
+                logger.exception("navigation drill-in hook %s raised", name)
+                return False
+    attached = _attached_layer_for(
+        manager, anchor_widget=control.widget, direction=direction
+    )
+    if attached is not None:
+        return _enter_attached_layer(
+            manager,
+            attached,
+            anchor_widget=control.widget,
+            direction=direction,
+            reason=manager.current_focus_reason(),
+        )
+    return False
+
+
 def _page_scroll(control: NavigationControl, command: str) -> None:
     if control.on_page_scroll is not None:
         try:
@@ -1982,11 +2243,29 @@ def _apply_region_policy(
     source_rect: tuple[float, float, float, float] | None,
 ) -> bool:
     policy = _edge_policy(node, region, direction)
+    real_node = _real_node_for(node, control)
     if policy == "yield":
         return False
+    if policy == "restore_opener":
+        manager._clear_active_sub_targets()
+        return _restore_opener_without_pop(manager, real_node, reason)
+    if policy == "enter":
+        anchor_widget = control.widget if control is not None else real_node.owner
+        attached = _attached_layer_for(
+            manager, anchor_widget=anchor_widget, direction=direction
+        )
+        if attached is None:
+            return True
+        return _enter_attached_layer(
+            manager,
+            attached,
+            anchor_widget=anchor_widget,
+            direction=direction,
+            reason=reason,
+        )
     if policy in ("opener", "pop"):
         manager._clear_active_sub_targets()
-        return bool(manager.pop_layer(node))
+        return bool(manager.pop_layer(real_node))
     if policy == "consume":
         return True
     if policy == "wrap":
@@ -2144,6 +2423,166 @@ def _focus_transition(
     return _set_node_focus(node, target.widget, reason)
 
 
+def _real_node_for(
+    node: NavigationNode, control: NavigationControl | None
+) -> NavigationNode:
+    if hasattr(node, "real_node_for_widget"):
+        widget = control.widget if control is not None else None
+        real = node.real_node_for_widget(widget)  # type: ignore[attr-defined]
+        if isinstance(real, NavigationNode):
+            return real
+    return node
+
+
+def _restore_opener_without_pop(
+    manager: NavigationManager,
+    node: NavigationNode,
+    reason: Qt.FocusReason,
+) -> bool:
+    opener = node.opener
+    attachment = getattr(node, "attachment", None)
+    if attachment is not None and isinstance(attachment.anchor, QWidget):
+        if _usable_focus_target(attachment.anchor):
+            opener = attachment.anchor
+    if not _usable_focus_target(opener):
+        return False
+    assert isinstance(opener, QWidget)
+    previous = getattr(manager, "_focus_guard_return_target", None)
+    manager._focus_guard_return_target = opener
+    try:
+        return manager.set_navigation_focus(opener, reason=reason)
+    finally:
+        manager._focus_guard_return_target = previous
+
+
+def _attached_layer_for(
+    manager: NavigationManager,
+    *,
+    anchor_widget: QWidget | None = None,
+    direction: str | None = None,
+) -> NavigationNode | None:
+    for node in reversed(manager._navigation_layers):
+        attachment = getattr(node, "attachment", None)
+        if attachment is None or not node.is_alive():
+            continue
+        if direction is not None and attachment.enter_from != direction:
+            continue
+        if anchor_widget is not None:
+            matched = attachment.anchor is anchor_widget or node.opener is anchor_widget
+            if not matched:
+                continue
+        return node
+    return None
+
+
+def _enter_attached_layer(
+    manager: NavigationManager,
+    attached: NavigationNode,
+    *,
+    anchor_widget: QWidget | None,
+    direction: str,
+    reason: Qt.FocusReason,
+) -> bool:
+    attachment = getattr(attached, "attachment", None)
+    if attachment is None or not attached.is_alive():
+        return False
+    if attachment.enter_policy == "none":
+        return False
+    if attachment.enter_policy == "optional" and callable(attachment.on_enter):
+        try:
+            allowed = bool(attachment.on_enter())
+        except Exception:
+            logger.exception("AttachmentPolicy.on_enter raised")
+            return False
+        if not allowed:
+            return False
+    elif attachment.enter_policy == "auto" and callable(attachment.on_enter):
+        try:
+            attachment.on_enter()
+        except Exception:
+            logger.exception("AttachmentPolicy.on_enter raised")
+    window = _window_for_navigation(attached, anchor_widget, None)
+    if window is not None and _valid_widget(anchor_widget):
+        assert isinstance(anchor_widget, QWidget)
+        source_q = _window_layout_rect(anchor_widget, window)
+        if source_q is not None:
+            source_rect = _qrect_tuple(source_q)
+            snapshot = build_nav_snapshot(
+                attached, window, source_rect=source_rect
+            )
+            target = select_target(snapshot, source_rect, direction)
+            if (
+                target is not None
+                and isinstance(target.widget, QWidget)
+                and _usable_focus_target(target.widget)
+            ):
+                return _set_node_focus(attached, target.widget, reason)
+    for resolved in _resolve_node_regions(attached):
+        for row in resolved.rows:
+            for control in row:
+                if id(control) in resolved.painted_sub_ids:
+                    continue
+                if _set_node_focus(attached, control.widget, reason):
+                    return True
+    return False
+
+
+class _CompositeNode:
+    """Read-only view merging an attached shared layer into its base band."""
+
+    def __init__(self, members: Sequence[NavigationNode]) -> None:
+        self._members = tuple(members)
+        base = self._members[0]
+        latest = self._members[-1]
+        self.owner = base.owner
+        self.kind = BASE_LAYER_KIND
+        self.regions = tuple(
+            region for member in self._members for region in member.regions
+        )
+        self.surface = getattr(base, "surface", None)
+        self.opener = base.opener
+        self.on_close = None
+        self.alive_check = None
+        self.parent = base.parent
+        self.name = "attached-composite"
+        self.layer_id = f"composite:{base.layer_id}:{latest.layer_id}"
+        self.active_focus = base.active_focus
+        self.attachment = None
+        self.canonical = True
+
+    @property
+    def members(self) -> tuple[NavigationNode, ...]:
+        return self._members
+
+    def is_alive(self) -> bool:
+        return any(member.is_alive() for member in self._members)
+
+    def real_node_for_widget(self, widget: QWidget | None) -> NavigationNode:
+        if widget is not None and _valid_widget(widget):
+            for member in reversed(self._members):
+                try:
+                    if widget_inside_node(member, widget):
+                        return member
+                except Exception:
+                    continue
+        return self._members[0]
+
+
+def _find_index_control_by_widget(
+    index: _ControlIndex, widget: QWidget | None
+) -> NavigationControl | None:
+    if widget is None:
+        return None
+    for resolved in index.regions:
+        for row in resolved.rows:
+            for candidate in row:
+                if id(candidate) in resolved.painted_sub_ids:
+                    continue
+                if candidate.widget is widget:
+                    return candidate
+    return None
+
+
 def _navigate_controls(
     manager: NavigationManager,
     node: NavigationNode,
@@ -2193,6 +2632,38 @@ def _navigate_controls(
         int(Qt.Key.Key_Right): "right",
     }
     direction = direction_by_key.get(key)
+    members = getattr(node, "members", None)
+    if members:
+        base_node = members[0]
+        attached_node = next(
+            (
+                member
+                for member in reversed(members)
+                if getattr(member, "attachment", None) is not None
+            ),
+            None,
+        )
+    else:
+        base_node = node
+        attached_node = (
+            node
+            if getattr(node, "attachment", None) is not None
+            and node.kind != BASE_LAYER_KIND
+            else None
+        )
+    attachment = (
+        getattr(attached_node, "attachment", None)
+        if attached_node is not None
+        else None
+    )
+    focused_attached = False
+    if attached_node is not None:
+        if hasattr(node, "real_node_for_widget"):
+            focused_attached = (
+                node.real_node_for_widget(control.widget) is attached_node  # type: ignore[attr-defined]
+            )
+        else:
+            focused_attached = True
 
     if direction in ("left", "right") and index.is_painted_sub(control):
         if direction == "left":
@@ -2218,6 +2689,79 @@ def _navigate_controls(
             return _focus_transition(
                 manager, node, index, control, painted_sub, reason
             )
+
+    if direction is not None and attached_node is not None and attachment is not None:
+        if (
+            focused_attached
+            and direction == attachment.exit_to_anchor
+            and region.edges.get(direction) is None
+        ):
+            attached_snapshot = build_nav_snapshot(
+                attached_node, target_window, active_sub_target=active_name
+            )
+            attached_target, attached_rect = _snapshot_for_control(
+                attached_snapshot, control
+            )
+            attached_source = (
+                attached_target if attached_target is not None else attached_rect
+            )
+            attached_found = None
+            if attached_source is not None:
+                attached_found = select_target(
+                    attached_snapshot,
+                    attached_source,
+                    direction,
+                    exclude=(attached_target,) if attached_target is not None else None,
+                )
+            if attached_found is not None and attached_found.widget is not control.widget:
+                found_widget = (
+                    attached_found.widget
+                    if isinstance(attached_found.widget, QWidget)
+                    else None
+                )
+                inner_control = _find_index_control_by_widget(index, found_widget)
+                if inner_control is not None and inner_control is not control:
+                    return _focus_transition(
+                        manager, node, index, control, inner_control, reason
+                    )
+            _restore_opener_without_pop(manager, attached_node, reason)
+            return True
+        if (
+            not focused_attached
+            and (
+                attachment.enter_policy == "none"
+                or (
+                    direction == attachment.enter_from
+                    and attachment.enter_policy == "optional"
+                )
+            )
+        ):
+            if (
+                attachment.enter_policy == "optional"
+                and direction == attachment.enter_from
+                and _enter_attached_layer(
+                    manager,
+                    attached_node,
+                    anchor_widget=control.widget,
+                    direction=direction,
+                    reason=reason,
+                )
+            ):
+                return True
+            base_index = _ControlIndex(base_node)
+            base_located = base_index.locate(control.widget)
+            if base_located is not None:
+                return _navigate_controls(
+                    manager,
+                    base_node,
+                    base_index,
+                    base_located,
+                    key,
+                    reason,
+                    origin,
+                    window=target_window,
+                )
+            return False
 
     if key in _HOME_END_KEYS:
         endpoint = _endpoint_target(
@@ -2440,6 +2984,9 @@ def _dispatch_canonical_node(
         return False
 
     if key == int(Qt.Key.Key_Escape):
+        if active_painted is not None:
+            _deactivate_painted_sub(manager, active_painted)
+            return True
         if (
             focused_control is not None
             and ControlCapability.VALUE_EDIT in _effective_capabilities(focused_control)
@@ -2447,6 +2994,15 @@ def _dispatch_canonical_node(
         ):
             _revert_edit(manager, focused_control)
             return True
+        if (
+            focused_control is not None
+            and ControlCapability.SELECTION_CURSOR
+            in _effective_capabilities(focused_control)
+            and focused_control.selection is not None
+            and focused_control.selection.has_active_selection()
+        ):
+            if focused_control.selection.clear():
+                return True
         surface_escape = getattr(getattr(top, "surface", None), "on_escape", None)
         if top.kind in TRANSIENT_NODE_KINDS:
             if surface_escape is not None:
@@ -2515,9 +3071,16 @@ def _dispatch_canonical_node(
             return True
         return False
 
+    if focused_control is not None:
+        caps = _effective_capabilities(focused_control)
+        raw_caps = _raw_capabilities(focused_control)
+    else:
+        caps = frozenset()
+        raw_caps = frozenset()
+
     if (
         focused_control is not None
-        and ControlCapability.IDLE_ARROWS in _effective_capabilities(focused_control)
+        and ControlCapability.DECLARED_KEYS in caps
         and key in _effective_idle_keys(focused_control)
     ):
         _idle_key(focused_control, key)
@@ -2525,20 +3088,48 @@ def _dispatch_canonical_node(
 
     if (
         focused_control is not None
-        and ControlCapability.VALUE_EDIT in _effective_capabilities(focused_control)
+        and ControlCapability.VALUE_EDIT in caps
         and _is_editing(manager, focused_control)
         and key in _EDIT_ARROW_DIRECTIONS
     ):
         _adjust_control(focused_control, _EDIT_ARROW_DIRECTIONS[key])
         return True
 
-    if (
-        focused_control is not None
-        and ControlCapability.CARET in _effective_capabilities(focused_control)
-        and key in (_ARROW_KEYS | _HOME_END_KEYS)
-        and _caret_command(focused_control, key)
-    ):
-        return True
+    if focused_control is not None and key in (_ARROW_KEYS | _HOME_END_KEYS):
+        if ControlCapability.CARET in raw_caps:
+            if _caret_command(focused_control, key):
+                return True
+        else:
+            if (
+                ControlCapability.TEXT_CARET in caps
+                and key in _HORIZONTAL_OR_ENDPOINT_KEYS
+                and _caret_command(focused_control, key)
+            ):
+                return True
+            if ControlCapability.SELECTION_CURSOR in caps:
+                selection_policy = focused_control.selection
+                if selection_policy is not None:
+                    if key in selection_policy.keys:
+                        modifiers = manager.current_key_modifiers()
+                        extend = bool(
+                            modifiers & Qt.KeyboardModifier.ShiftModifier
+                        )
+                        if selection_policy.move_for_key(key, extend=extend):
+                            if selection_policy.moves_focus:
+                                manager.set_navigation_focus(
+                                    focused_control.widget, reason=reason
+                                )
+                            return True
+                        if selection_policy.at_edge == "consume":
+                            return True
+                elif _caret_command(focused_control, key):
+                    return True
+            if (
+                ControlCapability.DRILL_IN in caps
+                and key in _ARROW_KEYS
+                and _drill_in_command(manager, focused_control, key)
+            ):
+                return True
 
     if (
         focused_control is not None
@@ -2586,6 +3177,29 @@ def _dispatch_canonical_node(
     return False
 
 
+def _shared_base_layer(
+    manager: NavigationManager, attached: NavigationNode
+) -> NavigationNode | None:
+    stack = manager._navigation_layers
+    try:
+        top_idx = next(i for i, node in enumerate(stack) if node is attached)
+    except StopIteration:
+        return None
+    attachment = attached.attachment
+    anchor = attachment.anchor if attachment is not None else None
+    if anchor is None:
+        anchor = attached.opener
+    fallback: NavigationNode | None = None
+    for candidate in reversed(stack[:top_idx]):
+        if candidate.kind != BASE_LAYER_KIND:
+            continue
+        if fallback is None:
+            fallback = candidate
+        if isinstance(anchor, QWidget) and widget_inside_node(candidate, anchor):
+            return candidate
+    return fallback
+
+
 def dispatch_canonical_key(
     manager: NavigationManager,
     event: QEvent,
@@ -2606,6 +3220,35 @@ def dispatch_canonical_key(
     if not stack:
         return None
     top = stack[-1]
+    attachment = getattr(top, "attachment", None)
+    if (
+        attachment is not None
+        and attachment.key_authority == "shared"
+        and top.kind != BASE_LAYER_KIND
+    ):
+        base = _shared_base_layer(manager, top)
+        if base is not None:
+            composite = _CompositeNode((base, top))
+            if key in (
+                int(Qt.Key.Key_Escape),
+                int(Qt.Key.Key_Tab),
+                int(Qt.Key.Key_Backtab),
+            ):
+                focused = receiver if receiver is not None else QApplication.focusWidget()
+                real = composite.real_node_for_widget(
+                    focused if isinstance(focused, QWidget) else None
+                )
+                return _dispatch_canonical_node(
+                    manager, real, event, key, receiver, origin=origin
+                )
+            return _dispatch_canonical_node(
+                manager,
+                cast(NavigationNode, composite),
+                event,
+                key,
+                receiver,
+                origin=origin,
+            )
     if top.kind == BASE_LAYER_KIND:
         focused = receiver if receiver is not None else QApplication.focusWidget()
         if focused is not None:
@@ -2634,10 +3277,12 @@ def dispatch_canonical_key(
 
 
 __all__ = [
+    "AttachmentPolicy",
     "ControlCapability",
     "NavigationControl",
     "NavigationNode",
     "NavigationRegion",
+    "SelectionPolicy",
     "VisibleControlHit",
     "declare_control_capabilities",
 ]

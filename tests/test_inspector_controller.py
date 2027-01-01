@@ -92,12 +92,17 @@ def test_escape_clears_selection(qapp):
         assert ctrl._committed_widget is button
         from PySide6.QtGui import QKeyEvent
 
+        from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
+
         esc = QKeyEvent(
             QKeyEvent.Type.KeyPress,
             Qt.Key.Key_Escape,
             Qt.KeyboardModifier.NoModifier,
         )
-        assert ctrl._handle_key_press(esc) is True
+        win.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        win.setFocus()
+        qapp.processEvents()
+        assert NavigationManager.get_instance().eventFilter(win, esc) is True
         assert ctrl._committed_widget is None
     finally:
         ctrl.shutdown()
@@ -245,8 +250,14 @@ def test_selecting_inside_modal_dialog_reparents_inspector_under_modal(qapp):
         # The modal itself is untouched — no hide/show flicker.
         assert dialog.windowModality() == Qt.WindowModality.ApplicationModal
         assert dialog.isVisible()
-        # Escape drops the selection and restores the top-level parenting.
-        ctrl._handle_key_press(_key(Qt.Key.Key_Escape))
+        # Escape (canonical base on_escape) drops the selection and restores
+        # the top-level parenting.
+        from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
+
+        win.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        win.setFocus()
+        qapp.processEvents()
+        assert NavigationManager.get_instance().eventFilter(win, _key(Qt.Key.Key_Escape)) is True
         assert ctrl._committed_widget is None
         assert win.parentWidget() is None
         assert win.isVisible()

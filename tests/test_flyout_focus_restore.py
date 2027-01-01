@@ -1,11 +1,10 @@
-"""Hiding a flyout must not steal focus from another flyout.
+"""Hiding a flyout must not steal focus; canonical pop owns focus return.
 
-Regression (Improve-ImgSLI magnifier group, 2026-10-19): a ScrollValueButton's
-value pill is entered with Up; the anchor's FocusOut hides a sibling panel that
-was shown on focus; that panel's ``_finish_hide → _restore_focus_policies`` then
-``setFocus``-ed the anchor back, cancelling the entry — the keyboard ended on the
-ButtonGroup and Up looked dead, for every button in the group (but not for
-buttons whose focus does not open a sibling flyout).
+Regression (Improve-ImgSLI magnifier group, 2026-10-19): hiding a sibling
+panel used to restore focus to its anchor and cancel keyboard entry into
+another flyout. The canonical contract now keeps ``_restore_focus_policies``
+policy-only (no ``setFocus``) and routes focus return solely through
+``NavigationManager.pop_layer`` → ``restore_focus_after_node_removed``.
 """
 
 from __future__ import annotations
@@ -64,19 +63,23 @@ def test_hide_does_not_steal_focus_from_another_flyout(qapp, qtbot):
 
 
 def test_restore_still_returns_focus_to_the_anchor(qapp, qtbot):
-    """The guard must stay narrow: focus that left to a non-flyout still
-    comes back to the anchor (outside click / Escape paths)."""
+    """Canonical layer pop still returns focus to the flyout's declared opener."""
     host, anchor, hider, entering = _setup(qtbot)
+    entering.hide()
+    qapp.processEvents()
     hider._anchor_widget = anchor
     hider._previous_focus_widget = anchor
-    entering.hide()
-    entering.deleteLater()
+    anchor.setFocus(Qt.FocusReason.OtherFocusReason)
     qapp.processEvents()
-
+    hider.show_aligned(
+        anchor, "bottom-center", "top-center", offset=5, grab_focus=True
+    )
+    qapp.processEvents()
+    assert hider.isVisible()
     anchor.clearFocus()
     qapp.processEvents()
 
-    hider._restore_focus_policies()
+    hider.hide()
     qapp.processEvents()
 
     assert QApplication.focusWidget() is anchor

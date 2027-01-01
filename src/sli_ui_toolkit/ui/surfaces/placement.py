@@ -453,7 +453,13 @@ class _FlyoutPlacementApi:
         target = getattr(self, "_grab_focus_target", None)
         if target is not None and shiboken6.isValid(target) and not target.hasFocus():  # type: ignore[attr-defined]  # stubs gap: shiboken6.isValid missing from PySide6-stubs
             reason = getattr(self, "_grab_focus_reason", Qt.FocusReason.OtherFocusReason)
-            target.setFocus(reason)
+            from sli_ui_toolkit.ui.managers.navigation_manager import (
+                NavigationManager,
+            )
+
+            NavigationManager.get_instance().set_navigation_focus(
+                target, reason=reason
+            )
         policy = getattr(self, "policy", None)
         passthrough = bool(getattr(policy, "passthrough", False))
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, passthrough)

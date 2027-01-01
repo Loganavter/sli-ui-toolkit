@@ -127,10 +127,13 @@ def test_public_canonical_api(qapp, qtbot):
     assert {cap.value for cap in ControlCapability} == {
         "activation",
         "value-edit",
+        "text-caret",
+        "selection-cursor",
+        "drill-in",
+        "declared-keys",
+        "page-scroll",
         "caret",
         "idle-arrows",
-        "no-arrow-capture",
-        "page-scroll",
     }
     for method in ("declare_surface", "push_layer", "pop_layer"):
         assert callable(getattr(NavigationManager, method))
@@ -333,7 +336,7 @@ def test_terminal_region_page_scroll_and_arrow_walk(qapp, qtbot):
     page_events: list[str] = []
     doc_control = NavigationControl(
         doc,
-        capabilities={ControlCapability.PAGE_SCROLL, ControlCapability.NO_ARROW_CAPTURE},
+        capabilities={ControlCapability.PAGE_SCROLL},
         on_page_scroll=page_events.append,
     )
     region = NavigationRegion(

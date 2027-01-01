@@ -201,24 +201,47 @@ def _control_owns_arrow_key(
             _effective_capabilities,
             _effective_idle_keys,
             _is_editing,
+            _raw_capabilities,
         )
     except Exception:
         return False
+    key_int = int(key)
     caps = _effective_capabilities(control)
-    if ControlCapability.IDLE_ARROWS in caps and int(key) in _effective_idle_keys(control):
+    raw_caps = _raw_capabilities(control)
+    if (
+        ControlCapability.DECLARED_KEYS in caps
+        and key_int in _effective_idle_keys(control)
+    ):
         return True
     if (
         ControlCapability.VALUE_EDIT in caps
-        and int(key) in _EDIT_ARROW_DIRECTIONS
+        and key_int in _EDIT_ARROW_DIRECTIONS
         and _is_editing(manager, control)
     ):
         return True
-    if ControlCapability.CARET in caps and int(key) in (
+    arrows = (
         int(Qt.Key.Key_Up),
         int(Qt.Key.Key_Down),
         int(Qt.Key.Key_Left),
         int(Qt.Key.Key_Right),
+    )
+    if ControlCapability.CARET in raw_caps and key_int in arrows:
+        return True
+    policy = getattr(control, "selection", None)
+    if ControlCapability.TEXT_CARET in caps and key_int in (
+        int(Qt.Key.Key_Left),
+        int(Qt.Key.Key_Right),
+        int(Qt.Key.Key_Home),
+        int(Qt.Key.Key_End),
     ):
+        return True
+    if ControlCapability.SELECTION_CURSOR in caps:
+        if policy is not None and hasattr(policy, "keys"):
+            if key_int in policy.keys:
+                return True
+        elif key_int in arrows + (int(Qt.Key.Key_Home), int(Qt.Key.Key_End)):
+            return True
+    if ControlCapability.DRILL_IN in caps and key_int in arrows:
         return True
     active = getattr(manager, "_active_sub_targets", None)
     if isinstance(active, dict) and id(control.widget) in active:
@@ -545,7 +568,7 @@ class ClickRealignCoordinator:
             if not isinstance(target_widget, QWidget) or not _valid_widget(target_widget):
                 return False
             self._apply_realign_focus(
-                manager, target_widget, QApplication.focusWidget()
+                manager, target_widget, QApplication.focusWidget(), key=None
             )
             return True
         direction_norm = str(direction).strip().lower()
@@ -558,7 +581,7 @@ class ClickRealignCoordinator:
             if not isinstance(target_widget, QWidget) or not _valid_widget(target_widget):
                 return False
             self._apply_realign_focus(
-                manager, target_widget, QApplication.focusWidget()
+                manager, target_widget, QApplication.focusWidget(), key=key_code
             )
             self.last_realign_outcome = "capability"
             return True
@@ -587,7 +610,7 @@ class ClickRealignCoordinator:
                 if not isinstance(target_widget, QWidget) or not _valid_widget(target_widget):
                     return False
                 self._apply_realign_focus(
-                    manager, target_widget, QApplication.focusWidget()
+                    manager, target_widget, QApplication.focusWidget(), key=key_code
                 )
                 self.last_realign_outcome = "contained_consume"
                 return True
@@ -601,7 +624,7 @@ class ClickRealignCoordinator:
             manager, target.control, key_code
         )
         self._apply_realign_focus(
-            manager, target_widget, QApplication.focusWidget()
+            manager, target_widget, QApplication.focusWidget(), key=key_code
         )
         if capability_owned:
             self.last_realign_transitioned = False
@@ -616,36 +639,62 @@ class ClickRealignCoordinator:
         manager: "NavigationManager",
         target_widget: QWidget,
         previously_focused: QWidget | None,
+        *,
+        key: int | Qt.Key | None = None,
     ) -> None:
         try:
             manager._clear_active_sub_targets()
         except Exception:  # test stubs / partial manager objects may omit the hook
             pass
-        try:
-            target_widget.setFocus(manager.current_focus_reason())
-        except Exception:
-            target_widget.setFocus(Qt.FocusReason.OtherFocusReason)
+        grant = getattr(manager, "set_navigation_focus", None)
+        if callable(grant):
+            grant(target_widget, reason=manager.current_focus_reason())
+        else:
+            try:
+                target_widget.setFocus(manager.current_focus_reason())
+            except Exception:
+                target_widget.setFocus(Qt.FocusReason.OtherFocusReason)
         if nav_debug_enabled():
             nav_debug(
                 "[nav] realign: click -> %s",
                 widget_label(target_widget),
             )
         self.realign_pending = False
-        self.force_ring_if_focus_unchanged(previously_focused)
+        self.force_ring_if_focus_unchanged(previously_focused, key=key)
 
     @staticmethod
     def owns_idle_arrows(widget: QWidget) -> bool:
-        """Whether the widget class declares canonical ``IDLE_ARROWS``."""
+        """Whether the widget class declares explicit declared keys."""
         try:
             from .navigation_model import (
                 ControlCapability,
                 _control_declaration_for,
             )
 
+            declaration = _control_declaration_for(widget)
             return (
-                ControlCapability.IDLE_ARROWS
-                in _control_declaration_for(widget).capabilities
+                ControlCapability.DECLARED_KEYS in declaration.capabilities
+                or ControlCapability.IDLE_ARROWS in declaration.capabilities
+            ) and bool(declaration.idle_keys)
+        except Exception:
+            return False
+
+    @staticmethod
+    def owns_declared_key(widget: QWidget, key: int | Qt.Key | None) -> bool:
+        """Explicit declared-key ownership for *key* (not a capability loophole)."""
+        if key is None:
+            return False
+        try:
+            from .navigation_model import (
+                ControlCapability,
+                _control_declaration_for,
             )
+
+            declaration = _control_declaration_for(widget)
+            return (
+                ControlCapability.DECLARED_KEYS in declaration.capabilities
+                or ControlCapability.IDLE_ARROWS in declaration.capabilities
+            ) and int(key) in declaration.idle_keys
         except Exception:
             return False
 
@@ -681,7 +730,11 @@ class ClickRealignCoordinator:
         return best
 
     @staticmethod
-    def force_ring_if_focus_unchanged(previously_focused: QWidget | None) -> None:
+    def force_ring_if_focus_unchanged(
+        previously_focused: QWidget | None,
+        *,
+        key: int | Qt.Key | None = None,
+    ) -> None:
         """If a realign target turned out to already be the focused widget,
         ``setFocus()`` was a no-op and no ``FocusIn`` fired to flip the
         ring back on after ``MouseButtonPress`` suppressed it. Restore it
@@ -691,12 +744,12 @@ class ClickRealignCoordinator:
         current = QApplication.focusWidget()
         if current is None or current is not previously_focused:
             return
-        # A control that declares canonical IDLE_ARROWS (the preview timeline:
-        # Left/Right seek the playhead) is not being re-entered for keyboard
-        # navigation by the arrow press: it already holds the pointer focus
-        # and the key is its own command. Forcing the ring here lit the
-        # keyboard focus ring on the scrubber on every arrow seek after a click.
-        if ClickRealignCoordinator.owns_idle_arrows(current):
+        # A key the control explicitly declared owns that press (the preview
+        # timeline's Right seek, for example); it is not a ring reveal.
+        if key is not None:
+            if ClickRealignCoordinator.owns_declared_key(current, key):
+                return
+        elif ClickRealignCoordinator.owns_idle_arrows(current):
             return
         if not hasattr(current, "_keyboard_focus"):
             return

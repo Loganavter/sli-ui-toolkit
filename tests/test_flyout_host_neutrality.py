@@ -123,7 +123,7 @@ def _host_with_anchor_and_sibling(qtbot, sibling: QWidget):
 
 
 def _hide_with_focus_on(qapp, host, anchor, sibling):
-    """Focus *sibling*, then run a hide that would restore to *anchor*."""
+    """Focus *sibling*, then run the policy-only restore path."""
     hider = BaseFlyout(host)
     hider._anchor_widget = anchor
     hider._previous_focus_widget = anchor
@@ -145,10 +145,9 @@ def test_declared_sibling_attribute_keeps_focus(qapp, qtbot):
     sibling = _DeclaredSibling()
     host, anchor, sibling = _host_with_anchor_and_sibling(qtbot, sibling)
     try:
-        hider = _hide_with_focus_on(qapp, host, anchor, sibling)
+        _hide_with_focus_on(qapp, host, anchor, sibling)
         assert QApplication.focusWidget() is sibling, (
-            "a control declaring flyout_focus_sibling = True must keep the "
-            "keyboard: hiding a neighbouring flyout may not yank it back"
+            "policy restoration must never steal focus from a sibling"
         )
     finally:
         sibling.deleteLater()
@@ -160,7 +159,7 @@ def test_declared_sibling_method_keeps_focus(qapp, qtbot):
     try:
         _hide_with_focus_on(qapp, host, anchor, sibling)
         assert QApplication.focusWidget() is sibling, (
-            "a zero-arg flyout_focus_sibling() method is the same declaration"
+            "policy restoration must never steal focus from a sibling"
         )
     finally:
         sibling.deleteLater()
@@ -171,9 +170,17 @@ def test_undeclared_sibling_still_restores_to_anchor(qapp, qtbot):
     sibling = QWidget()
     host, anchor, sibling = _host_with_anchor_and_sibling(qtbot, sibling)
     try:
-        _hide_with_focus_on(qapp, host, anchor, sibling)
+        hider = BaseFlyout(host)
+        anchor.setFocus(Qt.FocusReason.OtherFocusReason)
+        qapp.processEvents()
+        hider.show_aligned(
+            anchor, "bottom-center", "top-center", offset=5, grab_focus=True
+        )
+        qapp.processEvents()
+        hider.hide()
+        qapp.processEvents()
         assert QApplication.focusWidget() is anchor, (
-            "without a declaration the hide still restores focus to the anchor"
+            "canonical pop restores focus to the declared opener"
         )
     finally:
         sibling.deleteLater()

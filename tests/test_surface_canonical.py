@@ -23,6 +23,7 @@ from sli_ui_toolkit.ui.surfaces import (
     SurfacePolicy,
 )
 from sli_ui_toolkit.ui.surfaces.fade import FlyoutFadeController
+from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
 from sli_ui_toolkit.ui.widgets.composite.base_flyout import BaseFlyout
 from sli_ui_toolkit.ui.widgets.helpers import RoundedClipEffect
 from sli_ui_toolkit.ui.widgets.helpers.paint_contract import scaled_radius
@@ -196,7 +197,10 @@ def test_outside_press_and_escape_dismiss(surfaces):
 
         surface.show_at(SurfaceAnchor.for_widget(anchor, offset=6))
         assert surface.isVisible()
-        assert surfaces.eventFilter(surface, _escape_event()) is True
+        assert surfaces.eventFilter(surface, _escape_event()) is False
+        assert NavigationManager.get_instance().eventFilter(
+            surface, _escape_event()
+        ) is True
         assert not surface.isVisible()
     finally:
         host.deleteLater()
@@ -223,7 +227,10 @@ def test_policy_dismiss_on_and_passthrough_are_honored(surfaces):
         surfaces.eventFilter(host, _press_at(host, far))
         assert surface.isVisible(), "OUTSIDE_PRESS is not in dismiss_on"
 
-        assert surfaces.eventFilter(surface, _escape_event()) is True
+        assert surfaces.eventFilter(surface, _escape_event()) is False
+        assert NavigationManager.get_instance().eventFilter(
+            surface, _escape_event()
+        ) is True
         assert not surface.isVisible()
     finally:
         host.deleteLater()

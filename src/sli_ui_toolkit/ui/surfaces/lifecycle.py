@@ -11,34 +11,16 @@ from __future__ import annotations
 import traceback
 from typing import Any, Callable, cast
 
-from PySide6.QtCore import QEvent, QObject, Qt
 from PySide6.QtWidgets import QApplication, QWidget
 
 from sli_ui_toolkit.ui.managers.nav_rows import accepts_keyboard_focus
 
 from ._debug import _flyout_debug, _flyout_debug_enabled
 from .host import (
-    _is_alive_and_enabled,
-    _is_declared_flyout_sibling,
-    _is_flyout_widget,
-    _is_toolkit_button,
     first_focusable,
     nearest_focusable,
     should_restore_host_focus,
 )
-
-
-def _restore_focus_reason() -> tuple[Qt.FocusReason, bool]:
-    """Resolve the focus-restore reason from the last input modality."""
-    from sli_ui_toolkit.managers import NavigationManager
-
-    kbd_input = bool(NavigationManager.get_instance().last_input_was_keyboard())
-    reason = (
-        Qt.FocusReason.OtherFocusReason
-        if kbd_input
-        else Qt.FocusReason.MouseFocusReason
-    )
-    return reason, kbd_input
 
 
 class _FlyoutLifecycleApi:
@@ -106,8 +88,6 @@ class _FlyoutLifecycleApi:
             fm.request_hide(self)
 
         if should:
-            if getattr(self, "_focus_guard_installed", False):
-                self.surface_host.uninstall_focus_guard(self)
             self.surface_host.start_hide_fade(
                 self,
                 on_finished=self._on_hide_fade_finished,
@@ -120,13 +100,13 @@ class _FlyoutLifecycleApi:
     def _finish_hide(self) -> None:
         """Close the flyout once, even if a focus handler asks again mid-flight.
 
-        ``_restore_focus_policies()`` calls ``setFocus()``, and Qt delivers
-        FocusOut/FocusIn **synchronously**: a host handler bound to the anchor's
-        focus change may hide this same flyout again. Measured 2026-10-28 in
-        Improve-ImgSLI's loupe: ``hide -> _finish_hide -> _restore_focus_policies
-        -> FocusOut -> handler -> hide`` is a 10-frame cycle; the dive only ended
-        in a RecursionError the host swallowed, so the app froze. The body is
-        already hiding the widget and restoring focus — a second pass is a no-op.
+        Canonical layer pop restores focus and Qt delivers FocusOut/FocusIn
+        **synchronously**: a host handler bound to the anchor's focus change may
+        hide this same flyout again. Measured 2026-10-28 in Improve-ImgSLI's
+        loupe: a 10-frame ``hide -> _finish_hide -> focus restore -> FocusOut ->
+        handler -> hide`` cycle ended in a RecursionError the host swallowed.
+        The body is already hiding the widget and returning focus — a second
+        pass is a no-op.
         """
         if getattr(self, "_finishing_hide", False):
             _flyout_debug(
@@ -145,21 +125,19 @@ class _FlyoutLifecycleApi:
         _flyout_debug(
             "[flyout-nav] _finish_hide %s id=%s", type(self).__name__, id(self)
         )
-        if getattr(self, "_focus_guard_installed", False):
-            self.surface_host.uninstall_focus_guard(self)
         self._restore_focus_policies()
         # _unregister_nav_section() clears window.setFocusProxy(self)
-        # synchronously, which makes Qt fall back to focusing the window's
-        # first tab-order widget (CsdMenuTrigger) right then and there. It
-        # used to run at the top of hide(), well before this method's fade
-        # animation finishes -- so that fallback focus jump happened first,
-        # and _restore_focus_policies() above only corrected it ~100ms
-        # later once the fade completed, producing a visible CsdMenuTrigger
-        # flash on every keyboard-driven close (e.g. Escape). Running it
-        # after the restore closes that window. (The mid-fade jump itself came
-        # from FlyoutFadeController.sync_container_visibility hiding the
-        # focused child — that path now hands focus to the flyout before
-        # hiding; see animation.sync_container_visibility, measured 2026-10-18.)
+        # synchronously and canonically pops the layer (restoring its opener),
+        # which makes Qt fall back to focusing the window's first tab-order
+        # widget (CsdMenuTrigger) right then and there. It used to run at the
+        # top of hide(), well before this method's fade animation finishes --
+        # so that fallback focus jump happened first and produced a visible
+        # CsdMenuTrigger flash on every keyboard-driven close (e.g. Escape).
+        # Running it after policy restoration closes that window. (The mid-fade
+        # jump itself came from FlyoutFadeController.sync_container_visibility
+        # hiding the focused child — that path now hands focus to the flyout
+        # before hiding; see animation.sync_container_visibility, measured
+        # 2026-10-18.)
         self.surface_host.unregister_nav_section(self)
         QWidget.hide(self)  # type: ignore[arg-type]
         # The flyout is fully hidden (fade done / instant) — let the manager
@@ -222,7 +200,6 @@ class _FlyoutLifecycleApi:
         _flyout_debug(
             "[flyout-nav] _on_hide_fade_finished %s id=%s", type(self).__name__, id(self)
         )
-        self.surface_host.uninstall_focus_guard(self) if getattr(self, "_focus_guard_installed", False) else None
         self._fade.on_hide_fade_finished(self, on_finished=self._finish_hide)
 
     def show(self):
