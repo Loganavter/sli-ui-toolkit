@@ -86,17 +86,6 @@ class Stepper(SpinBox):
     def _step_page(self, direction: int) -> None:
         self._step(int(direction))
 
-    def keyPressEvent(self, event: QKeyEvent):
-        if event.key() == Qt.Key.Key_PageUp:
-            self._step(1)
-            event.accept()
-            return
-        if event.key() == Qt.Key.Key_PageDown:
-            self._step(-1)
-            event.accept()
-            return
-        super().keyPressEvent(event)
-
     def wheelEvent(self, event: QWheelEvent):
         handler = getattr(self, "shouldHandleWheelEvent", None)
         if callable(handler) and not handler(event):

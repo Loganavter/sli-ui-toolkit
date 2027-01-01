@@ -350,9 +350,16 @@ class Slider(WheelScrollPolicyMixin, TokenOverrideMixin, QSlider):
     def focusOutEvent(self, event):
         self._keyboard_focus = False
         if self._editing:
-            # Focus leaving the slider ends edit mode with the value as-is
-            # (Enter/Esc are the explicit exits; this is the implicit one).
-            self._editing = False
+            # Focus leaving cancels local edit mode through the canonical
+            # VALUE_EDIT state: only Enter commits, Escape/focus loss reverts.
+            try:
+                from sli_ui_toolkit.ui.managers.navigation_manager import (
+                    NavigationManager,
+                )
+
+                NavigationManager.get_instance().cancel_value_edit(self)
+            except Exception:
+                self.revertEdit()
         self.update()
         super().focusOutEvent(event)
 
@@ -389,51 +396,12 @@ class Slider(WheelScrollPolicyMixin, TokenOverrideMixin, QSlider):
             self.setValue(self._edit_entry_value)
         self.update()
 
-    def showEvent(self, event):  # noqa: N802 - Qt API
-        super().showEvent(event)
-        self._declare_navigation_surface()
-
-    def _declare_navigation_surface(self) -> None:
-        from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
-        from sli_ui_toolkit.ui.managers.navigation_model import (
-            NavigationControl,
-            NavigationRegion,
-        )
-
-        edges = {"up": "yield", "down": "yield", "left": "yield", "right": "yield"}
-        NavigationManager.get_instance().declare_surface(
-            self,
-            [
-                NavigationRegion(
-                    layout="rows",
-                    id="slider",
-                    rows=[[NavigationControl(self)]],
-                    edges=edges,
-                )
-            ],
-            kind="base",
-        )
-
     def keyPressEvent(self, event):
         key = event.key()
         if key in self._NAV_ARROWS:
             # The canonical VALUE_EDIT capability routes arrows to adjust();
             # a direct native arrow never changes the value.
             event.ignore()
-            return
-        if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-            if self._editing:
-                self._leave_edit_mode(commit=True)
-            else:
-                self._enter_edit_mode()
-            event.accept()
-            return
-        if key == Qt.Key.Key_Escape:
-            if self._editing:
-                self._leave_edit_mode(commit=False)
-                event.accept()
-                return
-            super().keyPressEvent(event)
             return
         if self._editing:
             direction = self._WASD_DIRECTIONS.get(key)

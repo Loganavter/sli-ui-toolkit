@@ -201,13 +201,12 @@ def _control_owns_arrow_key(
             _effective_capabilities,
             _effective_idle_keys,
             _is_editing,
-            _raw_capabilities,
+            _selection_policy_for,
         )
     except Exception:
         return False
     key_int = int(key)
     caps = _effective_capabilities(control)
-    raw_caps = _raw_capabilities(control)
     if (
         ControlCapability.DECLARED_KEYS in caps
         and key_int in _effective_idle_keys(control)
@@ -225,18 +224,14 @@ def _control_owns_arrow_key(
         int(Qt.Key.Key_Left),
         int(Qt.Key.Key_Right),
     )
-    if ControlCapability.CARET in raw_caps and key_int in arrows:
-        return True
-    policy = getattr(control, "selection", None)
-    if ControlCapability.TEXT_CARET in caps and key_int in (
-        int(Qt.Key.Key_Left),
-        int(Qt.Key.Key_Right),
+    if ControlCapability.TEXT_CARET in caps and key_int in arrows + (
         int(Qt.Key.Key_Home),
         int(Qt.Key.Key_End),
     ):
         return True
     if ControlCapability.SELECTION_CURSOR in caps:
-        if policy is not None and hasattr(policy, "keys"):
+        policy = _selection_policy_for(control)
+        if policy is not None:
             if key_int in policy.keys:
                 return True
         elif key_int in arrows + (int(Qt.Key.Key_Home), int(Qt.Key.Key_End)):
@@ -674,7 +669,6 @@ class ClickRealignCoordinator:
             declaration = _control_declaration_for(widget)
             return (
                 ControlCapability.DECLARED_KEYS in declaration.capabilities
-                or ControlCapability.IDLE_ARROWS in declaration.capabilities
             ) and bool(declaration.idle_keys)
         except Exception:
             return False
@@ -693,7 +687,6 @@ class ClickRealignCoordinator:
             declaration = _control_declaration_for(widget)
             return (
                 ControlCapability.DECLARED_KEYS in declaration.capabilities
-                or ControlCapability.IDLE_ARROWS in declaration.capabilities
             ) and int(key) in declaration.idle_keys
         except Exception:
             return False

@@ -130,7 +130,7 @@ def _widget_owns_key(widget, key) -> bool:
         from ..ui.managers.navigation_manager import NavigationManager
 
         declaration = _control_declaration_for(widget)
-        if (ControlCapability.IDLE_ARROWS in declaration.capabilities
+        if (ControlCapability.DECLARED_KEYS in declaration.capabilities
                 and key in declaration.idle_keys):
             return True
         if (ControlCapability.VALUE_EDIT in declaration.capabilities
@@ -148,8 +148,9 @@ def ring_missing_reason(widget, *, key_name=None, key=None, reason=None) -> str 
     """Why a keyboard landing on *widget* lost its focus ring, or ``None``.
 
     Only ring-capable toolkit controls (those exposing ``_keyboard_focus``) are
-    judged. Bare modifiers and keys owned by IDLE_ARROWS/VALUE_EDIT declarations
-    are not ring moves; pointer-only clicks do not set keyboard modality here.
+    judged. Bare modifiers and keys owned by DECLARED_KEYS/VALUE_EDIT
+    declarations are not ring moves; pointer-only clicks do not set keyboard
+    modality here.
     """
     from ..ui.managers.nav_rows import is_scroll_pane
 

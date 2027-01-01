@@ -45,7 +45,7 @@ class _IdleCell(_Cell):
 
 declare_control_capabilities(
     _IdleCell,
-    capabilities={ControlCapability.IDLE_ARROWS},
+    capabilities={ControlCapability.DECLARED_KEYS},
     idle_keys={Qt.Key.Key_Left},
 )
 
@@ -592,13 +592,13 @@ def test_idle_arrows_value_edit_and_caret_exceptions_unchanged(qapp, qtbot):
                         NavigationControl(left),
                         NavigationControl(
                             idle,
-                            capabilities={ControlCapability.IDLE_ARROWS},
+                            capabilities={ControlCapability.DECLARED_KEYS},
                             idle_keys={Qt.Key.Key_Left},
                             on_idle_key=lambda key: idle_events.append(int(key)),
                         ),
                         NavigationControl(
                             caret,
-                            capabilities={ControlCapability.CARET},
+                            capabilities={ControlCapability.TEXT_CARET},
                         ),
                     ],
                     [

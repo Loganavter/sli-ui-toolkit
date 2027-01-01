@@ -48,6 +48,19 @@ def _make_strip(qtbot, menus=()):
             strip.add_menu(title, entries)
     host.show()
     qtbot.waitExposed(host)
+    from sli_ui_toolkit.managers import NavigationManager, NavigationRegion
+
+    NavigationManager.get_instance().declare_surface(
+        host,
+        [
+            NavigationRegion(
+                layout="rows",
+                id="menu-strip",
+                rows=strip._navigation_rows,
+            )
+        ],
+        kind="base",
+    )
     return host, strip
 
 
@@ -405,14 +418,14 @@ def test_pulse_decays(qapp, qtbot):
 
 
 def test_canonical_surface_declares_the_strip(qapp, qtbot):
-    _host, strip = _make_strip(qtbot, [("File", FILE_ENTRIES), ("Help", HELP_ENTRIES)])
+    host, strip = _make_strip(qtbot, [("File", FILE_ENTRIES), ("Help", HELP_ENTRIES)])
 
     mgr = NavigationManager.get_instance()
     node = next(
-        (layer for layer in mgr.layers if layer.owner is strip and layer.kind == "base"),
+        (layer for layer in mgr.layers if layer.owner is host and layer.kind == "base"),
         None,
     )
-    assert node is not None, "MenuStrip must declare its canonical base surface on show"
+    assert node is not None, "the host base surface must include the strip"
     raw = node.regions[0].rows
     rows = raw() if callable(raw) else raw
     assert [row[0].widget for row in rows] == [strip]

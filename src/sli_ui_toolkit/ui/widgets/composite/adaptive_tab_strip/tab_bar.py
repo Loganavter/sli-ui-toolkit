@@ -1008,6 +1008,12 @@ class _AdaptiveTabBar(QWidget, TokenOverrideMixin):
     def activate(self) -> None:
         self._activate_focused()
 
+    def navigation_escape(self) -> bool:
+        if self._drag_active:
+            self._cancel_drag()
+            return True
+        return False
+
     def navigation_caret_command(self, key: int) -> bool:
         key_int = int(key)
         count = len(self._tabs)
@@ -1045,18 +1051,9 @@ class _AdaptiveTabBar(QWidget, TokenOverrideMixin):
 
     def keyPressEvent(self, event) -> None:  # noqa: N802
         key = event.key()
-        if self._drag_active and key == Qt.Key.Key_Escape:
-            self._cancel_drag()
-            event.accept()
-            return
         _tabstrip_debug("[TAB-BAR] key=%s count=%s current=%s", key, len(self._tabs), self._current_index)
         count = len(self._tabs)
-        if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
-            if self._activate_focused():
-                event.accept()
-                return
-            super().keyPressEvent(event)
-        elif key in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
+        if key in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
             target = self._focusedTab()
             if 0 <= target < count:
                 self.tabCloseRequested.emit(target)
@@ -1538,6 +1535,6 @@ _declare_control_capabilities(
     _AdaptiveTabBar,
     capabilities={
         _ControlCapability.ACTIVATION,
-        _ControlCapability.CARET,
+        _ControlCapability.SELECTION_CURSOR,
     },
 )

@@ -10,10 +10,11 @@ other ``BaseDialog`` subclass.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QDialog, QVBoxLayout
+from PySide6.QtWidgets import QApplication, QDialog, QVBoxLayout
 
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.dialogs.action_bar import DialogActionBar
@@ -89,14 +90,87 @@ class MessageDialog(BaseDialog):
 
         self.action_bar.accepted.connect(self.accept)
         self.action_bar.rejected.connect(self.reject)
+        self._navigation_layer: Any = None
+        self._navigation_opener: Any = None
         # Keyboard first: Enter must reach the default button even when a
-        # selectable body would otherwise take focus, and Escape keeps
-        # propagating to the dialog.
-        if self._default == "cancel" and self.action_bar.secondary is not None:
-            self.action_bar.secondary.setFocus()
-        else:
-            self.action_bar.primary.setFocus()
+        # selectable body would otherwise take focus.
+        target = (
+            self.action_bar.secondary
+            if self._default == "cancel" and self.action_bar.secondary is not None
+            else self.action_bar.primary
+        )
+        target.setFocus()
         auto_size_dialog(self, min_width=360)
+
+    def _ensure_navigation_layer(self) -> None:
+        from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
+        from sli_ui_toolkit.ui.managers.navigation_model import (
+            NavigationNode,
+            NavigationRegion,
+        )
+
+        manager = NavigationManager.get_instance()
+        existing = self._navigation_layer
+        if existing is not None and any(
+            layer is existing for layer in manager._navigation_layers
+        ):
+            return
+        node = NavigationNode(
+            self,
+            "popup",
+            regions=(),
+            opener=self._navigation_opener,
+            on_close=self.reject,
+        )
+        manager.push_layer(node)
+        node.opener = self._navigation_opener
+        node.regions = (
+            NavigationRegion(layout="rows", id="dialog-rows", container=self),
+        )
+        focused = QApplication.focusWidget()
+        if focused is not None and (focused is self or self.isAncestorOf(focused)):
+            node.active_focus = focused
+        self._navigation_layer = node
+
+    def _drop_navigation_layer(self) -> None:
+        node = self._navigation_layer
+        self._navigation_layer = None
+        if node is None:
+            return
+        from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
+
+        manager = NavigationManager.get_instance()
+        if any(layer is node for layer in manager._navigation_layers):
+            callback = node.on_close
+            node.on_close = None
+            try:
+                manager.pop_layer(node)
+            finally:
+                node.on_close = callback
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        self._navigation_opener = QApplication.focusWidget()
+        super().showEvent(event)
+        self._ensure_navigation_layer()
+        target = (
+            self.action_bar.secondary
+            if self._default == "cancel" and self.action_bar.secondary is not None
+            else self.action_bar.primary
+        )
+        try:
+            from sli_ui_toolkit.ui.managers.navigation_manager import (
+                NavigationManager,
+            )
+
+            NavigationManager.get_instance().set_navigation_focus(
+                target, reason=Qt.FocusReason.OtherFocusReason
+            )
+        except Exception:
+            target.setFocus()
+
+    def hideEvent(self, event) -> None:  # noqa: N802
+        self._drop_navigation_layer()
+        super().hideEvent(event)
 
     def _read_surface_color(self) -> None:
         """Paint the surface from ``dialog.background``.
@@ -110,22 +184,6 @@ class MessageDialog(BaseDialog):
         except Exception:
             color = QColor(self.palette().window().color())
         self._surface_color = color
-
-    def keyPressEvent(self, event) -> None:  # noqa: N802
-        """Escape = cancel; Enter = the dialog's ``default`` button."""
-        key = event.key()
-        if key == Qt.Key.Key_Escape:
-            self.reject()
-            event.accept()
-            return
-        if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-            if self._default == "cancel" and self.action_bar.secondary is not None:
-                self.action_bar.secondary.click()
-            else:
-                self.action_bar.primary.click()
-            event.accept()
-            return
-        super().keyPressEvent(event)
 
     @classmethod
     def show_message(

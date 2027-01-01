@@ -1576,14 +1576,6 @@ class CustomLineEdit(QWidget, TokenOverrideMixin):
             self._edit_backspace()
         elif key == Qt.Key.Key_Delete:
             self._edit_delete()
-        elif key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-            self.returnPressed.emit()
-            self.editingFinished.emit()
-            if self._submit_preset:
-                self._submit_resolved()
-            QTimer.singleShot(0, self.clearFocus)
-        elif key == Qt.Key.Key_Escape:
-            self.clearFocus()
         elif key == Qt.Key.Key_Tab and self._accept_placeholder(event):
             pass
         elif self._is_typing_key(event):
@@ -1592,6 +1584,12 @@ class CustomLineEdit(QWidget, TokenOverrideMixin):
             super().keyPressEvent(event)
             return
         event.accept()
+
+    def activate(self) -> None:  # noqa: N802 - canonical ACTIVATION hook
+        self.returnPressed.emit()
+        self.editingFinished.emit()
+        if self._submit_preset:
+            self._submit_resolved()
 
     def _is_typing_key(self, event: QKeyEvent) -> bool:
         if self._read_only:
@@ -1646,11 +1644,11 @@ class CustomLineEdit(QWidget, TokenOverrideMixin):
             self.update()
 
     def navigation_caret_command(self, key: int) -> bool:
-        """Canonical CARET hook: Left/Right/Home/End move the painted caret.
+        """Canonical TEXT_CARET hook: Left/Right/Home/End move the painted caret.
 
         Left/Right yield at the caret boundary (and when there is no
         selection) so the surrounding region walk can leave the field; the
-        manager-owned CARET capability calls this instead of a widget
+        manager-owned TEXT_CARET capability calls this instead of a widget
         ``keyPressEvent`` arrow map.
         """
         try:
@@ -1692,31 +1690,9 @@ class CustomLineEdit(QWidget, TokenOverrideMixin):
             return True
         return False
 
-    def _declare_navigation_surface(self) -> None:
-        from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
-        from sli_ui_toolkit.ui.managers.navigation_model import (
-            NavigationControl,
-            NavigationRegion,
-        )
-
-        edges = {"up": "yield", "down": "yield", "left": "yield", "right": "yield"}
-        NavigationManager.get_instance().declare_surface(
-            self,
-            [
-                NavigationRegion(
-                    layout="rows",
-                    id="line-edit",
-                    rows=[[NavigationControl(self)]],
-                    edges=edges,
-                )
-            ],
-            kind="base",
-        )
-
     def showEvent(self, event: QShowEvent) -> None:  # noqa: N802 - Qt API
         super().showEvent(event)
         self._rest_view_at_start()
-        self._declare_navigation_surface()
 
     def focusInEvent(self, event: QFocusEvent) -> None:  # noqa: N802
         self._text_on_focus = self._text
@@ -1838,5 +1814,8 @@ from sli_ui_toolkit.ui.managers.navigation_model import (  # noqa: E402
 
 _declare_control_capabilities(
     CustomLineEdit,
-    capabilities={_ControlCapability.CARET},
+    capabilities={
+        _ControlCapability.TEXT_CARET,
+        _ControlCapability.ACTIVATION,
+    },
 )

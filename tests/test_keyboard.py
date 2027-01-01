@@ -74,6 +74,7 @@ def test_instances_counter_button_focus_policy_is_strong():
 def test_instances_counter_button_keyboard_adds(qtbot):
     counter = InstancesCounterButton()
     _show(counter, qtbot)
+    _declare_base(counter, counter)
     counter.setFocus()
     fired: list[int] = []
     counter.addClicked.connect(lambda: fired.append(1))
@@ -89,6 +90,7 @@ def test_instances_counter_button_keyboard_adds(qtbot):
 def test_instances_counter_button_keyboard_removes_only_when_allowed(qtbot):
     counter = InstancesCounterButton()
     _show(counter, qtbot)
+    _declare_base(counter, counter)
     counter.setFocus()
     fired: list[int] = []
     counter.removeClicked.connect(lambda: fired.append(1))
@@ -102,11 +104,37 @@ def test_instances_counter_button_keyboard_removes_only_when_allowed(qtbot):
     assert fired == [1, 1]
 
 
+def _declare_base(host, *widgets):
+    from sli_ui_toolkit.managers import (
+        NavigationControl,
+        NavigationManager,
+        NavigationRegion,
+    )
+
+    NavigationManager.get_instance().declare_surface(
+        host,
+        [
+            NavigationRegion(
+                layout="rows",
+                rows=[[NavigationControl(widget)] for widget in widgets],
+                edges={
+                    "up": "yield",
+                    "down": "yield",
+                    "left": "yield",
+                    "right": "yield",
+                },
+            )
+        ],
+        kind="base",
+    )
+
+
 def _make_timeline(qtbot, total_frames: int = 50):
     tl = TimelineWidget()
     tl._total_frames = total_frames
     tl._current_index = 5
     _show(tl, qtbot)
+    _declare_base(tl, tl)
     tl.setFocus()
     return tl
 
@@ -388,6 +416,7 @@ def test_timeline_full_keymap_on_reopened_dialog(qtbot):
     tl._current_index = 5
     tl._zoom_level = 0.5
     _show(tl, qtbot)
+    _declare_base(tl, tl)
     tl.setFocus()
     try:
         moves: list[int] = []

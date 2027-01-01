@@ -507,8 +507,6 @@ class Text(QWidget, TokenOverrideMixin):
             self.setMouseTracking(True)
             self._hover_ibeam = None
             self._update_hover_cursor(QPointF(-1, -1))
-            if self.isVisible():
-                self._declare_navigation_surface()
         else:
             self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             self.setMouseTracking(False)
@@ -1037,7 +1035,7 @@ class Text(QWidget, TokenOverrideMixin):
         super().mouseDoubleClickEvent(event)
 
     def navigation_caret_command(self, key: int) -> bool:
-        """Canonical CARET hook: plain selectable text moves the selection."""
+        """Canonical TEXT_CARET hook: plain selectable text moves the selection."""
         if not self._selectable or self._engine is not None or not self._display_text:
             return False
         try:
@@ -1067,36 +1065,6 @@ class Text(QWidget, TokenOverrideMixin):
         else:
             self._set_selection_range(cursor, cursor)
         return True
-
-    def showEvent(self, event) -> None:  # noqa: N802
-        super().showEvent(event)
-        self._declare_navigation_surface()
-
-    def _declare_navigation_surface(self) -> None:
-        import functools
-        import weakref
-
-        from sli_ui_toolkit.ui.managers.nav_rows import accepts_navigation_focus
-        from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
-        from sli_ui_toolkit.ui.managers.navigation_model import NavigationRegion
-
-        if not self._selectable and not accepts_navigation_focus(self):
-            return
-        edges = {"up": "yield", "down": "yield", "left": "yield", "right": "yield"}
-        NavigationManager.get_instance().declare_surface(
-            self,
-            [
-                NavigationRegion(
-                    layout="rows",
-                    id="text-surface",
-                    rows=functools.partial(
-                        _weak_text_navigation_rows, weakref.ref(self)
-                    ),
-                    edges=edges,
-                )
-            ],
-            kind="base",
-        )
 
     def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
         if not self._selectable or not self._display_text:
@@ -1495,18 +1463,6 @@ Text.widget_descriptor = WidgetDescriptor(
     ),
 )
 
-def _weak_text_navigation_rows(ref):
-    widget = ref()
-    if widget is None:
-        return []
-    from sli_ui_toolkit.ui.managers.nav_rows import accepts_navigation_focus
-    from sli_ui_toolkit.ui.managers.navigation_model import NavigationControl
-
-    if not getattr(widget, "_selectable", False) and not accepts_navigation_focus(widget):
-        return []
-    return [[NavigationControl(widget)]]
-
-
 from sli_ui_toolkit.ui.managers.navigation_model import (  # noqa: E402
     ControlCapability as _ControlCapability,
     declare_control_capabilities as _declare_control_capabilities,
@@ -1514,5 +1470,5 @@ from sli_ui_toolkit.ui.managers.navigation_model import (  # noqa: E402
 
 _declare_control_capabilities(
     Text,
-    capabilities={_ControlCapability.CARET},
+    capabilities={_ControlCapability.TEXT_CARET},
 )

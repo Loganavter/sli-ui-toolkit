@@ -437,10 +437,10 @@ class _CanvasEventsApi:
         return QWidget.inputMethodQuery(self, query)  # type: ignore[arg-type]
 
     def navigation_caret_command(self, key: int) -> bool:
-        """Canonical CARET hook: editing-mode buffer caret movement.
+        """Canonical TEXT_CARET hook: editing-mode buffer caret movement.
 
         Read-only or document mode yields (no caret movement); the manager's
-        CARET capability replaces the old ``is_editing`` duck gate.
+        TEXT_CARET capability replaces the old ``is_editing`` duck gate.
         """
         if self._document_layout is not None:
             return False

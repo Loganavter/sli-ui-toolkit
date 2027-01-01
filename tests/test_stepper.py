@@ -16,9 +16,34 @@ from __future__ import annotations
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication
 
+from sli_ui_toolkit.managers import (
+    NavigationControl,
+    NavigationManager,
+    NavigationRegion,
+)
 from sli_ui_toolkit.ui.widgets.atomic._step_buttons import StepButton
 from sli_ui_toolkit.widgets import Stepper
+
+
+def _declare_base(host, widget) -> None:
+    NavigationManager.get_instance().declare_surface(
+        host,
+        [
+            NavigationRegion(
+                layout="rows",
+                rows=[[NavigationControl(widget)]],
+                edges={
+                    "up": "yield",
+                    "down": "yield",
+                    "left": "yield",
+                    "right": "yield",
+                },
+            )
+        ],
+        kind="base",
+    )
 
 
 @pytest.fixture
@@ -27,6 +52,7 @@ def stepper(qapp):
     box.setRange(1, 8)
     box.resize(160, 32)
     box.show()
+    _declare_base(box, box)
     yield box
     box.close()
 
@@ -82,9 +108,11 @@ def test_page_up_and_page_down_step_the_value(stepper):
     # SpinBox shape (NAVIGATION.md §1.1): a typed field steps with
     # PageUp/PageDown; Up/Down stay navigation keys.
     stepper.setFocus()
-    stepper.keyPressEvent(_key_event(Qt.Key.Key_PageUp))
+    QTest.keyClick(stepper, Qt.Key.Key_PageUp)
+    QApplication.processEvents()
     assert stepper.value() == 4
-    stepper.keyPressEvent(_key_event(Qt.Key.Key_PageDown))
+    QTest.keyClick(stepper, Qt.Key.Key_PageDown)
+    QApplication.processEvents()
     assert stepper.value() == 3
 
 

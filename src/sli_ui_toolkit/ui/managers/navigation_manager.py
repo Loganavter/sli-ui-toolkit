@@ -116,6 +116,9 @@ class NavigationManager(QObject):
         self._layer_reclaim_pending = False
         self._scroll_focus_redirecting = False
         self._focus_guard_return_target: QWidget | None = None
+        # Non-navigation tooling key observers (e.g. the inspector's debugger
+        # shortcut / Shift press), invoked by the single app-wide filter.
+        self._key_observers: list[Callable[[QEvent], bool]] = []
         # Side metadata for host flyout bindings (visited by SurfaceHost/Surface).
         self._extensions: dict[QWidget, dict[str, QWidget]] = {}  # anchor → {side: flyout}
         self._group_extensions: dict[QWidget, dict[str, QWidget]] = {}  # group → {side: flyout}
@@ -198,6 +201,73 @@ class NavigationManager(QObject):
     ) -> tuple[VisibleControlHit, ...]:
         """Visible keyboard-focusable controls of *node* with global rects."""
         return compute_visible_control_hits(node)
+
+    def clear_navigation_focus(
+        self,
+        widget: QWidget | None = None,
+        *,
+        reason: Qt.FocusReason | None = None,
+    ) -> bool:
+        """Single canonical focus-clearing entry point for pointer dismissal.
+
+        Widgets and helpers route focus removal here so FocusOut bookkeeping
+        (ring state, edit states, painted sub-targets) runs through the one
+        manager path instead of a widget-local ``clearFocus``.
+        """
+        del reason
+        target = widget if isinstance(widget, QWidget) else QApplication.focusWidget()
+        if not isinstance(target, QWidget):
+            return False
+        try:
+            target.clearFocus()
+        except RuntimeError:
+            return False
+        return True
+
+    def cancel_value_edit(self, widget: QWidget) -> bool:
+        """Revert an active ``VALUE_EDIT`` mode through the canonical edit state.
+
+        Focus leaving an editing value control must cancel the edit (Enter
+        commits); the widget calls this instead of dropping its local state.
+        """
+        if not isinstance(widget, QWidget):
+            return False
+        try:
+            from .navigation_model import (
+                NavigationControl,
+                _is_editing,
+                _revert_edit,
+            )
+
+            control = NavigationControl(widget)
+            editing = _is_editing(self, control)
+            is_editing = getattr(widget, "is_editing", None)
+            if callable(is_editing):
+                try:
+                    editing = editing or bool(is_editing())
+                except Exception:
+                    logger.debug("cancel_value_edit is_editing hook raised", exc_info=True)
+            if not editing:
+                return False
+            _revert_edit(self, control)
+            return True
+        except Exception:
+            logger.exception("cancel_value_edit failed")
+            return False
+
+    def add_key_observer(self, observer: Callable[[QEvent], bool]) -> None:
+        """Register a non-navigation keyboard observer on the single filter.
+
+        The observer sees KeyPress/KeyRelease after ``NavigationManager`` owns
+        the application filter; returning True consumes the event. Observers
+        are tooling hooks (inspector), not a second navigation authority.
+        """
+        if observer not in self._key_observers:
+            self._key_observers.append(observer)
+
+    def remove_key_observer(self, observer: Callable[[QEvent], bool]) -> None:
+        if observer in self._key_observers:
+            self._key_observers.remove(observer)
 
     def current_focus_reason(self) -> Qt.FocusReason:
         """Central FocusReason policy — mouse → no ring, keyboard → ring.
@@ -894,10 +964,7 @@ class NavigationManager(QObject):
             declaration = _control_declaration_for(widget)
             caps = declaration.capabilities
             return (
-                (
-                    ControlCapability.DECLARED_KEYS in caps
-                    or ControlCapability.IDLE_ARROWS in caps
-                )
+                ControlCapability.DECLARED_KEYS in caps
                 and int(key) in declaration.idle_keys
             )
         except Exception:
@@ -1047,6 +1114,14 @@ class NavigationManager(QObject):
         return self._event_filter_body(obj, event)
 
     def _event_filter_body(self, obj, event) -> bool:  # noqa: N802
+        if event.type() in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease):
+            for observer in tuple(self._key_observers):
+                try:
+                    if observer(event):
+                        return True
+                except Exception:
+                    logger.exception("navigation key observer raised")
+                    continue
         if event.type() == QEvent.Type.FocusIn:
             # Track the last widget that received focus via keyboard
             # (OtherFocusReason / TabFocusReason / ActiveWindowFocusReason)

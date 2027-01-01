@@ -658,7 +658,10 @@ def test_region_capabilities_and_callbacks_defaults(qapp, qtbot):
         id="rows",
         owner=host,
         rows=[[NavigationControl(cell)]],
-        capabilities={ControlCapability.ACTIVATION},
+        capabilities={
+            ControlCapability.ACTIVATION,
+            ControlCapability.TEXT_CARET,
+        },
         on_activate=lambda control: events.append(("activate", control.widget)),
         on_caret=lambda key: (events.append(("caret", int(key))), True)[1],
         on_escape=lambda: (events.append("region-escape"), True)[1],

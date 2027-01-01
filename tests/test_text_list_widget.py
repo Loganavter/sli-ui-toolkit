@@ -15,6 +15,11 @@ from PySide6.QtWidgets import QWidget
 import pytest
 
 from sli_ui_toolkit import FLUENT_DARK, FLUENT_LIGHT, ThemeManager
+from sli_ui_toolkit.managers import (
+    NavigationControl,
+    NavigationManager,
+    NavigationRegion,
+)
 from sli_ui_toolkit.widgets import TextListWidget
 
 
@@ -29,6 +34,25 @@ def _palettes(qapp):
     manager.set_theme(FLUENT_LIGHT)
 
 
+def _declare_base(host, widget) -> None:
+    NavigationManager.get_instance().declare_surface(
+        host,
+        [
+            NavigationRegion(
+                layout="rows",
+                rows=[[NavigationControl(widget)]],
+                edges={
+                    "up": "yield",
+                    "down": "yield",
+                    "left": "yield",
+                    "right": "yield",
+                },
+            )
+        ],
+        kind="base",
+    )
+
+
 def _list(qapp, rows=("one", "two", "three")) -> TextListWidget:
     widget = TextListWidget()
     widget.resize(200, 120)
@@ -36,6 +60,7 @@ def _list(qapp, rows=("one", "two", "three")) -> TextListWidget:
         widget.addItem(text)
     widget.show()
     qapp.processEvents()
+    _declare_base(widget, widget)
     return widget
 
 
@@ -285,6 +310,7 @@ def _paged_list(qapp, *, rows: int = 60, height: int = 120, parent=None) -> Text
         widget.addItem(f"file-{index:02d}.mkv")
     widget.show()
     qapp.processEvents()
+    _declare_base(parent if parent is not None else widget, widget)
     return widget
 
 
@@ -347,6 +373,7 @@ def test_up_at_the_first_row_and_down_at_the_last_row_are_yielded(qapp):
     sink.show()
     rows = _paged_list(qapp, rows=6, parent=sink)
     qapp.processEvents()
+    rows.setFocus()
 
     rows.setCurrentRow(3)
     QTest.keyClick(rows, Qt.Key.Key_Up)

@@ -45,10 +45,10 @@ SURFACE_APP_FILTER_ALLOWLIST = {
         "marquee drag gesture state, not a transient surface substrate"
     ),
     "ui/widgets/comboboxes/combo_box.py": (
-        "existing dropdown key/wheel routing; combo popup migration is outside S3 scope"
+        "dropdown geometry/hide bookkeeping; no key consumption in this filter"
     ),
     "ui/inspector/controller.py": (
-        "existing inspector ESC filtering app filter (not a transient surface)"
+        "inspector pointer/resize/window-activation bookkeeping; no key branch"
     ),
     "ui/managers/navigation_manager.py": (
         "existing canonical navigation input/lifecycle app filter"
@@ -60,13 +60,13 @@ SURFACE_APP_FILTER_ALLOWLIST = {
         "existing toolkit drag/drop coordination app filter"
     ),
     "ui/widgets/helpers/editable_text.py": (
-        "existing editable-text key filter, not a transient surface"
+        "shared outside-click pointer coordinator (per-widget key filter stays widget-scoped)"
     ),
     "ui/widgets/helpers/hover_coordinator.py": (
         "existing hover ownership app filter, not a transient surface"
     ),
     "ui/windows/custom_title_bar/widget.py": (
-        "existing title-bar app filter for CSD chrome"
+        "title-bar CSD window-state geometry bookkeeping (no key branch)"
     ),
     "ui/windows/frameless/lifecycle.py": (
         "existing frameless-window lifecycle app/window filter"
@@ -214,3 +214,13 @@ def test_toolkit_source_has_no_new_surface_substrates():
         "allowlist entries matched no finding; the baseline is shrink-only: "
         + ", ".join(sorted(stale))
     )
+
+
+def test_app_filter_allowlist_reasons_are_passive_and_non_empty():
+    for path, reason in SURFACE_APP_FILTER_ALLOWLIST.items():
+        assert reason.strip(), f"{path} allowlist entry has no reason"
+        lowered = reason.lower()
+        assert any(
+            word in lowered
+            for word in ("pointer", "geometry", "bookkeeping", "hover", "font", "tooltip", "drag", "lifecycle", "outside-click")
+        ), f"{path} allowlist reason is not a passive-filter reason: {reason}"

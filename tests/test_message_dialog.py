@@ -118,8 +118,11 @@ def test_escape_cancels(qtbot):
 def test_enter_takes_the_default_ok_button(qtbot):
     dialog = _dialog()
     qtbot.addWidget(dialog)
+    dialog.show()
+    qtbot.waitExposed(dialog)
+    dialog.action_bar.primary.setFocus()
 
-    QTest.keyClick(dialog, Qt.Key.Key_Return)
+    QTest.keyClick(dialog.action_bar.primary, Qt.Key.Key_Return)
 
     assert dialog.result() == QDialog.DialogCode.Accepted
 
@@ -127,10 +130,14 @@ def test_enter_takes_the_default_ok_button(qtbot):
 def test_enter_takes_the_default_cancel_button(qtbot):
     dialog = _dialog(default="cancel")
     qtbot.addWidget(dialog)
+    dialog.show()
+    qtbot.waitExposed(dialog)
+    dialog.action_bar.secondary.setFocus()
 
-    QTest.keyClick(dialog, Qt.Key.Key_Return)
+    QTest.keyClick(dialog.action_bar.secondary, Qt.Key.Key_Return)
 
     assert dialog.result() == QDialog.DialogCode.Rejected
+    assert not dialog.isVisible()
 
 
 def test_unknown_kind_is_rejected(qtbot):

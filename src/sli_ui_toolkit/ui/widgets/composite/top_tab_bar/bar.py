@@ -565,7 +565,16 @@ class TopTabBar(QWidget, TokenOverrideMixin):
         self._focused_index = max(0, min(count - 1, index))
         button = self._tabs[self._focused_index].button
         if button.focusPolicy() != Qt.FocusPolicy.NoFocus:
-            button.setFocus(Qt.FocusReason.OtherFocusReason)
+            try:
+                from sli_ui_toolkit.ui.managers.navigation_manager import (
+                    NavigationManager,
+                )
+
+                NavigationManager.get_instance().set_navigation_focus(
+                    button, reason=Qt.FocusReason.OtherFocusReason
+                )
+            except Exception:
+                button.setFocus(Qt.FocusReason.OtherFocusReason)
         self._update_accessible_description()
         if self._painted_tabs:
             self.update()  # the focus ring is painted on the focused tab
@@ -607,7 +616,7 @@ class TopTabBar(QWidget, TokenOverrideMixin):
         self._activate_focused()
 
     def navigation_caret_command(self, key: int) -> bool:
-        """Canonical CARET hook: Left/Right/Home/End move the tab cursor."""
+        """Canonical SELECTION_CURSOR hook: Left/Right/Home/End move the tab cursor."""
         if not self._tabs:
             return False
         key_int = int(key)
@@ -638,7 +647,7 @@ class TopTabBar(QWidget, TokenOverrideMixin):
             self,
             capabilities={
                 ControlCapability.ACTIVATION,
-                ControlCapability.CARET,
+                ControlCapability.SELECTION_CURSOR,
             },
             on_activate=self._activate_focused,
         )
@@ -686,39 +695,11 @@ class TopTabBar(QWidget, TokenOverrideMixin):
                 row.append(
                     NavigationControl(
                         button,
-                        capabilities={ControlCapability.CARET},
+                        capabilities={ControlCapability.SELECTION_CURSOR},
                         on_caret=lambda key, b=button: self._tab_button_caret(b, key),
                     )
                 )
         return [row] if row else []
-
-    def _declare_navigation_surface(self) -> None:
-        from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
-        from sli_ui_toolkit.ui.managers.navigation_model import NavigationRegion
-
-        NavigationManager.get_instance().declare_surface(
-            self,
-            [
-                NavigationRegion(
-                    layout="rows",
-                    id="tab-bar",
-                    rows=lambda: [[self._navigation_bar_control()]],
-                    edges={
-                        "up": "yield",
-                        "down": "yield",
-                        "left": "yield",
-                        "right": "yield",
-                    },
-                ),
-                NavigationRegion(
-                    layout="rows",
-                    id="tabs",
-                    rows=self._navigation_tab_rows,
-                    edges={"up": "yield", "down": "yield"},
-                ),
-            ],
-            kind="base",
-        )
 
     def keyPressEvent(self, event) -> None:  # noqa: N802 - Qt API
         if self._tabs and self._handle_tab_action_key(
@@ -726,10 +707,6 @@ class TopTabBar(QWidget, TokenOverrideMixin):
         ):
             event.accept()
             return
-        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
-            if self._activate_focused():
-                event.accept()
-                return
         super().keyPressEvent(event)
 
     # -- hover (bar-owned, adaptive-tab contract) ---------------------------
@@ -836,7 +813,6 @@ class TopTabBar(QWidget, TokenOverrideMixin):
     def showEvent(self, event) -> None:  # noqa: N802 - Qt API
         super().showEvent(event)
         self._sync_h_scroll()
-        self._declare_navigation_surface()
 
     def _set_subtree_hovered(self, widget: QWidget, hovered: bool) -> None:
         if hovered:
@@ -1553,6 +1529,6 @@ _declare_control_capabilities(
     TopTabBar,
     capabilities={
         _ControlCapability.ACTIVATION,
-        _ControlCapability.CARET,
+        _ControlCapability.SELECTION_CURSOR,
     },
 )

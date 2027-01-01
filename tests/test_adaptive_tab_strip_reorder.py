@@ -187,6 +187,22 @@ def test_escape_cancels_the_drag(qapp):
     strip.tabMoved.connect(lambda a, b: moves.append((a, b)))
     target = _drop_point(strip, 2, right_half=True)
 
+    from sli_ui_toolkit.managers import (
+        NavigationControl,
+        NavigationManager,
+        NavigationRegion,
+    )
+
+    NavigationManager.get_instance().declare_surface(
+        strip,
+        [
+            NavigationRegion(
+                layout="rows",
+                rows=[[NavigationControl(strip.tab_bar)]],
+            )
+        ],
+        kind="base",
+    )
     QTest.mousePress(bar, Qt.MouseButton.LeftButton, pos=_press_point(strip, 0))
     QTest.mouseMove(bar, target)
     assert bar._drag_active is True

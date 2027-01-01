@@ -400,20 +400,25 @@ class MenuStrip(QWidget, TokenOverrideMixin):
         else:
             self._open_menu_at(index)
 
-    def handle_idle_key(self, key: int) -> None:
-        if not self._triggers:
-            return
-        if int(key) == int(Qt.Key.Key_Right):
-            self._move_focus(1)
-        elif int(key) == int(Qt.Key.Key_Left):
-            self._move_focus(-1)
-
     def navigation_caret_command(self, key: int) -> bool:
-        if int(key) == int(Qt.Key.Key_Down):
-            index = self._focused_trigger()
-            if index >= 0 and self._triggers[index].spec.enabled:
-                self._open_menu_at(index)
-                return True
+        if not self._triggers:
+            return False
+        key_int = int(key)
+        if key_int == int(Qt.Key.Key_Right):
+            self._move_focus(1)
+            return True
+        if key_int == int(Qt.Key.Key_Left):
+            self._move_focus(-1)
+            return True
+        return False
+
+    def navigation_drill_in(self, direction: str) -> bool:
+        if str(direction) != "down":
+            return False
+        index = self._focused_trigger()
+        if index >= 0 and self._triggers[index].spec.enabled:
+            self._open_menu_at(index)
+            return True
         return False
 
     def _navigation_rows(self):
@@ -422,27 +427,6 @@ class MenuStrip(QWidget, TokenOverrideMixin):
         if not self._triggers:
             return []
         return [[NavigationControl(self)]]
-
-    def _declare_navigation_surface(self) -> None:
-        from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
-        from sli_ui_toolkit.ui.managers.navigation_model import NavigationRegion
-
-        manager = NavigationManager.get_instance()
-        manager.declare_surface(
-            self,
-            [
-                NavigationRegion(
-                    layout="rows",
-                    id="menu-strip",
-                    rows=self._navigation_rows,
-                )
-            ],
-            kind="base",
-        )
-
-    def showEvent(self, event):  # noqa: N802 - Qt API
-        super().showEvent(event)
-        self._declare_navigation_surface()
 
     def focusInEvent(self, event):  # noqa: N802 - Qt API
         reason = getattr(event, "reason", lambda: None)()
@@ -846,8 +830,7 @@ _declare_control_capabilities(
     MenuStrip,
     capabilities={
         _ControlCapability.ACTIVATION,
-        _ControlCapability.IDLE_ARROWS,
-        _ControlCapability.CARET,
+        _ControlCapability.SELECTION_CURSOR,
+        _ControlCapability.DRILL_IN,
     },
-    idle_keys={Qt.Key.Key_Left, Qt.Key.Key_Right},
 )

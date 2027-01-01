@@ -352,7 +352,7 @@ def test_explicit_declared_scroll_pane_control_remains_usable_opt_in(qapp, qtbot
                 layout="rows",
                 id="gallery-caret",
                 rows=[
-                    [NavigationControl(pane, capabilities={ControlCapability.CARET})],
+                    [NavigationControl(pane, capabilities={ControlCapability.SELECTION_CURSOR})],
                     [NavigationControl(button)],
                 ],
             )

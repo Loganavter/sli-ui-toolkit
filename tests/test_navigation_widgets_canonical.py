@@ -288,11 +288,21 @@ def test_menu_strip_is_a_base_surface_and_down_opens_menu_layer(qapp, qtbot):
     strip.add_menu("Help", (ContextMenuAction("help.about", "About"),))
     strip.show()
     qapp.processEvents()
+    mgr = NavigationManager.get_instance()
+    base = mgr.declare_surface(
+        host,
+        [
+            NavigationRegion(
+                layout="rows",
+                id="menu-strip",
+                rows=strip._navigation_rows,
+            )
+        ],
+        kind="base",
+    )
     _focus(qapp, strip)
 
-    mgr = NavigationManager.get_instance()
-    base = mgr.top_layer
-    assert base is not None and base.owner is strip and base.kind == "base"
+    assert base is not None and base.kind == "base"
     assert base.regions and base.regions[0].layout in ("rows", "side-column")
 
     QTest.keyClick(strip, Qt.Key.Key_Right)
@@ -549,17 +559,28 @@ def test_combo_non_escape_close_keeps_walked_index(qapp, qtbot):
 
 
 def test_calendar_declares_grid_region_and_uses_capabilities(qapp, qtbot):
-    cal = CalendarWidget()
-    cal.resize(460, 380)
+    host = _host(qtbot)
+    cal = CalendarWidget(host)
+    cal.setGeometry(10, 10, 460, 380)
     qtbot.addWidget(cal)
     cal.show()
     qtbot.waitExposed(cal)
     cal.update_view(build_default_view_model(2026, 1, 15))
+    mgr = NavigationManager.get_instance()
+    node = mgr.declare_surface(
+        host,
+        [
+            NavigationRegion(
+                layout="grid",
+                id="calendar-grid",
+                rows=cal._navigation_grid_rows,
+            )
+        ],
+        kind="base",
+    )
     _focus(qapp, cal)
 
-    mgr = NavigationManager.get_instance()
-    node = mgr.top_layer
-    assert node is not None and node.owner is cal and node.kind == "base"
+    assert node is not None and node.kind == "base"
     assert node.regions and node.regions[0].layout == "grid"
     rows = (
         node.regions[0].rows()

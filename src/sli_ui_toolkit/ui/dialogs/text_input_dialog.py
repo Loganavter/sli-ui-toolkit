@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from PySide6.QtCore import QEvent, Qt
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QValidator
 from PySide6.QtWidgets import QApplication, QDialog, QVBoxLayout
 
@@ -66,11 +66,9 @@ class TextInputDialog(BaseDialog):
         )
         layout.addWidget(self.action_bar)
 
-        # The field consumes Return/Escape itself (CustomLineEdit accepts both),
-        # so both paths are wired explicitly: Enter accepts (validator gate),
-        # Escape cancels (event filter below).
+        # Enter is canonical ACTIVATION (CustomLineEdit activates ->
+        # returnPressed); Escape is the canonical popup layer close.
         self.field.returnPressed.connect(self._try_accept)
-        self.field.installEventFilter(self)
         self.action_bar.accepted.connect(self._try_accept)
         self.action_bar.rejected.connect(self.reject)
 
@@ -151,16 +149,6 @@ class TextInputDialog(BaseDialog):
         if not self.field.hasAcceptableInput():
             return
         self.accept()
-
-    def eventFilter(self, obj, event) -> bool:  # noqa: N802
-        if (
-            obj is self.field
-            and event.type() == QEvent.Type.KeyPress
-            and event.key() == Qt.Key.Key_Escape
-        ):
-            self.reject()
-            return True
-        return super().eventFilter(obj, event)
 
     @classmethod
     def get_text(

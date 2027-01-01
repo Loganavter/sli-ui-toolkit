@@ -310,7 +310,16 @@ class CustomTitleBar(
             except Exception:
                 reason = Qt.FocusReason.OtherFocusReason
         self.setFocusProxy(child)
-        self.setFocus(reason)
+        try:
+            from sli_ui_toolkit.ui.managers.navigation_manager import (
+                NavigationManager,
+            )
+
+            NavigationManager.get_instance().set_navigation_focus(
+                self, reason=reason
+            )
+        except Exception:
+            self.setFocus(reason)
         # Clearing the proxy takes None; the stubs only declare the QWidget overload.
         self.setFocusProxy(None)  # type: ignore[arg-type]
 
@@ -499,32 +508,6 @@ class CustomTitleBar(
                 )
             )
         return [row] if row else []
-
-    def _declare_navigation_surface(self) -> None:
-        from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
-        from sli_ui_toolkit.ui.managers.navigation_model import NavigationRegion
-
-        NavigationManager.get_instance().declare_surface(
-            self,
-            [
-                NavigationRegion(
-                    layout="rows",
-                    id="title-controls",
-                    rows=self._navigation_controls,
-                    edges={
-                        "up": "yield",
-                        "down": "yield",
-                        "left": "yield",
-                        "right": "yield",
-                    },
-                )
-            ],
-            kind="base",
-        )
-
-    def showEvent(self, event):  # noqa: N802 - Qt API
-        super().showEvent(event)
-        self._declare_navigation_surface()
 
     def eventFilter(self, obj, event):
         # Guard against calls after C++ deletion during shutdown (bootstrap

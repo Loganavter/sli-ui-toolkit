@@ -129,6 +129,31 @@ def test_python_line_spans_triple_quotes_and_def_names():
     assert kinds3 == ["string"]
 
 
+def _declare_canvas_base(host, canvas) -> None:
+    from sli_ui_toolkit.managers import (
+        NavigationControl,
+        NavigationManager,
+        NavigationRegion,
+    )
+
+    NavigationManager.get_instance().declare_surface(
+        host,
+        [
+            NavigationRegion(
+                layout="rows",
+                rows=[[NavigationControl(canvas)]],
+                edges={
+                    "up": "yield",
+                    "down": "yield",
+                    "left": "yield",
+                    "right": "yield",
+                },
+            )
+        ],
+        kind="base",
+    )
+
+
 def test_text_view_edits_with_keys(qapp):
     view = TextScrollArea("class Foo:\n    pass\n")
     view.resize(400, 300)
@@ -137,6 +162,7 @@ def test_text_view_edits_with_keys(qapp):
     view.enter_edit_mode()
     canvas = view.editor()
     assert canvas is not None
+    _declare_canvas_base(view, canvas)
 
     QTest.keyClick(canvas, Qt.Key.Key_Right)
     QTest.keyClick(canvas, Qt.Key.Key_Right)
@@ -398,6 +424,7 @@ def test_line_selection_up_keeps_current_line(qapp):
     qapp.processEvents()
     view.enter_edit_mode()
     canvas = view.editor()
+    _declare_canvas_base(view, canvas)
     adv = canvas._metrics.horizontalAdvance
     y = 8 + 7 + canvas._line_height  # line 1 ("    pass")
     edge_x = 8 + adv("    pass")  # exactly at the last character (past it is empty space: clears, no select)

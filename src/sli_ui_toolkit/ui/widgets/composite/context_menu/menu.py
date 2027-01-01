@@ -425,11 +425,11 @@ class ContextMenu(BaseFlyout):
                     row,
                     capabilities={
                         ControlCapability.ACTIVATION,
-                        ControlCapability.IDLE_ARROWS,
+                        ControlCapability.DECLARED_KEYS,
                     },
                     idle_keys={Qt.Key.Key_PageUp, Qt.Key.Key_PageDown},
                     on_activate=lambda r=row, s=spec: self._on_row_clicked(r, s),
-                    on_idle_key=lambda k: self._move_by_page(
+                    on_idle_key=lambda k: self._move_menu_page(
                         1 if int(k) == int(Qt.Key.Key_PageDown) else -1
                     ),
                 )
@@ -691,28 +691,17 @@ class ContextMenu(BaseFlyout):
 
     def _focus_row(self, index: int) -> None:
         """Give a row keyboard focus through the central reason policy so the FocusLayer ring follows the cursor."""
-        self._rows[index].setFocus(_current_focus_reason())
+        row = self._rows[index]
+        try:
+            from sli_ui_toolkit.ui.managers.navigation_manager import (
+                NavigationManager,
+            )
 
-    def _navigate_rows(self, step: int) -> bool:
-        """Move focus between enabled rows, wrapping at the ends. Returns False when there is nowhere to go."""
-        enabled = self._enabled_rows()
-        if not enabled:
-            return False
-        focused = QApplication.focusWidget()
-        idx = next((i for i, row in enumerate(self._rows) if row is focused), None)
-        if idx is None or idx not in enabled:
-            target = enabled[0] if step > 0 else enabled[-1]
-        else:
-            target = enabled[(enabled.index(idx) + step) % len(enabled)]
-        self._focus_row(target)
-        return True
-
-    def _move_to_edge(self, *, first: bool) -> bool:
-        enabled = self._enabled_rows()
-        if not enabled:
-            return False
-        self._focus_row(enabled[0] if first else enabled[-1])
-        return True
+            NavigationManager.get_instance().set_navigation_focus(
+                row, reason=_current_focus_reason()
+            )
+        except Exception:
+            row.setFocus(_current_focus_reason())
 
     def _visible_page_rows(self) -> int:
         """Rows that fit the menu's own visible height (separators/titles consume space but are not focusable)."""
@@ -729,7 +718,7 @@ class ContextMenu(BaseFlyout):
             count += 1
         return max(1, count)
 
-    def _move_by_page(self, step: int) -> bool:
+    def _move_menu_page(self, step: int) -> bool:
         enabled = self._enabled_rows()
         if not enabled:
             return False

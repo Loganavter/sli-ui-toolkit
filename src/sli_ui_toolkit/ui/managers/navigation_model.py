@@ -62,7 +62,6 @@ _ARROW_KEYS = frozenset(
         int(Qt.Key.Key_Right),
     }
 )
-_HORIZONTAL_KEYS = frozenset({int(Qt.Key.Key_Left), int(Qt.Key.Key_Right)})
 _HOME_END_KEYS = frozenset({int(Qt.Key.Key_Home), int(Qt.Key.Key_End)})
 _PAGE_KEYS = frozenset({int(Qt.Key.Key_PageUp), int(Qt.Key.Key_PageDown)})
 _TAB_KEYS = frozenset({int(Qt.Key.Key_Tab), int(Qt.Key.Key_Backtab)})
@@ -100,15 +99,16 @@ _ARROW_DIRECTIONS = {
 }
 _DIRECTION_KEYS = {direction: key for key, direction in _ARROW_DIRECTIONS.items()}
 _VERTICAL_KEYS = frozenset({int(Qt.Key.Key_Up), int(Qt.Key.Key_Down)})
-_HORIZONTAL_OR_ENDPOINT_KEYS = _HORIZONTAL_KEYS | _HOME_END_KEYS
 
 
 class ControlCapability(str, enum.Enum):
     """Declared leaf capabilities (registered per widget class by the toolkit).
 
-    ``CARET`` and ``IDLE_ARROWS`` are bounded compatibility aliases for widget
-    classes that still declare them; TK2 migrates every declaration to the
-    split capabilities and deletes the aliases.
+    Capabilities are split by semantic meaning: ``TEXT_CARET`` edits a text
+    caret, ``SELECTION_CURSOR`` moves a local selection/roving cursor,
+    ``DRILL_IN`` enters an attached/linked target, ``DECLARED_KEYS`` owns an
+    explicit key set, ``VALUE_EDIT`` owns the Enter/arrow edit mode,
+    ``ACTIVATION`` owns Space/Return/Enter and ``PAGE_SCROLL`` owns paging.
     """
 
     ACTIVATION = "activation"
@@ -118,8 +118,6 @@ class ControlCapability(str, enum.Enum):
     DRILL_IN = "drill-in"
     DECLARED_KEYS = "declared-keys"
     PAGE_SCROLL = "page-scroll"
-    CARET = "caret"
-    IDLE_ARROWS = "idle-arrows"
 
 
 def _normalize_capabilities(
@@ -150,6 +148,7 @@ class SelectionPolicy:
     selected: set[int] = field(default_factory=set)
     at_edge: str = "yield"
     moves_focus: bool = False
+    wrap: bool = False
     keys: frozenset[int] = field(
         default_factory=lambda: frozenset({int(Qt.Key.Key_Up), int(Qt.Key.Key_Down)})
     )
@@ -193,7 +192,9 @@ class SelectionPolicy:
         count = self.row_count()
         if count <= 0:
             return False
-        if key_int == int(Qt.Key.Key_Home):
+        if self.current < 0:
+            target = 0
+        elif key_int == int(Qt.Key.Key_Home):
             target = 0
         elif key_int == int(Qt.Key.Key_End):
             target = count - 1
@@ -202,13 +203,21 @@ class SelectionPolicy:
             int(Qt.Key.Key_Left),
             int(Qt.Key.Key_PageUp),
         ):
-            target = max(0, min(count - 1, self.current)) - 1
-            if target < 0 and self.current <= 0:
-                return False
+            safe = max(0, min(count - 1, self.current))
+            if safe <= 0:
+                if not self.wrap:
+                    return False
+                target = count - 1
+            else:
+                target = safe - 1
         else:
-            target = max(0, min(count - 1, self.current)) + 1
-            if target > count - 1 and self.current >= count - 1:
-                return False
+            safe = max(0, min(count - 1, self.current))
+            if safe >= count - 1:
+                if not self.wrap:
+                    return False
+                target = 0
+            else:
+                target = safe + 1
         target = max(0, min(count - 1, target))
         if target == self.current:
             return False
@@ -303,8 +312,26 @@ def _normalize_idle_keys(idle_keys: Iterable[int]) -> frozenset[int]:
     )
     if forbidden:
         raise ValueError(
-            "IDLE_ARROWS may not own Up/Down keys; only explicit leaf commands "
-            "such as Left/Right/Home/End are allowed"
+            "declared keys may not own Up/Down without an explicit "
+            "DECLARED_KEYS allow_up_down=True declaration"
+        )
+    return normalized
+
+
+def _normalize_declared_keys(
+    idle_keys: Iterable[int], *, allow_up_down: bool
+) -> frozenset[int]:
+    normalized = frozenset(int(key) for key in idle_keys)
+    if allow_up_down:
+        return normalized
+    forbidden = normalized & frozenset(
+        {int(Qt.Key.Key_Up), int(Qt.Key.Key_Down)}
+    )
+    if forbidden:
+        raise ValueError(
+            "DECLARED_KEYS may not own Up/Down keys without an explicit "
+            "allow_up_down=True declaration (document why the widget "
+            "implements an explicit Up/Down command)"
         )
     return normalized
 
@@ -336,6 +363,7 @@ class NavigationControl:
     on_drill_in: Callable[[str], object] | None = None
     sub_targets: tuple[NavigationControl, ...] = ()
     name: str | None = None
+    allow_up_down: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.widget, QWidget):
@@ -344,10 +372,14 @@ class NavigationControl:
             raise TypeError("NavigationControl.selection must be a SelectionPolicy or None")
         if self.on_drill_in is not None and not callable(self.on_drill_in):
             raise TypeError("NavigationControl.on_drill_in must be callable or None")
+        if not isinstance(self.allow_up_down, bool):
+            raise TypeError("NavigationControl.allow_up_down must be a bool")
         capabilities = _normalize_capabilities(self.capabilities)
         object.__setattr__(self, "capabilities", capabilities)
         if ControlCapability.DECLARED_KEYS in capabilities:
-            keys = frozenset(int(key) for key in self.idle_keys)
+            keys = _normalize_declared_keys(
+                self.idle_keys, allow_up_down=self.allow_up_down
+            )
         else:
             keys = _normalize_idle_keys(self.idle_keys)
         object.__setattr__(self, "idle_keys", keys)
@@ -422,19 +454,23 @@ def declare_control_capabilities(
     *,
     capabilities: Iterable[ControlCapability | str] = (),
     idle_keys: Iterable[int] = (),
+    allow_up_down: bool = False,
 ) -> None:
     """Declare the control capabilities owned by *widget_class* once per class.
 
     Hosts only choose actions/data; capability declarations belong to the
     toolkit widget that implements the behaviour.  ``idle_keys`` must not name
-    Up/Down.
+    Up/Down unless the class declares an explicit ``DECLARED_KEYS`` command
+    with ``allow_up_down=True`` (the guard pins the allowlist).
     """
     if not isinstance(widget_class, type):
         raise TypeError("declare_control_capabilities expects a class")
+    if not isinstance(allow_up_down, bool):
+        raise TypeError("declare_control_capabilities allow_up_down must be a bool")
     existing = _CONTROL_DECLARATIONS.get(widget_class)
     caps = _normalize_capabilities(capabilities)
     if ControlCapability.DECLARED_KEYS in caps:
-        keys = frozenset(int(key) for key in idle_keys)
+        keys = _normalize_declared_keys(idle_keys, allow_up_down=allow_up_down)
     else:
         keys = _normalize_idle_keys(idle_keys)
     _CONTROL_DECLARATIONS[widget_class] = _ControlDeclaration(
@@ -1520,8 +1556,6 @@ def _apply_region_defaults(
 ) -> NavigationControl:
     """Apply region capabilities/callback defaults to *control*."""
     caps = set(control.capabilities) | set(region.capabilities)
-    if region.on_caret is not None:
-        caps.add(ControlCapability.CARET)
     if region.on_activate is not None:
         caps.add(ControlCapability.ACTIVATION)
     on_activate = control.on_activate
@@ -1978,31 +2012,14 @@ def top_focus_guard_node(manager: NavigationManager) -> NavigationNode | None:
     return top
 
 
-def _expanded_capabilities(caps: Iterable[ControlCapability]) -> set[ControlCapability]:
-    expanded = set(caps)
-    if ControlCapability.CARET in expanded:
-        expanded.update(
-            {ControlCapability.TEXT_CARET, ControlCapability.SELECTION_CURSOR}
-        )
-    if ControlCapability.IDLE_ARROWS in expanded:
-        expanded.add(ControlCapability.DECLARED_KEYS)
-    return expanded
-
-
 def _effective_capabilities(control: NavigationControl) -> frozenset[ControlCapability]:
     declaration = _control_declaration_for(control.widget)
-    raw = set(control.capabilities) | set(declaration.capabilities)
-    return frozenset(_expanded_capabilities(raw))
+    return frozenset(set(control.capabilities) | set(declaration.capabilities))
 
 
 def _effective_idle_keys(control: NavigationControl) -> frozenset[int]:
     declaration = _control_declaration_for(control.widget)
     return frozenset(control.idle_keys) | frozenset(declaration.idle_keys)
-
-
-def _raw_capabilities(control: NavigationControl) -> frozenset[ControlCapability]:
-    declaration = _control_declaration_for(control.widget)
-    return frozenset(control.capabilities) | frozenset(declaration.capabilities)
 
 
 def _is_editing(manager: NavigationManager, control: NavigationControl) -> bool:
@@ -2048,7 +2065,7 @@ def _activate_control(control: NavigationControl) -> None:
         except Exception:
             logger.exception("NavigationControl.on_activate raised")
         return
-    _call_control_widget(control, "click", "activate", "trigger")
+    _call_control_widget(control, "activate", "click", "trigger")
 
 
 def _begin_edit(manager: NavigationManager, control: NavigationControl) -> None:
@@ -2100,7 +2117,11 @@ def _caret_command(control: NavigationControl, key: int) -> bool:
             logger.exception("NavigationControl.on_caret raised")
             return False
     widget = control.widget
-    for name in ("navigation_caret_command", "caret_command"):
+    for name in (
+        "navigation_caret_command",
+        "navigation_selection_command",
+        "caret_command",
+    ):
         method = getattr(widget, name, None)
         if callable(method):
             try:
@@ -2109,6 +2130,31 @@ def _caret_command(control: NavigationControl, key: int) -> bool:
                 logger.exception("navigation caret hook %s raised", name)
                 return False
     return False
+
+
+def _selection_policy_for(control: NavigationControl) -> SelectionPolicy | None:
+    if control.selection is not None:
+        return control.selection
+    provider = getattr(control.widget, "navigation_selection_policy", None)
+    if not callable(provider):
+        return None
+    try:
+        policy = provider()
+    except Exception:
+        logger.exception("navigation_selection_policy raised")
+        return None
+    return policy if isinstance(policy, SelectionPolicy) else None
+
+
+def _local_escape_command(control: NavigationControl) -> bool:
+    provider = getattr(control.widget, "navigation_escape", None)
+    if not callable(provider):
+        return False
+    try:
+        return bool(provider())
+    except Exception:
+        logger.exception("navigation_escape raised")
+        return False
 
 
 def _drill_in_command(
@@ -2994,15 +3040,18 @@ def _dispatch_canonical_node(
         ):
             _revert_edit(manager, focused_control)
             return True
-        if (
-            focused_control is not None
-            and ControlCapability.SELECTION_CURSOR
-            in _effective_capabilities(focused_control)
-            and focused_control.selection is not None
-            and focused_control.selection.has_active_selection()
+        if focused_control is not None and (
+            ControlCapability.SELECTION_CURSOR in _effective_capabilities(focused_control)
         ):
-            if focused_control.selection.clear():
+            selection_policy = _selection_policy_for(focused_control)
+            if (
+                selection_policy is not None
+                and selection_policy.has_active_selection()
+                and selection_policy.clear()
+            ):
                 return True
+        if focused_control is not None and _local_escape_command(focused_control):
+            return True
         surface_escape = getattr(getattr(top, "surface", None), "on_escape", None)
         if top.kind in TRANSIENT_NODE_KINDS:
             if surface_escape is not None:
@@ -3073,10 +3122,8 @@ def _dispatch_canonical_node(
 
     if focused_control is not None:
         caps = _effective_capabilities(focused_control)
-        raw_caps = _raw_capabilities(focused_control)
     else:
         caps = frozenset()
-        raw_caps = frozenset()
 
     if (
         focused_control is not None
@@ -3096,40 +3143,36 @@ def _dispatch_canonical_node(
         return True
 
     if focused_control is not None and key in (_ARROW_KEYS | _HOME_END_KEYS):
-        if ControlCapability.CARET in raw_caps:
-            if _caret_command(focused_control, key):
+        if (
+            ControlCapability.TEXT_CARET in caps
+            and key in (_ARROW_KEYS | _HOME_END_KEYS)
+            and _caret_command(focused_control, key)
+        ):
+            return True
+        if ControlCapability.SELECTION_CURSOR in caps:
+            selection_policy = _selection_policy_for(focused_control)
+            if selection_policy is not None:
+                if key in selection_policy.keys:
+                    modifiers = manager.current_key_modifiers()
+                    extend = bool(
+                        modifiers & Qt.KeyboardModifier.ShiftModifier
+                    )
+                    if selection_policy.move_for_key(key, extend=extend):
+                        if selection_policy.moves_focus:
+                            manager.set_navigation_focus(
+                                focused_control.widget, reason=reason
+                            )
+                        return True
+                    if selection_policy.at_edge == "consume":
+                        return True
+            elif _caret_command(focused_control, key):
                 return True
-        else:
-            if (
-                ControlCapability.TEXT_CARET in caps
-                and key in _HORIZONTAL_OR_ENDPOINT_KEYS
-                and _caret_command(focused_control, key)
-            ):
-                return True
-            if ControlCapability.SELECTION_CURSOR in caps:
-                selection_policy = focused_control.selection
-                if selection_policy is not None:
-                    if key in selection_policy.keys:
-                        modifiers = manager.current_key_modifiers()
-                        extend = bool(
-                            modifiers & Qt.KeyboardModifier.ShiftModifier
-                        )
-                        if selection_policy.move_for_key(key, extend=extend):
-                            if selection_policy.moves_focus:
-                                manager.set_navigation_focus(
-                                    focused_control.widget, reason=reason
-                                )
-                            return True
-                        if selection_policy.at_edge == "consume":
-                            return True
-                elif _caret_command(focused_control, key):
-                    return True
-            if (
-                ControlCapability.DRILL_IN in caps
-                and key in _ARROW_KEYS
-                and _drill_in_command(manager, focused_control, key)
-            ):
-                return True
+        if (
+            ControlCapability.DRILL_IN in caps
+            and key in _ARROW_KEYS
+            and _drill_in_command(manager, focused_control, key)
+        ):
+            return True
 
     if (
         focused_control is not None

@@ -40,9 +40,7 @@ class _EditableTextKeyFilter(QObject):
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         if event.type() == QEvent.Type.KeyPress and watched is self._widget:
             key = getattr(event, "key", lambda: None)()
-            if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-                QTimer.singleShot(0, watched.clearFocus)  # type: ignore[attr-defined]
-            elif key == Qt.Key.Key_Tab and self._adopt_tab(event):
+            if key == Qt.Key.Key_Tab and self._adopt_tab(event):
                 return True
         return False
 
@@ -125,7 +123,9 @@ class _OutsideClickCoordinator(QObject):
                     and watched is not widget
                     and not widget.isAncestorOf(watched)
                 ):
-                    QTimer.singleShot(0, widget.clearFocus)
+                    QTimer.singleShot(
+                        0, lambda target=widget: _clear_focus_via_manager(target)
+                    )
         return False
 
     def _install(self) -> None:
@@ -136,6 +136,17 @@ class _OutsideClickCoordinator(QObject):
             self._installed_app.removeEventFilter(self)
         app.installEventFilter(self)
         self._installed_app = app
+
+
+def _clear_focus_via_manager(widget: QWidget) -> None:
+    if not _is_alive(widget):
+        return
+    try:
+        from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
+
+        NavigationManager.get_instance().clear_navigation_focus(widget)
+    except Exception:
+        widget.clearFocus()
 
 
 _OUTSIDE_CLICK = _OutsideClickCoordinator()

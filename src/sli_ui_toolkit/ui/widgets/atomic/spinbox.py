@@ -244,7 +244,7 @@ class SpinBox(WheelScrollPolicyMixin, StepButtonsMixin, CustomLineEdit):
         event.accept()
 
     def handle_idle_key(self, key: int) -> None:
-        """Canonical IDLE_ARROWS hook: PageUp/PageDown step the numeric field."""
+        """Canonical DECLARED_KEYS hook: PageUp/PageDown step the numeric field."""
         key_int = int(key)
         if key_int == int(Qt.Key.Key_PageUp):
             self._step_page(1)
@@ -253,17 +253,6 @@ class SpinBox(WheelScrollPolicyMixin, StepButtonsMixin, CustomLineEdit):
 
     def _step_page(self, direction: int) -> None:
         self.setValue(self._value + int(direction))
-
-    def keyPressEvent(self, event):
-        key = event.key()
-        if key == Qt.Key.Key_PageUp:
-            self._step_page(1)
-            event.accept()
-        elif key == Qt.Key.Key_PageDown:
-            self._step_page(-1)
-            event.accept()
-        else:
-            super().keyPressEvent(event)
 
     def focusInEvent(self, event: QFocusEvent):
         QTimer.singleShot(0, self.selectAll)
@@ -447,17 +436,6 @@ class DoubleSpinBox(SpinBox):
     def _step_page(self, direction: int) -> None:
         self.setValue(self._value + int(direction) * self._single_step)
 
-    def keyPressEvent(self, event):
-        key = event.key()
-        if key == Qt.Key.Key_PageUp:
-            self._step_page(1)
-            event.accept()
-        elif key == Qt.Key.Key_PageDown:
-            self._step_page(-1)
-            event.accept()
-        else:
-            super().keyPressEvent(event)
-
 SpinBox.inspect_spec = InspectSpec(
     family="SpinBox",
     state=(
@@ -515,6 +493,6 @@ from sli_ui_toolkit.ui.managers.navigation_model import (  # noqa: E402
 
 _declare_control_capabilities(
     SpinBox,
-    capabilities={_ControlCapability.IDLE_ARROWS},
+    capabilities={_ControlCapability.DECLARED_KEYS},
     idle_keys={Qt.Key.Key_PageUp, Qt.Key.Key_PageDown},
 )

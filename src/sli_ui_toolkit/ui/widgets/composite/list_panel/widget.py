@@ -389,7 +389,16 @@ class ListPanel(QWidget, TokenOverrideMixin):
         target = max(0, min(len(rows) - 1, target))
         row = rows[target]
         self._focused_row_index = getattr(row, "index", -1)
-        row.setFocus(Qt.FocusReason.OtherFocusReason)
+        try:
+            from sli_ui_toolkit.ui.managers.navigation_manager import (
+                NavigationManager,
+            )
+
+            NavigationManager.get_instance().set_navigation_focus(
+                row, reason=Qt.FocusReason.OtherFocusReason
+            )
+        except Exception:
+            row.setFocus(Qt.FocusReason.OtherFocusReason)
 
     def _current_row_position(self, rows) -> int:
         focused = self._focused_row()
@@ -488,37 +497,10 @@ class ListPanel(QWidget, TokenOverrideMixin):
             self,
             capabilities={
                 ControlCapability.ACTIVATION,
-                ControlCapability.CARET,
+                ControlCapability.SELECTION_CURSOR,
                 ControlCapability.PAGE_SCROLL,
             },
         )
-
-    def _declare_navigation_surface(self) -> None:
-        from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
-        from sli_ui_toolkit.ui.managers.navigation_model import NavigationRegion
-
-        edges = {"up": "yield", "down": "yield", "left": "yield", "right": "yield"}
-        NavigationManager.get_instance().declare_surface(
-            self,
-            [
-                NavigationRegion(
-                    layout="rows",
-                    id="panel",
-                    rows=lambda: [[self._navigation_panel_control()]],
-                    edges=edges,
-                ),
-                NavigationRegion(
-                    layout="rows",
-                    id="rows",
-                    rows=self._navigation_rows,
-                ),
-            ],
-            kind="base",
-        )
-
-    def showEvent(self, event) -> None:  # noqa: N802 - Qt API
-        super().showEvent(event)
-        self._declare_navigation_surface()
 
     def focusInEvent(self, event) -> None:  # noqa: N802 - Qt API
         try:
@@ -848,7 +830,7 @@ _declare_control_capabilities(
     ListPanel,
     capabilities={
         _ControlCapability.ACTIVATION,
-        _ControlCapability.CARET,
+        _ControlCapability.SELECTION_CURSOR,
         _ControlCapability.PAGE_SCROLL,
     },
 )

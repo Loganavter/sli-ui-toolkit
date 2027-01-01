@@ -307,6 +307,22 @@ def test_allowlist_is_zero():
         assert entry.reason.strip(), f"{key}: missing reason"
 
 
+def test_source_uses_only_split_capability_names():
+    """The overloaded legacy arrow capability aliases stay deleted."""
+    legacy = {"CARET", "IDLE_ARROWS"}
+    offenders: list[str] = []
+    for path in sorted(PACKAGE_ROOT.rglob("*.py")):
+        if "_vendor" in path.parts:
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Name) and node.id in legacy:
+                offenders.append(f"{path.name}:{node.lineno}:{node.id}")
+            elif isinstance(node, ast.Attribute) and node.attr in legacy:
+                offenders.append(f"{path.name}:{node.lineno}:{node.attr}")
+    assert offenders == [], f"legacy capability alias names remain: {offenders}"
+
+
 # ---------------------------------------------------------------------------
 # Synthetic red/green selftests
 # ---------------------------------------------------------------------------

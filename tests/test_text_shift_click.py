@@ -460,12 +460,38 @@ def test_rich_shift_click_on_link_extends_and_never_activates(qapp):
     widget.close()
 
 
+def _declare_canvas_base(host, canvas) -> None:
+    from sli_ui_toolkit.managers import (
+        NavigationControl,
+        NavigationManager,
+        NavigationRegion,
+    )
+
+    NavigationManager.get_instance().declare_surface(
+        host,
+        [
+            NavigationRegion(
+                layout="rows",
+                rows=[[NavigationControl(canvas)]],
+                edges={
+                    "up": "yield",
+                    "down": "yield",
+                    "left": "yield",
+                    "right": "yield",
+                },
+            )
+        ],
+        kind="base",
+    )
+
+
 def test_code_canvas_shift_arrows_anchor_at_the_pre_move_caret(qapp):
     widget = Text(TEXT, mode="code", editable=True)
     widget.resize(640, 80)
     widget.show()
     _settle()
     canvas = widget._engine
+    _declare_canvas_base(widget, canvas)
     adapter = _CodeAdapter.__new__(_CodeAdapter)
     adapter.widget = widget
     adapter.engine = canvas
@@ -496,6 +522,7 @@ def test_code_canvas_shift_click_from_a_keyboard_caret_anchors_at_the_caret(qapp
     widget.show()
     _settle()
     canvas = widget._engine
+    _declare_canvas_base(widget, canvas)
     adapter = _CodeAdapter.__new__(_CodeAdapter)
     adapter.widget = widget
     adapter.engine = canvas
@@ -518,6 +545,28 @@ def test_line_edit_keyboard_shift_keeps_the_same_anchor_rule(qapp):
     field.setText(TEXT)
     field.show()
     _settle()
+    from sli_ui_toolkit.managers import (
+        NavigationControl,
+        NavigationManager,
+        NavigationRegion,
+    )
+
+    NavigationManager.get_instance().declare_surface(
+        field,
+        [
+            NavigationRegion(
+                layout="rows",
+                rows=[[NavigationControl(field)]],
+                edges={
+                    "up": "yield",
+                    "down": "yield",
+                    "left": "yield",
+                    "right": "yield",
+                },
+            )
+        ],
+        kind="base",
+    )
     adapter = _LineEditAdapter.__new__(_LineEditAdapter)
     adapter.field = field
     adapter.target = field
