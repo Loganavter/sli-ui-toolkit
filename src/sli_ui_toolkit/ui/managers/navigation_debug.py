@@ -17,6 +17,8 @@ from PySide6.QtCore import QObject, Qt
 
 from sli_ui_toolkit.core.debug_flags import any_flag
 
+from .navigation_trace import format_trace
+
 logger = logging.getLogger("sli_ui_toolkit.ui.managers.navigation_manager")
 
 # Canonical toolkit name first; ``UI_NAV_DEBUG`` is the legacy alias also
@@ -34,6 +36,12 @@ def nav_debug(message: str, *args) -> None:
     """Env-gated navigation trace line (already carries its ``[nav-*]`` prefix)."""
     if nav_debug_enabled():
         logger.debug(message, *args)
+
+
+def nav_trace(trace: dict) -> None:
+    """Emit exactly one compact ``[nav-trace]`` line for a completed trace."""
+    if nav_debug_enabled():
+        logger.debug("%s", format_trace(trace))
 
 # int() keys: Qt.Key members hash equal to their int value, so int-keyed
 # lookup by raw key code behaves identically while satisfying mypy.

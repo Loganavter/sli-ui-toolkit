@@ -92,9 +92,14 @@ Current streams (canonical name first, legacy aliases after):
 > Two gates to see a stream: the stream var (e.g. `SLI_TIMELINE_DEBUG=1`)
 > opens the call-site gate, **and** `SLI_TOOLKIT_DEBUG=1` is required for
 > the `sli_ui_toolkit.*` logger *level* — without it the records are
-> dropped before any handler and the stream looks deaf.
+> dropped before any handler and the stream looks deaf. This applies to the
+> structured `[nav-trace]` stream too (`SLI_NAV_DEBUG=1 SLI_TOOLKIT_DEBUG=1`
+> standalone); a host log sink that registers
+> `NavigationManager.add_navigation_trace_listener` formats the same record
+> through `navigation_trace.format_trace` on the host logger's own level and
+> bypasses the toolkit logger gate.
 | `SLI_FLYOUT_DEBUG` | `IMGSLI_FLYOUT_DEBUG`, `FLYOUT_DEBUG` | `[flyout-nav]` / `[flyout-fade]` / `[flyout-placement]` | `ui/widgets/composite/base_flyout/debug.py` (`FLYOUT_DEBUG_VARS`) |
-| `SLI_NAV_DEBUG` | `UI_NAV_DEBUG` | `[nav-*]` | `ui/managers/navigation_debug.py:25` (`NAV_DEBUG_VARS`), `ui/widgets/buttons/events.py:29`, `ui/widgets/buttons/layers/focus.py:32`, `ui/widgets/text/engine/document_canvas.py:24` |
+| `SLI_NAV_DEBUG` | `UI_NAV_DEBUG` | `[nav-*]` / `[nav-trace]` | `ui/managers/navigation_debug.py:25` (`NAV_DEBUG_VARS`), `ui/managers/navigation_trace.py` (`format_trace`), `ui/managers/navigation_manager.py` (trace listener/ring API), `ui/widgets/buttons/events.py:29`, `ui/widgets/buttons/layers/focus.py:32`, `ui/widgets/text/engine/document_canvas.py:24` |
 | `SLI_UI_NAVLIST_DEBUG` | — | `[navlist]` | `ui/widgets/composite/sidebar_nav_list/debug.py` |
 | `SLI_UI_COLORS_DEBUG` | — | `[colors-source-debug]` | `ui/inspector/rendering.py` |
 | `SLI_SCROLLBAR_DEBUG` | `IMGSLI_SCROLLBAR_DEBUG` | `[scrollbar]` | `ui/widgets/atomic/minimalist_scrollbar.py` |

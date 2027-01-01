@@ -32,7 +32,9 @@ import math
 from bisect import bisect_left, bisect_right
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from typing import Protocol
+from typing import Any, Protocol
+
+from .navigation_trace import MAX_CANDIDATES, widget_ref
 
 RectTuple = tuple[float, float, float, float]
 PointTuple = tuple[float, float]
@@ -491,52 +493,93 @@ def _boundary_target(scope: NavScope) -> NavTarget:
     )
 
 
-def _eligible_targets(
+def _classify_candidates(
     snapshot: NavSnapshot,
     *,
     region_id: str | None,
     scope: int | None,
     exclude: tuple[object, ...],
-) -> list[tuple[NavTarget, RectTuple]]:
-    selected: list[tuple[NavTarget, RectTuple]] = []
+) -> list[tuple[NavTarget, RectTuple, str, str]]:
+    """Every candidate with its eligibility gate, in selector order.
+
+    Status is eligible, excluded or out_of_scope; the eligible subset and
+    order are exactly what the selector scores.
+    """
+    out: list[tuple[NavTarget, RectTuple, str, str]] = []
     if scope is not None:
         for target in snapshot.targets:
-            if target.is_scope_boundary or target.scroll_scope != scope:
+            effective = target.layout_rect if target.layout_rect is not None else target.rect
+            if target.is_scope_boundary:
+                out.append((target, effective, "out_of_scope", "scope boundary target"))
+                continue
+            if target.scroll_scope != scope:
+                out.append(
+                    (
+                        target,
+                        effective,
+                        "out_of_scope",
+                        f"scope mismatch (wanted {scope!r}, target {target.scroll_scope!r})",
+                    )
+                )
                 continue
             if region_id is not None and target.region_id != region_id:
+                out.append(
+                    (target, effective, "out_of_scope", f"region filter {region_id!r}")
+                )
                 continue
             if _is_excluded(target, exclude):
+                out.append(
+                    (target, effective, "excluded", "excluded (source or explicit exclude)")
+                )
                 continue
-            effective = target.layout_rect if target.layout_rect is not None else target.rect
-            selected.append((target, effective))
-        return selected
+            out.append((target, effective, "eligible", ""))
+        return out
     for target in snapshot.targets:
+        effective = target.visible_rect if target.visible_rect is not None else target.rect
         if target.is_scope_boundary or target.scroll_scope is not None:
+            why = (
+                "scope boundary target"
+                if target.is_scope_boundary
+                else f"scroll scope {target.scroll_scope!r}"
+            )
+            out.append((target, effective, "out_of_scope", why))
             continue
         if region_id is not None and target.region_id != region_id:
+            out.append(
+                (target, effective, "out_of_scope", f"region filter {region_id!r}")
+            )
             continue
         if _is_excluded(target, exclude):
+            out.append(
+                (target, effective, "excluded", "excluded (source or explicit exclude)")
+            )
             continue
-        effective = target.visible_rect if target.visible_rect is not None else target.rect
-        selected.append((target, effective))
-    for scope_id, scope_box in snapshot.scopes.items():
-        if region_id is not None and scope_box.region_id != region_id:
-            continue
+        out.append((target, effective, "eligible", ""))
+    for _scope_id, scope_box in snapshot.scopes.items():
         boundary = _boundary_target(scope_box)
-        if _is_excluded(boundary, exclude):
+        rect = scope_box.rect
+        if region_id is not None and scope_box.region_id != region_id:
+            out.append(
+                (boundary, rect, "out_of_scope", f"region filter {region_id!r}")
+            )
             continue
-        selected.append((boundary, scope_box.rect))
-    return selected
+        if _is_excluded(boundary, exclude):
+            out.append(
+                (boundary, rect, "excluded", "excluded (source or explicit exclude)")
+            )
+            continue
+        out.append((boundary, rect, "eligible", ""))
+    return out
 
 
-def _score_band(
+def _band_metrics(
     direction: str,
     source_rect: RectTuple,
     point_source: bool,
     target_rect: RectTuple,
     tolerance: float,
-) -> tuple[float, float] | None:
-    """Return ``(directional gap, perpendicular center distance)`` or None."""
+) -> tuple[float, float, bool]:
+    """Return ``(raw directional gap, perpendicular distance, perp_ok)``."""
     sx, sy, sw, sh = source_rect
     s_left, s_top, s_right, s_bottom = _edges(source_rect)
     tx, ty, tw, th = target_rect
@@ -577,11 +620,88 @@ def _score_band(
                 _interval_distance(s_top, s_bottom, t_top, t_bottom) <= tolerance
             )
         perp_distance = abs((t_top + t_bottom) / 2.0 - (s_top + s_bottom) / 2.0)
+    return gap, perp_distance, perp_ok
+
+
+def _score_band(
+    direction: str,
+    source_rect: RectTuple,
+    point_source: bool,
+    target_rect: RectTuple,
+    tolerance: float,
+) -> tuple[float, float] | None:
+    """Return ``(directional gap, perpendicular center distance)`` or None."""
+    gap, perp_distance, perp_ok = _band_metrics(
+        direction, source_rect, point_source, target_rect, tolerance
+    )
     if not perp_ok:
         return None
     if gap < -tolerance:
         return None
     return max(0.0, gap), perp_distance
+
+
+def _explain_widget(target: NavTarget) -> dict[str, Any]:
+    ref = widget_ref(target.widget)
+    if ref is not None:
+        return ref
+    label = target.label or target.key or "target"
+    kind = "scope" if target.is_scope_boundary else "target"
+    return {"type": kind, "object_name": "", "label": label, "window_rect": None}
+
+
+def _write_explain(
+    explain: dict[str, Any],
+    *,
+    direction: str,
+    source_rect: RectTuple | None,
+    point_source: bool | None,
+    region_filter: str | None,
+    scope: int | None,
+    tolerance: float,
+    total_candidates: int,
+    eligible_count: int,
+    reason: str | None,
+    records: list[dict[str, Any]],
+) -> None:
+    explain.clear()
+    explain.update(
+        {
+            "direction": direction,
+            "source_rect": (
+                None if source_rect is None else [float(v) for v in source_rect]
+            ),
+            "point_source": point_source,
+            "region_filter": region_filter,
+            "scope": scope,
+            "tolerance": float(tolerance),
+            "total_candidates": int(total_candidates),
+            "eligible_count": int(eligible_count),
+            "reason": reason,
+            "candidates": records[:MAX_CANDIDATES],
+        }
+    )
+
+
+def _record(
+    target: NavTarget,
+    rect: RectTuple,
+    *,
+    verdict: str,
+    gap: float | None,
+    perp: float | None,
+    why: str,
+) -> dict[str, Any]:
+    return {
+        "widget": _explain_widget(target),
+        "region_id": target.region_id,
+        "key": target.key,
+        "rect": [float(v) for v in rect],
+        "verdict": verdict,
+        "gap": None if gap is None else float(gap),
+        "perp": None if perp is None else float(perp),
+        "why": why,
+    }
 
 
 def select_target(
@@ -593,6 +713,7 @@ def select_target(
     band_tolerance: float = 0.0,
     region_id: str | None = None,
     scope: int | None = None,
+    explain: dict[str, Any] | None = None,
 ) -> NavTarget | None:
     """Single strict directional-band rule for arrows AND click-origin.
 
@@ -605,6 +726,13 @@ def select_target(
     Strictly-contained children of a control source are considered first
     (pre-pass). No center fallback; no off-axis gap winner: an empty eligible
     set returns ``None`` and the caller leaves focus unchanged.
+
+    When *explain* is a dict it is filled in place from this same selection:
+    direction/source/filters/counts/reason and per-candidate verdicts
+    (winner, behind, off_band, excluded, out_of_scope). Candidates ahead and
+    in band that lose ranking are reported as behind with why="lost rank: ...";
+    the verdict vocabulary is fixed so consumers only branch on those five
+    values.
     """
     normalized = _coerce_direction(direction)
     tolerance = _normalize_tolerance(band_tolerance)
@@ -615,6 +743,20 @@ def select_target(
             None,
         )
         if matched is None:
+            if explain is not None:
+                _write_explain(
+                    explain,
+                    direction=normalized,
+                    source_rect=None,
+                    point_source=None,
+                    region_filter=region_id,
+                    scope=scope,
+                    tolerance=tolerance,
+                    total_candidates=len(snapshot.targets),
+                    eligible_count=0,
+                    reason=f"source key {source!r} not found",
+                    records=[],
+                )
             return None
         resolved_source = matched
     elif not isinstance(source, (NavTarget, NavPoint, ControlEntry)):
@@ -627,20 +769,74 @@ def select_target(
     if isinstance(resolved_source, NavTarget) and not resolved_source.is_scope_boundary:
         excluded.append(resolved_source)
     exclude_tuple = tuple(excluded)
-    candidates = _eligible_targets(
+    entries = _classify_candidates(
         snapshot,
         region_id=region_id,
         scope=scope,
         exclude=exclude_tuple,
     )
-    if not candidates:
+    work: list[dict[str, Any]] = []
+    eligible_work: list[dict[str, Any]] = []
+    for target, rect, status, why in entries:
+        item: dict[str, Any] = {
+            "target": target,
+            "rect": rect,
+            "status": status,
+            "why": why,
+            "gap": None,
+            "perp": None,
+            "verdict": None if status == "eligible" else status,
+        }
+        work.append(item)
+        if status == "eligible":
+            eligible_work.append(item)
+
+    def emit(reason: str | None, winner: dict[str, Any] | None) -> None:
+        if explain is None:
+            return
+        ordered = list(work)
+        if winner is not None:
+            ordered = [winner] + [item for item in work if item is not winner]
+        records = [
+            _record(
+                item["target"],
+                item["rect"],
+                verdict=str(item["verdict"]),
+                gap=item["gap"],
+                perp=item["perp"],
+                why=str(item["why"]),
+            )
+            for item in ordered
+        ]
+        _write_explain(
+            explain,
+            direction=normalized,
+            source_rect=source_rect,
+            point_source=point_source,
+            region_filter=region_id,
+            scope=scope,
+            tolerance=tolerance,
+            total_candidates=len(work),
+            eligible_count=len(eligible_work),
+            reason=reason,
+            records=records,
+        )
+
+    if not eligible_work:
+        emit(
+            f"no eligible targets (region_filter={region_id!r}, scope={scope!r})",
+            None,
+        )
         return None
+
     if not point_source:
         sx, sy, sw, sh = source_rect
         source_cx, source_cy = _center(source_rect)
         best_contained_score: tuple[object, ...] | None = None
-        best_contained: NavTarget | None = None
-        for target, rect in candidates:
+        best_contained_item: dict[str, Any] | None = None
+        for item in eligible_work:
+            target = item["target"]
+            rect = item["rect"]
             if target.is_scope_boundary:
                 continue
             if not _strictly_contained(rect, source_rect, tolerance):
@@ -669,44 +865,130 @@ def select_target(
                 target.key,
                 target.order,
             )
+            item["contained_score"] = contained_score
+            item["contained_delta"] = delta
+            item["contained_cross"] = cross
             if (
                 best_contained_score is None
                 or contained_score < best_contained_score
             ):
                 best_contained_score = contained_score
-                best_contained = target
-        if best_contained is not None:
-            return best_contained
+                best_contained_item = item
+        if best_contained_item is not None:
+            for item in eligible_work:
+                gap, perp, perp_ok = _band_metrics(
+                    normalized, source_rect, point_source, item["rect"], tolerance
+                )
+                item["gap"] = gap
+                item["perp"] = perp
+                if item is best_contained_item:
+                    item["verdict"] = "winner"
+                    item["why"] = (
+                        "strictly contained child: "
+                        f"delta={item.get('contained_delta', 0.0):.2f}, "
+                        f"cross={item.get('contained_cross', 0.0):.2f}"
+                    )
+                elif item.get("contained_score") is not None:
+                    item["verdict"] = "behind"
+                    item["why"] = (
+                        "lost contained rank: "
+                        f"delta={item.get('contained_delta', 0.0):.2f}, "
+                        f"cross={item.get('contained_cross', 0.0):.2f}"
+                    )
+                elif not perp_ok:
+                    item["verdict"] = "off_band"
+                    item["why"] = f"off perpendicular band (tolerance={tolerance:g})"
+                elif gap < -tolerance:
+                    item["verdict"] = "behind"
+                    item["why"] = f"behind source: gap={gap:.2f} (< {-tolerance:g})"
+                else:
+                    item["verdict"] = "behind"
+                    item["why"] = (
+                        f"lost rank: gap={max(0.0, gap):.2f}, perp={perp:.2f}"
+                    )
+            emit(None, best_contained_item)
+            return best_contained_item["target"]
+
     best_score: tuple[object, ...] | None = None
-    best_target: NavTarget | None = None
-    for target, rect in candidates:
-        scored = _score_band(
-            normalized,
-            source_rect,
-            point_source,
-            rect,
-            tolerance,
+    best_item: dict[str, Any] | None = None
+    for item in eligible_work:
+        target = item["target"]
+        rect = item["rect"]
+        gap, perp, perp_ok = _band_metrics(
+            normalized, source_rect, point_source, rect, tolerance
         )
-        if scored is None:
+        item["gap"] = gap
+        item["perp"] = perp
+        item["perp_ok"] = perp_ok
+        if not perp_ok or gap < -tolerance:
             continue
-        gap, perp_distance = scored
+        scored = (max(0.0, gap), perp)
+        item["scored"] = scored
         score: tuple[object, ...] = (
-            gap,
-            perp_distance,
+            scored[0],
+            scored[1],
             rect,
             target.key,
             target.order,
         )
         if best_score is None or score < best_score:
             best_score = score
-            best_target = target
-    return best_target
+            best_item = item
+    if best_item is not None:
+        for item in eligible_work:
+            if item is best_item:
+                item["verdict"] = "winner"
+                item["why"] = (
+                    f"selected: gap={item['scored'][0]:.2f}, perp={item['scored'][1]:.2f}"
+                )
+            elif item.get("scored") is not None:
+                item["verdict"] = "behind"
+                item["why"] = (
+                    f"lost rank: gap={item['scored'][0]:.2f}, perp={item['scored'][1]:.2f}"
+                )
+            elif not item.get("perp_ok", False):
+                item["verdict"] = "off_band"
+                item["why"] = f"off perpendicular band (tolerance={tolerance:g})"
+            else:
+                item["verdict"] = "behind"
+                item["why"] = (
+                    f"behind source: gap={item['gap']:.2f} (< {-tolerance:g})"
+                )
+        emit(None, best_item)
+        return best_item["target"]
+
+    counts: dict[str, int] = {}
+    for item in eligible_work:
+        if item.get("scored") is None:
+            if not item.get("perp_ok", False):
+                item["verdict"] = "off_band"
+                item["why"] = f"off perpendicular band (tolerance={tolerance:g})"
+            else:
+                item["verdict"] = "behind"
+                item["why"] = (
+                    f"behind source: gap={item['gap']:.2f} (< {-tolerance:g})"
+                )
+        counts[str(item["verdict"])] = counts.get(str(item["verdict"]), 0) + 1
+    parts = ", ".join(
+        f"{counts[name]} {name}"
+        for name in ("off_band", "behind")
+        if counts.get(name)
+    )
+    reason = (
+        f"{parts} (tolerance={tolerance:g})"
+        if parts
+        else "no in-band target"
+    )
+    emit(reason, None)
+    return None
 
 
 def scope_entry(
     snapshot: NavSnapshot,
     scope: int | str,
     direction: str,
+    *,
+    explain: dict[str, Any] | None = None,
 ) -> NavTarget | None:
     """Declared entering-edge row/column target of a scope.
 
@@ -714,38 +996,94 @@ def scope_entry(
     edge row (last declared row when moving up, first row when moving down)
     or its entering edge column for horizontal moves. Focusing the returned
     target scrolls it into view via the runtime's ensure-visible step.
+
+    When *explain* is a dict it is filled in place from this same choice:
+    winner is the chosen entering-edge target, non-members are out_of_scope,
+    other members are behind (row/cell that lost entry rank) with gap/perp
+    filled where the rank measures them.
     """
     normalized = _coerce_direction(direction)
-    members: list[tuple[NavTarget, RectTuple]] = []
+    members: list[tuple[NavTarget, RectTuple, dict[str, Any]]] = []
+    work: list[dict[str, Any]] = []
     for target in snapshot.targets:
+        effective = target.layout_rect if target.layout_rect is not None else target.rect
+        rec: dict[str, Any] = {
+            "target": target,
+            "rect": effective,
+            "gap": None,
+            "perp": None,
+        }
+        work.append(rec)
         if target.is_scope_boundary:
+            rec["verdict"] = "out_of_scope"
+            rec["why"] = "scope boundary target"
             continue
         if isinstance(scope, str):
-            if target.region_id != scope:
-                continue
-        elif target.scroll_scope != scope:
+            matched = target.region_id == scope
+        else:
+            matched = target.scroll_scope == scope
+        if not matched:
+            rec["verdict"] = "out_of_scope"
+            rec["why"] = f"outside scope {scope!r}"
             continue
-        effective = target.layout_rect if target.layout_rect is not None else target.rect
-        members.append((target, effective))
-    if not members:
-        return None
+        members.append((target, effective, rec))
     source = snapshot.source_rect
+
+    def emit(
+        chosen: NavTarget | None, reason: str | None
+    ) -> None:
+        if explain is None:
+            return
+        ordered = list(work)
+        if chosen is not None:
+            ordered = [
+                rec for rec in work if rec["target"] is chosen
+            ] + [rec for rec in work if rec["target"] is not chosen]
+        records = [
+            _record(
+                rec["target"],
+                rec["rect"],
+                verdict=str(rec["verdict"]),
+                gap=rec["gap"],
+                perp=rec["perp"],
+                why=str(rec["why"]),
+            )
+            for rec in ordered
+        ]
+        _write_explain(
+            explain,
+            direction=normalized,
+            source_rect=source,
+            point_source=False,
+            region_filter=scope if isinstance(scope, str) else None,
+            scope=None if isinstance(scope, str) else int(scope),
+            tolerance=0.0,
+            total_candidates=len(work),
+            eligible_count=len(members),
+            reason=reason,
+            records=records,
+        )
+
+    if not members:
+        emit(None, f"no members in scope {scope!r}")
+        return None
+    chosen_target: NavTarget | None = None
 
     if normalized in ("up", "down"):
         if normalized == "up":
-            edge_row = max(target.row_idx for target, _ in members)
+            edge_row = max(target.row_idx for target, _, _ in members)
         else:
-            edge_row = min(target.row_idx for target, _ in members)
+            edge_row = min(target.row_idx for target, _, _ in members)
         row_members = [
-            (target, rect)
-            for target, rect in members
-            if target.row_idx == edge_row
+            item for item in members if item[0].row_idx == edge_row
         ]
         if not row_members:
             row_members = members
 
-        def vertical_key(item: tuple[NavTarget, RectTuple]) -> tuple[object, ...]:
-            target, rect = item
+        def vertical_key(
+            item: tuple[NavTarget, RectTuple, dict[str, Any]],
+        ) -> tuple[object, ...]:
+            target, rect, rec = item
             if source is not None:
                 sx, sy, sw, sh = source
                 s_left, s_right = sx, sx + sw
@@ -757,30 +1095,45 @@ def scope_entry(
                     else (s_left - right if right <= s_left else left - s_right)
                 )
                 center = abs((left + right) / 2.0 - (s_left + s_right) / 2.0)
+                rec["gap"] = gap
+                rec["perp"] = center
                 return (0 if overlaps else 1, gap, center, target.order)
+            rec["gap"] = 0.0
+            rec["perp"] = 0.0
             return (0, 0.0, 0.0, target.order)
 
-        chosen_target, _ = min(row_members, key=vertical_key)
+        chosen_item = min(row_members, key=vertical_key)
+        chosen_target = chosen_item[0]
+        chosen_rec = chosen_item[2]
+        for target, _rect, rec in members:
+            if target is chosen_target:
+                rec["verdict"] = "winner"
+                rec["why"] = f"entering edge row={edge_row}"
+            else:
+                rec["verdict"] = "behind"
+                rec["why"] = f"row={target.row_idx} lost to entering edge row={edge_row}"
+        emit(chosen_target, None)
+        _ = chosen_rec
         return chosen_target
 
     # Horizontal entry: choose the row aligned with the source y band, then
     # the entering edge cell of that row.
-    rows: dict[int, list[tuple[NavTarget, RectTuple]]] = {}
+    rows: dict[int, list[tuple[NavTarget, RectTuple, dict[str, Any]]]] = {}
     for item in members:
         rows.setdefault(item[0].row_idx, []).append(item)
     row_items = sorted(rows.items(), key=lambda pair: pair[0])
 
     def horizontal_row_key(
-        pair: tuple[int, list[tuple[NavTarget, RectTuple]]],
+        pair: tuple[int, list[tuple[NavTarget, RectTuple, dict[str, Any]]]],
     ) -> tuple[object, ...]:
         row_idx, items = pair
         if source is None:
-            return (0, 0.0, min(target.order for target, _ in items), row_idx)
+            return (0, 0.0, min(target.order for target, _, _ in items), row_idx)
         sx, sy, sw, sh = source
         s_top, s_bottom = sy, sy + sh
         best_gap = float("inf")
-        best_order = min(target.order for target, _ in items)
-        for target, rect in items:
+        best_order = min(target.order for target, _, _ in items)
+        for target, rect, rec in items:
             _left, top, _right, bottom = _edges(rect)
             overlaps = min(s_bottom, bottom) > max(s_top, top)
             gap = (
@@ -788,16 +1141,28 @@ def scope_entry(
                 if overlaps
                 else (s_top - bottom if bottom <= s_top else top - s_bottom)
             )
+            rec["gap"] = gap
             if gap < best_gap or (gap == best_gap and target.order < best_order):
                 best_gap = gap
                 best_order = target.order
         return (0 if best_gap == 0.0 else 1, best_gap, best_order, row_idx)
 
-    _row_idx, chosen_row = min(row_items, key=horizontal_row_key)
+    chosen_row_idx, chosen_row = min(row_items, key=horizontal_row_key)
     if normalized == "left":
-        chosen_target, _ = max(chosen_row, key=lambda item: item[0].order)
+        chosen_target, _, _ = max(chosen_row, key=lambda item: item[0].order)
     else:
-        chosen_target, _ = min(chosen_row, key=lambda item: item[0].order)
+        chosen_target, _, _ = min(chosen_row, key=lambda item: item[0].order)
+    for target, _rect, rec in members:
+        if target is chosen_target:
+            rec["verdict"] = "winner"
+            rec["why"] = f"entering edge cell of row={chosen_row_idx}"
+        else:
+            rec["verdict"] = "behind"
+            rec["why"] = (
+                f"row={target.row_idx} not entering edge cell "
+                f"of row={chosen_row_idx}"
+            )
+    emit(chosen_target, None)
     return chosen_target
 
 

@@ -17,15 +17,18 @@ manager.
 
 from __future__ import annotations
 
+import copy
 import logging
 import weakref
 from collections.abc import Callable, Iterable
+from typing import Any
 
 import shiboken6
 from PySide6.QtCore import QEvent, QPoint, Qt, QObject, QTimer
 from PySide6.QtWidgets import QApplication, QWidget
 
-from .navigation_debug import _key_name, nav_debug, nav_debug_enabled, widget_label
+from .navigation_debug import _key_name, nav_debug, nav_debug_enabled, nav_trace, widget_label
+from .navigation_trace import add_step, claim_snapshot, focus_snapshot, new_trace, widget_ref
 from .nav_rows import accepts_keyboard_focus, accepts_navigation_focus, is_scroll_pane
 from .nav_surface import (
     NavClaim,
@@ -52,6 +55,15 @@ from .navigation_model import (
 from .realign import ClickRealignCoordinator
 
 logger = logging.getLogger(__name__)
+
+_TRACE_RING_LIMIT = 100
+
+
+def _selection_miss_text(reason_text: object) -> str:
+    text = str(reason_text)
+    if text.startswith("no target"):
+        return text
+    return f"no target: {text}"
 
 _ARROWS = frozenset({Qt.Key.Key_Down, Qt.Key.Key_Up, Qt.Key.Key_Left, Qt.Key.Key_Right})
 _ARROW_DIRECTIONS = {
@@ -140,6 +152,22 @@ class NavigationManager(QObject):
         # (e.g. timeline Shift+Left/Right = 10 frames) read them through
         # ``current_key_modifiers()``.
         self._active_key_modifiers = Qt.KeyboardModifier.NoModifier
+        # Bounded structured decision traces (key/click/focus) + listeners.
+        self._nav_traces: list[dict[str, Any]] = []
+        self._nav_trace_seq: int = 0
+        self._nav_trace_listeners: list[Callable[[dict[str, Any]], None]] = []
+        self._active_key_trace: dict[str, Any] | None = None
+        self._active_key_result: str | None = None
+        self._active_nav_key_seq: int | None = None
+        self._active_key_expected_focus: QWidget | None = None
+        self._active_key_focus_before: QWidget | None = None
+        self._pending_click_trace_seq: int | None = None
+        self._pending_mouse_focus: dict[str, Any] | None = None
+        self._last_click_trace_key: tuple[int, int, int] | None = None
+        self._last_key_press_ref: weakref.ReferenceType[QWidget] | None = None
+        self._last_key_press_sig: tuple[int, int, str] | None = None
+        self._active_focus_cause_override: str | None = None
+        self._trace_focus_ref: weakref.ReferenceType[QWidget] | None = None
         self._install_event_filter()
 
     # ------------------------------------------------------------------
@@ -255,6 +283,607 @@ class NavigationManager(QObject):
             logger.exception("cancel_value_edit failed")
             return False
 
+    # ------------------------------------------------------------------
+    # Structured navigation traces (diagnostics API)
+    # ------------------------------------------------------------------
+
+    def last_navigation_trace(self) -> dict[str, Any] | None:
+        """Copy of the newest completed navigation trace, or ``None``."""
+        if not self._nav_traces:
+            return None
+        return copy.deepcopy(self._nav_traces[-1])
+
+    def navigation_traces(
+        self, limit: int = 20, *, since_seq: int | None = None
+    ) -> list[dict[str, Any]]:
+        """Copies of completed traces, oldest to newest.
+
+        ``since_seq`` keeps only traces with ``seq > since_seq``; ``limit``
+        caps the returned list to its newest entries (0 or negative returns
+        an empty list).
+        """
+        items = [
+            trace
+            for trace in self._nav_traces
+            if since_seq is None or int(trace.get("seq", 0)) > since_seq
+        ]
+        try:
+            count = int(limit)
+        except (TypeError, ValueError):
+            count = 20
+        if count <= 0:
+            return []
+        items = items[-count:]
+        return [copy.deepcopy(trace) for trace in items]
+
+    def last_trace_seq(self) -> int:
+        """Highest trace ``seq`` assigned so far (0 before any trace)."""
+        return self._nav_trace_seq
+
+    def clear_navigation_traces(self) -> None:
+        """Drop every buffered trace; the sequence counter keeps counting."""
+        self._nav_traces.clear()
+
+    def add_navigation_trace_listener(
+        self, callback: Callable[[dict[str, Any]], None]
+    ) -> None:
+        """Register a callback that receives a copy of each completed trace."""
+        if not callable(callback):
+            raise TypeError("navigation trace listener must be callable")
+        if callback not in self._nav_trace_listeners:
+            self._nav_trace_listeners.append(callback)
+
+    def remove_navigation_trace_listener(
+        self, callback: Callable[[dict[str, Any]], None]
+    ) -> None:
+        """Unregister a trace listener (no-op when absent)."""
+        try:
+            self._nav_trace_listeners.remove(callback)
+        except ValueError:
+            # Removing a listener that was never registered is a no-op.
+            pass
+
+    def _next_trace_seq(self) -> int:
+        self._nav_trace_seq += 1
+        return self._nav_trace_seq
+
+    def _publish_trace(self, trace: dict[str, Any]) -> None:
+        seq = trace.get("seq")
+        insert_at = len(self._nav_traces)
+        if isinstance(seq, int):
+            for index, existing in enumerate(self._nav_traces):
+                if int(existing.get("seq", 0)) > seq:
+                    insert_at = index
+                    break
+        self._nav_traces.insert(insert_at, trace)
+        overflow = len(self._nav_traces) - _TRACE_RING_LIMIT
+        if overflow > 0:
+            del self._nav_traces[:overflow]
+        try:
+            nav_trace(trace)
+        except Exception:
+            logger.exception("navigation trace log raised")
+        for callback in tuple(self._nav_trace_listeners):
+            try:
+                callback(copy.deepcopy(trace))
+            except Exception:
+                logger.exception("navigation trace listener raised")
+
+    def _layer_descriptor(self, node: Any) -> dict[str, Any] | None:
+        if node is None:
+            return None
+        stack = list(self._navigation_layers)
+        index = next(
+            (i for i, candidate in enumerate(stack) if candidate is node), None
+        )
+        if index is None:
+            members = getattr(node, "members", None)
+            if members:
+                last = members[-1]
+                index = next(
+                    (i for i, candidate in enumerate(stack) if candidate is last),
+                    None,
+                )
+        owner = getattr(node, "owner", None)
+        return {
+            "layer_id": getattr(node, "layer_id", None),
+            "kind": getattr(node, "kind", None),
+            "index": index if index is not None else -1,
+            "owner": widget_ref(owner),
+        }
+
+    def _trace_key_step(self, stage: str, outcome: str, **detail: Any) -> None:
+        trace = self._active_key_trace
+        if trace is not None:
+            add_step(trace, stage, outcome, **detail)
+
+    def _trace_key_layer(self, node: Any) -> None:
+        trace = self._active_key_trace
+        if trace is not None:
+            trace["layer"] = self._layer_descriptor(node)
+
+    def _trace_key_selection(self, explain: dict[str, Any] | None) -> None:
+        trace = self._active_key_trace
+        if trace is not None and explain:
+            trace["selection"] = copy.deepcopy(explain)
+
+    def _trace_key_expect_focus(self, widget: Any) -> None:
+        if self._active_key_trace is not None and isinstance(widget, QWidget):
+            self._active_key_expected_focus = widget
+
+    def _trace_key_miss(self, reason: str) -> None:
+        trace = self._active_key_trace
+        if trace is not None and not trace.get("miss_reason"):
+            trace["miss_reason"] = str(reason)
+
+    def _trace_key_result(self, result: str) -> None:
+        if self._active_key_trace is not None:
+            self._active_key_result = result
+
+    def _trace_realign_context(self) -> None:
+        layer = getattr(self._realign, "last_click_layer", None)
+        if layer is None and self._navigation_layers:
+            layer = self._navigation_layers[-1]
+        if layer is not None:
+            self._trace_key_layer(layer)
+            self._trace_key_step(
+                "layer_select",
+                "base" if getattr(layer, "kind", "base") == "base" else "top",
+                mode="click-realign",
+                layer_id=getattr(layer, "layer_id", None),
+                kind=getattr(layer, "kind", None),
+            )
+        else:
+            self._trace_key_step(
+                "layer_select", "none", reason="click-origin has no layer"
+            )
+        clicked = getattr(self._realign, "last_click_widget", None)
+        claim = claim_snapshot(clicked, self) if clicked is not None else None
+        if claim is not None:
+            self._trace_key_step(
+                "locate",
+                "control" if claim.get("owned") else "not_owned",
+                region_id=claim.get("region_id"),
+                control_name=claim.get("control_name"),
+            )
+        else:
+            self._trace_key_step(
+                "locate", "none", region_id=None, control_name=None
+            )
+
+    def _trace_push_focus_cause(self, cause: str) -> str | None:
+        previous = self._active_focus_cause_override
+        self._active_focus_cause_override = cause
+        return previous
+
+    def _trace_pop_focus_cause(self, previous: str | None) -> None:
+        self._active_focus_cause_override = previous
+
+    def _key_event_signature(
+        self, event: QEvent, key: int
+    ) -> tuple[int, int, str]:
+        try:
+            timestamp = int(getattr(event, "timestamp")())
+        except Exception:
+            timestamp = 0
+        mod_fn = getattr(event, "modifiers", None)
+        try:
+            modifiers = (
+                mod_fn() if callable(mod_fn) else self._active_key_modifiers
+            )
+        except Exception:
+            modifiers = self._active_key_modifiers
+        name = getattr(modifiers, "name", None)
+        modifier_name = (
+            name if isinstance(name, str) and name else str(modifiers)
+        )
+        return (int(key), timestamp, modifier_name)
+
+    def _last_key_press_widget(self) -> QWidget | None:
+        ref = self._last_key_press_ref
+        return ref() if ref is not None else None
+
+    def _is_propagated_key_event(
+        self, obj: object, event: QEvent, key: int
+    ) -> bool:
+        previous = self._last_key_press_widget()
+        if previous is None or previous is obj:
+            return False
+        if not isinstance(obj, QWidget) or not isinstance(previous, QWidget):
+            return False
+        try:
+            if not shiboken6.isValid(previous) or not shiboken6.isValid(obj):  # type: ignore[attr-defined]
+                return False
+            if not obj.isAncestorOf(previous):
+                return False
+        except Exception:
+            return False
+        return self._last_key_press_sig == self._key_event_signature(event, key)
+
+    def _remember_key_press(
+        self, obj: object, event: QEvent, key: int
+    ) -> None:
+        if isinstance(obj, QWidget):
+            try:
+                self._last_key_press_ref = weakref.ref(obj)
+            except TypeError:
+                self._last_key_press_ref = None
+        else:
+            self._last_key_press_ref = None
+        signature = self._key_event_signature(event, key)
+        self._last_key_press_sig = signature
+
+        def _clear_key_press() -> None:
+            if self._last_key_press_sig == signature:
+                self._last_key_press_sig = None
+                self._last_key_press_ref = None
+
+        try:
+            QTimer.singleShot(0, _clear_key_press)
+        except Exception:
+            # Qt timer unavailable during shutdown; the next press replaces the signature.
+            pass
+
+    def _trace_focus_widget(self) -> QWidget | None:
+        ref = self._trace_focus_ref
+        if ref is None:
+            return None
+        widget = ref()
+        if widget is None or not shiboken6.isValid(widget):  # type: ignore[attr-defined]
+            self._trace_focus_ref = None
+            return None
+        return widget
+
+    def _begin_key_trace(self, event: QEvent, key: int) -> dict[str, Any]:
+        self._flush_pending_mouse_focus()
+        seq = self._next_trace_seq()
+        mod_fn = getattr(event, "modifiers", None)
+        try:
+            modifiers = mod_fn() if callable(mod_fn) else self._active_key_modifiers
+        except Exception:
+            modifiers = self._active_key_modifiers
+        modifier_name = getattr(modifiers, "name", None)
+        if not isinstance(modifier_name, str) or not modifier_name:
+            modifier_name = str(modifiers)
+        auto_repeat = False
+        try:
+            auto_fn = getattr(event, "isAutoRepeat", None)
+            if callable(auto_fn):
+                auto_repeat = bool(auto_fn())
+        except Exception:
+            auto_repeat = False
+        focus_before_widget = QApplication.focusWidget()
+        trace = new_trace(
+            "key",
+            seq,
+            key={
+                "name": _key_name(key),
+                "code": int(key),
+                "modifiers": modifier_name,
+                "auto_repeat": auto_repeat,
+            },
+            focus_before=focus_snapshot(focus_before_widget, self),
+            focus_after=None,
+            layer=None,
+            steps=[],
+            result=None,
+            miss_reason=None,
+            selection=None,
+        )
+        self._active_key_trace = trace
+        self._active_key_result = None
+        self._active_nav_key_seq = seq
+        self._active_key_expected_focus = None
+        self._active_key_focus_before = focus_before_widget
+        return trace
+
+    def _finish_key_trace(
+        self, trace: dict[str, Any], fallback_result: bool | None
+    ) -> None:
+        actual = QApplication.focusWidget()
+        before = self._active_key_focus_before
+        expected = self._active_key_expected_focus
+        trace["focus_after"] = focus_snapshot(actual, self)
+        result = self._active_key_result
+        if result is None:
+            if fallback_result is True:
+                result = "consumed"
+            elif fallback_result is False:
+                result = "yielded"
+            else:
+                result = "unhandled"
+        trace["result"] = result
+        if expected is not None:
+            if actual is expected:
+                outcome = "unchanged" if before is expected else "moved"
+            elif actual is None or actual is before:
+                outcome = "rejected"
+            else:
+                outcome = "redirected"
+        else:
+            outcome = "unchanged" if actual is before else "moved"
+        steps = trace.get("steps")
+        if not isinstance(steps, list):
+            steps = []
+            trace["steps"] = steps
+        has_route = any(
+            isinstance(step, dict) and step.get("stage") == "route" for step in steps
+        )
+        if not has_route:
+            add_step(trace, "route", "policy", policy="dispatch")
+        add_step(
+            trace,
+            "focus",
+            outcome,
+            expected=widget_ref(expected),
+            actual=widget_ref(actual),
+        )
+        if trace.get("miss_reason") is None:
+            selection = trace.get("selection")
+            if result == "yielded":
+                trace["miss_reason"] = "yield"
+            elif result == "unhandled":
+                trace["miss_reason"] = "no canonical owner"
+            elif result == "consumed" and actual is before:
+                if isinstance(selection, dict) and selection.get("reason"):
+                    trace["miss_reason"] = _selection_miss_text(
+                        selection.get("reason")
+                    )
+                elif outcome in ("rejected", "unchanged"):
+                    trace["miss_reason"] = "consumed without focus change"
+        self._active_key_trace = None
+        self._active_key_result = None
+        self._active_nav_key_seq = None
+        self._active_key_expected_focus = None
+        self._active_key_focus_before = None
+        self._publish_trace(trace)
+
+    def _record_click_trace(
+        self,
+        obj: Any,
+        pos: QPoint,
+        hit_widget: QWidget | None,
+        timestamp: int = 0,
+    ) -> None:
+        click_key = (int(timestamp), int(pos.x()), int(pos.y()))
+        if click_key == self._last_click_trace_key:
+            return
+        self._last_click_trace_key = click_key
+
+        def _clear_click_key() -> None:
+            if self._last_click_trace_key == click_key:
+                self._last_click_trace_key = None
+
+        try:
+            QTimer.singleShot(0, _clear_click_key)
+        except Exception:
+            # Qt timer unavailable during shutdown; the next press replaces the key.
+            pass
+        hit = hit_widget if isinstance(hit_widget, QWidget) and shiboken6.isValid(hit_widget) else None  # type: ignore[attr-defined]
+        hit_ref = widget_ref(hit)
+        hit_claim = claim_snapshot(hit, self) if hit is not None else None
+        pending_mouse = self._pending_mouse_focus
+        claimed_mouse = False
+        if pending_mouse is not None:
+            target_widget = pending_mouse.get("to_widget")
+            if hit is not None and isinstance(target_widget, QWidget):
+                try:
+                    if (
+                        target_widget is hit
+                        or target_widget.isAncestorOf(hit)
+                        or hit.isAncestorOf(target_widget)
+                    ):
+                        claimed_mouse = True
+                except RuntimeError:
+                    claimed_mouse = False
+            if not claimed_mouse:
+                self._flush_pending_mouse_focus()
+                pending_mouse = None
+        if claimed_mouse and pending_mouse is not None and isinstance(
+            pending_mouse.get("focus_before"), dict
+        ):
+            focus_before = copy.deepcopy(pending_mouse["focus_before"])
+        else:
+            focus_before = focus_snapshot(QApplication.focusWidget(), self)
+        seq = self._next_trace_seq()
+        window: QWidget | None = None
+        if hit is not None:
+            try:
+                window = hit.window()
+            except Exception:
+                window = None
+        if window is None and isinstance(obj, QWidget):
+            try:
+                window = obj.window()
+            except Exception:
+                window = None
+        window_point: list[int] | None = None
+        if isinstance(window, QWidget) and shiboken6.isValid(window):  # type: ignore[attr-defined]
+            try:
+                local = window.mapFromGlobal(pos)
+                window_point = [int(local.x()), int(local.y())]
+            except Exception:
+                window_point = None
+        focus_policy: str | None = None
+        focusable = False
+        why = ""
+        miss_reason: str | None = None
+        if hit is None:
+            why = "no widget under cursor"
+            miss_reason = why
+        else:
+            policy_obj = None
+            try:
+                policy_obj = hit.focusPolicy()
+                name = getattr(policy_obj, "name", None)
+                focus_policy = name if isinstance(name, str) and name else str(policy_obj)
+            except Exception:
+                focus_policy = None
+            visible = enabled = False
+            try:
+                visible = bool(hit.isVisible() and not hit.isHidden())
+                enabled = bool(hit.isEnabled())
+            except Exception:
+                visible = enabled = False
+            clickable = False
+            if policy_obj is not None:
+                try:
+                    clickable = bool(policy_obj & Qt.FocusPolicy.ClickFocus)
+                except Exception:
+                    clickable = False
+            focusable = bool(visible and enabled and clickable)
+            if not visible:
+                why = "hidden"
+                miss_reason = why
+            elif not enabled:
+                why = "disabled"
+                miss_reason = why
+            elif hit_claim is None or not hit_claim.get("owned"):
+                why = "unowned widget"
+                miss_reason = why
+            elif not clickable:
+                why = f"{focus_policy or 'NoFocus'} (not click-focusable)"
+                miss_reason = why
+            else:
+                why = (
+                    "would focus via claim "
+                    f"{hit_claim.get('region_id')}/{hit_claim.get('control_name')}"
+                )
+                miss_reason = None
+        if claimed_mouse:
+            focus_after = focus_snapshot(QApplication.focusWidget(), self)
+        else:
+            focus_after = copy.deepcopy(focus_before)
+        trace = new_trace(
+            "click",
+            seq,
+            position={
+                "global": [int(pos.x()), int(pos.y())],
+                "window": window_point,
+            },
+            hit=hit_ref,
+            hit_claim=hit_claim,
+            focus_before=focus_before,
+            focus_after=focus_after,
+            focus_policy=focus_policy,
+            focusable=focusable,
+            why=why,
+            miss_reason=miss_reason,
+        )
+        if claimed_mouse and pending_mouse is not None:
+            self._pending_mouse_focus = None
+            self._pending_click_trace_seq = None
+            self._publish_trace(trace)
+            self._emit_focus_trace_from(pending_mouse, f"click:{seq}")
+            return
+        self._pending_click_trace_seq = seq
+
+        def _clear_pending() -> None:
+            if self._pending_click_trace_seq == seq:
+                self._pending_click_trace_seq = None
+
+        try:
+            QTimer.singleShot(0, _clear_pending)
+        except Exception:
+            # Qt timer unavailable during shutdown; the next press resets the pending seq.
+            pass
+        self._publish_trace(trace)
+
+    def _emit_focus_trace_from(
+        self, data: dict[str, Any], cause: str
+    ) -> None:
+        trace = new_trace(
+            "focus",
+            self._next_trace_seq(),
+            **{
+                "from": data.get("from"),
+                "to": data.get("to"),
+                "reason": data.get("reason"),
+                "cause": cause,
+                "claim_from": data.get("claim_from"),
+                "claim_to": data.get("claim_to"),
+            },
+        )
+        self._publish_trace(trace)
+
+    def _flush_pending_mouse_focus(self) -> None:
+        pending = self._pending_mouse_focus
+        if pending is None:
+            return
+        self._pending_mouse_focus = None
+        self._emit_focus_trace_from(pending, "window-activation")
+
+    def _record_focus_trace(self, widget: QWidget, reason: Qt.FocusReason) -> None:
+        if not isinstance(widget, QWidget):
+            return
+        try:
+            if not shiboken6.isValid(widget):  # type: ignore[attr-defined]
+                return
+        except Exception:
+            return
+        previous = self._trace_focus_widget()
+        if previous is widget:
+            return
+        if self._pending_mouse_focus is not None:
+            self._flush_pending_mouse_focus()
+        reason_name = getattr(reason, "name", None)
+        if not isinstance(reason_name, str) or not reason_name:
+            reason_name = str(reason)
+        override = self._active_focus_cause_override
+        if override:
+            cause = override
+        elif self._active_nav_key_seq is not None:
+            cause = f"navigation:{self._active_nav_key_seq}"
+        elif self._pending_click_trace_seq is not None:
+            cause = f"click:{self._pending_click_trace_seq}"
+            self._pending_click_trace_seq = None
+        elif reason in (
+            Qt.FocusReason.MouseFocusReason,
+            Qt.FocusReason.MenuBarFocusReason,
+            Qt.FocusReason.ActiveWindowFocusReason,
+            Qt.FocusReason.PopupFocusReason,
+        ):
+            cause = "window-activation"
+        else:
+            cause = "programmatic"
+        if (
+            cause == "window-activation"
+            and reason == Qt.FocusReason.MouseFocusReason
+        ):
+            self._pending_mouse_focus = {
+                "from": widget_ref(previous),
+                "to": widget_ref(widget),
+                "reason": reason_name,
+                "claim_from": claim_snapshot(previous, self),
+                "claim_to": claim_snapshot(widget, self),
+                "focus_before": focus_snapshot(previous, self),
+                "to_widget": widget,
+            }
+            try:
+                self._trace_focus_ref = weakref.ref(widget)
+            except TypeError:
+                self._trace_focus_ref = None
+            try:
+                QTimer.singleShot(0, self._flush_pending_mouse_focus)
+            except Exception:
+                # Qt timer unavailable during shutdown; the next key/flush emits the trace.
+                pass
+            return
+        self._emit_focus_trace_from(
+            {
+                "from": widget_ref(previous),
+                "to": widget_ref(widget),
+                "reason": reason_name,
+                "claim_from": claim_snapshot(previous, self),
+                "claim_to": claim_snapshot(widget, self),
+            },
+            cause,
+        )
+        try:
+            self._trace_focus_ref = weakref.ref(widget)
+        except TypeError:
+            self._trace_focus_ref = None
+
     def add_key_observer(self, observer: Callable[[QEvent], bool]) -> None:
         """Register a non-navigation keyboard observer on the single filter.
 
@@ -293,6 +922,8 @@ class NavigationManager(QObject):
             return False
         assert isinstance(widget, QWidget)
         grant_reason = reason if reason is not None else self.current_focus_reason()
+        if self._active_key_trace is not None:
+            self._active_key_expected_focus = widget
         try:
             widget.setFocus(grant_reason)
         except RuntimeError:
@@ -450,7 +1081,9 @@ class NavigationManager(QObject):
             len(stack),
         )
         if node.kind != "base" and node.attachment is None:
-            focus_node_first(node, reason=self.current_focus_reason())
+            focus_node_first(
+                node, reason=self.current_focus_reason(), manager=self
+            )
         return node
 
     def declare_surface(
@@ -585,7 +1218,9 @@ class NavigationManager(QObject):
             widget_label(node.opener),
         )
         if node.attachment is None:
-            focus_node_first(node, reason=self.current_focus_reason())
+            focus_node_first(
+                node, reason=self.current_focus_reason(), manager=self
+            )
         return node
 
     def pop_layer(
@@ -929,6 +1564,8 @@ class NavigationManager(QObject):
             return float((center.x() - ref_x) ** 2 + (center.y() - ref_y) ** 2)
 
         target = min(candidates, key=_distance)
+        previous_cause = self._active_focus_cause_override
+        self._active_focus_cause_override = "scroll-pane-redirect"
         self._scroll_focus_redirecting = True
         try:
             target.setFocus(reason)
@@ -936,6 +1573,7 @@ class NavigationManager(QObject):
             return False
         finally:
             self._scroll_focus_redirecting = False
+            self._active_focus_cause_override = previous_cause
         return True
 
     @staticmethod
@@ -1139,15 +1777,9 @@ class NavigationManager(QObject):
                 and self._redirect_scroll_pane_focus(widget, reason)
             ):
                 return False
+            if widget is not None:
+                self._record_focus_trace(widget, reason)
             _debug = nav_debug_enabled()
-            if _debug and widget is not None:
-                nav_debug(
-                    "[nav] FocusIn reason=%s widget=%s kb_focus=%s widget_reason=%s",
-                    reason.name,
-                    widget_label(widget),
-                    getattr(widget, "_keyboard_focus", None),
-                    getattr(widget, "_last_focus_reason", None),
-                )
             if widget is not None:
                 self._clear_active_sub_targets(keep_widget=widget)
             if reason in (
@@ -1164,15 +1796,6 @@ class NavigationManager(QObject):
                 # MouseButtonPress, so they still clear.
                 if not self._last_input_keyboard:
                     self._last_keyboard_focus = None
-                else:
-                    # Keep last_keyboard_focus, and ensure the newly focused
-                    # Button doesn't evaporate ring (Button.focusInEvent also
-                    # has a preserve, this is the manager-side counterpart).
-                    if _debug:
-                        nav_debug(
-                            "[nav] FocusIn Mouse but last_input keyboard — preserve last_keyboard_focus=%s",
-                            widget_label(self._last_keyboard_focus),
-                        )
             elif widget is not None:
                 if self._is_ring_capable(widget):
                     self._last_keyboard_focus = widget
@@ -1275,8 +1898,8 @@ class NavigationManager(QObject):
             # both cases no FocusIn/FocusOut fires, so the ring-suppression
             # in Button.focusInEvent never runs on its own.
             self._last_input_keyboard = False
+            self._pending_click_trace_seq = None
             pos_fn = getattr(event, "globalPosition", None)
-            _debug = nav_debug_enabled()
             if pos_fn is not None:
                 try:
                     _pt = pos_fn().toPoint()
@@ -1297,24 +1920,16 @@ class NavigationManager(QObject):
                         except Exception:
                             clicked_at = None
                     self._realign.record_click(self, _pt, clicked_at)
+                    try:
+                        event_timestamp = int(event.timestamp())
+                    except Exception:
+                        event_timestamp = 0
+                    self._record_click_trace(
+                        obj, _pt, clicked_at, event_timestamp
+                    )
                 else:
                     self._realign.cancel()
-                if _debug:
-                    _dbg_pos = self._realign.last_click_pos
-                    if isinstance(_dbg_pos, QPoint):
-                        nav_debug(
-                            "[nav] MouseButtonPress pos=(%d, %d) widgetAt=%s",
-                            _dbg_pos.x(),
-                            _dbg_pos.y(),
-                            widget_label(clicked_at),
-                        )
             focused = QApplication.focusWidget()
-            if _debug:
-                nav_debug(
-                    "[nav] MouseButtonPress focused=%s keyboard_focus=%s",
-                    widget_label(focused),
-                    getattr(focused, "_keyboard_focus", None) if focused else None,
-                )
             if focused is not None:
                 changed = False
                 if getattr(focused, "_keyboard_focus", False):
@@ -1326,12 +1941,6 @@ class NavigationManager(QObject):
                     changed = True
                 if changed:
                     focused.update()
-                    if _debug:
-                        nav_debug(
-                            "[nav] MouseButtonPress cleared ring on %s (was kb=%s)",
-                            widget_label(focused),
-                            getattr(focused, "_keyboard_focus", None),
-                        )
             # Инвариант одного кольца: клик мышью должен погасить все
             # stale кольца, а не только на focused (фокус мог уйти в None).
             self._clear_stale_keyboard_focus(focused)
@@ -1366,6 +1975,19 @@ class NavigationManager(QObject):
             # ``_MODIFIER_KEYS``) — leave the input modality unchanged so a
             # Ctrl-held window move / screenshot never lights the focus ring.
             return False
+        if self._is_propagated_key_event(obj, event, key):
+            propagated_result = self._handle_key_press(obj, event, key)
+            return False if propagated_result is None else bool(propagated_result)
+        self._remember_key_press(obj, event, key)
+        trace = self._begin_key_trace(event, key)
+        result: bool | None = None
+        try:
+            result = self._handle_key_press(obj, event, key)
+            return False if result is None else bool(result)
+        finally:
+            self._finish_key_trace(trace, result)
+
+    def _handle_key_press(self, obj, event, key: int) -> bool | None:
         modality_changed = not self._last_input_keyboard
         self._last_input_keyboard = True
         _debug = nav_debug_enabled()
@@ -1373,13 +1995,27 @@ class NavigationManager(QObject):
         realigned = False
         if key in _ARROWS and self._realign.realign_pending:
             self._realign.realign_pending = False
-            direction = _ARROW_DIRECTIONS.get(key)
+            direction = _ARROW_DIRECTIONS.get(Qt.Key(key))
             realigned = self._realign.realign_to_last_click(
                 self, direction=direction, key=key
             )
             if realigned:
                 outcome = self._realign.last_realign_outcome
+                if outcome in (
+                    "transition",
+                    "contained_consume",
+                    "free_consume",
+                ):
+                    self._trace_realign_context()
                 if outcome == "transition":
+                    self._trace_key_result("consumed")
+                    self._trace_key_step(
+                        "route",
+                        "policy",
+                        policy="realign:transition",
+                        direction=direction,
+                        target=widget_ref(QApplication.focusWidget()),
+                    )
                     if _debug:
                         nav_debug(
                             "[nav] %s realigned one map transition", _key_name(key)
@@ -1388,6 +2024,15 @@ class NavigationManager(QObject):
                         self._sync_ring_on_modality_change(key)
                     return True
                 if outcome == "contained_consume":
+                    self._trace_key_result("consumed")
+                    self._trace_key_step(
+                        "route",
+                        "policy",
+                        policy="realign:contained_consume",
+                        direction=direction,
+                        target=widget_ref(QApplication.focusWidget()),
+                    )
+                    self._trace_key_miss("contained control consumed without move")
                     if _debug:
                         nav_debug(
                             "[nav] %s realign kept containing control", _key_name(key)
@@ -1396,6 +2041,22 @@ class NavigationManager(QObject):
                         self._sync_ring_on_modality_change(key)
                     return True
                 if outcome == "free_consume":
+                    self._trace_key_result("consumed")
+                    self._trace_key_step(
+                        "route",
+                        "policy",
+                        policy="realign:free_consume",
+                        direction=direction,
+                    )
+                    selection = None
+                    if self._active_key_trace is not None:
+                        selection = self._active_key_trace.get("selection")
+                    if isinstance(selection, dict) and selection.get("reason"):
+                        self._trace_key_miss(
+                            _selection_miss_text(selection.get("reason"))
+                        )
+                    else:
+                        self._trace_key_miss("no realign target")
                     if _debug:
                         nav_debug(
                             "[nav] %s realign consumed with no target", _key_name(key)
@@ -1404,6 +2065,12 @@ class NavigationManager(QObject):
                 if _debug:
                     nav_debug("[nav] %s realigned capability anchor", _key_name(key))
         layer_result = dispatch_canonical_key(self, event, key, receiver)
+        if layer_result is None:
+            self._trace_key_result("unhandled")
+        elif layer_result:
+            self._trace_key_result("consumed")
+        else:
+            self._trace_key_result("yielded")
         if layer_result is not None:
             if layer_result:
                 self._realign.realign_pending = False
