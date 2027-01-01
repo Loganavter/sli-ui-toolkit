@@ -19,6 +19,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
 from sli_ui_toolkit.managers import (
+    AttachmentPolicy,
     ControlCapability,
     NavSurface,
     NavigationControl,
@@ -26,11 +27,12 @@ from sli_ui_toolkit.managers import (
     NavigationNode,
     NavigationRegion,
     NavRegion,
+    SelectionPolicy,
     declare_control_capabilities,
 )
 from sli_ui_toolkit.ui.managers.navigation_model import (
-    AttachmentPolicy,
-    SelectionPolicy,
+    AttachmentPolicy as ModelAttachmentPolicy,
+    SelectionPolicy as ModelSelectionPolicy,
 )
 from sli_ui_toolkit.widgets import BaseFlyout, Slider
 
@@ -165,6 +167,22 @@ def test_surface_manager_never_consumes_escape_for_a_canonical_layer(qapp, qtbot
     )
     assert surface_mgr.eventFilter(slider, event) is False
     assert mgr.top_layer is not None and mgr.top_layer.owner is flyout
+
+
+def test_policy_types_are_public_manager_exports():
+    import sli_ui_toolkit.managers as public_managers
+    import sli_ui_toolkit.ui.managers as ui_managers
+
+    assert AttachmentPolicy is ModelAttachmentPolicy
+    assert SelectionPolicy is ModelSelectionPolicy
+    assert public_managers.AttachmentPolicy is AttachmentPolicy
+    assert public_managers.SelectionPolicy is SelectionPolicy
+    assert ui_managers.AttachmentPolicy is AttachmentPolicy
+    assert ui_managers.SelectionPolicy is SelectionPolicy
+    assert "AttachmentPolicy" in public_managers.__all__
+    assert "SelectionPolicy" in public_managers.__all__
+    assert "AttachmentPolicy" in ui_managers.__all__
+    assert "SelectionPolicy" in ui_managers.__all__
 
 
 def test_focus_and_hide_authorities_are_deleted():

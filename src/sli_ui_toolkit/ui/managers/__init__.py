@@ -40,10 +40,12 @@ from sli_ui_toolkit.ui.managers.nav_surface import (
     widget_region_id,
 )
 from sli_ui_toolkit.ui.managers.navigation_model import (
+    AttachmentPolicy,
     ControlCapability,
     NavigationControl,
     NavigationNode,
     NavigationRegion,
+    SelectionPolicy,
     declare_control_capabilities,
 )
 from sli_ui_toolkit.ui.managers.settle_gate import SettleGate
@@ -104,10 +106,12 @@ __all__ = [
     "NavClaim",
     "NavRegion",
     "NavSurface",
+    "AttachmentPolicy",
     "ControlCapability",
     "NavigationControl",
     "NavigationNode",
     "NavigationRegion",
+    "SelectionPolicy",
     "claim_widget",
     "controls_for_container",
     "declare_control_capabilities",
