@@ -38,7 +38,12 @@ Why it exists:
 * a NAMED outcome when a control is focused but not usable - outside the
   window (``off-window``), clipped by a pane that cannot scroll (``clipped``),
   not scrolled by a pane that could (``not-scrolled``), hidden, disabled,
-  occluded, or focus stolen after the landing (``focus-fight``);
+  occluded, or focus stolen after the landing (``focus-fight``); an arrow
+  landing off-map or without moving while a declared directional neighbor
+  exists is ``wrong-neighbor``; a landing inside a live canonical layer without
+  an owned control claim is ``unowned-focus``; and Escape that leaves a
+  transient layer on top with no canonical/local consumer is
+  ``escape-unhandled``;
 * the edges it walked (key, source, landing, path), so a failure names the key
   and the path instead of a screenshot.
 
@@ -104,10 +109,12 @@ OUTCOMES = (
     "hidden",           # target not visible
     "disabled",         # target not enabled
     "occluded",         # target covered by another visible widget
-    "focus-fight",      # after quiescence the focus is not the widget the key landed on
+    "focus-fight",      # focus changed during one action (synchronous bounce) or after quiescence
     "pane-focus",       # a key landed on a scroll pane (contract §2.3: panes are Tab-only)
     "ring-missing",     # a keyboard landing on a ring-capable control with _keyboard_focus False
-    "wrong-neighbor",   # an arrow landed elsewhere while the spatial map gave a directional neighbor
+    "wrong-neighbor",   # an arrow landed off-map or did not move while a declared directional neighbor existed
+    "unowned-focus",    # focus landed inside a live canonical layer without an owned control claim
+    "escape-unhandled", # Escape left a transient layer on top without a local/canonical consumer
     "dead",             # the widget was destroyed while measuring
 )
 
@@ -174,6 +181,311 @@ def ring_missing_reason(widget, *, key_name=None, key=None, reason=None) -> str 
     if key is not None and _widget_owns_key(widget, key):
         return None
     return "keyboard modality active without _keyboard_focus"
+
+
+def navigation_manager_instance():
+    """The live NavigationManager without creating one, or ``None``."""
+    try:
+        from ..ui.managers.navigation_manager import NavigationManager
+    except Exception:
+        return None
+    return getattr(NavigationManager, "_instance", None)
+
+
+def layer_stack_state(manager=None) -> tuple:
+    """The live layer stack bottom-to-top (empty tuple when no manager exists)."""
+    mgr = manager if manager is not None else navigation_manager_instance()
+    if mgr is None:
+        return ()
+    try:
+        return tuple(mgr.layers)
+    except Exception:
+        try:
+            return tuple(getattr(mgr, "_navigation_layers", ()) or ())
+        except Exception:
+            return ()
+
+
+def layer_transitioned(before_layers, manager=None) -> bool:
+    """Whether the layer stack opened, popped, or changed layer identity."""
+    if before_layers is None:
+        return False
+    after_layers = layer_stack_state(manager)
+    before_tuple = tuple(before_layers)
+    if len(before_tuple) != len(after_layers):
+        return True
+    return any(before is not after for before, after in zip(before_tuple, after_layers))
+
+
+def canonical_ownership_violation(widget, manager=None) -> dict | None:
+    """Detail dict for a focus landing inside a canonical layer without an owned claim.
+
+    Standalone windows with no live layers and widgets outside every live
+    layer tree resolve to ``None`` so plain synthetic fixtures stay clean.
+    """
+    if widget is None:
+        return None
+    mgr = manager if manager is not None else navigation_manager_instance()
+    if mgr is None:
+        return None
+    layers = layer_stack_state(mgr)
+    if not layers:
+        return None
+    try:
+        from ..ui.managers.nav_surface import claim_widget
+
+        claim = claim_widget(widget, mgr)
+    except Exception:
+        return None
+    if claim is not None:
+        node = getattr(claim, "node", None)
+        control = getattr(claim, "control", None)
+        if bool(getattr(claim, "exact", False)) and control is not None:
+            return None
+        control_name = None
+        if control is not None:
+            control_name = getattr(control, "name", None)
+            if not control_name:
+                owned_widget = getattr(control, "widget", None)
+                if owned_widget is not None:
+                    control_name = _label(owned_widget)
+        return {
+            "widget": _label(widget),
+            "claim": {
+                "layer_id": getattr(node, "layer_id", None),
+                "layer_kind": getattr(node, "kind", None),
+                "region_id": getattr(claim, "region_id", None),
+                "control_name": control_name,
+                "owned": False,
+            },
+            "why": "focused widget is not a declared control of a canonical layer",
+        }
+    for node in layers:
+        try:
+            owner = getattr(node, "owner", None)
+            if owner is None:
+                continue
+            if owner is widget or owner.isAncestorOf(widget):
+                return {
+                    "widget": _label(widget),
+                    "claim": {
+                        "layer_id": getattr(node, "layer_id", None),
+                        "layer_kind": getattr(node, "kind", None),
+                        "region_id": None,
+                        "control_name": None,
+                        "owned": False,
+                    },
+                    "why": "focused widget is inside a live canonical layer but resolves to no claim",
+                }
+        except RuntimeError:
+            continue
+        except Exception:
+            continue
+    return None
+
+
+def _last_trace_seq(manager) -> int | None:
+    if manager is None:
+        return None
+    try:
+        return int(manager.last_trace_seq())
+    except Exception:
+        return None
+
+
+def _normalize_key_token(value) -> str:
+    text = str(value or "")
+    if text.startswith("Key_"):
+        text = text[4:]
+    return {"Esc": "Escape"}.get(text, text)
+
+
+def _action_key_trace(manager, since_seq, key_name=None) -> dict | None:
+    """The key trace produced since *since_seq*, optionally matching *key_name*."""
+    if manager is None or since_seq is None:
+        return None
+    try:
+        traces = manager.navigation_traces(limit=100, since_seq=since_seq)
+    except Exception:
+        try:
+            trace = manager.last_navigation_trace()
+        except Exception:
+            return None
+        return trace if isinstance(trace, dict) else None
+    if not isinstance(traces, list):
+        return None
+    expected_name = _normalize_key_token(key_name) if key_name else None
+    found = None
+    for trace in traces:
+        if not isinstance(trace, dict) or trace.get("kind") != "key":
+            continue
+        if expected_name:
+            key = trace.get("key")
+            if isinstance(key, dict):
+                trace_name = _normalize_key_token(key.get("name"))
+                if trace_name and trace_name != expected_name:
+                    continue
+        found = trace
+    return found
+
+
+_TRANSIENT_ESCAPE_KINDS = frozenset({"popup", "flyout", "menu", "combo", "modal"})
+
+
+def _transient_escape_kinds() -> frozenset:
+    try:
+        from ..ui.managers.navigation_model import (
+            MODAL_LAYER_KIND,
+            TRANSIENT_NODE_KINDS,
+        )
+
+        return frozenset(set(TRANSIENT_NODE_KINDS) | {MODAL_LAYER_KIND})
+    except Exception:
+        return _TRANSIENT_ESCAPE_KINDS
+
+
+def _escape_consumed_by_trace(trace) -> bool:
+    if not isinstance(trace, dict):
+        return False
+    steps = trace.get("steps")
+    if not isinstance(steps, list):
+        return False
+    for step in steps:
+        if not isinstance(step, dict):
+            continue
+        if step.get("stage") == "capability":
+            capability = step.get("capability")
+            outcome = str(step.get("outcome") or "")
+            if capability and outcome and outcome not in ("ignored", "yield"):
+                return True
+        if step.get("stage") == "route":
+            if step.get("outcome") == "opener" or step.get("policy") in (
+                "escape-pop",
+                "opener",
+                "pop",
+            ):
+                return True
+    return False
+
+
+def escape_unhandled_violation(layer, manager, trace, focus) -> dict | None:
+    """Detail dict when a transient top layer survives Escape with no local consumer."""
+    if layer is None:
+        return None
+    kind = getattr(layer, "kind", None)
+    if kind not in _transient_escape_kinds():
+        return None
+    try:
+        if not layer.is_alive():
+            return None
+    except Exception:
+        # A torn-down layer is not an unhandled transient; the stack check below decides.
+        pass
+    layers_after = layer_stack_state(manager)
+    if not layers_after or layers_after[-1] is not layer:
+        return None
+    if _escape_consumed_by_trace(trace):
+        return None
+    return {
+        "layer_id": getattr(layer, "layer_id", None),
+        "kind": kind,
+        "focus": _label(focus),
+        "why": "transient layer stayed on top after Escape without a local consumer",
+        "trace_result": trace.get("result") if isinstance(trace, dict) else None,
+        "miss_reason": trace.get("miss_reason") if isinstance(trace, dict) else None,
+    }
+
+
+class _FocusPathTracker:
+    """Collects the focus widgets visited during one action and flags a synchronous bounce."""
+
+    def __init__(self, app, before) -> None:
+        self.app = app
+        self.before = before
+        self._observed: list = []
+        self._callback = None
+        self._connected = False
+
+    def __enter__(self):
+        def _changed(_old, new) -> None:
+            if new is not None:
+                self._observed.append(new)
+
+        self._callback = _changed
+        try:
+            self.app.focusChanged.connect(_changed)
+            self._connected = True
+        except Exception:
+            self._connected = False
+        return self
+
+    def __exit__(self, _exc_type, _exc, _tb) -> None:
+        callback = self._callback
+        if self._connected and callback is not None:
+            try:
+                self.app.focusChanged.disconnect(callback)
+            except Exception:
+                # Disconnect is best-effort; tracking must never disturb the action.
+                pass
+        self._connected = False
+        self._callback = None
+
+    def sequence(self, settled) -> list:
+        seq = [self.before]
+        for widget in self._observed:
+            if seq[-1] is not widget:
+                seq.append(widget)
+        if settled is not None and seq[-1] is not settled:
+            seq.append(settled)
+        return seq
+
+    def conflict(self, settled) -> dict | None:
+        if settled is None:
+            return None
+        seq = self.sequence(settled)
+        if not seq or seq[-1] is not settled:
+            return None
+        intermediates = seq[1:-1]
+        if not intermediates:
+            return None
+        if len(intermediates) <= 1 and all(widget is settled for widget in intermediates):
+            return None
+        return {
+            "from": _label(self.before),
+            "path": [_label(widget) for widget in seq],
+            "settled": _label(settled),
+            "reason": "focus visited an intermediate widget synchronously within one action",
+        }
+
+
+def _arrow_no_move_explained(widget, key, trace) -> bool:
+    """Whether a no-move arrow is a declared local capability or explicit consume."""
+    if widget is not None and key is not None:
+        try:
+            if _widget_owns_key(widget, key):
+                return True
+        except Exception:
+            # Capability lookup is fail-open for diagnostics; the trace fallback below still checks ownership.
+            pass
+    if not isinstance(trace, dict):
+        return False
+    steps = trace.get("steps")
+    if not isinstance(steps, list):
+        return False
+    for step in steps:
+        if not isinstance(step, dict):
+            continue
+        if step.get("stage") == "capability":
+            capability = step.get("capability")
+            outcome = str(step.get("outcome") or "")
+            if capability and outcome and outcome not in ("ignored", "yield"):
+                return True
+        if step.get("stage") == "route":
+            if step.get("outcome") == "policy" and step.get("policy") == "consume":
+                return True
+        if step.get("stage") == "policy" and step.get("outcome") == "consume":
+            return True
+    return False
 
 
 def environment(app=None) -> dict:
@@ -453,36 +765,54 @@ def expected_neighbor(
     return target
 
 
+def _expected_widget(expected):
+    widget = getattr(expected, "widget", None)
+    if widget is not None:
+        return widget
+    target = getattr(expected, "control", None)
+    inner = getattr(target, "widget", None)
+    return inner if inner is not None else target
+
+
 def neighbor_violation(nav, expected, actual, direction: str, *, before=None,
-                       window=None, policy: bool = False) -> dict | None:
+                       window=None, policy: bool = False,
+                       layer_changed: bool = False) -> dict | None:
     """Describe a wrong-neighbor landing, or None when an edge policy applies.
 
     No violation when the map has no directional candidate (edge/consume), the
     landing is the expected control, an explicit policy owns the key, or the
-    landing belongs to another surface (opener/pop). A reverse-axis landing is
-    not exempt: moving against the requested axis with a named directional
-    expectation is a wrong neighbor (the geometric ``spatial-jump`` check
-    reports the jump alongside it). ``before``/``window`` stay accepted for
-    call-shape compatibility only.
+    layer stack transitioned during the action (opener/pop/attached layer).
+    An undeclared landing is not exempt: moving off the expected neighbor to a
+    widget the snapshot does not declare, or staying on the source while a
+    declared directional neighbor exists (``no-move``), is a wrong neighbor.
+    A reverse-axis landing is not exempt either (the geometric
+    ``spatial-jump`` check reports the jump alongside it).
     """
-    del before, window
-    if expected is None or policy:
+    del window
+    if expected is None or policy or layer_changed:
         return None
-    target = expected.control
+    target = _expected_widget(expected)
     if actual is target:
         return None
     snapshot = _snapshot_of(nav)
-    if not any(
+    declared = any(
         target_entry.widget is actual or target_entry.control is actual
         for target_entry in snapshot.targets
         if not target_entry.is_scope_boundary
-    ):
-        return None
+    )
+    if before is not None and actual is before:
+        reason = "no-move despite expected neighbor"
+    elif not declared:
+        reason = "undeclared landing"
+    else:
+        reason = "landed on unexpected neighbor"
     return {
         "direction": direction,
         "expected": _label(target),
         "expected_rect": list(expected.rect),
         "actual": _label(actual),
+        "reason": reason,
+        "declared": declared,
     }
 
 
@@ -699,28 +1029,46 @@ class NavProbe:
                         "scrolled": False, "details": {}, "passes": 0, "fight": True}
         before = self.window.focusWidget()
         scrolls_before = self.scroll_snapshot()
+        manager = navigation_manager_instance()
+        trace_seq = _last_trace_seq(manager)
+        layers_before = layer_stack_state(manager)
+        top_before = layers_before[-1] if layers_before else None
         target = self.window.windowHandle() if self.window.windowHandle() is not None else self.window
         key = getattr(self.Qt.Key, f"Key_{key_name}")
-        self.QTest.keyClick(target, key)
-        passes = self.quiesce()
-        after = self.window.focusWidget()
-        scrolls_after = self.scroll_snapshot()
-        scrolled = any(scrolls_after.get(k, 0) != v for k, v in scrolls_before.items())
-        # POST-QUIESCENCE READBACK: a late `QTimer.singleShot(0, setFocus)` moves the focus after the landing, and a
-        # read at the moment of the key can never see it. Two more turns; a different widget is `focus-fight`.
-        self.app.processEvents()
-        self.app.processEvents()
-        settled = self.window.focusWidget()
+        tracker = _FocusPathTracker(self.app, before)
+        tracker.__enter__()
+        try:
+            self.QTest.keyClick(target, key)
+            passes = self.quiesce()
+            after = self.window.focusWidget()
+            scrolls_after = self.scroll_snapshot()
+            scrolled = any(scrolls_after.get(k, 0) != v for k, v in scrolls_before.items())
+            # POST-QUIESCENCE READBACK: a late `QTimer.singleShot(0, setFocus)` moves the focus after the landing, and a
+            # read at the moment of the key can never see it. Two more turns; a different widget is `focus-fight`.
+            self.app.processEvents()
+            self.app.processEvents()
+            settled = self.window.focusWidget()
+        finally:
+            tracker.__exit__(None, None, None)
+        layer_changed = layer_transitioned(layers_before, manager)
+        trace = _action_key_trace(manager, trace_seq, key_name)
+        sync_detail = tracker.conflict(settled)
         fight = settled is not after
+        if sync_detail is not None:
+            fight = True
         if fight:
             after = settled
         outcome, details = self.classify(after, scrolled=scrolled)
         if after is before and outcome != "pane-focus":
             outcome = "handled-scroll" if scrolled else "no-move"
+        if sync_detail is not None:
+            details["focus_fight"] = sync_detail
+        if fight:
+            outcome = "focus-fight"
         ring_reason = ring_missing_reason(after, key_name=key_name, key=key)
         if ring_reason is not None:
             details["ring_missing"] = ring_reason
-            if outcome not in ("pane-focus", "dead", "hidden", "disabled"):
+            if outcome not in ("pane-focus", "dead", "hidden", "disabled", "focus-fight"):
                 outcome = "ring-missing"
         expected_label = None
         wrong_neighbor = False
@@ -728,18 +1076,36 @@ class NavProbe:
             nav = spatial_map_for(self.window, root=surface, pool=pool)
             expected = expected_neighbor(nav, key_name, source=before)
             if expected is not None:
-                expected_label = _label(expected.control)
+                expected_label = _label(_expected_widget(expected))
             policy = outcome in ("pane-focus", "focus-fight", "dead", "hidden", "disabled",
-                                 "no-move", "handled-scroll")
+                                 "handled-scroll")
+            if (
+                outcome == "no-move"
+                and expected is not None
+                and not scrolled
+                and not layer_changed
+                and not _arrow_no_move_explained(before, key, trace)
+            ):
+                policy = False
             violation = neighbor_violation(
-                nav, expected, after, key_name, policy=policy,
+                nav, expected, after, key_name, before=before,
+                policy=policy, layer_changed=layer_changed,
             )
             if violation is not None:
                 wrong_neighbor = True
                 details["wrong_neighbor"] = violation
                 if outcome not in ("off-window", "clipped", "not-scrolled", "occluded",
-                                   "pane-focus", "ring-missing"):
+                                   "pane-focus", "ring-missing", "focus-fight"):
                     outcome = "wrong-neighbor"
+        if key_name == "Escape":
+            escape = escape_unhandled_violation(top_before, manager, trace, after)
+            if escape is not None:
+                details["escape_unhandled"] = escape
+                outcome = "escape-unhandled"
+        ownership = canonical_ownership_violation(after, manager)
+        if ownership is not None:
+            details["unowned_focus"] = ownership
+            outcome = "unowned-focus"
         return {"key": key_name, "from": before, "to": after, "outcome": outcome, "scrolled": scrolled,
                 "details": details, "passes": passes, "fight": fight,
                 "expected": expected_label, "wrong_neighbor": wrong_neighbor}
@@ -859,7 +1225,8 @@ class NavProbe:
             report.edges.append(move)
             report.outcomes[move["outcome"]] = report.outcomes.get(move["outcome"], 0) + 1
             if move["outcome"] in ("off-window", "clipped", "not-scrolled", "focus-fight", "occluded",
-                                   "pane-focus", "ring-missing", "wrong-neighbor"):
+                                   "pane-focus", "ring-missing", "wrong-neighbor",
+                                   "unowned-focus", "escape-unhandled"):
                 report.findings.append((move["outcome"], _label(move["to"]), _step(path, move["key"]),
                                         move["details"]))
 
@@ -929,6 +1296,10 @@ class NavProbe:
         report.invariants["no-pane-focus"] = not any(e["outcome"] == "pane-focus" for e in report.edges)
         report.invariants["focus-ring"] = not any(e["outcome"] == "ring-missing" for e in report.edges)
         report.invariants["neighbor-correct"] = not any(f[0] == "wrong-neighbor" for f in report.findings)
+        report.invariants["no-unowned-focus"] = not any(
+            e["outcome"] == "unowned-focus" for e in report.edges)
+        report.invariants["no-escape-unhandled"] = not any(
+            e["outcome"] == "escape-unhandled" for e in report.edges)
         return report
 
 
@@ -953,7 +1324,7 @@ class WalkReport:
     @property
     def ok(self) -> bool:
         bad = ("entry-visible", "reachability", "visible-focus", "no-fight", "no-pane-focus",
-               "focus-ring", "neighbor-correct")
+               "focus-ring", "neighbor-correct", "no-unowned-focus", "no-escape-unhandled")
         return all(self.invariants.get(name, True) for name in bad) and not self.findings
 
     def summary(self) -> str:
