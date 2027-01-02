@@ -599,26 +599,20 @@ def test_painted_tab_bar_accessible_description_follows_focus_and_rename(qapp):
 
 
 def test_painted_close_region_offers_tooltip_only_on_the_close_glyph(qapp, monkeypatch):
-    from PySide6.QtCore import QEvent
+    from PySide6.QtCore import QEvent, QPoint
     from PySide6.QtGui import QHelpEvent
-    from PySide6.QtWidgets import QApplication
+    from PySide6.QtWidgets import QApplication, QToolTip
 
-    import sli_ui_toolkit.ui.widgets.composite.top_tab_bar.bar as tb
+    from sli_ui_toolkit.ui.widgets.atomic.tooltips import PathTooltip
     from sli_ui_toolkit.ui.widgets.composite.adaptive_tab_strip import CloseButtonPolicy
 
-    class _ToolTip:
-        shown: list[str] = []
-        hidden = 0
+    def _forbidden(*_args, **_kwargs):
+        raise AssertionError("native QToolTip must not be used")
 
-        @classmethod
-        def showText(cls, _pos, text, _widget=None):
-            cls.shown.append(text)
-
-        @classmethod
-        def hideText(cls):
-            cls.hidden += 1
-
-    monkeypatch.setattr(tb, "QToolTip", _ToolTip)
+    monkeypatch.setattr(QToolTip, "showText", _forbidden)
+    monkeypatch.setattr(QToolTip, "hideText", _forbidden)
+    tip = PathTooltip.get_instance()
+    tip.hide_tooltip()
     bar = TopTabBar(painted_tabs=True, close_policy=CloseButtonPolicy.ALL)
     bar.add_item("First")
     bar.add_item("Second")
@@ -631,16 +625,17 @@ def test_painted_close_region_offers_tooltip_only_on_the_close_glyph(qapp, monke
         bar,
         QHelpEvent(QEvent.Type.ToolTip, close_pos, bar.mapToGlobal(close_pos)),
     )
-    assert _ToolTip.shown == ["Close"]
+    assert tip._is_tooltip_visible()
+    assert tip._shown_text == "Close"
 
     rect = bar._painted_tab_rect(1)
-    from PySide6.QtCore import QPoint
     body_pos = QPoint(rect.left() + 4, rect.center().y())
     QApplication.sendEvent(
         bar,
         QHelpEvent(QEvent.Type.ToolTip, body_pos, bar.mapToGlobal(body_pos)),
     )
-    assert _ToolTip.hidden == 1
+    assert not tip._is_tooltip_visible()
+    tip.hide_tooltip()
     bar.deleteLater()
 
 

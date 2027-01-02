@@ -31,7 +31,7 @@ from typing import Callable, Iterable, Literal, Sequence
 import shiboken6
 from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFontMetrics, QHelpEvent, QIcon, QPainter
-from PySide6.QtWidgets import QToolTip, QWidget
+from PySide6.QtWidgets import QWidget
 
 from sli_ui_toolkit.i18n import get_current_language, translator_for
 from sli_ui_toolkit.theme import ThemeManager
@@ -706,12 +706,15 @@ class MenuStrip(QWidget, TokenOverrideMixin):
 
     def event(self, event):  # noqa: N802 - Qt API
         if event.type() == QEvent.Type.ToolTip and isinstance(event, QHelpEvent):
+            from sli_ui_toolkit.ui.widgets.atomic.tooltips import PathTooltip
+
+            path_tooltip = PathTooltip.get_instance()
             index = self._trigger_at(self.mapFromGlobal(event.globalPos()))
             tooltip = self._triggers[index].spec.tooltip if index >= 0 else ""
             if tooltip:
-                QToolTip.showText(event.globalPos(), tooltip, self)
+                path_tooltip.show_tooltip(event.globalPos(), tooltip, delay_ms=0)
             else:
-                QToolTip.hideText()
+                path_tooltip.hide_tooltip()
             return True
         return super().event(event)
 

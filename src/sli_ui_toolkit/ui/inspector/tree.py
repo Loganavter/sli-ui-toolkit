@@ -13,7 +13,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from PySide6.QtCore import QEvent, QObject, QPointF, QRect, Qt, Signal
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, Qt, Signal
 from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPolygonF
 from PySide6.QtWidgets import QSizePolicy, QVBoxLayout, QWidget
 
@@ -298,14 +298,13 @@ class _TreeHoverFilter(QObject):
 
                 # A debug HUD, not shipped chrome: the plate is `Text`'s own panel fill
                 # (its `surface.background` token) instead of the old stylesheet box.
+                # In-window child of the host window: a native ToolTip top-level breaks
+                # alongside QRhi on Wayland/NVIDIA (measured 2027-01-02).
+                host = tree.window() if isinstance(tree.window(), QWidget) else tree
                 self._cursor_label: Text | None = Text(
-                    "", None, family="monospace", pixel_size=10, color=QColor("#00ff00")
-                )
-                self._cursor_label.setWindowFlags(
-                    Qt.WindowType.ToolTip | Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
+                    "", host, family="monospace", pixel_size=10, color=QColor("#00ff00")
                 )
                 self._cursor_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-                self._cursor_label.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
                 self._cursor_label.setContentsMargins(3, 3, 3, 3)
                 self._cursor_label.set_panel_fill(True)
                 self._cursor_label.hide()
@@ -546,7 +545,11 @@ class _TreeHoverFilter(QObject):
                     txt = f"tree pos={pos.x()},{pos.y()} childAt={type(w_at_dbg).__name__ if w_at_dbg else 'None'}{gap_marker} cur={type(self._current).__name__ if self._current else 'None'}→{type(widget).__name__ if widget else 'None'}"
                     self._cursor_label.setText(txt)
                     self._cursor_label.adjustSize()
-                    self._cursor_label.move(gpos.x() + 16, gpos.y() + 16)
+                    parent = self._cursor_label.parentWidget()
+                    if parent is not None:
+                        self._cursor_label.move(
+                            parent.mapFromGlobal(QPoint(gpos.x() + 16, gpos.y() + 16))
+                        )
                     self._cursor_label.show()
                     self._cursor_label.raise_()
             except Exception:
