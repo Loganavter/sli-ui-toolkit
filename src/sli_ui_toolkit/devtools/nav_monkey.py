@@ -16,11 +16,13 @@ rules:
   visible and enabled focusables. The same seed over the same window state
   produces the same trace, so a failure is replayable.
 * ``ScenarioReport`` carries the trace, the findings and ``ok``. A finding
-  names the step and the violation: ``focus-lost``, ``focus-fight``,
-  ``click-missing``, ``click-disabled``, ``click-occluded``, ``dead``, the
-  existing classification outcomes (``off-window``, ``clipped``,
-  ``not-scrolled``, ``occluded``, ``disabled``, ``hidden``, ``pane-focus``,
-  ``ring-missing``, ``wrong-neighbor``), ``trap`` and ``check-failed``.
+  names the step and the violation: ``focus-lost``, ``focus-fight`` (including
+  a synchronous bounce within one action), ``unowned-focus``,
+  ``escape-unhandled``, ``click-missing``, ``click-disabled``,
+  ``click-occluded``, ``dead``, the existing classification outcomes
+  (``off-window``, ``clipped``, ``not-scrolled``, ``occluded``, ``disabled``,
+  ``hidden``, ``pane-focus``, ``ring-missing``, ``wrong-neighbor``), ``trap``
+  and ``check-failed``.
 
 Usage:
 
@@ -52,8 +54,18 @@ from dataclasses import dataclass, field
 from .nav_layout import ControlBox, LayoutMap
 from .nav_probe import (
     NavProbe,
+    _FocusPathTracker,
+    _action_key_trace,
+    _arrow_no_move_explained,
+    _expected_widget,
     _label,
+    _last_trace_seq,
+    canonical_ownership_violation,
+    escape_unhandled_violation,
     expected_neighbor,
+    layer_stack_state,
+    layer_transitioned,
+    navigation_manager_instance,
     neighbor_violation,
     spatial_map_for,
 )
@@ -85,6 +97,8 @@ VIOLATIONS = (
     "pane-focus",
     "ring-missing",
     "wrong-neighbor",
+    "unowned-focus",
+    "escape-unhandled",
     "trap",
     "check-failed",
 )
@@ -434,19 +448,30 @@ class NavScenario:
     def _expected_neighbor(self, nav, direction: str, before):
         return expected_neighbor(nav, direction, source=before, point=self._click_origin)
 
-    def _check_neighbor(self, nav, direction: str, before, settled, outcome: str, geometry: dict):
+    def _check_neighbor(self, nav, direction: str, before, settled, outcome: str, geometry: dict,
+                        *, key_enum=None, trace=None, layer_changed: bool = False,
+                        scrolled: bool = False):
         if direction not in _ARROW_KEYS:
             return None
         if before is None and self._click_origin is None:
             return None
         expected = self._expected_neighbor(nav, direction, before)
-        expected_widget = expected.control if expected is not None else None
+        expected_widget = _expected_widget(expected) if expected is not None else None
         geometry["expected"] = _safe_label(expected_widget)
         geometry["expected_rect"] = list(expected.rect) if expected is not None else None
         policy = outcome in ("focus-lost", "focus-fight", "dead", "hidden", "disabled",
-                             "pane-focus", "no-move", "handled-scroll")
+                             "pane-focus", "handled-scroll")
+        if (
+            outcome == "no-move"
+            and expected is not None
+            and settled is before
+            and not scrolled
+            and not layer_changed
+        ):
+            policy = _arrow_no_move_explained(before, key_enum, trace)
         violation = neighbor_violation(
-            nav, expected, settled, direction, policy=policy,
+            nav, expected, settled, direction, before=before,
+            policy=policy, layer_changed=layer_changed,
         )
         geometry["neighbor_correct"] = violation is None
         if violation is None:
@@ -590,27 +615,45 @@ class NavScenario:
         self._refresh_layout()
         before_rect, before_center = self._focus_rect(before)
         scrolls_before = self.probe.scroll_snapshot()
+        manager = navigation_manager_instance()
+        trace_seq = _last_trace_seq(manager)
+        layers_before = layer_stack_state(manager)
+        top_before = layers_before[-1] if layers_before else None
         target = before if before is not None else (self.window.windowHandle() or self.window)
-        self.QTest.keyClick(target, key_enum, mods)
-        immediate = _safe_focus(self.window)
-        passes = self.probe.quiesce()
-        after = _safe_focus(self.window)
-        scrolls_after = self.probe.scroll_snapshot()
-        scrolled = any(scrolls_after.get(k, 0) != v for k, v in scrolls_before.items())
-        self.app.processEvents()
-        self.app.processEvents()
-        settled = _safe_focus(self.window)
+        tracker = _FocusPathTracker(self.app, before)
+        tracker.__enter__()
+        try:
+            self.QTest.keyClick(target, key_enum, mods)
+            immediate = _safe_focus(self.window)
+            passes = self.probe.quiesce()
+            after = _safe_focus(self.window)
+            scrolls_after = self.probe.scroll_snapshot()
+            scrolled = any(scrolls_after.get(k, 0) != v for k, v in scrolls_before.items())
+            self.app.processEvents()
+            self.app.processEvents()
+            settled = _safe_focus(self.window)
+        finally:
+            tracker.__exit__(None, None, None)
+        layer_changed = layer_transitioned(layers_before, manager)
+        trace = _action_key_trace(manager, trace_seq, key_name)
+        sync_detail = tracker.conflict(settled)
         fight = (settled is not after) or (after is not immediate)
         violations: list[dict] = []
         details: dict = {}
         if settled is None:
             violations.append({"kind": "focus-lost", "detail": "focus is None after the key"})
             outcome = "focus-lost"
-        elif fight:
-            violations.append({
-                "kind": "focus-fight",
-                "detail": f"landed on {_safe_label(after)} then settled on {_safe_label(settled)}",
-            })
+        elif fight or sync_detail is not None:
+            if sync_detail is not None:
+                detail = dict(sync_detail)
+                if fight:
+                    detail["late_settle"] = True
+                violations.append({"kind": "focus-fight", "detail": detail})
+            else:
+                violations.append({
+                    "kind": "focus-fight",
+                    "detail": f"landed on {_safe_label(after)} then settled on {_safe_label(settled)}",
+                })
             outcome = "focus-fight"
         else:
             outcome, details = self.probe.classify(settled, scrolled=scrolled)
@@ -645,6 +688,8 @@ class NavScenario:
             nav = self._spatial_map()
             neighbor_result = self._check_neighbor(
                 nav, key_name, before, settled, outcome, geometry,
+                key_enum=key_enum, trace=trace, layer_changed=layer_changed,
+                scrolled=scrolled,
             )
             if neighbor_result is not None:
                 outcome, wrong_neighbor = neighbor_result
@@ -656,6 +701,17 @@ class NavScenario:
             geometry["arrow"] = arrow
             if jump_violation is not None:
                 violations.append(jump_violation)
+        if key_name == "Escape":
+            escape = escape_unhandled_violation(top_before, manager, trace, settled)
+            if escape is not None:
+                violations.append({"kind": "escape-unhandled", "detail": escape})
+                outcome = "escape-unhandled"
+        if settled is not None:
+            ownership = canonical_ownership_violation(settled, manager)
+            if ownership is not None:
+                violations.append({"kind": "unowned-focus", "detail": ownership})
+                details["unowned_focus"] = ownership
+                outcome = "unowned-focus"
         self._click_origin = None
         return self._finish(
             action=action, before=before, after=settled, outcome=outcome, details=details,
@@ -744,17 +800,23 @@ class NavScenario:
                     deliver = None
             except RuntimeError:
                 deliver = None
-        if deliver is not None:
-            deliver_pos = deliver.mapFromGlobal(global_point)
-            self.QTest.mouseClick(deliver, button_enum, mods, deliver_pos)
-        immediate = _safe_focus(self.window)
-        passes = self.probe.quiesce()
-        after = _safe_focus(self.window)
-        scrolls_after = self.probe.scroll_snapshot()
-        scrolled = any(scrolls_after.get(k, 0) != v for k, v in scrolls_before.items())
-        self.app.processEvents()
-        self.app.processEvents()
-        settled = _safe_focus(self.window)
+        tracker = _FocusPathTracker(self.app, before)
+        tracker.__enter__()
+        try:
+            if deliver is not None:
+                deliver_pos = deliver.mapFromGlobal(global_point)
+                self.QTest.mouseClick(deliver, button_enum, mods, deliver_pos)
+            immediate = _safe_focus(self.window)
+            passes = self.probe.quiesce()
+            after = _safe_focus(self.window)
+            scrolls_after = self.probe.scroll_snapshot()
+            scrolled = any(scrolls_after.get(k, 0) != v for k, v in scrolls_before.items())
+            self.app.processEvents()
+            self.app.processEvents()
+            settled = _safe_focus(self.window)
+        finally:
+            tracker.__exit__(None, None, None)
+        sync_detail = tracker.conflict(settled)
         fight = (settled is not after) or (after is not immediate)
         if target_widget is not None:
             try:
@@ -770,9 +832,15 @@ class NavScenario:
         elif settled is None:
             violations.append({"kind": "focus-lost", "detail": "focus is None after the click"})
             outcome = "focus-lost"
-        elif fight:
-            violations.append({"kind": "focus-fight",
-                               "detail": f"landed on {_safe_label(after)} then settled on {_safe_label(settled)}"})
+        elif fight or sync_detail is not None:
+            if sync_detail is not None:
+                detail = dict(sync_detail)
+                if fight:
+                    detail["late_settle"] = True
+                violations.append({"kind": "focus-fight", "detail": detail})
+            else:
+                violations.append({"kind": "focus-fight",
+                                   "detail": f"landed on {_safe_label(after)} then settled on {_safe_label(settled)}"})
             outcome = "focus-fight"
         else:
             outcome, classified = self.probe.classify(settled, scrolled=scrolled)
@@ -789,6 +857,13 @@ class NavScenario:
                 violations.append({"kind": outcome, "detail": {"to": _safe_label(settled), "details": details}})
         if fight and settled is None and primary is None:
             violations.append({"kind": "focus-fight", "detail": "focus left the landing after quiescence"})
+        if settled is not None:
+            manager = navigation_manager_instance()
+            ownership = canonical_ownership_violation(settled, manager)
+            if ownership is not None:
+                violations.append({"kind": "unowned-focus", "detail": ownership})
+                details["unowned_focus"] = ownership
+                outcome = "unowned-focus"
         geometry = self._geometry(
             point=point, source=source, target_widget=target_widget,
             target_rect=target_rect, target_center=target_center, hit=under,

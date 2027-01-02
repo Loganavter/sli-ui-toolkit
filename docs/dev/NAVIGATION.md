@@ -298,19 +298,43 @@ the click before dispatching the next arrow; controls declaring
 pressing real keys through the manager's real canonical wiring, measuring
 reachability, traps, focus-fight/lost/disabled/hidden/occluded outcomes and
 recording the edge path after quiescence. It proves arrival and placement, not
-host intent or painting.
+host intent or painting. Probe outcomes/violations include `unowned-focus`
+(focus inside a live canonical layer without an owned control claim; standalone
+windows with no live layers are skipped), strict `wrong-neighbor` (an arrow
+landing off-map, or a no-move while `expected_neighbor` returned a declared
+directional neighbor and no local capability/explicit consume/layer transition
+explained it), synchronous `focus-fight` (a single action that visits an
+intermediate focus widget, recorded as `{from, path, settled}`), and
+`escape-unhandled` (Escape left a transient flyout/popup/menu/combo/modal layer
+on top without a canonical local/capability consumer). Valid layer pop/close and
+local-mode first Escape (`VALUE_EDIT` revert, `navigation_escape`, explicit
+`on_escape`) remain clean.
 
 `devtools.nav_monkey` adds sequential `NavScenario` actions (`key`, `click`,
 `move`, `wheel`, `quiesce`, `wait`), host checks (`check`, `expect_focus`,
 `expect_state`), violations (`focus-lost`, `focus-fight`, `click-missing`,
 `click-disabled`, `click-occluded`, `dead`, `off-window`, `clipped`,
-`not-scrolled`, `occluded`, `disabled`, `hidden`, `trap`, `check-failed`,
-`spatial-jump`) and the seeded `NavMonkey`/`run_monkey` driver.
+`not-scrolled`, `occluded`, `disabled`, `hidden`, `pane-focus`,
+`ring-missing`, `wrong-neighbor`, `unowned-focus`, `escape-unhandled`, `trap`,
+`check-failed`, `spatial-jump`) and the seeded `NavMonkey`/`run_monkey` driver.
+Focus-fight compares both the post-quiesce settle and the ordered focus path
+observed during the action (`QApplication.focusChanged`); a synchronous
+`A -> B -> C` bounce inside one click/key is reported with
+`detail = {"from", "path", "settled"}`, while a single stable change is clean.
+`unowned-focus` is checked on key and click landings via the canonical
+`NavigationManager` claim (`owned=False` or an undeclared widget inside a live
+layer but resolving to no claim); `wrong-neighbor` detail carries `expected`,
+`expected_rect`, `actual`, `reason` (`undeclared landing`, `no-move despite
+expected neighbor`), and `declared`; `escape-unhandled` detail carries the
+layer `layer_id`, `kind`, `focus`, and trace outcome. Host checks consume these
+through `ScenarioReport.findings` / `trace[i].violations` kinds (and
+`WalkReport.invariants` for probe walks).
 `devtools.nav_layout.LayoutMap` snapshots window geometry (`ControlBox`,
 `rows`/`columns`/`nearest`/`neighbors`/`hit_test`/`sample_point`), with lazy
 occlusion/sample geometry and geometry-aware arrow consistency checks. The
-synthetic selftests live in `tests/devtools/test_nav_monkey.py` (probe/monkey)
-and `tests/devtools/test_nav_layout.py` (geometry map).
+synthetic selftests live in `tests/devtools/test_nav_monkey.py` (probe/monkey),
+`tests/test_nav_monkey_canonical.py` (canonical catches) and
+`tests/devtools/test_nav_layout.py` (geometry map).
 
 ## 21. Canonical navigation model/API
 

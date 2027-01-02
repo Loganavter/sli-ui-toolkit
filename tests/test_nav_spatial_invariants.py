@@ -71,7 +71,10 @@ class _SpatialWindow(QWidget):
         if click_origin:
             self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
             self.source.moves = {}
-        self.map_right.moves = {"Left": self.source, "Down": self.map_down} if correct else {}
+        self.map_right.moves = (
+            {"Left": self.source, "Right": self.far_right, "Down": self.map_down}
+            if correct else {}
+        )
         self.far_right.moves = {"Left": self.map_right} if correct else {}
         self.map_down.moves = ({"Up": self.source, "Down": self.far_down}
                                if correct else {"Down": self.far_down})
@@ -213,15 +216,13 @@ def test_clean_fixture_and_edge_policy_stay_green(qapp, make_window):
     assert right["after"] == "ArrowBox#map_right"
     assert right["geometry"]["neighbor_correct"] is True
     assert right["violations"] == []
-    # A consumed arrow keeps the consumer's own policy: no wrong-neighbor finding.
+    # A declared directional neighbor is followed one step at a time; a
+    # swallowed arrow with a live neighbor expectation is a wrong neighbor now.
     edge = scenario.key("Right")
-    assert edge["outcome"] == "no-move"
-    assert edge["geometry"]["expected"] == "ArrowBox#far_right"
+    assert edge["after"] == "ArrowBox#far_right"
     assert edge["geometry"]["neighbor_correct"] is True
     assert edge["violations"] == []
     # At the rightmost control the map has no candidate at all.
-    window.far_right.setFocus(Qt.FocusReason.OtherFocusReason)
-    qapp.processEvents()
     boundary = scenario.key("Right")
     assert boundary["outcome"] == "no-move"
     assert boundary["geometry"]["expected"] == "<none>"
