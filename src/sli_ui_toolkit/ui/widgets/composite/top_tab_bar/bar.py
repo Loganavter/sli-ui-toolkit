@@ -8,7 +8,7 @@ from typing import Any, Iterable
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QHelpEvent, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import QHBoxLayout, QSizePolicy, QToolTip, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QSizePolicy, QWidget
 
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.widgets.atomic.focus_ring import paint_focus_ring_rect
@@ -847,12 +847,15 @@ class TopTabBar(QWidget, TokenOverrideMixin):
             and event.type() == QEvent.Type.ToolTip
             and isinstance(event, QHelpEvent)
         ):
+            from sli_ui_toolkit.ui.widgets.atomic.tooltips import PathTooltip
+
+            tooltip = PathTooltip.get_instance()
             local = self.mapFromGlobal(event.globalPos())
             for index in range(len(self._tabs)):
                 if self._close_hit(index, local):
-                    QToolTip.showText(event.globalPos(), "Close", self)
+                    tooltip.show_tooltip(event.globalPos(), "Close", delay_ms=0)
                     return True
-            QToolTip.hideText()
+            tooltip.hide_tooltip()
             return True
         return super().event(event)
 
