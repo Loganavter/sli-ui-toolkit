@@ -190,6 +190,21 @@ def _one_line(value: object) -> str:
     return " ".join(str(value).replace("\r", " ").replace("\n", " ").split())
 
 
+def _rect_text(rect: object) -> str:
+    if not isinstance(rect, (list, tuple)) or len(rect) != 4:
+        return ""
+    parts: list[str] = []
+    for value in rect:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return ""
+        number = float(value)
+        if number != number or number in (float("inf"), float("-inf")):
+            return ""
+        text = str(int(number)) if number.is_integer() else f"{number:g}"
+        parts.append(text)
+    return "[" + ",".join(parts) + "]"
+
+
 def _ref_name(ref: object) -> str:
     if not isinstance(ref, dict):
         return "-"
@@ -199,8 +214,13 @@ def _ref_name(ref: object) -> str:
     kind = ref.get("type") or "Widget"
     label = ref.get("label") or ref.get("object_name") or ""
     if label:
-        return f"{kind}({_one_line(label)})"
-    return str(kind)
+        text = f"{kind}({_one_line(label)})"
+    else:
+        text = str(kind)
+    rect = _rect_text(ref.get("window_rect"))
+    if rect:
+        text += rect
+    return text
 
 
 def _step(trace: dict[str, Any], stage: str) -> dict[str, Any] | None:
@@ -266,18 +286,42 @@ def _format_key(trace: dict[str, Any]) -> list[str]:
         parts.append(f"miss={_one_line(trace.get('miss_reason'))}")
     selection = trace.get("selection")
     if isinstance(selection, dict):
+        source_rect = _rect_text(selection.get("source_rect"))
+        if source_rect:
+            parts.append(f"src={source_rect}")
         candidates = selection.get("candidates")
         if isinstance(candidates, list) and candidates:
             counts: dict[str, int] = {}
+            details: list[str] = []
             for item in candidates:
                 if not isinstance(item, dict):
                     continue
                 verdict = str(item.get("verdict") or "?")
                 counts[verdict] = counts.get(verdict, 0) + 1
+                if verdict in ("winner", "off_band", "behind"):
+                    rect = _rect_text(item.get("rect"))
+                    if rect and len(details) < 6:
+                        widget = item.get("widget")
+                        name = ""
+                        if isinstance(widget, dict):
+                            for key_name in ("label", "object_name", "type"):
+                                value = widget.get(key_name)
+                                if isinstance(value, str) and value:
+                                    name = _one_line(value)[:24]
+                                    break
+                        if not name:
+                            name = _one_line(item.get("key") or "?")[:24]
+                        detail = f"cand={name}@{rect}={verdict}"
+                        for metric in ("gap", "perp"):
+                            value = item.get(metric)
+                            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                                detail += f" {metric}={float(value):.2f}"
+                        details.append(detail)
             summary = ",".join(f"{name}:{counts[name]}" for name in sorted(counts))
             parts.append(f"cands={summary}")
         if selection.get("reason"):
             parts.append(f"sel={_one_line(selection.get('reason'))}")
+        parts.extend(details)
     return parts
 
 

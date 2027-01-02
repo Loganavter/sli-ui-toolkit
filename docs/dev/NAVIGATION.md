@@ -680,22 +680,34 @@ Trace shapes (top-level keys are frozen):
 
 ### 27.4 Reading a trace
 
-`format_trace` renders one compact line, for example:
+`format_trace` renders one compact single line (capped at 1000 characters), for
+example:
 
 ```text
-[nav-trace] key seq=4 Key_Down consumed focus=Cell(top)->Cell(mid) layer=base:QWidget:... (base) locate=upper/top route=explicit-edge:down edge=lower target=Cell(mid) policy=lower cands=winner:1,off_band:1,out_of_scope:1
-[nav-trace] click seq=1 g=(51,75) win=(49,73) hit=Cell(b) claim=base:.../rows/b focus=Cell(a)->Cell(b) focusable=True policy=StrongFocus why=would focus via claim rows/b
-[nav-trace] focus seq=2 Cell(a)->Cell(b) reason=MouseFocusReason cause=click:1 claim_from=.../rows/a claim_to=.../rows/b
+[nav-trace] key seq=4 Key_Down consumed focus=Cell(top)[10,10,80,28]->Cell(mid)[10,100,80,28] layer=base:QWidget:... (base) locate=upper/top route=explicit-edge:down edge=lower target=Cell(mid)[10,100,80,28] policy=lower src=[10,10,80,28] cands=winner:1,off_band:1,out_of_scope:1 cand=mid@[10,100,80,28]=winner gap=10.00 perp=0.00 cand=far@[300,160,80,28]=off_band perp=60.00
+[nav-trace] click seq=1 g=(51,75) win=(49,73) hit=Cell(b)[10,60,80,28] claim=base:.../rows/b focus=Cell(a)[10,10,80,28]->Cell(b)[10,60,80,28] focusable=True policy=StrongFocus why=would focus via claim rows/b
+[nav-trace] focus seq=2 Cell(a)[10,10,80,28]->Cell(b)[10,60,80,28] reason=MouseFocusReason cause=click:1 claim_from=.../rows/a claim_to=.../rows/b
 ```
 
 - Key lines show the key, result, focus before→after, selected layer, located
-  region/control, route (+ explicit edge/target/policy), `miss=` reason and a
-  candidate verdict summary (`winner`, `behind`, `off_band`, `excluded`,
-  `out_of_scope`), plus `sel=` when geometry rejected everything.
+  region/control, route (+ explicit edge/target/policy), `miss=` reason, `src=`
+  selection source rect, `cands=` verdict summary (`winner`, `behind`,
+  `off_band`, `excluded`, `out_of_scope`), `sel=` reason when geometry rejected
+  everything, and up to six `cand=<label>@[x,y,w,h]=<verdict>` details with
+  `gap=`/`perp=` where present for `winner`/`off_band`/`behind` entries.
+  `excluded` and `out_of_scope` appear in `cands=` counts only. Widget refs
+  (`focus`, `target`, `hit`, `from`, `to`) append `[x,y,w,h]` when their
+  `window_rect` is available; integral floats render as integers and other
+  values are trimmed, while missing/invalid rects are omitted. Candidate details
+  are appended after `cands=` and `sel=` and the line is truncated at 1000
+  characters if necessary.
 - Click lines show global/window position, hit widget, claim (or unowned),
   focus before→after, focusability and the human `why`.
 - Focus lines show from→to, Qt reason and cause; use the cause seq to join a
   focus movement to its key or click trace.
+
+Coordinates are formatting only: the structured trace (§27.5) and selection
+behaviour are unchanged.
 
 ### 27.5 Spatial explain (`spatial_map.py`)
 

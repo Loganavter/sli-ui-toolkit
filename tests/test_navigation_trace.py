@@ -977,3 +977,271 @@ def test_widget_ref_plain_json_for_unowned_and_invalid(qapp, qtbot):
         "window_rect": [15, 25, 80, 28],
     }
     _assert_json(ref)
+
+
+def _rect_token(rect) -> str:
+    return "[" + ",".join(
+        str(int(v)) if isinstance(v, float) and v.is_integer() else str(v)
+        for v in rect
+    ) + "]"
+
+
+def test_format_trace_key_includes_source_and_candidate_coordinates():
+    selection = {
+        "direction": "down",
+        "source_rect": [10.0, 10.0, 20.0, 20.0],
+        "point_source": False,
+        "region_filter": "main",
+        "scope": None,
+        "tolerance": 0.0,
+        "total_candidates": 6,
+        "eligible_count": 3,
+        "reason": None,
+        "candidates": [
+            {
+                "widget": {"type": "_Cell", "object_name": "", "label": "winner", "window_rect": None},
+                "region_id": "main",
+                "key": "winner",
+                "rect": [10.0, 40.0, 20.0, 20.0],
+                "verdict": "winner",
+                "gap": 10.0,
+                "perp": 0.0,
+                "why": "chosen",
+            },
+            {
+                "widget": {"type": "_Cell", "object_name": "", "label": "off_band", "window_rect": None},
+                "region_id": "main",
+                "key": "off_band",
+                "rect": [100.0, 40.0, 20.0, 20.0],
+                "verdict": "off_band",
+                "gap": None,
+                "perp": 60.0,
+                "why": "perp",
+            },
+            {
+                "widget": {"type": "_Cell", "object_name": "", "label": "behind", "window_rect": None},
+                "region_id": "main",
+                "key": "behind",
+                "rect": [10.0, 0.0, 20.0, 10.0],
+                "verdict": "behind",
+                "gap": -10.0,
+                "perp": 0.0,
+                "why": "behind",
+            },
+            {
+                "widget": {"type": "_Cell", "object_name": "", "label": "excluded", "window_rect": None},
+                "region_id": "main",
+                "key": "excluded",
+                "rect": [10.0, 10.0, 20.0, 20.0],
+                "verdict": "excluded",
+                "gap": None,
+                "perp": None,
+                "why": "source",
+            },
+            {
+                "widget": {"type": "_Cell", "object_name": "", "label": "out_of_scope", "window_rect": None},
+                "region_id": "other",
+                "key": "out_of_scope",
+                "rect": [10.0, 70.0, 20.0, 20.0],
+                "verdict": "out_of_scope",
+                "gap": None,
+                "perp": None,
+                "why": "region",
+            },
+        ],
+    }
+    trace = {
+        "v": 1,
+        "seq": 7,
+        "kind": "key",
+        "timestamp": "2027-01-01T00:00:00.000+00:00",
+        "key": {"name": "Key_Down"},
+        "result": "consumed",
+        "focus_before": {
+            "widget": {"type": "_Cell", "object_name": "", "label": "source", "window_rect": [10, 10, 20, 20]},
+            "claim": None,
+            "keyboard_ring": None,
+            "focus_policy": "StrongFocus",
+        },
+        "focus_after": {
+            "widget": {"type": "_Cell", "object_name": "", "label": "winner", "window_rect": [10, 40, 20, 20]},
+            "claim": None,
+            "keyboard_ring": None,
+            "focus_policy": "StrongFocus",
+        },
+        "steps": [
+            {
+                "stage": "route",
+                "outcome": "region-spatial",
+                "direction": "down",
+                "target": {"type": "_Cell", "object_name": "", "label": "winner", "window_rect": [10, 40, 20, 20]},
+            }
+        ],
+        "selection": selection,
+    }
+    line = format_trace(trace)
+    assert "\n" not in line
+    assert len(line) <= 1000
+    assert "focus=_Cell(source)[10,10,20,20]->_Cell(winner)[10,40,20,20]" in line
+    assert "target=_Cell(winner)[10,40,20,20]" in line
+    assert f"src={_rect_token(selection['source_rect'])}" in line
+    assert "cands=behind:1,excluded:1,off_band:1,out_of_scope:1,winner:1" in line
+    for item in selection["candidates"]:
+        if item["verdict"] not in ("winner", "off_band", "behind"):
+            assert f"cand={item['key']}@" not in line
+            continue
+        expected = f"cand={item['key']}@{_rect_token(item['rect'])}={item['verdict']}"
+        assert expected in line
+        for metric in ("gap", "perp"):
+            if item[metric] is not None:
+                assert f"{metric}={float(item[metric]):.2f}" in line
+
+
+def test_format_trace_miss_key_line_carries_rects(qapp, qtbot, _isolate_trace):
+    mgr = _isolate_trace
+    host = _show_host(qapp, qtbot)
+    source = _cell(host, "source", 10, 10)
+    far = _cell(host, "far", 300, 160)
+    mgr.declare_surface(
+        host,
+        [
+            NavigationRegion(
+                layout="rows",
+                id="main",
+                rows=[[NavigationControl(source)], [NavigationControl(far)]],
+            )
+        ],
+    )
+    _focus(qapp, source)
+    mgr.clear_navigation_traces()
+    _press(qapp, Qt.Key.Key_Down)
+    trace = _last_key(mgr)
+    selection = trace["selection"]
+    line = format_trace(trace)
+    assert "sel=" in line
+    assert f"src={_rect_token(selection['source_rect'])}" in line
+    eligible = [
+        c for c in selection["candidates"]
+        if c["verdict"] in ("winner", "off_band", "behind")
+    ]
+    assert eligible
+    for item in eligible:
+        name = item["widget"]["label"] or item["key"]
+        assert f"cand={name}@{_rect_token(item['rect'])}={item['verdict']}" in line
+
+
+def test_format_trace_click_and_focus_rects(qapp, qtbot, _isolate_trace):
+    mgr = _isolate_trace
+    host = _show_host(qapp, qtbot)
+    first = _cell(host, "first", 10, 10)
+    second = _cell(host, "second", 10, 60)
+    mgr.declare_surface(
+        host,
+        [
+            NavigationRegion(
+                layout="rows",
+                id="rows",
+                rows=[[NavigationControl(first)], [NavigationControl(second)]],
+            )
+        ],
+    )
+    _focus(qapp, first)
+    mgr.clear_navigation_traces()
+    _click(qapp, second)
+    click = [t for t in mgr.navigation_traces(limit=100) if t["kind"] == "click"][-1]
+    click_line = format_trace(click)
+    hit_rect = _rect_token(click["hit"]["window_rect"])
+    before_rect = _rect_token(click["focus_before"]["widget"]["window_rect"])
+    after_rect = _rect_token(click["focus_after"]["widget"]["window_rect"])
+    assert f"hit=_Cell(second){hit_rect}" in click_line
+    assert f"focus=_Cell(first){before_rect}->_Cell(second){after_rect}" in click_line
+    assert "g=(" in click_line
+    assert "win=(" in click_line
+
+    _focus(qapp, first)
+    mgr.clear_navigation_traces()
+    second.setFocus(Qt.FocusReason.OtherFocusReason)
+    qapp.processEvents()
+    focus = _focus_traces(mgr)[-1]
+    focus_line = format_trace(focus)
+    from_rect = _rect_token(focus["from"]["window_rect"])
+    to_rect = _rect_token(focus["to"]["window_rect"])
+    assert f"_Cell(first){from_rect}->_Cell(second){to_rect}" in focus_line
+
+
+def test_format_trace_missing_or_non_integral_rects():
+    trace = {
+        "v": 1,
+        "seq": 3,
+        "kind": "key",
+        "key": {"name": "Key_Up"},
+        "result": "consumed",
+        "focus_before": {"widget": {"type": "_Cell", "label": "Before", "window_rect": None}},
+        "focus_after": {"widget": {"type": "_Cell", "label": "After"}},
+        "steps": [
+            {"stage": "route", "outcome": "miss", "target": {"type": "_Cell", "label": "Target"}}
+        ],
+        "miss_reason": "no target: 3 off_band, 3 behind (tolerance=0)",
+        "selection": {
+            "source_rect": [10.5, 20, 30, 40],
+            "reason": "3 off_band, 3 behind (tolerance=0)",
+            "candidates": [
+                {
+                    "widget": {"type": "_Cell", "label": "Off"},
+                    "key": "off",
+                    "rect": [10.5, 20.0, 30.0, 40.0],
+                    "verdict": "off_band",
+                    "gap": None,
+                    "perp": 4.0,
+                    "why": "perp",
+                },
+                {
+                    "widget": {"type": "_Cell", "label": "NoRect"},
+                    "key": "no_rect",
+                    "rect": None,
+                    "verdict": "behind",
+                    "gap": -2.0,
+                    "perp": None,
+                    "why": "behind",
+                },
+            ],
+        },
+    }
+    line = format_trace(trace)
+    assert "\n" not in line
+    assert "focus=_Cell(Before)->_Cell(After)" in line
+    assert "target=_Cell(Target)" in line
+    assert "src=[10.5,20,30,40]" in line
+    assert "cand=Off@[10.5,20,30,40]=off_band perp=4.00" in line
+    assert "cand=NoRect" not in line
+    assert "cands=behind:1,off_band:1" in line
+    assert "sel=3 off_band, 3 behind (tolerance=0)" in line
+
+    noisy_selection = {
+        "source_rect": [0, 0, 10, 10],
+        "reason": "many off_band",
+        "candidates": [
+            {
+                "widget": {"type": "_Cell", "label": f"very-long-widget-label-number-{i}"},
+                "key": f"off{i}",
+                "rect": [i * 10, 40, 20, 20],
+                "verdict": "off_band",
+                "gap": -1.5,
+                "perp": 2.5,
+                "why": "perp",
+            }
+            for i in range(12)
+        ],
+    }
+    noisy = dict(trace, selection=noisy_selection)
+    noisy_line = format_trace(noisy)
+    assert "\n" not in noisy_line
+    assert len(noisy_line) <= 1000
+    assert "cands=off_band:12" in noisy_line
+    assert "sel=many off_band" in noisy_line
+    assert noisy_line.count("cand=") <= 6
+
+    truncated = format_trace(dict(noisy, miss_reason="x" * 2000))
+    assert "\n" not in truncated
+    assert len(truncated) <= 1000
+
