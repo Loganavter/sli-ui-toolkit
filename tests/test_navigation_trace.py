@@ -1245,3 +1245,72 @@ def test_format_trace_missing_or_non_integral_rects():
     assert "\n" not in truncated
     assert len(truncated) <= 1000
 
+
+def test_format_trace_selection_without_candidates_and_non_finite_metrics():
+    empty_candidates = {
+        "kind": "key",
+        "seq": 1,
+        "key": {"name": "K"},
+        "result": "consumed",
+        "selection": {
+            "source_rect": None,
+            "candidates": [],
+            "reason": "no eligible",
+        },
+    }
+    line = format_trace(empty_candidates)
+    assert "\n" not in line
+    assert "sel=no eligible" in line
+    assert "cand=" not in line
+
+    missing_candidates = {
+        "kind": "key",
+        "seq": 2,
+        "key": {"name": "K"},
+        "result": "consumed",
+        "selection": {"source_rect": [1, 2, 3, 4], "reason": "missing source"},
+    }
+    line = format_trace(missing_candidates)
+    assert "\n" not in line
+    assert "src=[1,2,3,4]" in line
+    assert "sel=missing source" in line
+    assert "cand=" not in line
+
+    non_finite = {
+        "kind": "key",
+        "seq": 3,
+        "key": {"name": "K"},
+        "result": "consumed",
+        "selection": {
+            "source_rect": [1, 2, 3, 4],
+            "reason": "3 off_band",
+            "candidates": [
+                {
+                    "widget": {"type": "_Cell", "label": "nan"},
+                    "key": "nan",
+                    "rect": [10, 20, 30, 40],
+                    "verdict": "off_band",
+                    "gap": float("nan"),
+                    "perp": float("inf"),
+                    "why": "perp",
+                },
+                {
+                    "widget": {"type": "_Cell", "label": "finite"},
+                    "key": "finite",
+                    "rect": [50, 60, 70, 80],
+                    "verdict": "behind",
+                    "gap": -2.0,
+                    "perp": float("-inf"),
+                    "why": "behind",
+                },
+            ],
+        },
+    }
+    line = format_trace(non_finite)
+    assert "cand=nan@[10,20,30,40]=off_band" in line
+    assert "gap=" not in line.split("cand=nan@")[1].split("cand=finite@")[0]
+    assert "perp=" not in line.split("cand=nan@")[1].split("cand=finite@")[0]
+    assert "cand=finite@[50,60,70,80]=behind gap=-2.00" in line
+    assert "nan" not in line.split("cand=finite@")[1]
+    assert "inf" not in line.lower()
+

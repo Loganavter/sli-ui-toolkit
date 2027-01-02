@@ -8,6 +8,7 @@ widgets.  The frozen shape of key/click/focus traces is documented in
 
 from __future__ import annotations
 
+import math
 from datetime import datetime, timezone
 from typing import Any
 
@@ -289,10 +290,10 @@ def _format_key(trace: dict[str, Any]) -> list[str]:
         source_rect = _rect_text(selection.get("source_rect"))
         if source_rect:
             parts.append(f"src={source_rect}")
+        details: list[str] = []
         candidates = selection.get("candidates")
         if isinstance(candidates, list) and candidates:
             counts: dict[str, int] = {}
-            details: list[str] = []
             for item in candidates:
                 if not isinstance(item, dict):
                     continue
@@ -314,7 +315,11 @@ def _format_key(trace: dict[str, Any]) -> list[str]:
                         detail = f"cand={name}@{rect}={verdict}"
                         for metric in ("gap", "perp"):
                             value = item.get(metric)
-                            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                            if (
+                                isinstance(value, (int, float))
+                                and not isinstance(value, bool)
+                                and math.isfinite(float(value))
+                            ):
                                 detail += f" {metric}={float(value):.2f}"
                         details.append(detail)
             summary = ",".join(f"{name}:{counts[name]}" for name in sorted(counts))
